@@ -459,7 +459,6 @@ dependencies = [
  "libc",
  "log",
  "mime_guess",
- "once_cell",
  "png",
  "process-wrap",
  "prost",

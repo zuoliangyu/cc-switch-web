@@ -939,14 +939,14 @@ async fn delete_mcp_server(
 }
 
 /// 连通性检查的结果暂存（Web 无 IPC 通道，由前端轮询取走）。
-static MCP_CONNECTIVITY_RESULTS: once_cell::sync::Lazy<
+static MCP_CONNECTIVITY_RESULTS: std::sync::LazyLock<
     std::sync::Mutex<
         std::collections::HashMap<
             String,
             Vec<crate::services::mcp_connectivity::ConnectivityResult>,
         >,
     >,
-> = once_cell::sync::Lazy::new(Default::default);
+> = std::sync::LazyLock::new(Default::default);
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1393,8 +1393,8 @@ async fn fetch_models_dev() -> Result<String, ApiError> {
 }
 
 /// Kimi Code 官方账号登录：与桌面端一样全进程只有一个管理器（设备流状态与身份缓存）。
-static KIMI_OAUTH: once_cell::sync::Lazy<crate::services::kimi_oauth::KimiOAuthManager> =
-    once_cell::sync::Lazy::new(Default::default);
+static KIMI_OAUTH: std::sync::LazyLock<crate::services::kimi_oauth::KimiOAuthManager> =
+    std::sync::LazyLock::new(Default::default);
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1758,16 +1758,6 @@ async fn get_universal_providers(
     let providers = crate::commands::get_universal_providers_internal(state.app_state.as_ref())
         .map_err(|e| ApiError::internal(format!("failed to load universal providers: {e}")))?;
     Ok(Json(providers))
-}
-
-async fn get_universal_provider(
-    State(state): State<WebApiState>,
-    Path(id): Path<String>,
-) -> Result<Json<Option<crate::provider::UniversalProvider>>, ApiError> {
-    let provider =
-        crate::commands::get_universal_provider_internal(state.app_state.as_ref(), id)
-            .map_err(|e| ApiError::internal(format!("failed to load universal provider: {e}")))?;
-    Ok(Json(provider))
 }
 
 async fn upsert_universal_provider(
@@ -5580,7 +5570,7 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
         )
         .route(
             "/api/universal-providers/:id",
-            get(get_universal_provider).delete(delete_universal_provider),
+            axum::routing::delete(delete_universal_provider),
         )
         .route(
             "/api/universal-providers/:id/sync",

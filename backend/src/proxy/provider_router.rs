@@ -241,53 +241,20 @@ impl ProviderRouter {
 mod tests {
     use super::*;
     use crate::database::Database;
+    use crate::test_support::TempUserHome;
     use serde_json::json;
     use serial_test::serial;
-    use std::env;
-    use tempfile::TempDir;
 
-    struct TempHome {
-        _dir: TempDir,
-        original_home: Option<String>,
-        original_userprofile: Option<String>,
-    }
-
-    impl TempHome {
-        fn new() -> Self {
-            let dir = TempDir::new().expect("failed to create temp home");
-            let original_home = env::var("HOME").ok();
-            let original_userprofile = env::var("USERPROFILE").ok();
-
-            env::set_var("HOME", dir.path());
-            env::set_var("USERPROFILE", dir.path());
-            crate::settings::reload_settings().expect("reload settings");
-
-            Self {
-                _dir: dir,
-                original_home,
-                original_userprofile,
-            }
-        }
-    }
-
-    impl Drop for TempHome {
-        fn drop(&mut self) {
-            match &self.original_home {
-                Some(value) => env::set_var("HOME", value),
-                None => env::remove_var("HOME"),
-            }
-
-            match &self.original_userprofile {
-                Some(value) => env::set_var("USERPROFILE", value),
-                None => env::remove_var("USERPROFILE"),
-            }
-        }
+    fn temp_home() -> TempUserHome {
+        let home = TempUserHome::new();
+        crate::settings::reload_settings().expect("reload settings");
+        home
     }
 
     #[tokio::test]
     #[serial]
     async fn test_provider_router_creation() {
-        let _home = TempHome::new();
+        let _home = temp_home();
         let db = Arc::new(Database::memory().unwrap());
         let router = ProviderRouter::new(db);
 
@@ -298,7 +265,7 @@ mod tests {
     #[tokio::test]
     #[serial]
     async fn test_failover_disabled_uses_current_provider() {
-        let _home = TempHome::new();
+        let _home = temp_home();
         let db = Arc::new(Database::memory().unwrap());
 
         let provider_a =
@@ -321,7 +288,7 @@ mod tests {
     #[tokio::test]
     #[serial]
     async fn test_failover_enabled_uses_queue_order_ignoring_current() {
-        let _home = TempHome::new();
+        let _home = temp_home();
         let db = Arc::new(Database::memory().unwrap());
 
         // 设置 sort_index 来控制顺序：b=1, a=2
@@ -356,7 +323,7 @@ mod tests {
     #[tokio::test]
     #[serial]
     async fn test_failover_enabled_uses_queue_only_even_if_current_not_in_queue() {
-        let _home = TempHome::new();
+        let _home = temp_home();
         let db = Arc::new(Database::memory().unwrap());
 
         let provider_a =
@@ -386,7 +353,7 @@ mod tests {
     #[tokio::test]
     #[serial]
     async fn test_select_providers_does_not_consume_half_open_permit() {
-        let _home = TempHome::new();
+        let _home = temp_home();
         let db = Arc::new(Database::memory().unwrap());
 
         let mut circuit_config = db.get_proxy_config_for_app("claude").await.unwrap();
@@ -428,7 +395,7 @@ mod tests {
     #[tokio::test]
     #[serial]
     async fn test_dropping_permit_frees_half_open_slot() {
-        let _home = TempHome::new();
+        let _home = temp_home();
         let db = Arc::new(Database::memory().unwrap());
 
         // 配置熔断器：1 次失败即熔断，0 秒超时立即进入 HalfOpen
@@ -480,7 +447,7 @@ mod tests {
     #[tokio::test]
     #[serial]
     async fn test_cancelled_probe_returns_half_open_slot() {
-        let _home = TempHome::new();
+        let _home = temp_home();
         let db = Arc::new(Database::memory().unwrap());
         // 1 次失败即熔断，0 秒超时立即进入 HalfOpen（Web 按应用存熔断配置）
         let mut circuit_config = db.get_proxy_config_for_app("claude").await.unwrap();
@@ -528,7 +495,7 @@ mod tests {
     #[tokio::test]
     #[serial]
     async fn test_stale_probe_permit_does_not_free_next_round_slot() {
-        let _home = TempHome::new();
+        let _home = temp_home();
         let db = Arc::new(Database::memory().unwrap());
         // 1 次失败即熔断，0 秒超时立即进入 HalfOpen（Web 按应用存熔断配置）
         let mut circuit_config = db.get_proxy_config_for_app("claude").await.unwrap();

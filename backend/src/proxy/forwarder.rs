@@ -34,6 +34,7 @@ use crate::proxy::providers::copilot_model_map::{
     CopilotProtocol, CopilotTransport, ResolvedCopilotModel,
 };
 use crate::proxy::providers::xai_oauth_auth::XaiOAuthManager;
+use crate::sync_utils::MutexExt;
 use crate::{
     app_config::AppType,
     provider::{CodexCopilotApiFormat, LocalProxyRequestOverrides, Provider},
@@ -123,31 +124,19 @@ pub struct RequestForwarder {
 
 impl RequestForwarder {
     fn last_codex_upstream_format(&self) -> Option<CodexUpstreamFormat> {
-        *self
-            .last_codex_upstream_format
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        *self.last_codex_upstream_format.lock_recover()
     }
 
     fn last_outbound_model(&self) -> Option<String> {
-        self.last_outbound_model
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone()
+        self.last_outbound_model.lock_recover().clone()
     }
 
     fn record_outbound_model(&self, model: Option<String>) {
-        *self
-            .last_outbound_model
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = model;
+        *self.last_outbound_model.lock_recover() = model;
     }
 
     fn record_codex_upstream_format(&self, format: Option<CodexUpstreamFormat>) {
-        *self
-            .last_codex_upstream_format
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = format;
+        *self.last_codex_upstream_format.lock_recover() = format;
     }
 
     pub fn stack_request(mut self, value: bool) -> Self {

@@ -4,7 +4,7 @@ use crate::app_config::AppType;
 use crate::config::get_home_dir;
 use crate::services::provider::ProviderService;
 use crate::store::AppState;
-use once_cell::sync::Lazy;
+use crate::sync_utils::MutexExt;
 use regex::Regex;
 use semver::Version;
 use std::collections::HashMap;
@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::sync::LazyLock;
 
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
@@ -286,7 +287,7 @@ fn cached_release(
     cache: &std::sync::Mutex<Option<CachedRelease>>,
     now: std::time::Instant,
 ) -> Option<Result<GithubLatestReleaseResponse, ReleaseCheckError>> {
-    let guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+    let guard = cache.lock_recover();
     match guard.as_ref()? {
         CachedRelease::Release {
             release,
@@ -319,7 +320,7 @@ fn remember_release(
         }
         Err(ReleaseCheckError::Upstream(_)) => return,
     };
-    *cache.lock().unwrap_or_else(|e| e.into_inner()) = entry;
+    *cache.lock_recover() = entry;
 }
 
 async fn latest_release_cached(
@@ -443,7 +444,7 @@ fn is_newer_version(current: &str, latest: &str) -> bool {
 /// 预编译的版本号正则表达式。末尾的 `(\+[\w.-]+)?` 保留 PEP 440 local version
 /// 段(git describe 风格,如 Hermes main/canary 开发构建 `0.22.1+238.g<sha>`),
 /// 让前端能据此识别开发构建,避免把"版本号更低但内容更新"误报成"有新版本"。
-static VERSION_RE: Lazy<Regex> = Lazy::new(|| {
+static VERSION_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\d+\.\d+\.\d+(-[\w.]+)?(\+[\w.-]+)?").expect("Invalid version regex")
 });
 

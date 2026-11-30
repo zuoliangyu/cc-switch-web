@@ -75,7 +75,6 @@ import {
   applyWebClaudePluginConfig,
   applyWebClaudeOnboardingSkip,
   clearWebClaudeOnboardingSkip,
-  getWebUniversalProvider,
   getWebUniversalProviders,
   getWebCustomIcons,
   addWebCustomIcon,
@@ -577,8 +576,6 @@ export async function invoke<T>(
       )) as T;
     case "get_universal_providers":
       return (await getWebUniversalProviders()) as T;
-    case "get_universal_provider":
-      return (await getWebUniversalProvider(args?.id as string)) as T;
     case "upsert_universal_provider":
       return (await upsertWebUniversalProvider(args?.provider as any)) as T;
     case "delete_universal_provider":

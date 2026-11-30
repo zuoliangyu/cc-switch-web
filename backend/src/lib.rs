@@ -44,6 +44,9 @@ mod services;
 mod session_manager;
 mod settings;
 mod store;
+mod sync_utils;
+#[cfg(test)]
+mod test_support;
 mod usage_script;
 mod web_auth;
 mod web_server;

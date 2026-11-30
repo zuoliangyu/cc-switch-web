@@ -29,6 +29,7 @@ use crate::services::sql_helpers::INPUT_TOKEN_SEMANTICS_TOTAL;
 use crate::services::usage_stats::{
     find_model_pricing, has_suspected_codex_session_duplicate, should_skip_session_insert, DedupKey,
 };
+use crate::sync_utils::MutexExt;
 use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 use std::collections::HashMap;
@@ -39,7 +40,7 @@ use std::os::unix::fs::MetadataExt;
 #[cfg(windows)]
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::SystemTime;
 #[cfg(windows)]
 use windows_sys::Win32::Foundation::{ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED};
@@ -523,9 +524,7 @@ fn replay_caches() -> &'static Mutex<CodexReplayCaches> {
 
 pub(crate) fn clear_codex_replay_caches() {
     // 清空即丢弃持锁 panic 时可能写了一半的内容，所以顺带解除中毒。
-    let mut caches = replay_caches()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
+    let mut caches = replay_caches().lock_recover();
     *caches = CodexReplayCaches::default();
     replay_caches().clear_poison();
 }
@@ -6282,8 +6281,7 @@ mod tests {
         #[cfg(unix)]
         std::os::unix::fs::symlink(&real_sessions, temp.path().join(".codex").join("sessions"))
             .expect("symlink sessions");
-        let previous_home = std::env::var_os("CC_SWITCH_TEST_HOME");
-        std::env::set_var("CC_SWITCH_TEST_HOME", temp.path());
+        let env = crate::test_support::EnvVars::new().set("CC_SWITCH_TEST_HOME", temp.path());
 
         clear_codex_replay_caches();
         // CODEX_REPLAY_DISK=1 时用临时 HOME 下的磁盘库：逐行 autocommit 的
@@ -6358,10 +6356,7 @@ mod tests {
             eprintln!("[REPLAY] wrote {} rows to {out_path}", rows.len());
         }
 
-        match previous_home {
-            Some(value) => std::env::set_var("CC_SWITCH_TEST_HOME", value),
-            None => std::env::remove_var("CC_SWITCH_TEST_HOME"),
-        }
+        drop(env);
         Ok(())
     }
 

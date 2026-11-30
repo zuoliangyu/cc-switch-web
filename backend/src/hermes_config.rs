@@ -853,6 +853,7 @@ pub fn set_memory_enabled(kind: MemoryKind, enabled: bool) -> Result<(), AppErro
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TestHome;
     use serde_json::json;
 
     #[test]
@@ -908,33 +909,6 @@ mod tests {
         assert!(dict_only_provider(&config, "Built In"));
     }
 
-    /// 临时 HOME：Hermes 目录跟着 `CC_SWITCH_TEST_HOME` 走，设置也重读一遍（不带目录覆盖）
-    struct HomeGuard {
-        _dir: tempfile::TempDir,
-        previous: Option<std::ffi::OsString>,
-    }
-    impl HomeGuard {
-        fn new() -> Self {
-            let dir = tempfile::tempdir().unwrap();
-            let previous = std::env::var_os("CC_SWITCH_TEST_HOME");
-            std::env::set_var("CC_SWITCH_TEST_HOME", dir.path());
-            crate::settings::reload_settings().unwrap();
-            Self {
-                _dir: dir,
-                previous,
-            }
-        }
-    }
-    impl Drop for HomeGuard {
-        fn drop(&mut self) {
-            match self.previous.take() {
-                Some(value) => std::env::set_var("CC_SWITCH_TEST_HOME", value),
-                None => std::env::remove_var("CC_SWITCH_TEST_HOME"),
-            }
-            let _ = crate::settings::reload_settings();
-        }
-    }
-
     fn write_section(key: &str, yaml: &str) {
         let _guard = hermes_write_guard().unwrap();
         write_yaml_section_to_config_locked(key, &serde_yaml::from_str(yaml).unwrap()).unwrap();
@@ -947,7 +921,7 @@ mod tests {
     #[test]
     #[serial_test::serial]
     fn title_generation_model_is_pinned_and_removed_only_when_owned() {
-        let _home = HomeGuard::new();
+        let _home = TestHome::new();
         let mm = json!({
             "base_url": "https://api.minimax.cn/v1",
             "models": [{ "id": "MiniMax-M3.1-Flash" }, { "id": "MiniMax-M3" }],
@@ -995,7 +969,7 @@ compression:
     #[test]
     #[serial_test::serial]
     fn title_generation_model_leaves_user_choice_and_follows_deleted_cards() {
-        let _home = HomeGuard::new();
+        let _home = TestHome::new();
         let mm = json!({
             "models": [{ "id": "MiniMax-M3.1-Flash" }],
             "title_generation_model": "MiniMax-M3",

@@ -10,7 +10,6 @@ mod tool_node_requirement;
 mod tool_uninstall;
 
 use indexmap::IndexSet;
-use once_cell::sync::Lazy;
 use regex::Regex;
 use std::collections::HashMap;
 #[cfg(target_os = "windows")]
@@ -19,6 +18,7 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::Arc;
+use std::sync::LazyLock;
 use tool_lifecycle_progress::ToolLifecycleProgress;
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
@@ -177,8 +177,8 @@ impl ToolLifecycleCoordinator {
     }
 }
 
-static TOOL_LIFECYCLE: Lazy<ToolLifecycleCoordinator> =
-    Lazy::new(ToolLifecycleCoordinator::default);
+static TOOL_LIFECYCLE: LazyLock<ToolLifecycleCoordinator> =
+    LazyLock::new(ToolLifecycleCoordinator::default);
 
 pub async fn run_tool_lifecycle_action(
     tools: Vec<String>,
@@ -1460,7 +1460,7 @@ async fn fetch_pypi_latest_version(client: &reqwest::Client, package: &str) -> O
 }
 
 /// 预编译的版本号正则表达式
-static VERSION_RE: Lazy<Regex> = Lazy::new(|| {
+static VERSION_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\d+\.\d+\.\d+(-[\w.]+)?(\+[\w.-]+)?").expect("Invalid version regex")
 });
 
@@ -4314,7 +4314,7 @@ const AGY_INSTALL_WINDOWS_SCRIPT: &str = "irm https://antigravity.google/cli/ins
 /// local version 段的开发构建形态:git describe(`238.g<sha>`)或常见开发通道标识
 /// (canary / nightly / dev / dirty / snapshot)。普通 semver build metadata
 /// (如 `linux.1`)不命中 —— 与前端 `src/lib/version.ts` 的 DEV_LOCAL_RE 语义对称。
-static DEV_LOCAL_RE: Lazy<Regex> = Lazy::new(|| {
+static DEV_LOCAL_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)^\d+\.g[0-9a-f]{4,}|(^|\.)(canary|nightly|dev|dirty|snapshot)(\.|$)")
         .expect("Invalid dev-local regex")
 });

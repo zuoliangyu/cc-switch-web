@@ -12,6 +12,7 @@ use crate::settings::{
     CodexLegacyOfficialHistoryBucketMigration, CodexOfficialHistoryUnifyMigration,
     CodexProviderTemplateMigration, CodexThirdPartyHistoryProviderBucketMigration,
 };
+use crate::sync_utils::MutexExt;
 use chrono::{Local, Utc};
 use rusqlite::{backup::Backup, params_from_iter, Connection};
 use serde_json::Value;
@@ -38,9 +39,7 @@ pub(crate) fn lock_history_op_for_backup_cleanup() -> std::sync::MutexGuard<'sta
 }
 
 fn lock_operation() -> std::sync::MutexGuard<'static, ()> {
-    OP_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+    OP_LOCK.lock_recover()
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1330,28 +1329,9 @@ fn relative_backup_path(path: &Path, root: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{EnvVars, TestHome};
     use serial_test::serial;
     use tempfile::tempdir;
-
-    struct EnvGuard(Option<std::ffi::OsString>);
-
-    impl EnvGuard {
-        fn set(path: &Path) -> Self {
-            let previous = std::env::var_os("CODEX_SQLITE_HOME");
-            std::env::set_var("CODEX_SQLITE_HOME", path);
-            Self(previous)
-        }
-    }
-
-    impl Drop for EnvGuard {
-        fn drop(&mut self) {
-            if let Some(previous) = self.0.take() {
-                std::env::set_var("CODEX_SQLITE_HOME", previous);
-            } else {
-                std::env::remove_var("CODEX_SQLITE_HOME");
-            }
-        }
-    }
 
     #[test]
     fn jsonl_migration_and_ledger_restore_round_trip() {
@@ -1592,7 +1572,7 @@ model_provider = "my-private-relay"
         let codex_dir = temp.path().join("codex");
         let env_home = temp.path().join("env");
         let config_home = temp.path().join("config");
-        let _guard = EnvGuard::set(&env_home);
+        let _guard = EnvVars::new().set("CODEX_SQLITE_HOME", &env_home);
 
         assert_eq!(
             state_db_paths(&codex_dir, ""),
@@ -1609,39 +1589,6 @@ model_provider = "my-private-relay"
                 config_home.join(STATE_DB_FILENAME),
             ]
         );
-    }
-
-    /// 端到端测试用的隔离 HOME：CC Switch 设置与 `~/.codex` 都落在临时目录。
-    struct IsolatedHome {
-        dir: tempfile::TempDir,
-        original_test_home: Option<std::ffi::OsString>,
-    }
-
-    impl IsolatedHome {
-        fn new() -> Self {
-            let dir = tempdir().expect("tempdir");
-            let original_test_home = std::env::var_os("CC_SWITCH_TEST_HOME");
-            std::env::set_var("CC_SWITCH_TEST_HOME", dir.path());
-            crate::settings::reload_settings().expect("reload settings for isolated home");
-            Self {
-                dir,
-                original_test_home,
-            }
-        }
-
-        fn codex_dir(&self) -> PathBuf {
-            self.dir.path().join(".codex")
-        }
-    }
-
-    impl Drop for IsolatedHome {
-        fn drop(&mut self) {
-            match &self.original_test_home {
-                Some(value) => std::env::set_var("CC_SWITCH_TEST_HOME", value),
-                None => std::env::remove_var("CC_SWITCH_TEST_HOME"),
-            }
-            let _ = crate::settings::reload_settings();
-        }
     }
 
     fn session_meta_line(id: &str, provider: &str) -> String {
@@ -1682,8 +1629,8 @@ model_provider = "my-private-relay"
         if crate::config::sqlite_unsupported_in_temp_dir() {
             return;
         }
-        let home = IsolatedHome::new();
-        let codex_dir = home.codex_dir();
+        let home = TestHome::new();
+        let codex_dir = home.path().join(".codex");
         let session_dir = codex_dir.join("sessions/2026/09/01");
         fs::create_dir_all(&session_dir).expect("create session dir");
         // 休眠 custom 表保持原样：迁移不碰 config.toml。
@@ -1768,8 +1715,8 @@ model_provider = "my-private-relay"
         if crate::config::sqlite_unsupported_in_temp_dir() {
             return;
         }
-        let home = IsolatedHome::new();
-        let codex_dir = home.codex_dir();
+        let home = TestHome::new();
+        let codex_dir = home.path().join(".codex");
         fs::create_dir_all(&codex_dir).expect("create codex dir");
         fs::write(
             codex_dir.join("config.toml"),
@@ -1827,9 +1774,9 @@ model_provider = "my-private-relay"
         if crate::config::sqlite_unsupported_in_temp_dir() {
             return;
         }
-        let home = IsolatedHome::new();
+        let home = TestHome::new();
         enable_unify_toggle(true);
-        let codex_dir = home.codex_dir();
+        let codex_dir = home.path().join(".codex");
         let session_dir = codex_dir.join("sessions/2026/11/08");
         fs::create_dir_all(&session_dir).expect("create session dir");
         fs::write(codex_dir.join("config.toml"), UNIFIED_CONFIG).expect("write config");
@@ -1885,9 +1832,9 @@ model_provider = "my-private-relay"
         if crate::config::sqlite_unsupported_in_temp_dir() {
             return;
         }
-        let home = IsolatedHome::new();
+        let home = TestHome::new();
         enable_unify_toggle(true);
-        let codex_dir = home.codex_dir();
+        let codex_dir = home.path().join(".codex");
         fs::create_dir_all(&codex_dir).expect("create codex dir");
         fs::write(codex_dir.join("config.toml"), "model = \"gpt-5.5\"\n").expect("write config");
         let state_db = codex_dir.join(STATE_DB_FILENAME);
@@ -1904,9 +1851,9 @@ model_provider = "my-private-relay"
         if crate::config::sqlite_unsupported_in_temp_dir() {
             return;
         }
-        let home = IsolatedHome::new();
+        let home = TestHome::new();
         enable_unify_toggle(false);
-        let codex_dir = home.codex_dir();
+        let codex_dir = home.path().join(".codex");
         fs::create_dir_all(&codex_dir).expect("create codex dir");
         fs::write(codex_dir.join("config.toml"), UNIFIED_CONFIG).expect("write config");
         let state_db = codex_dir.join(STATE_DB_FILENAME);

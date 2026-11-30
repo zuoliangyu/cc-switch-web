@@ -272,34 +272,9 @@ pub(crate) fn sync_live_for_provider_respecting_takeover(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TestHome;
     use serde_json::json;
     use serial_test::serial;
-
-    struct TestHome {
-        previous: Option<std::ffi::OsString>,
-        _dir: tempfile::TempDir,
-    }
-
-    impl TestHome {
-        fn new() -> Self {
-            let dir = tempfile::tempdir().expect("temp home");
-            let previous = std::env::var_os("CC_SWITCH_TEST_HOME");
-            std::env::set_var("CC_SWITCH_TEST_HOME", dir.path());
-            Self {
-                previous,
-                _dir: dir,
-            }
-        }
-    }
-
-    impl Drop for TestHome {
-        fn drop(&mut self) {
-            match self.previous.take() {
-                Some(value) => std::env::set_var("CC_SWITCH_TEST_HOME", value),
-                None => std::env::remove_var("CC_SWITCH_TEST_HOME"),
-            }
-        }
-    }
 
     #[test]
     #[serial]
@@ -5097,14 +5072,6 @@ impl ProviderService {
         state: &AppState,
     ) -> Result<HashMap<String, UniversalProvider>, AppError> {
         state.db.get_all_universal_providers()
-    }
-
-    /// 获取单个统一供应商
-    pub fn get_universal(
-        state: &AppState,
-        id: &str,
-    ) -> Result<Option<UniversalProvider>, AppError> {
-        state.db.get_universal_provider(id)
     }
 
     /// 添加或更新统一供应商（不自动同步，需手动调用 sync_universal_to_apps）

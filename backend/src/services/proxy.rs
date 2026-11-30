@@ -2407,7 +2407,7 @@ mod tests {
         // 上游 11317c62：停止路径不得把 Claude 的重试/超时配置复制到其它应用。
         // Web 端 stop 只写全局配置，此测试锁定各应用独立字段在停止后保持不变
         // （仅 enabled 会被手动关闭流程清除）。
-        let _home = TempHome::new();
+        let _home = TempUserHome::new();
         crate::settings::reload_settings().unwrap();
         let db = Arc::new(Database::memory().unwrap());
         let mut expected = Vec::new();
@@ -2457,7 +2457,7 @@ mod tests {
     #[test]
     #[serial]
     fn codex_takeover_stamps_requires_openai_auth_false_when_auth_json_absent() {
-        let _home = TempHome::new();
+        let _home = TempUserHome::new();
         crate::settings::reload_settings().expect("reload settings");
         // Preservation off: the direct switch that preceded takeover already
         // deleted auth.json (see plan_codex_live_write).
@@ -2529,7 +2529,7 @@ requires_openai_auth = true
     #[test]
     #[serial]
     fn codex_takeover_stamps_requires_openai_auth_true_when_login_present() {
-        let _home = TempHome::new();
+        let _home = TempUserHome::new();
         crate::settings::reload_settings().expect("reload settings");
 
         let db = Arc::new(Database::memory().expect("init db"));
@@ -2608,7 +2608,7 @@ wire_api = "responses"
     #[test]
     #[serial]
     fn codex_takeover_does_not_stamp_true_over_bedrock_only_auth_json() {
-        let _home = TempHome::new();
+        let _home = TempUserHome::new();
         crate::settings::reload_settings().expect("reload settings");
 
         let db = Arc::new(Database::memory().expect("init db"));
@@ -2673,7 +2673,7 @@ wire_api = "responses"
     #[test]
     #[serial]
     fn codex_takeover_keeps_stored_flag_when_auth_store_is_keyring_backed() {
-        let _home = TempHome::new();
+        let _home = TempUserHome::new();
         crate::settings::reload_settings().expect("reload settings");
 
         let db = Arc::new(Database::memory().expect("init db"));
@@ -2741,7 +2741,7 @@ requires_openai_auth = true
     #[test]
     #[serial]
     fn codex_takeover_stamps_false_when_bedrock_outranks_stale_openai_key() {
-        let _home = TempHome::new();
+        let _home = TempUserHome::new();
         crate::settings::reload_settings().expect("reload settings");
 
         let db = Arc::new(Database::memory().expect("init db"));
@@ -2810,7 +2810,7 @@ requires_openai_auth = true
     #[test]
     #[serial]
     fn codex_takeover_keeps_stored_flag_under_auto_even_when_file_holds_login() {
-        let _home = TempHome::new();
+        let _home = TempUserHome::new();
         crate::settings::reload_settings().expect("reload settings");
 
         let db = Arc::new(Database::memory().expect("init db"));
@@ -2884,7 +2884,7 @@ requires_openai_auth = false
     #[test]
     #[serial]
     fn codex_takeover_tolerates_corrupt_auth_json_for_every_store_mode() {
-        let _home = TempHome::new();
+        let _home = TempUserHome::new();
         crate::settings::reload_settings().expect("reload settings");
 
         let db = Arc::new(Database::memory().expect("init db"));
@@ -2966,7 +2966,7 @@ requires_openai_auth = true
     #[test]
     #[serial]
     fn codex_takeover_never_raises_flag_on_proxy_injected_oauth_card_with_login_on_disk() {
-        let _home = TempHome::new();
+        let _home = TempUserHome::new();
         crate::settings::reload_settings().expect("reload settings");
 
         let db = Arc::new(Database::memory().expect("init db"));
@@ -3100,60 +3100,13 @@ base_url = \"https://old.example/v1\"
         }
     }
     use crate::provider::{AuthBinding, AuthBindingSource, ProviderMeta};
+    use crate::test_support::TempUserHome;
     use serial_test::serial;
-    use std::env;
-    use tempfile::TempDir;
-
-    struct TempHome {
-        _dir: TempDir,
-        original_home: Option<String>,
-        original_userprofile: Option<String>,
-        original_test_home: Option<String>,
-    }
-
-    impl TempHome {
-        fn new() -> Self {
-            let dir = TempDir::new().expect("failed to create temp home");
-            let original_home = env::var("HOME").ok();
-            let original_userprofile = env::var("USERPROFILE").ok();
-            let original_test_home = env::var("CC_SWITCH_TEST_HOME").ok();
-
-            env::set_var("HOME", dir.path());
-            env::set_var("USERPROFILE", dir.path());
-            env::set_var("CC_SWITCH_TEST_HOME", dir.path());
-
-            Self {
-                _dir: dir,
-                original_home,
-                original_userprofile,
-                original_test_home,
-            }
-        }
-    }
-
-    impl Drop for TempHome {
-        fn drop(&mut self) {
-            match &self.original_home {
-                Some(value) => env::set_var("HOME", value),
-                None => env::remove_var("HOME"),
-            }
-
-            match &self.original_userprofile {
-                Some(value) => env::set_var("USERPROFILE", value),
-                None => env::remove_var("USERPROFILE"),
-            }
-
-            match &self.original_test_home {
-                Some(value) => env::set_var("CC_SWITCH_TEST_HOME", value),
-                None => env::remove_var("CC_SWITCH_TEST_HOME"),
-            }
-        }
-    }
 
     #[tokio::test]
     #[serial]
     async fn codex_restore_preserves_login_created_during_takeover() {
-        let _home = TempHome::new();
+        let _home = TempUserHome::new();
         let db = Arc::new(Database::memory().expect("init db"));
         let service = ProxyService::new(db.clone());
 
@@ -3192,7 +3145,7 @@ base_url = \"https://old.example/v1\"
     #[tokio::test]
     #[serial]
     async fn codex_managed_restore_injects_latest_token_without_storing_it_in_backup() {
-        let _home = TempHome::new();
+        let _home = TempUserHome::new();
         crate::settings::reload_settings().expect("reload settings");
         let db = Arc::new(Database::memory().expect("init db"));
         let service = ProxyService::new(db.clone());
@@ -3281,7 +3234,7 @@ base_url = \"https://old.example/v1\"
     #[tokio::test]
     #[serial]
     async fn deleted_codex_account_recovers_during_takeover() {
-        let _home = TempHome::new();
+        let _home = TempUserHome::new();
         crate::settings::reload_settings().unwrap();
         let db = Arc::new(Database::memory().unwrap());
         let service = ProxyService::new(db.clone());
@@ -3368,7 +3321,7 @@ base_url = \"https://old.example/v1\"
     #[test]
     #[serial]
     fn codex_snapshot_rollback_preserves_newer_native_login_without_marker() {
-        let _home = TempHome::new();
+        let _home = TempUserHome::new();
         crate::settings::reload_settings().expect("reload settings");
         let id_token = crate::codex_config::test_codex_id_token("native-user");
 
@@ -3421,7 +3374,7 @@ base_url = \"https://old.example/v1\"
     #[test]
     #[serial]
     fn codex_snapshot_rollback_restores_previous_local_account_in_same_workspace() {
-        let _home = TempHome::new();
+        let _home = TempUserHome::new();
         crate::settings::reload_settings().expect("reload settings");
         let id_token_a = crate::codex_config::test_codex_id_token("user-a");
 
@@ -3484,7 +3437,7 @@ base_url = \"https://old.example/v1\"
     #[serial]
     async fn deleted_codex_account_recovers_after_persisted_startup() {
         for corrupt in [false, true] {
-            let _home = TempHome::new();
+            let _home = TempUserHome::new();
             crate::settings::reload_settings().unwrap();
             let db = Arc::new(Database::memory().unwrap());
             let service = ProxyService::new(db.clone());
@@ -3766,7 +3719,7 @@ base_url = \"https://old.example/v1\"
     #[tokio::test]
     #[serial]
     async fn switch_proxy_target_updates_claude_live_model_aliases() {
-        let _home = TempHome::new();
+        let _home = TempUserHome::new();
         crate::settings::reload_settings().expect("reload settings");
 
         let db = Arc::new(Database::memory().expect("init db"));
@@ -4120,7 +4073,7 @@ model = "gpt-5.1-codex"
     #[tokio::test]
     #[serial]
     async fn sync_claude_token_does_not_add_anthropic_api_key() {
-        let _home = TempHome::new();
+        let _home = TempUserHome::new();
         crate::settings::reload_settings().expect("reload settings");
 
         let db = Arc::new(Database::memory().expect("init db"));
@@ -4176,7 +4129,7 @@ model = "gpt-5.1-codex"
     #[tokio::test]
     #[serial]
     async fn sync_claude_token_respects_existing_api_key_field() {
-        let _home = TempHome::new();
+        let _home = TempUserHome::new();
         crate::settings::reload_settings().expect("reload settings");
 
         let db = Arc::new(Database::memory().expect("init db"));
@@ -4232,7 +4185,7 @@ model = "gpt-5.1-codex"
     #[tokio::test]
     #[serial]
     async fn switch_proxy_target_updates_live_backup_when_taken_over() {
-        let _home = TempHome::new();
+        let _home = TempUserHome::new();
         crate::settings::reload_settings().expect("reload settings");
 
         let db = Arc::new(Database::memory().expect("init db"));
@@ -4294,7 +4247,7 @@ model = "gpt-5.1-codex"
     #[tokio::test]
     #[serial]
     async fn update_live_backup_from_provider_does_not_merge_frozen_claude_common_config() {
-        let _home = TempHome::new();
+        let _home = TempUserHome::new();
         crate::settings::reload_settings().expect("reload settings");
 
         let db = Arc::new(Database::memory().expect("init db"));
@@ -4350,7 +4303,7 @@ model = "gpt-5.1-codex"
     #[tokio::test]
     #[serial]
     async fn update_live_backup_from_provider_freezes_codex_common_config() {
-        let _home = TempHome::new();
+        let _home = TempUserHome::new();
         crate::settings::reload_settings().expect("reload settings");
 
         let db = Arc::new(Database::memory().expect("init db"));
@@ -4409,7 +4362,7 @@ base_url = "https://codex.example/v1"
     #[tokio::test]
     #[serial]
     async fn update_live_backup_from_provider_preserves_codex_mcp_servers() {
-        let _home = TempHome::new();
+        let _home = TempUserHome::new();
         crate::settings::reload_settings().expect("reload settings");
 
         let db = Arc::new(Database::memory().expect("init db"));
@@ -4484,7 +4437,7 @@ base_url = "https://new.example/v1"
     #[tokio::test]
     #[serial]
     async fn update_live_backup_from_provider_keeps_new_codex_mcp_entries_on_conflict() {
-        let _home = TempHome::new();
+        let _home = TempUserHome::new();
         crate::settings::reload_settings().expect("reload settings");
 
         let db = Arc::new(Database::memory().expect("init db"));
@@ -4583,7 +4536,7 @@ command = "latest-command"
     #[tokio::test]
     #[serial]
     async fn grok_official_live_rejects_takeover_before_proxy_start() {
-        let _home = TempHome::new();
+        let _home = TempUserHome::new();
         crate::settings::reload_settings().expect("reload settings");
         crate::grok_config::write_grok_live_settings(&json!({ "config": "" }))
             .expect("write official live");
@@ -4607,7 +4560,7 @@ command = "latest-command"
     #[tokio::test]
     #[serial]
     async fn grok_takeover_restore_keeps_hot_switched_provider_and_mcp() {
-        let _home = TempHome::new();
+        let _home = TempUserHome::new();
         crate::settings::reload_settings().expect("reload settings");
         let db = Arc::new(Database::memory().expect("init db"));
         let service = ProxyService::new(db);

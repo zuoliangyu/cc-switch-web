@@ -30,6 +30,7 @@ use crate::codex_config::{
 };
 use crate::live::engine::{sha256_hex, DeviceStore};
 use crate::live::project::codex::live_catalog_is_ours;
+use crate::sync_utils::MutexExt;
 
 use super::codex_direct::read_config_text;
 
@@ -145,25 +146,19 @@ fn env_slot() -> &'static Mutex<Option<Arc<Env>>> {
 }
 
 fn env() -> Arc<Env> {
-    let mut slot = env_slot()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut slot = env_slot().lock_recover();
     slot.get_or_insert_with(|| Arc::new(Env::real())).clone()
 }
 
 #[cfg(test)]
 pub(crate) fn set_test_env(env: Env) {
-    *env_slot()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Arc::new(env));
+    *env_slot().lock_recover() = Some(Arc::new(env));
     invalidate_probe();
 }
 
 #[cfg(test)]
 pub(crate) fn reset_test_env() {
-    *env_slot()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    *env_slot().lock_recover() = None;
     invalidate_probe();
 }
 
@@ -174,9 +169,7 @@ fn probe_slot() -> &'static Mutex<Option<(u64, AppServers)>> {
 }
 
 fn invalidate_probe() {
-    *probe_slot()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    *probe_slot().lock_recover() = None;
 }
 
 /// [`probe`]，结果在 `env.probe_ttl_ms` 内复用：判断用的是进程的启动时刻（绝对时间），几秒前
@@ -186,9 +179,7 @@ fn cached_probe(env: &Env) -> AppServers {
         return probe(env);
     }
     let now = (env.now_ms)();
-    let mut slot = probe_slot()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut slot = probe_slot().lock_recover();
     if let Some((taken_at, servers)) = slot.as_ref() {
         if now >= *taken_at && now - *taken_at < env.probe_ttl_ms {
             return servers.clone();
@@ -328,9 +319,7 @@ fn record_history(
     fingerprint: &str,
     now_ms: u64,
 ) -> Vec<Generation> {
-    let _guard = history_lock()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _guard = history_lock().lock_recover();
     let mut history = read_history(store, filename);
     if history
         .last()
@@ -444,9 +433,7 @@ pub(crate) fn stale_clients(store: &DeviceStore, check_catalog: bool) -> Option<
 /// 看不到进程时，用户上次确认的目录和登录。从没确认过就把现在这份当作确认过的：装好或升级
 /// 之后第一次不提示，不能因为以前切过就声称开着的客户端还在用旧的。
 fn acknowledged(store: &DeviceStore, catalog: &str, login: Option<&str>) -> Acknowledged {
-    let _guard = history_lock()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _guard = history_lock().lock_recover();
     let path = store.file(ACK_FILENAME);
     if let Some(mut ack) = std::fs::read(&path)
         .ok()
@@ -486,9 +473,7 @@ pub(crate) fn acknowledge(store: &DeviceStore) {
         catalog: current_fingerprint(),
         login: current_login_fingerprint(),
     };
-    let _guard = history_lock()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _guard = history_lock().lock_recover();
     write_ack(store, &ack);
 }
 
@@ -710,6 +695,7 @@ fn restart_timeout() -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::EnvVars;
     use serial_test::serial;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -718,17 +704,16 @@ mod tests {
 
     /// 临时 home（历史文件和 Codex 目录都落在这里），结束时换回真的依赖。
     struct Scope {
+        _env: EnvVars,
         dir: tempfile::TempDir,
-        saved: Option<std::ffi::OsString>,
     }
 
     impl Scope {
         fn new() -> Self {
             let dir = tempfile::TempDir::new().unwrap();
-            let saved = std::env::var_os("CC_SWITCH_TEST_HOME");
-            std::env::set_var("CC_SWITCH_TEST_HOME", dir.path());
+            let env = EnvVars::new().set("CC_SWITCH_TEST_HOME", dir.path());
             std::fs::create_dir_all(get_codex_config_dir()).unwrap();
-            Self { dir, saved }
+            Self { _env: env, dir }
         }
 
         fn store(&self) -> DeviceStore {
@@ -739,10 +724,6 @@ mod tests {
     impl Drop for Scope {
         fn drop(&mut self) {
             reset_test_env();
-            match self.saved.take() {
-                Some(value) => std::env::set_var("CC_SWITCH_TEST_HOME", value),
-                None => std::env::remove_var("CC_SWITCH_TEST_HOME"),
-            }
         }
     }
 

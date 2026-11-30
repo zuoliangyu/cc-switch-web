@@ -5,6 +5,7 @@
 //! - 安装时下载到 SSOT，按需同步到各应用目录
 //! - 数据库存储安装记录和启用状态
 
+use crate::sync_utils::MutexExt;
 use anyhow::{anyhow, Context, Result};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -609,10 +610,7 @@ impl SkillService {
     ) -> Result<Vec<DiscoverableSkill>> {
         let key = Self::discovery_cache_key(repo);
         if !force_refresh {
-            let cache = self
-                .discovery_cache
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
+            let cache = self.discovery_cache.lock_recover();
             if let Some((fetched_at, skills)) = cache.get(&key) {
                 if fetched_at.elapsed() < DISCOVERY_CACHE_TTL {
                     return Ok(skills.clone());
@@ -622,10 +620,7 @@ impl SkillService {
 
         let started_at = Instant::now();
         let skills = self.fetch_repo_skills(repo).await?;
-        let mut cache = self
-            .discovery_cache
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut cache = self.discovery_cache.lock_recover();
         if cache
             .get(&key)
             .is_none_or(|(fetched_at, _)| *fetched_at <= started_at)
@@ -3648,10 +3643,9 @@ mod tests {
     use super::*;
     use crate::database::Database;
     use crate::settings::{update_settings, AppSettings};
+    use crate::test_support::TempUserHome;
     use serial_test::serial;
-    use std::env;
     use std::sync::Arc;
-    use tempfile::TempDir;
 
     /// `#7772`：运行 Skill 留下的 `__pycache__/`、`*.pyc` 不属于 Skill 自身
     /// 内容，必须在目录哈希里忽略，否则只跑一遍 Skill 就会改变哈希并被报为
@@ -3731,7 +3725,7 @@ mod tests {
     #[test]
     #[serial]
     fn sync_to_openclaw_preserves_unmanaged_and_same_name_skills() {
-        let _home = TempHome::new();
+        let _home = temp_home();
         let home = crate::config::get_home_dir();
         let ssot = home.join(".cc-switch-web").join("skills");
         write_skill(&ssot.join("shared-name"), "Managed");
@@ -3971,49 +3965,10 @@ mod tests {
         assert!(skill_state_lock().try_write().is_ok());
     }
 
-    struct TempHome {
-        _dir: TempDir,
-        original_home: Option<String>,
-        original_userprofile: Option<String>,
-        original_test_home: Option<String>,
-    }
-
-    impl TempHome {
-        fn new() -> Self {
-            let dir = TempDir::new().expect("failed to create temp home");
-            let original_home = env::var("HOME").ok();
-            let original_userprofile = env::var("USERPROFILE").ok();
-            let original_test_home = env::var("CC_SWITCH_TEST_HOME").ok();
-
-            env::set_var("HOME", dir.path());
-            env::set_var("USERPROFILE", dir.path());
-            env::set_var("CC_SWITCH_TEST_HOME", dir.path());
-            reset_test_fs();
-
-            Self {
-                _dir: dir,
-                original_home,
-                original_userprofile,
-                original_test_home,
-            }
-        }
-    }
-
-    impl Drop for TempHome {
-        fn drop(&mut self) {
-            match &self.original_home {
-                Some(value) => env::set_var("HOME", value),
-                None => env::remove_var("HOME"),
-            }
-            match &self.original_userprofile {
-                Some(value) => env::set_var("USERPROFILE", value),
-                None => env::remove_var("USERPROFILE"),
-            }
-            match &self.original_test_home {
-                Some(value) => env::set_var("CC_SWITCH_TEST_HOME", value),
-                None => env::remove_var("CC_SWITCH_TEST_HOME"),
-            }
-        }
+    fn temp_home() -> TempUserHome {
+        let home = TempUserHome::new();
+        reset_test_fs();
+        home
     }
 
     fn reset_test_fs() {
@@ -4065,7 +4020,7 @@ mod tests {
     #[test]
     #[serial]
     fn import_from_apps_respects_explicit_app_selection() {
-        let _home = TempHome::new();
+        let _home = temp_home();
         let home = crate::config::get_home_dir();
 
         write_skill(
@@ -4115,7 +4070,7 @@ mod tests {
     #[test]
     #[serial]
     fn sync_to_app_removes_disabled_and_orphaned_ssot_symlinks() {
-        let _home = TempHome::new();
+        let _home = temp_home();
         let home = crate::config::get_home_dir();
 
         let ssot_dir = home.join(".cc-switch-web").join("skills");
@@ -4183,7 +4138,7 @@ mod tests {
     #[test]
     #[serial]
     fn sync_to_grokbuild_uses_grok_skills_directory() {
-        let _home = TempHome::new();
+        let _home = temp_home();
         let home = crate::config::get_home_dir();
         let source = home
             .join(".cc-switch-web")
@@ -4225,7 +4180,7 @@ mod tests {
     #[test]
     #[serial]
     fn sync_to_mcode_deploys_enabled_and_preserves_unmanaged_directories() {
-        let _home = TempHome::new();
+        let _home = temp_home();
         std::env::remove_var("MINIMAX_DATA_DIR");
         std::env::remove_var("MAVIS_DATA_DIR");
         let home = crate::config::get_home_dir();
@@ -4286,7 +4241,7 @@ mod tests {
     #[test]
     #[serial]
     fn uninstall_skill_creates_backup_before_removing_ssot() {
-        let _home = TempHome::new();
+        let _home = temp_home();
         let home = crate::config::get_home_dir();
 
         let ssot_skill_dir = home
@@ -4355,7 +4310,7 @@ mod tests {
     #[test]
     #[serial]
     fn restore_skill_backup_restores_files_to_ssot_and_current_app() {
-        let _home = TempHome::new();
+        let _home = temp_home();
         let home = crate::config::get_home_dir();
 
         let ssot_skill_dir = home
@@ -4435,7 +4390,7 @@ mod tests {
     #[test]
     #[serial]
     fn delete_skill_backup_removes_backup_directory() {
-        let _home = TempHome::new();
+        let _home = temp_home();
         let home = crate::config::get_home_dir();
 
         let ssot_skill_dir = home
@@ -4498,7 +4453,7 @@ mod tests {
     #[test]
     #[serial]
     fn migration_snapshot_overrides_multi_source_directory_inference() {
-        let _home = TempHome::new();
+        let _home = temp_home();
         let home = crate::config::get_home_dir();
 
         write_skill(
@@ -4757,8 +4712,7 @@ mod tests {
     #[tokio::test]
     #[serial_test::serial]
     async fn check_updates_report_lists_unreadable_repos() {
-        let test_home = TempHome::new();
-        let _home = &test_home._dir;
+        let _home = temp_home();
         let db = Arc::new(Database::memory().expect("memory db"));
         let mut installed = poisoned_skill("bad owner!/broken:skill", "skill");
         installed.repo_owner = Some("bad owner!".to_string());
@@ -4800,8 +4754,7 @@ mod tests {
     #[test]
     #[serial_test::serial]
     fn install_from_zip_reports_skills_skipped_for_taken_directory() {
-        let test_home = TempHome::new();
-        let _home = &test_home._dir;
+        let _home = temp_home();
         let db = Arc::new(Database::memory().expect("memory db"));
         let mut existing = poisoned_skill("local:my-helper", "my-helper");
         existing.name = "My Helper".to_string();
@@ -4843,8 +4796,7 @@ mod tests {
     #[test]
     #[serial_test::serial]
     fn resync_all_apps_reports_each_app_and_failed_skills() {
-        let test_home = TempHome::new();
-        let _home = &test_home._dir;
+        let _home = temp_home();
         let ssot_dir = SkillService::get_ssot_dir().expect("ssot dir");
         write_skill(&ssot_dir.join("good-skill"), "good");
 
@@ -4884,8 +4836,7 @@ mod tests {
     #[test]
     #[serial_test::serial]
     fn resync_all_apps_leaves_openclaw_skills_dir_alone() {
-        let test_home = TempHome::new();
-        let _home = &test_home._dir;
+        let _home = temp_home();
         let ssot_dir = SkillService::get_ssot_dir().expect("ssot dir");
         write_skill(&ssot_dir.join("shared-name"), "managed copy");
 

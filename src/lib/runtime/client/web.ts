@@ -1025,14 +1025,6 @@ export async function getWebUniversalProviders(): Promise<UniversalProvidersMap>
   return requestJson<UniversalProvidersMap>("/api/universal-providers");
 }
 
-export async function getWebUniversalProvider(
-  id: string,
-): Promise<UniversalProvider | null> {
-  return requestJson<UniversalProvider | null>(
-    `/api/universal-providers/${encodeURIComponent(id)}`,
-  );
-}
-
 export async function upsertWebUniversalProvider(
   provider: UniversalProvider,
 ): Promise<boolean> {

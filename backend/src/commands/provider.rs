@@ -458,13 +458,6 @@ pub(crate) fn get_universal_providers_internal(
     ProviderService::list_universal(state).map_err(|e| e.to_string())
 }
 
-pub(crate) fn get_universal_provider_internal(
-    state: &AppState,
-    id: String,
-) -> Result<Option<UniversalProvider>, String> {
-    ProviderService::get_universal(state, &id).map_err(|e| e.to_string())
-}
-
 pub(crate) fn upsert_universal_provider_internal(
     state: &AppState,
     provider: UniversalProvider,

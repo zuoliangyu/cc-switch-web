@@ -1017,10 +1017,9 @@ impl MultiAppConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TempUserHome;
     use serial_test::serial;
-    use std::env;
     use std::fs;
-    use tempfile::TempDir;
 
     /// 前后端共用的应用功能表：`tests/config/appSpecs.json` 从这里生成，前端
     /// `tests/config/appSpecs.test.ts` 拿它比对 `APP_SPECS`。改了 [`AppType::spec`] 后用
@@ -1093,52 +1092,6 @@ mod tests {
         assert_eq!(AppType::Omp.as_str(), "omp");
     }
 
-    struct TempHome {
-        _dir: TempDir,
-        original_home: Option<String>,
-        original_userprofile: Option<String>,
-        original_test_home: Option<String>,
-    }
-
-    impl TempHome {
-        fn new() -> Self {
-            let dir = TempDir::new().expect("failed to create temp home");
-            let original_home = env::var("HOME").ok();
-            let original_userprofile = env::var("USERPROFILE").ok();
-            let original_test_home = env::var("CC_SWITCH_TEST_HOME").ok();
-
-            env::set_var("HOME", dir.path());
-            env::set_var("USERPROFILE", dir.path());
-            env::set_var("CC_SWITCH_TEST_HOME", dir.path());
-
-            Self {
-                _dir: dir,
-                original_home,
-                original_userprofile,
-                original_test_home,
-            }
-        }
-    }
-
-    impl Drop for TempHome {
-        fn drop(&mut self) {
-            match &self.original_home {
-                Some(value) => env::set_var("HOME", value),
-                None => env::remove_var("HOME"),
-            }
-
-            match &self.original_userprofile {
-                Some(value) => env::set_var("USERPROFILE", value),
-                None => env::remove_var("USERPROFILE"),
-            }
-
-            match &self.original_test_home {
-                Some(value) => env::set_var("CC_SWITCH_TEST_HOME", value),
-                None => env::remove_var("CC_SWITCH_TEST_HOME"),
-            }
-        }
-    }
-
     fn write_prompt_file(app: AppType, content: &str) {
         let path = crate::prompt_files::prompt_file_path(&app).expect("prompt path");
         if let Some(parent) = path.parent() {
@@ -1150,7 +1103,7 @@ mod tests {
     #[test]
     #[serial]
     fn auto_imports_existing_prompt_when_config_missing() {
-        let _home = TempHome::new();
+        let _home = TempUserHome::new();
         write_prompt_file(AppType::Claude, "# hello");
 
         let config = MultiAppConfig::load().expect("load config");
@@ -1176,7 +1129,7 @@ mod tests {
     #[test]
     #[serial]
     fn skips_empty_prompt_files_during_import() {
-        let _home = TempHome::new();
+        let _home = TempUserHome::new();
         write_prompt_file(AppType::Claude, "   \n  ");
 
         let config = MultiAppConfig::load().expect("load config");
@@ -1189,7 +1142,7 @@ mod tests {
     #[test]
     #[serial]
     fn auto_import_happens_only_once() {
-        let _home = TempHome::new();
+        let _home = TempUserHome::new();
         write_prompt_file(AppType::Claude, "first version");
 
         let first = MultiAppConfig::load().expect("load config");
@@ -1226,7 +1179,7 @@ mod tests {
     #[test]
     #[serial]
     fn auto_imports_gemini_prompt_on_first_launch() {
-        let _home = TempHome::new();
+        let _home = TempUserHome::new();
         write_prompt_file(AppType::Gemini, "# Gemini Prompt\n\nTest content");
 
         let config = MultiAppConfig::load().expect("load config");
@@ -1250,7 +1203,7 @@ mod tests {
     #[test]
     #[serial]
     fn auto_imports_all_three_apps_prompts() {
-        let _home = TempHome::new();
+        let _home = TempUserHome::new();
         write_prompt_file(AppType::Claude, "# Claude prompt");
         write_prompt_file(AppType::Codex, "# Codex prompt");
         write_prompt_file(AppType::Gemini, "# Gemini prompt");
@@ -1324,7 +1277,7 @@ mod tests {
     #[test]
     #[serial]
     fn load_v1_config_returns_error_and_does_not_write() {
-        let _home = TempHome::new();
+        let _home = TempUserHome::new();
         let path = cfg_path();
         fs::create_dir_all(path.parent().unwrap()).expect("create cfg dir");
 
@@ -1347,7 +1300,7 @@ mod tests {
     #[test]
     #[serial]
     fn load_v1_with_extra_version_still_treated_as_v1() {
-        let _home = TempHome::new();
+        let _home = TempUserHome::new();
         let path = cfg_path();
         fs::create_dir_all(path.parent().unwrap()).expect("create cfg dir");
 
@@ -1370,7 +1323,7 @@ mod tests {
     #[test]
     #[serial]
     fn load_invalid_json_returns_parse_error_and_does_not_write() {
-        let _home = TempHome::new();
+        let _home = TempUserHome::new();
         let path = cfg_path();
         fs::create_dir_all(path.parent().unwrap()).expect("create cfg dir");
 
@@ -1392,7 +1345,7 @@ mod tests {
     #[test]
     #[serial]
     fn load_valid_v2_config_succeeds() {
-        let _home = TempHome::new();
+        let _home = TempUserHome::new();
         let path = cfg_path();
         fs::create_dir_all(path.parent().unwrap()).expect("create cfg dir");
 

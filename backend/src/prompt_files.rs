@@ -21,9 +21,9 @@ pub(crate) fn validate_prompt_content(app: &AppType, content: &str) -> Result<()
 pub fn prompt_file_path(app: &AppType) -> Result<PathBuf, AppError> {
     let base_dir: PathBuf = match app {
         AppType::Claude | AppType::ClaudeDesktop => {
-            get_base_dir_with_fallback(get_claude_settings_path(), ".claude")?
+            get_base_dir_with_fallback(get_claude_settings_path(), ".claude")
         }
-        AppType::Codex => get_base_dir_with_fallback(get_codex_auth_path(), ".codex")?,
+        AppType::Codex => get_base_dir_with_fallback(get_codex_auth_path(), ".codex"),
         AppType::Gemini => get_gemini_dir(),
         AppType::GrokBuild => crate::grok_config::get_grok_config_dir(),
         AppType::OpenCode => get_opencode_dir(),
@@ -59,21 +59,11 @@ pub fn prompt_file_path(app: &AppType) -> Result<PathBuf, AppError> {
     Ok(base_dir.join(filename))
 }
 
-fn get_base_dir_with_fallback(
-    primary_path: PathBuf,
-    fallback_dir: &str,
-) -> Result<PathBuf, AppError> {
+fn get_base_dir_with_fallback(primary_path: PathBuf, fallback_dir: &str) -> PathBuf {
     primary_path
         .parent()
         .map(|p| p.to_path_buf())
-        .or_else(|| Some(get_home_dir().join(fallback_dir)))
-        .ok_or_else(|| {
-            AppError::localized(
-                "home_dir_not_found",
-                format!("无法确定 {fallback_dir} 配置目录：用户主目录不存在"),
-                format!("Cannot determine {fallback_dir} config directory: user home not found"),
-            )
-        })
+        .unwrap_or_else(|| get_home_dir().join(fallback_dir))
 }
 
 #[cfg(test)]
@@ -97,5 +87,18 @@ mod tests {
         assert!(validate_prompt_content(&AppType::Mcode, &"a".repeat(32769)).is_err());
         assert!(validate_prompt_content(&AppType::Mcode, &"中".repeat(10923)).is_err());
         assert!(validate_prompt_content(&AppType::OpenCode, &"中".repeat(10923)).is_ok());
+    }
+
+    #[test]
+    fn get_base_dir_with_fallback_uses_parent_or_home_fallback() {
+        let primary = std::path::Path::new("custom").join("settings.json");
+        assert_eq!(
+            get_base_dir_with_fallback(primary, ".claude"),
+            PathBuf::from("custom")
+        );
+        assert_eq!(
+            get_base_dir_with_fallback(PathBuf::new(), ".claude"),
+            get_home_dir().join(".claude")
+        );
     }
 }

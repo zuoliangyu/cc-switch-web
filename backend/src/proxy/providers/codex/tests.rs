@@ -65,6 +65,157 @@ fn strip_private_include_markers_is_idempotent() {
     assert_eq!(body["include"], json!(["reasoning.encrypted_content"]));
 }
 
+#[test]
+fn strip_openai_only_fields_leaves_custom_table_requests_byte_identical() {
+    // 和 Codex 对自定义表发的请求一样：没有任何只发给 OpenAI 的字段，什么都不动。
+    let mut body = json!({
+        "model": "m",
+        "include": ["reasoning.encrypted_content"],
+        "input": [
+            { "type": "message", "role": "user", "content": [] },
+            { "type": "reasoning", "summary": [], "encrypted_content": "r" },
+            { "type": "compaction", "encrypted_content": "c" },
+            { "type": "context_compaction", "encrypted_content": "cc" }
+        ]
+    });
+    let before = body.clone();
+
+    assert!(!strip_codex_openai_only_request_fields(&mut body));
+    assert_eq!(body, before);
+}
+
+#[test]
+fn strip_openai_only_fields_keeps_other_stream_options() {
+    let mut body = json!({
+        "stream_options": { "reasoning_summary_delivery": "sequential_cutoff", "include_usage": true }
+    });
+
+    assert!(strip_codex_openai_only_request_fields(&mut body));
+    assert_eq!(body["stream_options"], json!({ "include_usage": true }));
+}
+
+#[test]
+fn strip_openai_only_fields_keeps_compaction_ciphertext() {
+    // 压缩条目的密文 Codex 对非 OpenAI 也照发，第三方压缩靠 `codex_compaction` 处理。
+    let mut body = json!({
+        "input": [
+            {
+                "type": "compaction_summary",
+                "encrypted_content": "c",
+                "internal_chat_message_metadata_passthrough": { "turn_id": "t" }
+            },
+            { "type": "web_search_call", "status": "completed", "encrypted_content": "w" }
+        ]
+    });
+
+    assert!(strip_codex_openai_only_request_fields(&mut body));
+    assert_eq!(
+        body["input"],
+        json!([
+            { "type": "compaction_summary", "encrypted_content": "c" },
+            { "type": "web_search_call", "status": "completed" }
+        ])
+    );
+}
+
+#[test]
+fn strip_openai_only_fields_ignores_shapes_it_does_not_own() {
+    let mut body = json!(["output.encrypted_content"]);
+    assert!(!strip_codex_openai_only_request_fields(&mut body));
+
+    // input 不是数组、条目不是对象：不动。
+    let mut body = json!({ "input": "hi", "stream_options": "x" });
+    assert!(!strip_codex_openai_only_request_fields(&mut body));
+    let mut body = json!({ "input": ["hi", 1] });
+    assert!(!strip_codex_openai_only_request_fields(&mut body));
+    assert_eq!(body["input"], json!(["hi", 1]));
+}
+
+#[test]
+fn strip_openai_only_fields_is_idempotent() {
+    let mut body = json!({
+        "include": ["output.encrypted_content"],
+        "access_programs": { "cyber": "standard" },
+        "input": [{ "type": "configuration_update", "reasoning": { "effort": "high" } }]
+    });
+
+    assert!(strip_codex_openai_only_request_fields(&mut body));
+    let once = body.clone();
+    assert!(!strip_codex_openai_only_request_fields(&mut body));
+    assert_eq!(body, once);
+    assert_eq!(body, json!({ "input": [] }));
+}
+
+/// 第三方路由写成内置 openai 后，Codex 把只发给 OpenAI 的字段也带进第三方请求：
+/// 条目上的 `internal_chat_message_metadata_passthrough`、非推理条目的密文、
+/// `configuration_update` 条目、`stream_options` 与 `access_programs`（#9042）。
+/// 去掉后应与 Codex 对自定义表发的一样，推理与压缩的密文、其余字段原样留着。
+/// （上游在 forwarder 用模拟上游验证；Web 的 forwarder 测试没有模拟上游，改为直接验函数。）
+#[test]
+fn third_party_requests_drop_openai_only_fields() {
+    let metadata = json!({ "turn_id": "t1" });
+    let mut body = json!({
+        "model": "listed",
+        "input": [
+            {
+                "type": "message",
+                "role": "user",
+                "content": [{ "type": "input_text", "text": "hi" }],
+                "internal_chat_message_metadata_passthrough": metadata
+            },
+            { "type": "configuration_update", "reasoning": { "effort": "high" } },
+            {
+                "type": "reasoning",
+                "summary": [],
+                "encrypted_content": "gAAAA-reasoning",
+                "internal_chat_message_metadata_passthrough": metadata
+            },
+            {
+                "type": "message",
+                "role": "assistant",
+                "content": [{ "type": "output_text", "text": "ok" }],
+                "encrypted_content": "gAAAA-message"
+            },
+            {
+                "type": "function_call",
+                "call_id": "c1",
+                "name": "spawn_agent",
+                "arguments": "{}",
+                "encrypted_content": "gAAAA-call",
+                "encrypted_function_args": ["message"]
+            },
+            { "type": "function_call_output", "call_id": "c1", "output": "done" }
+        ],
+        "include": ["reasoning.encrypted_content", "output.encrypted_content"],
+        "stream_options": { "reasoning_summary_delivery": "sequential_cutoff" },
+        "access_programs": { "cyber": "standard" }
+    });
+
+    assert!(strip_codex_openai_only_request_fields(&mut body));
+
+    assert_eq!(body["include"], json!(["reasoning.encrypted_content"]));
+    assert!(body.get("stream_options").is_none(), "{body}");
+    assert!(body.get("access_programs").is_none(), "{body}");
+    assert_eq!(
+        body["input"],
+        json!([
+            {
+                "type": "message",
+                "role": "user",
+                "content": [{ "type": "input_text", "text": "hi" }]
+            },
+            { "type": "reasoning", "summary": [], "encrypted_content": "gAAAA-reasoning" },
+            {
+                "type": "message",
+                "role": "assistant",
+                "content": [{ "type": "output_text", "text": "ok" }]
+            },
+            { "type": "function_call", "call_id": "c1", "name": "spawn_agent", "arguments": "{}" },
+            { "type": "function_call_output", "call_id": "c1", "output": "done" }
+        ])
+    );
+}
+
 static CODEX_CLIENT_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(codex_vscode|codex_cli_rs)/[\d.]+").unwrap());
 
@@ -757,9 +908,73 @@ wire_api = "chat"
     let transformed = crate::proxy::providers::transform_codex_chat::responses_to_chat_completions_with_reasoning(
             request,
             Some(&config),
+            true,
         )
         .unwrap();
     assert_eq!(transformed["reasoning_effort"], "max");
+}
+
+#[test]
+fn test_resolve_codex_chat_reasoning_mistral_api_sends_no_reasoning_fields() {
+    let provider = create_provider(json!({
+        "config": r#"
+model_provider = "mistral"
+model = "deepseek-v4-1-flash-1017"
+
+[model_providers.mistral]
+name = "Mistral AI"
+base_url = "https://api.mistral.ai/v1"
+wire_api = "chat"
+"#
+    }));
+
+    // Mistral 托管的 deepseek 名模型不得套 DeepSeek 规则注入 thinking（#9507）。
+    let request = json!({
+        "model": "deepseek-v4-1-flash-1017",
+        "input": "hi",
+        "reasoning": {"effort": "high"}
+    });
+    let config = resolve_codex_chat_reasoning_config(&provider, &request).unwrap();
+    let chat = crate::proxy::providers::transform_codex_chat::responses_to_chat_completions_with_reasoning(
+        request,
+        Some(&config),
+        // 与 forwarder 对 api.mistral.ai 的取值一致。
+        false,
+    )
+    .unwrap();
+
+    assert!(chat.get("thinking").is_none());
+    assert!(chat.get("reasoning_effort").is_none());
+    assert!(chat.get("reasoning").is_none());
+}
+
+#[test]
+fn test_resolve_codex_chat_reasoning_mistral_rule_needs_exact_host() {
+    for base_url in [
+        "https://api.mistral.ai.example/v1",
+        "https://relay.example/api.mistral.ai/v1",
+    ] {
+        let provider = create_provider(json!({
+            "config": format!(
+                "model_provider = \"relay\"\nmodel = \"deepseek-v4-pro\"\n\n[model_providers.relay]\nname = \"Relay\"\nbase_url = \"{base_url}\"\nwire_api = \"chat\"\n"
+            )
+        }));
+
+        let config =
+            resolve_codex_chat_reasoning_config(&provider, &json!({ "model": "deepseek-v4-pro" }))
+                .unwrap();
+
+        assert_eq!(
+            config.thinking_param.as_deref(),
+            Some("thinking"),
+            "{base_url}"
+        );
+        assert_eq!(
+            config.effort_value_mode.as_deref(),
+            Some("deepseek"),
+            "{base_url}"
+        );
+    }
 }
 
 #[test]
@@ -926,4 +1141,31 @@ fn copilot_namespace_compat_uses_only_the_outbound_grok_model() {
         &copilot,
         Some("grok-4.7")
     ));
+}
+
+#[test]
+fn chat_upstream_rejects_reasoning_content_only_for_mistral_host() {
+    // 官方域名（含带路径 / 大小写差异的写法）判为拒收。
+    assert!(codex_chat_upstream_rejects_reasoning_content(
+        "https://api.mistral.ai/v1"
+    ));
+    assert!(codex_chat_upstream_rejects_reasoning_content(
+        "https://api.mistral.ai"
+    ));
+    assert!(codex_chat_upstream_rejects_reasoning_content(
+        "https://API.MISTRAL.AI/v1/chat/completions"
+    ));
+
+    // 其他网关、相似域名、非法 URL 一律保持原行为。
+    assert!(!codex_chat_upstream_rejects_reasoning_content(
+        "https://api.deepseek.com"
+    ));
+    assert!(!codex_chat_upstream_rejects_reasoning_content(
+        "https://api.mistral.ai.example/v1"
+    ));
+    assert!(!codex_chat_upstream_rejects_reasoning_content(
+        "https://relay.example/api.mistral.ai"
+    ));
+    assert!(!codex_chat_upstream_rejects_reasoning_content("not a url"));
+    assert!(!codex_chat_upstream_rejects_reasoning_content(""));
 }

@@ -142,6 +142,11 @@ pub(super) fn copilot_api_format_for_model(
             .any(|endpoint| endpoint.trim_end_matches('/') == "/v1/messages")
     {
         "anthropic"
+    } else if transport_for(supported_endpoints, CodexCopilotApiFormat::OpenaiResponses).is_some()
+        && transport_for(supported_endpoints, CodexCopilotApiFormat::OpenaiChat).is_none()
+    {
+        // Copilot rejects these models on the chat endpoint (e.g. xAI grok)
+        "openai_responses"
     } else {
         "openai_chat"
     }

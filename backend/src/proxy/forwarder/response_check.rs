@@ -1,7 +1,6 @@
 use super::*;
 
-/// 从 ProxyError 中提取错误消息
-/// [`RequestForwarder::hold_encrypted_agent_task_stream`] 看到一个完整 SSE 块之后怎么做。
+/// [`RequestForwarder::hold_opaque_state_stream`] 看到一个完整 SSE 块之后怎么做。
 pub(super) enum StreamStart {
     /// 生命周期事件（或不是 JSON），接着读。
     Pending,
@@ -11,7 +10,7 @@ pub(super) enum StreamStart {
     Rejected(ProxyError),
 }
 
-pub(super) fn encrypted_task_stream_start(block: &str, request: &Value) -> StreamStart {
+pub(super) fn opaque_state_stream_start(block: &str, request: &Value) -> StreamStart {
     let mut named_event = None;
     let mut data_lines = Vec::new();
     for line in block.lines() {
@@ -60,17 +59,17 @@ pub(super) fn codex_anthropic_error_envelope_message(body: &[u8]) -> Option<Stri
 }
 
 impl RequestForwarder {
-    /// 转发单个请求（使用适配器）
-    /// 原样转发的 Responses 请求末尾是一条带密文的子 agent 任务时（见
-    /// `opaque_state_rectifier::carries_encrypted_agent_task`），先看到第一个不是生命周期的事件
-    /// 再交出流：上游解不开密文时会在流里、输出之前回 `response.failed`，这时改成上游错误，
-    /// 回到重试循环里和 HTTP 报错一样整流或说明原因。其余情况（有输出、别的失败、到了截止
+    /// 原样转发的 Responses 请求带着上游签发的状态时（推理条目、加密片段、压缩条目，见
+    /// `opaque_state_rectifier::carries_opaque_state`），先看到第一个不是生命周期的事件
+    /// 再交出流：上游解不开密文时会先回 HTTP 200、再在输出之前回 `response.failed`（#9476：
+    /// 换了一家续接旧会话），这时改成上游错误，回到重试循环里和 HTTP 报错一样整流后重试，
+    /// 子 agent 任务解不开时说明原因。其余情况（有输出、别的失败、到了截止
     /// 时间、缓冲太多）把读过的字节原样接回去，客户端看到的流和没经过这里一样。
     ///
     /// 整个缓冲阶段只有一个截止时间（不是每读一块重新计时）：上游在输出前一直发心跳时，流
     /// 也得按时交出去。解不开密文是上游一收到请求就报的错，不用等到生成，所以最多压
     /// [`MAX_HOLD`]。
-    pub(super) async fn hold_encrypted_agent_task_stream(
+    pub(super) async fn hold_opaque_state_stream(
         &self,
         response: ProxyResponse,
         request: &Value,
@@ -102,7 +101,7 @@ impl RequestForwarder {
             replay_chunks.push(chunk);
 
             while let Some(block) = sse.next_block() {
-                match encrypted_task_stream_start(block, request) {
+                match opaque_state_stream_start(block, request) {
                     StreamStart::Pending => {}
                     StreamStart::Commit => break 'hold,
                     StreamStart::Rejected(error) => return Err(error),

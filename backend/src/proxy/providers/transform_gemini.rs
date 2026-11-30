@@ -284,11 +284,16 @@ fn build_system_instruction(
         collect_system_texts(system, &mut texts)?;
     }
 
+    // Only system messages that lead the conversation are hoisted. Ones that
+    // appear later (Claude Code's per-turn `<total_tokens>` budget, steer
+    // reminders) stay in place as contents: hoisting them would rewrite the
+    // instruction ahead of the whole history every turn and break the
+    // upstream prefix cache (same fix as #6941 for OpenAI Chat).
     if let Some(messages) = messages {
-        for message in messages {
-            if message.get("role").and_then(|value| value.as_str()) != Some("system") {
-                continue;
-            }
+        for message in messages
+            .iter()
+            .take_while(|message| is_system_message(message))
+        {
             if let Some(content) = message.get("content") {
                 collect_system_texts(content, &mut texts)?;
             }
@@ -302,6 +307,10 @@ fn build_system_instruction(
     Ok(Some(json!({
         "parts": [{ "text": texts.join("\n\n") }]
     })))
+}
+
+fn is_system_message(message: &Value) -> bool {
+    message.get("role").and_then(|value| value.as_str()) == Some("system")
 }
 
 fn collect_system_texts(value: &Value, texts: &mut Vec<String>) -> Result<(), ProxyError> {
@@ -523,6 +532,8 @@ fn convert_messages_to_contents(
     shadow_turns: &[GeminiAssistantTurn],
     supports_multimodal_function_response: bool,
 ) -> Result<Vec<Value>, ProxyError> {
+    let messages = coalesce_split_tool_result_messages(messages);
+    let messages = messages.as_ref();
     let mut contents = Vec::new();
     let mut used_shadow_indices = HashSet::new();
     let total_assistant_messages = messages
@@ -569,13 +580,41 @@ fn convert_messages_to_contents(
 
     let shadow_start_index = total_assistant_messages.saturating_sub(effective_shadow_turns.len());
     let mut assistant_seen_index = 0usize;
+    // Leading system messages were hoisted into `systemInstruction`.
+    let leading_system_count = messages
+        .iter()
+        .take_while(|message| is_system_message(message))
+        .count();
 
-    for message in messages {
+    let mut deferred_system: Vec<Value> = Vec::new();
+
+    for message in &messages[leading_system_count..] {
+        // A function call turn must be followed directly by its function
+        // response turn, so a system message wedged between them is held
+        // back until the response has been emitted.
+        if !contents.last().is_some_and(has_function_call) {
+            contents.append(&mut deferred_system);
+        }
+
         let role = message
             .get("role")
             .and_then(|value| value.as_str())
             .unwrap_or("user");
         if role == "system" {
+            // Gemini contents have no system role; keep a later system message
+            // at its position as a user turn so the converted history stays
+            // append-only across requests (see `build_system_instruction`).
+            let mut texts = Vec::new();
+            if let Some(content) = message.get("content") {
+                collect_system_texts(content, &mut texts)?;
+            }
+            if !texts.is_empty() {
+                let parts: Vec<Value> = texts
+                    .into_iter()
+                    .map(|text| json!({ "text": text }))
+                    .collect();
+                deferred_system.push(json!({ "role": "user", "parts": parts }));
+            }
             continue;
         }
 
@@ -650,8 +689,103 @@ fn convert_messages_to_contents(
             "parts": parts
         }));
     }
+    contents.append(&mut deferred_system);
 
     Ok(contents)
+}
+
+/// Merges a run of consecutive user messages into one when two or more of
+/// them carry `tool_result` blocks (#9453).
+///
+/// Anthropic treats consecutive same-role messages as a single turn, so the
+/// results of parallel tool calls may arrive spread over several user
+/// messages. Gemini instead checks that the content right after a
+/// functionCall turn holds as many functionResponse parts as there were
+/// calls, and rejects the split shape with "the number of function response
+/// parts is equal to the number of function call parts". Once merged, the
+/// existing split in `convert_messages_to_contents` emits every function
+/// response in one user content and the remaining parts in the next.
+///
+/// Runs with at most one tool-carrying message are left untouched, so the
+/// converted history of shapes that already worked stays byte-identical.
+fn coalesce_split_tool_result_messages(messages: &[Value]) -> std::borrow::Cow<'_, [Value]> {
+    let is_user = |message: &Value| {
+        matches!(
+            message.get("role").and_then(|value| value.as_str()),
+            None | Some("user")
+        )
+    };
+    let has_tool_result = |message: &Value| {
+        message
+            .get("content")
+            .and_then(|content| content.as_array())
+            .is_some_and(|blocks| {
+                blocks.iter().any(|block| {
+                    block.get("type").and_then(|value| value.as_str()) == Some("tool_result")
+                })
+            })
+    };
+    let mergeable_content = |message: &Value| match message.get("content") {
+        None => Some(Vec::new()),
+        Some(Value::String(text)) => Some(vec![json!({ "type": "text", "text": text })]),
+        Some(Value::Array(blocks)) => Some(blocks.clone()),
+        Some(_) => None,
+    };
+
+    let mut result: Option<Vec<Value>> = None;
+    let mut index = 0;
+    while index < messages.len() {
+        let mut end = index;
+        while end < messages.len() && is_user(&messages[end]) {
+            end += 1;
+        }
+        if end == index {
+            if let Some(result) = result.as_mut() {
+                result.push(messages[index].clone());
+            }
+            index += 1;
+            continue;
+        }
+
+        let run = &messages[index..end];
+        let merged = (run
+            .iter()
+            .filter(|message| has_tool_result(message))
+            .count()
+            > 1)
+        .then(|| {
+            run.iter()
+                .map(mergeable_content)
+                .collect::<Option<Vec<_>>>()
+                .map(|blocks| json!({ "role": "user", "content": blocks.concat() }))
+        })
+        .flatten();
+
+        match merged {
+            Some(merged) => {
+                let result = result.get_or_insert_with(|| messages[..index].to_vec());
+                result.push(merged);
+            }
+            None => {
+                if let Some(result) = result.as_mut() {
+                    result.extend_from_slice(run);
+                }
+            }
+        }
+        index = end;
+    }
+
+    match result {
+        Some(result) => std::borrow::Cow::Owned(result),
+        None => std::borrow::Cow::Borrowed(messages),
+    }
+}
+
+fn has_function_call(content: &Value) -> bool {
+    content
+        .get("parts")
+        .and_then(Value::as_array)
+        .is_some_and(|parts| parts.iter().any(|part| part.get("functionCall").is_some()))
 }
 
 fn find_matching_shadow_turn_for_assistant_message(

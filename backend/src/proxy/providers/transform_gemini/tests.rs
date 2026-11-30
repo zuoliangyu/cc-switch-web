@@ -349,6 +349,90 @@ fn anthropic_to_gemini_merges_system_messages_into_system_instruction() {
 }
 
 #[test]
+fn anthropic_to_gemini_keeps_mid_conversation_system_messages_in_place() {
+    // Claude Code appends a `<total_tokens>` system message every turn;
+    // hoisting it would change the instruction ahead of the whole history
+    // and break the prefix cache, so it must stay where it appears.
+    let first = json!({
+        "model": "gemini-3-pro",
+        "system": "Stable instructions",
+        "messages": [
+            { "role": "user", "content": "Existing history" },
+            { "role": "system", "content": "<total_tokens>99900000 tokens left</total_tokens>\n\n" }
+        ]
+    });
+    let mut second = first.clone();
+    second["messages"].as_array_mut().unwrap().extend([
+        json!({ "role": "assistant", "content": "Acknowledged" }),
+        json!({ "role": "user", "content": "Continue" }),
+        json!({
+            "role": "system",
+            "content": [{ "type": "text", "text": "<total_tokens>99899000 tokens left</total_tokens>\n\n" }]
+        }),
+    ]);
+
+    let first = anthropic_to_gemini_with_shadow(first, None, None, None).unwrap();
+    let second = anthropic_to_gemini_with_shadow(second, None, None, None).unwrap();
+
+    assert_eq!(
+        first["systemInstruction"]["parts"][0]["text"],
+        "Stable instructions"
+    );
+    assert_eq!(first["systemInstruction"], second["systemInstruction"]);
+
+    let first_contents = first["contents"].as_array().unwrap();
+    let second_contents = second["contents"].as_array().unwrap();
+    assert_eq!(first_contents.len(), 2);
+    assert_eq!(second_contents.len(), 5);
+    assert_eq!(&second_contents[..2], first_contents.as_slice());
+    assert_eq!(
+        first_contents[1],
+        json!({
+            "role": "user",
+            "parts": [{ "text": "<total_tokens>99900000 tokens left</total_tokens>\n\n" }]
+        })
+    );
+    assert_eq!(second_contents[2]["role"], "model");
+    assert_eq!(
+        second_contents[4],
+        json!({
+            "role": "user",
+            "parts": [{ "text": "<total_tokens>99899000 tokens left</total_tokens>\n\n" }]
+        })
+    );
+}
+
+#[test]
+fn anthropic_to_gemini_moves_system_message_after_function_response() {
+    let input = json!({
+        "model": "gemini-3-pro",
+        "messages": [
+            { "role": "user", "content": "Read the file" },
+            {
+                "role": "assistant",
+                "content": [{ "type": "tool_use", "id": "toolu_1", "name": "Read", "input": {} }]
+            },
+            { "role": "system", "content": "<total_tokens>1 tokens left</total_tokens>" },
+            {
+                "role": "user",
+                "content": [{ "type": "tool_result", "tool_use_id": "toolu_1", "content": "ok" }]
+            }
+        ]
+    });
+
+    let result = anthropic_to_gemini_with_shadow(input, None, None, None).unwrap();
+    let contents = result["contents"].as_array().unwrap();
+
+    assert_eq!(contents.len(), 4);
+    assert!(contents[1]["parts"][0].get("functionCall").is_some());
+    assert!(contents[2]["parts"][0].get("functionResponse").is_some());
+    assert_eq!(
+        contents[3]["parts"][0]["text"],
+        "<total_tokens>1 tokens left</total_tokens>"
+    );
+}
+
+#[test]
 fn anthropic_to_gemini_maps_tools_and_tool_results() {
     let input = json!({
         "messages": [
@@ -440,6 +524,98 @@ fn anthropic_to_gemini_splits_text_after_tool_results_into_next_user_turn() {
         contents[3]["parts"],
         json!([{ "text": "<system-reminder>keep going</system-reminder>" }])
     );
+}
+
+/// Regression for #9453: results of parallel tool calls spread over
+/// consecutive user messages must land in one functionResponse turn,
+/// otherwise Gemini rejects the call/response count mismatch.
+#[test]
+fn anthropic_to_gemini_merges_parallel_tool_results_split_across_user_messages() {
+    let input = json!({
+        "messages": [
+            { "role": "user", "content": "Check two cities" },
+            {
+                "role": "assistant",
+                "content": [
+                    { "type": "tool_use", "id": "call_1", "name": "get_weather", "input": { "city": "Tokyo" } },
+                    { "type": "tool_use", "id": "call_2", "name": "get_weather", "input": { "city": "Paris" } }
+                ]
+            },
+            {
+                "role": "user",
+                "content": [
+                    { "type": "tool_result", "tool_use_id": "call_1", "content": "Sunny" },
+                    { "type": "text", "text": "reminder 1" }
+                ]
+            },
+            {
+                "role": "user",
+                "content": [
+                    { "type": "tool_result", "tool_use_id": "call_2", "content": "Rain" },
+                    { "type": "text", "text": "reminder 2" }
+                ]
+            },
+            { "role": "assistant", "content": "Tokyo is sunny, Paris is rainy." },
+            { "role": "user", "content": "Thanks" }
+        ]
+    });
+
+    let result = anthropic_to_gemini_with_shadow(input, None, None, None).unwrap();
+    let contents = result["contents"].as_array().unwrap();
+
+    assert_eq!(contents.len(), 6);
+    assert_eq!(contents[1]["role"], "model");
+    assert_eq!(contents[1]["parts"].as_array().unwrap().len(), 2);
+
+    let responses = contents[2]["parts"].as_array().unwrap();
+    assert_eq!(contents[2]["role"], "user");
+    assert_eq!(responses.len(), 2);
+    assert_eq!(responses[0]["functionResponse"]["id"], "call_1");
+    assert_eq!(responses[1]["functionResponse"]["id"], "call_2");
+
+    assert_eq!(
+        contents[3]["parts"],
+        json!([{ "text": "reminder 1" }, { "text": "reminder 2" }])
+    );
+    assert_eq!(contents[4]["role"], "model");
+    assert_eq!(contents[5]["parts"], json!([{ "text": "Thanks" }]));
+}
+
+/// Consecutive user messages with at most one tool_result carrier keep
+/// their existing one-content-per-message conversion (prompt cache).
+#[test]
+fn anthropic_to_gemini_keeps_consecutive_user_messages_without_split_tool_results() {
+    let input = json!({
+        "messages": [
+            { "role": "user", "content": "first" },
+            { "role": "user", "content": [{ "type": "text", "text": "second" }] },
+            {
+                "role": "assistant",
+                "content": [
+                    { "type": "tool_use", "id": "call_1", "name": "get_weather", "input": { "city": "Tokyo" } }
+                ]
+            },
+            {
+                "role": "user",
+                "content": [{ "type": "tool_result", "tool_use_id": "call_1", "content": "Sunny" }]
+            },
+            { "role": "user", "content": "follow-up" }
+        ]
+    });
+
+    let messages = input["messages"].as_array().unwrap();
+    assert!(matches!(
+        coalesce_split_tool_result_messages(messages),
+        std::borrow::Cow::Borrowed(_)
+    ));
+
+    let result = anthropic_to_gemini_with_shadow(input, None, None, None).unwrap();
+    let contents = result["contents"].as_array().unwrap();
+    assert_eq!(contents.len(), 5);
+    assert_eq!(contents[0]["parts"], json!([{ "text": "first" }]));
+    assert_eq!(contents[1]["parts"], json!([{ "text": "second" }]));
+    assert_eq!(contents[3]["parts"][0]["functionResponse"]["id"], "call_1");
+    assert_eq!(contents[4]["parts"], json!([{ "text": "follow-up" }]));
 }
 
 #[test]

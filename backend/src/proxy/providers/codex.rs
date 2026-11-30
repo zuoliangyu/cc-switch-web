@@ -510,6 +510,20 @@ pub fn apply_codex_upstream_model(provider: &Provider, body: &mut JsonValue) -> 
     Some(upstream_model)
 }
 
+/// 上游 Chat 端点是否拒收 assistant 历史里的 `reasoning_content`。
+///
+/// Mistral 托管了 DeepSeek / GLM 等第三方模型，但它的 Chat 端点对未知字段是
+/// `extra_forbidden`：assistant 历史里带 `reasoning_content` 会整条 422。该字段
+/// 只是 DeepSeek / Kimi 经第三方网关时的兼容约定，所以按端点契约优先于模型名，
+/// 与 Claude → Chat 路径的 `should_preserve_reasoning_content_for_openai_chat`
+/// 同口径，只认官方域名。
+pub fn codex_chat_upstream_rejects_reasoning_content(base_url: &str) -> bool {
+    url::Url::parse(base_url)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_string))
+        .is_some_and(|host| host == "api.mistral.ai")
+}
+
 /// Stack 请求的上游拒收 Codex 的托管 `web_search`：按这家的地址和模型品牌判断，和它做
 /// 路由时写 `web_search = "disabled"` 的依据相同（归一化后的配置，旧形态的行也认得出
 /// 地址）；另看这次请求的模型：行里配了多个模型时，选中的不一定是行的 `model`。
@@ -598,6 +612,91 @@ pub fn strip_codex_private_include_markers(body: &mut JsonValue) -> bool {
     if include_gone {
         obj.remove("include");
     }
+    changed
+}
+
+/// Codex 对非 OpenAI provider 会清掉 `encrypted_content` 的条目类型：codex-rs
+/// `ResponseItem::clear_encrypted_content` 覆盖的类型，去掉它另外放行的推理与压缩条目。
+/// 按正向名单照抄，Codex 以后新加的条目类型不会被误删。
+const CODEX_OPENAI_ONLY_ENCRYPTED_CONTENT_ITEM_TYPES: &[&str] = &[
+    "message",
+    "local_shell_call",
+    "function_call",
+    "tool_search_call",
+    "custom_tool_call",
+    "web_search_call",
+    "image_generation_call",
+];
+
+/// 去掉 Codex 只在 provider 是内置 openai 时才发的请求内容，让第三方上游收到的请求和
+/// Codex 自己对非 OpenAI provider 发的一样。照 codex-rs `core/src/client.rs`
+/// `build_responses_request` 里 `is_openai()`（`name == "OpenAI"`）的分支：
+///
+/// - `include` 里的 `output.encrypted_content`（`output_token_replay` 只对 OpenAI 开）；
+/// - `stream_options.reasoning_summary_delivery`（同上，`stream_options` 只有这一个字段）；
+/// - `input` 里的 `configuration_update` 条目（推理档位更新只对 OpenAI 开，否则整条滤掉）；
+/// - 每个条目的 `internal_chat_message_metadata_passthrough`；
+/// - 推理、压缩以外条目的 `encrypted_content`，以及 `function_call` 的 `encrypted_function_args`。
+///
+/// 另加顶层 `access_programs`：Codex 按登录方式而非 provider 决定发不发，但只有带着
+/// ChatGPT 登录才会出现，自定义表（第三方 Key）永远不发。
+///
+/// 第三方路由写成内置 openai（有 ChatGPT 登录时）、聚合模式经内置 openai 走第三方成员，
+/// Codex 都以为自己在跟 OpenAI 说话，这些字段就会到达第三方，严格网关会整条 400
+/// （#9042）。每次删得一样，不影响缓存前缀；请求里没有这些字段时逐字节不变。返回是否
+/// 改了请求。
+pub fn strip_codex_openai_only_request_fields(body: &mut JsonValue) -> bool {
+    let mut changed = strip_codex_private_include_markers(body);
+    let Some(obj) = body.as_object_mut() else {
+        return changed;
+    };
+
+    let mut stream_options_gone = false;
+    if let Some(stream_options) = obj
+        .get_mut("stream_options")
+        .and_then(JsonValue::as_object_mut)
+    {
+        if stream_options
+            .remove("reasoning_summary_delivery")
+            .is_some()
+        {
+            changed = true;
+            stream_options_gone = stream_options.is_empty();
+        }
+    }
+    if stream_options_gone {
+        obj.remove("stream_options");
+    }
+
+    changed |= obj.remove("access_programs").is_some();
+
+    if let Some(input) = obj.get_mut("input").and_then(JsonValue::as_array_mut) {
+        let before = input.len();
+        input.retain(|item| {
+            item.get("type").and_then(JsonValue::as_str) != Some("configuration_update")
+        });
+        changed |= input.len() != before;
+
+        for item in input.iter_mut() {
+            let Some(item) = item.as_object_mut() else {
+                continue;
+            };
+            changed |= item
+                .remove("internal_chat_message_metadata_passthrough")
+                .is_some();
+            let item_type = item.get("type").and_then(JsonValue::as_str);
+            let drops_encrypted_content = item_type
+                .is_some_and(|t| CODEX_OPENAI_ONLY_ENCRYPTED_CONTENT_ITEM_TYPES.contains(&t));
+            let is_function_call = item_type == Some("function_call");
+            if drops_encrypted_content {
+                changed |= item.remove("encrypted_content").is_some();
+            }
+            if is_function_call {
+                changed |= item.remove("encrypted_function_args").is_some();
+            }
+        }
+    }
+
     changed
 }
 
@@ -888,6 +987,24 @@ fn infer_aggregator_platform_config(
             effort_param: Some("reasoning_effort".to_string()),
             effort_value_mode: Some("zen".to_string()),
             output_format: Some("reasoning_content".to_string()),
+            effort_levels: None,
+        });
+    }
+
+    // Mistral 官方 API（#9507）：Chat 请求体不收额外字段，它托管的 deepseek / glm 名模型
+    // 会被下方模型规则注入 `thinking:{type}`，整条 422。与 Codex 的 Mistral 预设、Claude
+    // 侧（`claude_reasoning::is_mistral`）同口径，不下发推理参数；精确 host 与 #9388 一致。
+    // 要发档位的用户在卡上显式配置 codexChatReasoning。
+    let is_mistral_api =
+        url::Url::parse(base_url.trim()).is_ok_and(|url| url.host_str() == Some("api.mistral.ai"));
+    if is_mistral_api {
+        return Some(CodexChatReasoningConfig {
+            supports_thinking: Some(false),
+            supports_effort: Some(false),
+            thinking_param: Some("none".to_string()),
+            effort_param: Some("none".to_string()),
+            effort_value_mode: None,
+            output_format: Some("auto".to_string()),
             effort_levels: None,
         });
     }

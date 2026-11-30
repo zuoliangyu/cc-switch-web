@@ -71,10 +71,12 @@ pub(super) fn prepend_claude_code_system_prompt(body: &mut Value) {
     body["system"] = Value::Array(blocks);
 }
 
-/// Codex 客户端私有的 `include` 标记（`output.encrypted_content`）只对官方 ChatGPT 后端
-/// 有效。第三方与本地原生 Responses 网关收到它会把整条请求 400 掉（#9042）。转 Chat /
-/// Anthropic 的路径本来就不带它，官方那条路逐字节不变。
-pub(super) fn should_drop_codex_private_include_markers(
+/// Codex 只对内置 openai 发的字段（`output.encrypted_content`、
+/// `internal_chat_message_metadata_passthrough` 等，见
+/// `strip_codex_openai_only_request_fields`）只有 ChatGPT 后端认。第三方与本地原生
+/// Responses 网关收到会把整条请求 400 掉（#9042）。官方卡和 ChatGPT 托管账号那条路逐字节
+/// 不变；转 Chat / Anthropic 的路径重新组装请求，本来就不带这些字段。
+pub(super) fn should_strip_codex_openai_only_fields(
     app_type: &AppType,
     provider: &Provider,
     codex_responses_to_chat: bool,
@@ -84,6 +86,7 @@ pub(super) fn should_drop_codex_private_include_markers(
         && !codex_responses_to_chat
         && !codex_responses_to_anthropic
         && !crate::proxy::providers::is_codex_official_provider(provider)
+        && !provider.is_codex_oauth()
 }
 
 pub(super) fn apply_local_proxy_body_overrides(

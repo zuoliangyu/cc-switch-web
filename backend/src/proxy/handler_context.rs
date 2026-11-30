@@ -207,31 +207,6 @@ impl RequestContext {
         Self::new_with_stack(state, body, headers, app_type, tag, app_type_str, None).await
     }
 
-    /// 隐私过滤：开关打开时脱敏用户输入和系统提示里的 PII / 密钥，工具结果看子开关
-    ///
-    /// 在上下文创建之后调用，Session ID 与模型名仍按原始请求体提取。
-    /// 占位符跟随界面语言（见 [`crate::proxy::privacy_filter::placeholder_language`]）。
-    pub fn apply_privacy_filter(&self, body: &mut serde_json::Value) {
-        if !self.privacy_filter_config.enabled {
-            return;
-        }
-        let language = crate::proxy::privacy_filter::placeholder_language();
-        let placeholders = crate::proxy::privacy_filter::Placeholders::for_language(&language);
-        let count = crate::proxy::privacy_filter::redact_request_body(
-            body,
-            placeholders,
-            self.privacy_filter_config.filter_tool_results,
-        );
-        if count > 0 {
-            log::info!(
-                "[{}] Privacy filter redacted {} item(s), session: {}",
-                self.tag,
-                count,
-                self.session_id
-            );
-        }
-    }
-
     /// 从 URI 提取模型名称（Gemini 专用）
     ///
     /// Gemini API 的模型名称在 URI 中，格式如：
@@ -298,6 +273,7 @@ impl RequestContext {
         )
         .stack_request(self.is_stack)
         .failover_chain(self.app_config.auto_failover_enabled)
+        .privacy_filter(self.privacy_filter_config.clone())
     }
 
     /// 获取 Provider 列表（用于故障转移）

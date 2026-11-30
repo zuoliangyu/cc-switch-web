@@ -272,8 +272,6 @@ async fn handle_messages_for_app(
         stack,
     )
     .await?;
-    ctx.apply_privacy_filter(&mut body);
-
     let raw_endpoint = uri
         .path_and_query()
         .map(|path_and_query| path_and_query.as_str())
@@ -400,12 +398,19 @@ async fn handle_claude_transform(
             let model = ctx.request_model.clone();
             let status_code = status.as_u16();
             let start_time = ctx.start_time;
+            // Gemini 转换出的 message_delta 是最终 usage 快照，按它记账（见 parser 注释）。
+            let final_delta_authoritative = api_format == "gemini_native";
 
             SseUsageCollector::new(
                 start_time,
                 CLAUDE_PARSER_CONFIG.stream_event_filter,
                 move |events, first_token_ms| {
-                    if let Some(usage) = TokenUsage::from_claude_stream_events(&events) {
+                    let parsed = if final_delta_authoritative {
+                        TokenUsage::from_converted_claude_stream_events(&events)
+                    } else {
+                        TokenUsage::from_claude_stream_events(&events)
+                    };
+                    if let Some(usage) = parsed {
                         let latency_ms = start_time.elapsed().as_millis() as u64;
                         let state = state.clone();
                         let provider_id = provider_id.clone();
@@ -1117,7 +1122,6 @@ pub async fn handle_chat_completions(
         stack,
     )
     .await?;
-    ctx.apply_privacy_filter(&mut body);
     let endpoint = endpoint_with_query(&uri, "/chat/completions");
 
     let is_stream = body
@@ -1252,7 +1256,6 @@ async fn handle_responses_for_app(
         stack,
     )
     .await?;
-    ctx.apply_privacy_filter(&mut body);
     let endpoint = endpoint_with_query(&uri, responses_endpoint.path());
 
     let is_stream = body
@@ -1432,7 +1435,6 @@ async fn handle_codex_standalone_passthrough(
         stack,
     )
     .await?;
-    ctx.apply_privacy_filter(&mut body);
     let endpoint = endpoint_with_query(&uri, canonical_endpoint);
 
     let forwarder = ctx.create_forwarder(&state);
@@ -1947,15 +1949,13 @@ pub async fn handle_gemini(
         .await
         .map_err(|e| ProxyError::Internal(format!("Failed to read request body: {e}")))?
         .to_bytes();
-    let mut body: Value = serde_json::from_slice(&body_bytes)
+    let body: Value = serde_json::from_slice(&body_bytes)
         .map_err(|e| ProxyError::Internal(format!("Failed to parse request body: {e}")))?;
 
     // Gemini 的模型名称在 URI 中
     let mut ctx = RequestContext::new(&state, &body, &headers, AppType::Gemini, "Gemini", "gemini")
         .await?
         .with_model_from_uri(&uri);
-    ctx.apply_privacy_filter(&mut body);
-
     // 提取完整的路径和查询参数
     let endpoint = uri
         .path_and_query()

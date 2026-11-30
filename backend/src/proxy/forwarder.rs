@@ -25,13 +25,13 @@ use super::{
     thinking_rectifier::{
         normalize_thinking_type, rectify_anthropic_request, should_rectify_thinking_signature,
     },
-    types::{OptimizerConfig, ProxyStatus, RectifierConfig},
+    types::{OptimizerConfig, PrivacyFilterConfig, ProxyStatus, RectifierConfig},
     ProxyError,
 };
 use crate::proxy::providers::codex_oauth_auth::CodexOAuthManager;
 use crate::proxy::providers::copilot_auth::{CopilotAuthError, CopilotAuthManager};
 use crate::proxy::providers::copilot_model_map::{
-    CopilotProtocol, CopilotTransport, ResolvedCopilotModel,
+    transport_for, CopilotProtocol, CopilotTransport, ResolvedCopilotModel,
 };
 use crate::proxy::providers::xai_oauth_auth::XaiOAuthManager;
 use crate::sync_utils::MutexExt;
@@ -120,6 +120,8 @@ pub struct RequestForwarder {
     /// 最近一次 `forward` 实际选用的 Codex 上游格式（每个请求一个转发器实例）
     last_codex_upstream_format: std::sync::Mutex<Option<CodexUpstreamFormat>>,
     last_outbound_model: std::sync::Mutex<Option<String>>,
+    /// 隐私过滤配置。在 [`Self::forward`] 里对定稿的上游请求体执行，每次尝试都会执行。
+    privacy_filter: PrivacyFilterConfig,
 }
 
 impl RequestForwarder {
@@ -148,6 +150,67 @@ impl RequestForwarder {
     pub fn failover_chain(mut self, failover_chain: bool) -> Self {
         self.failover_chain = failover_chain;
         self
+    }
+
+    /// 设置隐私过滤配置
+    pub fn privacy_filter(mut self, config: PrivacyFilterConfig) -> Self {
+        self.privacy_filter = config;
+        self
+    }
+
+    /// 隐私过滤：开关打开时脱敏请求体。[`Self::forward`] 每次尝试都会调用：
+    ///
+    /// 1. `client`：模型映射之后、主要的协议转换之前，请求体还是客户端格式，分得清用户文本
+    ///    和工具结果。更早的 Bedrock 预处理、分类器重试检查只在本地读写，不外发内容。
+    /// 2. `override`（只有供应商配置了本地 body 覆写时）：合并前过滤覆写的临时副本，见
+    ///    [`Self::privacy_filtered_overrides`]。
+    /// 3. `upstream`：所有变换（格式转换、历史回填、压缩摘要回放、本地 body 覆写）之后、
+    ///    日志哈希和序列化之前，兜住代理自己补进请求的内容。转换会把孤儿工具结果降级成用户
+    ///    文本，这些内容在这一遍按用户文本过滤（宁可多脱敏）。
+    ///
+    /// 上游另有 Copilot 优化器的 `copilot` 一遍（孤儿 tool_result 降级、合并之后）；Web 的
+    /// 转发器没有接 Claude 侧 Copilot 优化器，这一遍不适用。
+    ///
+    /// 内容派生的标识（OpenCode 会话指纹）仍是对已过滤正文算 SHA-256。替换结果与原文相同的
+    /// 命中不改写、不计数。占位符跟随界面语言（见
+    /// [`super::privacy_filter::placeholder_language`]）。
+    fn apply_privacy_filter(&self, app_type: &AppType, body: &mut Value, stage: &str) {
+        if !self.privacy_filter.enabled {
+            return;
+        }
+        let language = super::privacy_filter::placeholder_language();
+        let placeholders = super::privacy_filter::Placeholders::for_language(&language);
+        let count = super::privacy_filter::redact_request_body(
+            body,
+            placeholders,
+            self.privacy_filter.filter_tool_results,
+        );
+        if count > 0 {
+            log::info!(
+                "[{}] Privacy filter redacted {} item(s) in {} body, session: {}",
+                app_type.as_str(),
+                count,
+                stage,
+                self.session_id
+            );
+        }
+    }
+
+    /// 本地 body 覆写是在客户端那一遍之后才合并进请求体的内容，合并前先过滤一份临时副本。
+    /// 持久化的供应商配置不改；只用到 body，headers 不参与合并。
+    fn privacy_filtered_overrides(
+        &self,
+        app_type: &AppType,
+        overrides: &LocalProxyRequestOverrides,
+    ) -> LocalProxyRequestOverrides {
+        let mut body = overrides.body.clone();
+        if let Some(body) = body.as_mut() {
+            self.apply_privacy_filter(app_type, body, "override");
+        }
+        LocalProxyRequestOverrides {
+            headers: Default::default(),
+            body,
+        }
     }
     fn routing_state_enabled(&self) -> bool {
         !self.stack_request
@@ -217,9 +280,13 @@ impl RequestForwarder {
             non_streaming_timeout: std::time::Duration::from_secs(non_streaming_timeout),
             last_codex_upstream_format: std::sync::Mutex::new(None),
             last_outbound_model: std::sync::Mutex::new(None),
+            privacy_filter: PrivacyFilterConfig::default(),
         }
     }
 
+    /// Claude / Claude Desktop 转 Responses 时，上游的推理条目藏在 thinking 签名里回放
+    /// （#9424），请求体是 Anthropic Messages，整流用 `rectify_claude_responses_replay`。
+    /// 这条路径不看上游格式：只有 Responses 上游会签发推理信封，也只有它会用这些措辞拒绝。
     fn opaque_state_retry_rejection(
         &self,
         app_type: &AppType,
@@ -228,8 +295,18 @@ impl RequestForwarder {
         request: &Value,
         error: &ProxyError,
     ) -> Option<super::opaque_state_rectifier::OpaqueStateRejection> {
-        if already_retried
-            || !matches!(app_type, AppType::Codex | AppType::GrokBuild)
+        if already_retried {
+            return None;
+        }
+        if matches!(app_type, AppType::Claude | AppType::ClaudeDesktop) {
+            return super::opaque_state_rectifier::detect_opaque_state_rejection(
+                error,
+                &self.rectifier_config,
+                request,
+                false,
+            );
+        }
+        if !matches!(app_type, AppType::Codex | AppType::GrokBuild)
             || self.last_codex_upstream_format() != Some(CodexUpstreamFormat::NativeResponses)
         {
             return None;
@@ -454,10 +531,18 @@ impl RequestForwarder {
                     let agent_task =
                         super::opaque_state_rectifier::carries_encrypted_agent_task(&provider_body);
                     let mut retry_body = provider_body.clone();
-                    let rectified = super::opaque_state_rectifier::rectify_opaque_state(
-                        &mut retry_body,
-                        rejection,
-                    );
+                    let rectified = if matches!(app_type, AppType::Claude | AppType::ClaudeDesktop)
+                    {
+                        super::opaque_state_rectifier::rectify_claude_responses_replay(
+                            &mut retry_body,
+                            rejection,
+                        )
+                    } else {
+                        super::opaque_state_rectifier::rectify_opaque_state(
+                            &mut retry_body,
+                            rejection,
+                        )
+                    };
                     if !rectified.applied && agent_task {
                         log::warn!(
                             "[{app_type_str}] [RECT-023] provider={} 解不开子 agent 任务的密文（主、子 agent 不在同一家），不重试",
@@ -649,7 +734,9 @@ impl RequestForwarder {
                     );
                     let mut signature_rectifier_non_retryable_client_error = false;
 
-                    if is_anthropic_provider {
+                    // 密文整流已经去掉推理块重试过一次：签名整流的「invalid request」兜底
+                    // 拿的还是没整流的请求体，再命中就会发第三次（#9424），这里不再叠加。
+                    if is_anthropic_provider && !opaque_rectifier_retried {
                         let error_message = extract_error_message(&e);
                         if should_rectify_thinking_signature(
                             error_message.as_deref(),
@@ -1200,6 +1287,8 @@ impl RequestForwarder {
 
         // 与 CCH 对齐：请求前不做 thinking 主动改写（仅保留兼容入口）
         let mut mapped_body = normalize_thinking_type(mapped_body);
+        // 隐私过滤第一遍：必须在协议转换和内容派生的会话指纹之前
+        self.apply_privacy_filter(app_type, &mut mapped_body, "client");
         let is_copilot_codex_responses = matches!(app_type, AppType::Codex)
             && is_copilot
             && super::providers::is_codex_responses_endpoint(endpoint);
@@ -1459,10 +1548,15 @@ impl RequestForwarder {
             }
             let reasoning_config =
                 super::providers::resolve_codex_chat_reasoning_config(provider, &mapped_body);
+            // 严格校验的上游（Mistral）拒收 assistant 历史里的 reasoning_content，
+            // 与 Claude → Chat 路径的 should_preserve_reasoning_content_for_openai_chat 同口径。
+            let preserve_reasoning_content =
+                !super::providers::codex_chat_upstream_rejects_reasoning_content(&base_url);
             let mut chat_body =
                 super::providers::transform_codex_chat::responses_to_chat_completions_with_reasoning(
                     mapped_body,
                     reasoning_config.as_ref(),
+                    preserve_reasoning_content,
                 )?;
             let signature_fallbacks =
                 super::providers::codex_chat_common::fill_gemini_thought_signature_fallback(
@@ -1598,19 +1692,42 @@ impl RequestForwarder {
                     provider.id
                 );
             }
+
+            // 原生 Responses 直连：历史里的 `function_call.arguments` 是模型产出的原始字符串。
+            // 模型偶尔会在一个参数对象里重复写同一个键（实测 `_web_run` 的 `time` 两次），
+            // 宽松解析（Codex / serde_json）取后值照常执行，但严格校验的上游（火山方舟实测）
+            // 会以 `input[189].arguments ... duplicate field "time"` 拒掉整条请求；这条历史
+            // 每轮都重放，线程从此不可用。只合并真正含重复键的条目，其余字节不变。
+            //
+            // 不按厂商收窄：Chat / Anthropic 转换路径对**所有**上游都会 canonical 化
+            // `arguments`（见 `transform_codex_chat::responses_function_call_to_chat_tool_call`），
+            // 原生透传只是补齐同一层规范化；按域名判断反而会漏掉中转站、BytePlus 和自定义域名。
+            // 官方上游不参与：OpenAI 接受重复键，保持请求逐字节原样。
+            if !codex_official_auth_passthrough {
+                let repaired =
+                    super::providers::codex_responses_arguments::dedupe_duplicate_argument_keys(
+                        &mut request_body,
+                    );
+                if repaired > 0 {
+                    log::debug!(
+                        "[Codex] Merged repeated JSON keys in {repaired} replayed function_call argument object(s) (provider={})",
+                        provider.id
+                    );
+                }
+            }
         }
 
-        // Codex 客户端私有的 `include` 标记只对官方 ChatGPT 后端有效：第三方与本地原生
-        // Responses 网关收到它会整条 400（#9042）。
-        if should_drop_codex_private_include_markers(
+        // Codex 以为在跟内置 openai 说话时才发的字段（ChatGPT 后端私有）：第三方与本地原生
+        // Responses 网关收到会整条 400（#9042），去掉后和 Codex 对自定义表发的一样。
+        if should_strip_codex_openai_only_fields(
             app_type,
             provider,
             codex_responses_to_chat,
             codex_responses_to_anthropic,
-        ) && super::providers::strip_codex_private_include_markers(&mut request_body)
+        ) && super::providers::strip_codex_openai_only_request_fields(&mut request_body)
         {
             log::debug!(
-                "[Codex] Dropped Codex-private include markers for a third-party upstream (provider={})",
+                "[Codex] Dropped OpenAI-only request fields for a third-party upstream (provider={})",
                 provider.id
             );
         }
@@ -1668,11 +1785,20 @@ impl RequestForwarder {
                 .as_ref()
                 .and_then(|meta| meta.local_proxy_request_overrides.as_ref())
             {
+                let redacted_overrides;
+                let overrides = if self.privacy_filter.enabled && overrides.body.is_some() {
+                    redacted_overrides = self.privacy_filtered_overrides(app_type, overrides);
+                    &redacted_overrides
+                } else {
+                    overrides
+                };
                 if apply_local_proxy_body_overrides(&mut filtered_body, overrides) {
                     filtered_body = filter_private_params_with_whitelist(filtered_body, &[]);
                 }
             }
         }
+        // 请求体到这里定稿；之后只读不改（日志哈希、序列化）
+        self.apply_privacy_filter(app_type, &mut filtered_body, "upstream");
         self.record_outbound_model(
             filtered_body
                 .get("model")
@@ -2281,9 +2407,10 @@ impl RequestForwarder {
                     && request_is_streaming
                     && !response.is_json()
                     && self.rectifier_config.enabled
-                    && super::opaque_state_rectifier::carries_encrypted_agent_task(&filtered_body)
+                    // 带着上游签发状态的流式请求：判流内拒绝时还要用请求体。
+                    && super::opaque_state_rectifier::carries_opaque_state(&filtered_body)
                 {
-                    self.hold_encrypted_agent_task_stream(response, &filtered_body)
+                    self.hold_opaque_state_stream(response, &filtered_body)
                         .await?
                 } else {
                     response

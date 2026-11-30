@@ -62,7 +62,7 @@ fn round_trips_gemini_thought_signature_extra_content() {
             {"type": "function_call_output", "call_id": "call_1", "output": "a.txt"}
         ]
     });
-    let chat = responses_to_chat_completions_with_reasoning(request, None).unwrap();
+    let chat = responses_to_chat_completions_with_reasoning(request, None, true).unwrap();
     let assistant = chat["messages"]
         .as_array()
         .unwrap()
@@ -110,6 +110,7 @@ fn convert_test_input(items: Vec<Value>) -> Value {
             "input": items
         }),
         None,
+        true,
     )
     .unwrap()
 }
@@ -125,6 +126,7 @@ fn convert_deepseek_test_input(items: Vec<Value>) -> Value {
             "input": items
         }),
         None,
+        true,
     )
     .unwrap()
 }
@@ -159,6 +161,7 @@ fn responses_request_to_chat_limits_tool_replay_repair_to_deepseek() {
                 ]
             }),
             None,
+            true,
         )
         .unwrap();
 
@@ -721,7 +724,7 @@ fn responses_request_with_stream_injects_include_usage() {
         "stream": true
     });
 
-    let result = responses_to_chat_completions_with_reasoning(input, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
 
     assert_eq!(result["stream"], true);
     assert_eq!(result["stream_options"]["include_usage"], true);
@@ -734,7 +737,7 @@ fn responses_request_without_stream_omits_stream_options() {
         "input": [{"role": "user", "content": [{"type": "input_text", "text": "hi"}]}]
     });
 
-    let result = responses_to_chat_completions_with_reasoning(input, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
 
     assert!(result.get("stream_options").is_none());
 }
@@ -748,7 +751,7 @@ fn responses_request_merges_include_usage_into_existing_stream_options() {
         "stream_options": {"continuous_usage_stats": true}
     });
 
-    let result = responses_to_chat_completions_with_reasoning(input, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
 
     // 既补上 include_usage，又保留客户端原有的 stream_options 字段。
     assert_eq!(result["stream_options"]["include_usage"], true);
@@ -780,7 +783,7 @@ fn responses_request_maps_input_file_content_parts() {
         }]
     });
 
-    let result = responses_to_chat_completions_with_reasoning(input, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
     let content = result["messages"][0]["content"].as_array().unwrap();
 
     assert_eq!(content[0]["type"], "text");
@@ -808,7 +811,7 @@ fn responses_request_does_not_emit_chat_file_for_url_only_input_file() {
         }]
     });
 
-    let result = responses_to_chat_completions_with_reasoning(input, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
 
     assert_eq!(result["messages"][0]["content"], "Summarize this URL file.");
 }
@@ -826,7 +829,7 @@ fn responses_request_maps_top_level_input_file_item() {
         ]
     });
 
-    let result = responses_to_chat_completions_with_reasoning(input, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
     let content = result["messages"][0]["content"].as_array().unwrap();
 
     assert_eq!(result["messages"][0]["role"], "user");
@@ -862,7 +865,7 @@ fn top_level_user_content_part_clears_pending_reasoning() {
         }]
     });
 
-    let result = responses_to_chat_completions_with_reasoning(input, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
     let messages = result["messages"].as_array().unwrap();
 
     assert_eq!(messages[0]["role"], "user");
@@ -910,7 +913,7 @@ fn responses_request_to_chat_maps_messages_tools_and_limits() {
         "stream": true
     });
 
-    let result = responses_to_chat_completions_with_reasoning(input, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
 
     assert_eq!(result["model"], "gpt-5.4");
     assert_eq!(result["messages"][0]["role"], "system");
@@ -944,7 +947,7 @@ fn responses_request_to_chat_omits_missing_tool_description() {
         ]
     });
 
-    let result = responses_to_chat_completions_with_reasoning(input, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
     let tools = result["tools"].as_array().unwrap();
     assert_eq!(tools.len(), 2);
     assert!(tools[0]["function"].get("description").is_none());
@@ -964,7 +967,7 @@ fn responses_request_to_chat_defaults_null_tool_parameters() {
         "input": "hi"
     });
 
-    let result = responses_to_chat_completions_with_reasoning(input, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
 
     assert_eq!(
         result["tools"][0]["function"]["parameters"],
@@ -987,7 +990,7 @@ fn responses_request_to_chat_defaults_nested_null_tool_parameters() {
         "input": "hi"
     });
 
-    let result = responses_to_chat_completions_with_reasoning(input, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
 
     assert_eq!(
         result["tools"][0]["function"]["parameters"],
@@ -1009,7 +1012,7 @@ fn responses_request_to_chat_defaults_nested_missing_tool_parameters() {
         "input": "hi"
     });
 
-    let result = responses_to_chat_completions_with_reasoning(input, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
 
     assert_eq!(
         result["tools"][0]["function"]["parameters"],
@@ -1035,7 +1038,7 @@ fn responses_request_to_chat_normalizes_explicit_null_tool_parameter_type() {
         "input": "hi"
     });
 
-    let result = responses_to_chat_completions_with_reasoning(input, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
     let parameters = &result["tools"][0]["function"]["parameters"];
 
     assert_eq!(parameters["type"], "object");
@@ -1066,7 +1069,7 @@ fn responses_request_to_chat_defaults_top_level_one_of_tool_parameters_to_object
         "input": "hi"
     });
 
-    let result = responses_to_chat_completions_with_reasoning(input, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
     let parameters = &result["tools"][0]["function"]["parameters"];
 
     assert_eq!(parameters["type"], "object");
@@ -1131,7 +1134,7 @@ fn responses_request_to_chat_exposes_tool_search_and_loaded_namespace_tools() {
         ]
     });
 
-    let result = responses_to_chat_completions_with_reasoning(input, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
     let tools = result["tools"].as_array().unwrap();
     let tool_names = tools
         .iter()
@@ -1171,7 +1174,7 @@ fn responses_request_to_chat_maps_custom_tool_and_choice() {
         }]
     });
 
-    let result = responses_to_chat_completions_with_reasoning(input, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
 
     assert_eq!(result["tools"][0]["function"]["name"], "apply_patch");
     assert_eq!(
@@ -1201,7 +1204,7 @@ fn responses_request_to_chat_preserves_custom_tool_metadata_in_description() {
         }]
     });
 
-    let result = responses_to_chat_completions_with_reasoning(input, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
     let description = result["tools"][0]["function"]["description"]
         .as_str()
         .unwrap();
@@ -1211,6 +1214,49 @@ fn responses_request_to_chat_preserves_custom_tool_metadata_in_description() {
     assert!(description.contains("\"type\":\"custom\""));
     assert!(description.contains("\"format\":"));
     assert!(description.contains("\"syntax\":\"lark\""));
+}
+
+#[test]
+fn responses_request_to_chat_drops_responses_only_stream_options() {
+    // 聚合模式下 Codex 以为在跟内置 openai 说话，会带上 Responses 专有的
+    // reasoning_summary_delivery；Chat 没有这个字段，Mistral 会 422（#9507）。
+    let input = json!({
+        "model": "deepseek-v4-1-flash-1017",
+        "input": "hello",
+        "stream": true,
+        "stream_options": {"reasoning_summary_delivery": "sequential_cutoff"},
+        "tools": [{"type": "web_search"}]
+    });
+
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
+
+    assert_eq!(result["stream_options"], json!({"include_usage": true}));
+    // 托管 web_search 在 Chat 路径上本来就丢掉。
+    assert!(result.get("tools").is_none());
+
+    let non_stream = responses_to_chat_completions_with_reasoning(
+        json!({
+            "model": "m",
+            "input": "hello",
+            "stream_options": {"reasoning_summary_delivery": "sequential_cutoff", "other": 1}
+        }),
+        None,
+        true,
+    )
+    .unwrap();
+    assert_eq!(non_stream["stream_options"], json!({"other": 1}));
+
+    let only_private = responses_to_chat_completions_with_reasoning(
+        json!({
+            "model": "m",
+            "input": "hello",
+            "stream_options": {"reasoning_summary_delivery": "sequential_cutoff"}
+        }),
+        None,
+        true,
+    )
+    .unwrap();
+    assert!(only_private.get("stream_options").is_none());
 }
 
 #[test]
@@ -1230,11 +1276,98 @@ fn responses_request_to_chat_uses_provider_reasoning_effort_for_deepseek_model()
         effort_levels: None,
     };
 
-    let result = responses_to_chat_completions_with_reasoning(input, Some(&config)).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, Some(&config), true).unwrap();
 
     assert_eq!(result["thinking"]["type"], "enabled");
     // DeepSeek 官方服务端把 xhigh 当 high。
     assert_eq!(result["reasoning_effort"], "high");
+}
+
+/// 严格上游（Mistral）拒收 assistant 历史里的 `reasoning_content`：转换出口按
+/// `preserve_reasoning_content` 剥离，真实思考回填与 `"tool call"` 占位两种来源
+/// 都要覆盖。回归锁：issue #9507。
+#[test]
+fn responses_request_to_chat_drops_reasoning_content_for_strict_upstream() {
+    let input = json!({
+        "model": "deepseek-v4-1-flash-1017",
+        "input": [
+            {
+                "type": "message",
+                "role": "user",
+                "content": [{"type": "input_text", "text": "list files"}]
+            },
+            {
+                "type": "reasoning",
+                "summary": [{"type": "summary_text", "text": "need ls"}]
+            },
+            {
+                "type": "function_call",
+                "call_id": "c1",
+                "name": "shell",
+                "arguments": "{\"cmd\":\"ls\"}"
+            },
+            {"type": "function_call_output", "call_id": "c1", "output": "a.txt"},
+            {
+                "type": "message",
+                "role": "user",
+                "content": [{"type": "input_text", "text": "thanks"}]
+            },
+            // 第二轮没有思考内容：只会拿到 "tool call" 占位。
+            {
+                "type": "function_call",
+                "call_id": "c2",
+                "name": "shell",
+                "arguments": "{\"cmd\":\"pwd\"}"
+            },
+            {"type": "function_call_output", "call_id": "c2", "output": "/tmp"}
+        ],
+        "reasoning": {"effort": "high"}
+    });
+    let config = CodexChatReasoningConfig {
+        supports_thinking: Some(false),
+        supports_effort: Some(true),
+        thinking_param: Some("none".to_string()),
+        effort_param: Some("reasoning_effort".to_string()),
+        effort_value_mode: Some("deepseek".to_string()),
+        output_format: Some("reasoning_content".to_string()),
+        effort_levels: None,
+    };
+
+    // 保持原行为：第三方网关仍要这个字段，两种来源都在。
+    let preserved =
+        responses_to_chat_completions_with_reasoning(input.clone(), Some(&config), true).unwrap();
+    let preserved_reasoning: Vec<&str> = result_messages(&preserved)
+        .iter()
+        .filter_map(|message| message.get("reasoning_content")?.as_str())
+        .collect();
+    assert!(
+        preserved_reasoning.contains(&"need ls"),
+        "preserve=true 时应保留真实思考: {preserved}"
+    );
+    assert!(
+        preserved_reasoning.contains(&"tool call"),
+        "preserve=true 时应保留占位: {preserved}"
+    );
+
+    // 严格上游：assistant 消息上不得残留该字段，其余内容不变。
+    let stripped =
+        responses_to_chat_completions_with_reasoning(input, Some(&config), false).unwrap();
+    let stripped_has_reasoning = result_messages(&stripped)
+        .iter()
+        .any(|message| message.get("reasoning_content").is_some());
+    assert!(
+        !stripped_has_reasoning,
+        "preserve=false 时应剥离 reasoning_content: {stripped}"
+    );
+    let stripped_has_tool_calls = result_messages(&stripped)
+        .iter()
+        .any(|message| message.get("tool_calls").is_some());
+    assert!(
+        stripped_has_tool_calls,
+        "工具调用本身不能被剥离: {stripped}"
+    );
+    // 非 assistant 消息不受影响。
+    assert_eq!(result_messages(&stripped)[0]["role"], "user");
 }
 
 #[test]
@@ -1258,7 +1391,7 @@ fn responses_request_to_chat_maps_openrouter_to_native_reasoning_object() {
         "input": "hello",
         "reasoning": {"effort": "max"}
     });
-    let result = responses_to_chat_completions_with_reasoning(input, Some(&config)).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, Some(&config), true).unwrap();
 
     assert_eq!(result["reasoning"]["effort"], "xhigh");
     assert!(result.get("reasoning_effort").is_none());
@@ -1273,7 +1406,7 @@ fn responses_request_to_chat_maps_openrouter_to_native_reasoning_object() {
         "reasoning": {"effort": "high"}
     });
     let result_high =
-        responses_to_chat_completions_with_reasoning(input_high, Some(&config)).unwrap();
+        responses_to_chat_completions_with_reasoning(input_high, Some(&config), true).unwrap();
     assert_eq!(result_high["reasoning"]["effort"], "high");
     assert!(result_high.get("reasoning_effort").is_none());
 }
@@ -1298,7 +1431,7 @@ fn responses_request_to_chat_passes_explicit_none_through_for_openrouter() {
         "input": "hello",
         "reasoning": {"effort": "none"}
     });
-    let result = responses_to_chat_completions_with_reasoning(input, Some(&config)).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, Some(&config), true).unwrap();
 
     assert_eq!(result["reasoning"]["effort"], "none");
     // none 不是 OpenAI 顶层 reasoning_effort 的合法枚举，不写顶层别名；也不写 thinking。
@@ -1326,7 +1459,7 @@ fn responses_request_to_chat_drops_explicit_none_for_top_level_effort_provider()
         "input": "hello",
         "reasoning": {"effort": "none"}
     });
-    let result = responses_to_chat_completions_with_reasoning(input, Some(&config)).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, Some(&config), true).unwrap();
 
     // thinking 关闭信号照发；但不写 reasoning_effort，也不写原生 reasoning 对象。
     assert_eq!(result["thinking"]["type"], "disabled");
@@ -1364,7 +1497,8 @@ fn responses_request_to_chat_clamps_zen_effort_to_model_declared_levels() {
             "input": "hello",
             "reasoning": {"effort": input_effort}
         });
-        let result = responses_to_chat_completions_with_reasoning(input, Some(&config)).unwrap();
+        let result =
+            responses_to_chat_completions_with_reasoning(input, Some(&config), true).unwrap();
         assert_eq!(
             result["reasoning_effort"], expected,
             "effort={input_effort}"
@@ -1405,7 +1539,8 @@ fn responses_request_to_chat_zen_preserves_low_when_model_declares_it() {
             "input": "hello",
             "reasoning": {"effort": input_effort}
         });
-        let result = responses_to_chat_completions_with_reasoning(input, Some(&config)).unwrap();
+        let result =
+            responses_to_chat_completions_with_reasoning(input, Some(&config), true).unwrap();
         assert_eq!(
             result["reasoning_effort"], expected,
             "effort={input_effort}"
@@ -1433,7 +1568,8 @@ fn responses_request_to_chat_zen_single_level_model_clamps_everything_to_max() {
             "input": "hello",
             "reasoning": {"effort": input_effort}
         });
-        let result = responses_to_chat_completions_with_reasoning(input, Some(&config)).unwrap();
+        let result =
+            responses_to_chat_completions_with_reasoning(input, Some(&config), true).unwrap();
         assert_eq!(result["reasoning_effort"], "max", "effort={input_effort}");
     }
 }
@@ -1457,7 +1593,7 @@ fn responses_request_to_chat_omits_zen_effort_without_model_levels() {
         "input": "hello",
         "reasoning": {"effort": "medium"}
     });
-    let result = responses_to_chat_completions_with_reasoning(input, Some(&config)).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, Some(&config), true).unwrap();
 
     assert!(result.get("reasoning_effort").is_none());
     assert!(result.get("thinking").is_none());
@@ -1480,7 +1616,7 @@ fn responses_request_to_chat_maps_thinking_only_provider_without_effort() {
         effort_levels: None,
     };
 
-    let result = responses_to_chat_completions_with_reasoning(input, Some(&config)).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, Some(&config), true).unwrap();
 
     assert_eq!(result["thinking"]["type"], "enabled");
     assert!(result.get("reasoning_effort").is_none());
@@ -1503,7 +1639,7 @@ fn responses_request_to_chat_maps_enable_thinking_provider() {
         effort_levels: None,
     };
 
-    let result = responses_to_chat_completions_with_reasoning(input, Some(&config)).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, Some(&config), true).unwrap();
 
     assert_eq!(result["enable_thinking"], true);
     assert!(result.get("reasoning_effort").is_none());
@@ -1592,7 +1728,7 @@ fn responses_request_to_chat_normalizes_codex_internal_roles() {
         ]
     });
 
-    let result = responses_to_chat_completions_with_reasoning(input, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
     let messages = result["messages"].as_array().unwrap();
 
     assert_eq!(messages[0]["role"], "system");
@@ -1618,7 +1754,7 @@ fn responses_request_to_chat_keeps_only_head_system_for_minimax() {
         ]
     });
 
-    let result = responses_to_chat_completions_with_reasoning(input, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
     let messages = result["messages"].as_array().unwrap();
 
     for (idx, msg) in messages.iter().enumerate() {
@@ -1660,7 +1796,7 @@ fn turn_start_developer_message_keeps_previous_request_as_prefix() {
 
     let convert = |input: Vec<Value>| {
         let body = json!({"model": "k3", "instructions": "You are Codex.", "input": input});
-        responses_to_chat_completions_with_reasoning(body, None).unwrap()["messages"]
+        responses_to_chat_completions_with_reasoning(body, None, true).unwrap()["messages"]
             .as_array()
             .unwrap()
             .clone()
@@ -1716,7 +1852,7 @@ fn additional_tools_carrier_is_lifted_not_converted_to_a_message() {
         ]
     });
 
-    let result = responses_to_chat_completions_with_reasoning(input, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
     let messages = result["messages"].as_array().unwrap();
 
     // The carrier is not a message: every emitted message must carry
@@ -1767,7 +1903,7 @@ fn additional_tools_carrier_tools_dedup_against_top_level_tools() {
         ]
     });
 
-    let result = responses_to_chat_completions_with_reasoning(input, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
 
     let tools = result["tools"].as_array().unwrap();
     assert_eq!(tools.len(), 1, "duplicate carried tool must be dropped");
@@ -1787,7 +1923,7 @@ fn plain_developer_messages_convert_without_additional_tools_carrier() {
         ]
     });
 
-    let result = responses_to_chat_completions_with_reasoning(input, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
     let messages = result["messages"].as_array().unwrap();
 
     assert_eq!(messages.len(), 2);
@@ -1860,7 +1996,7 @@ fn responses_request_to_chat_passes_reasoning_content_back_to_assistant_message(
         ]
     });
 
-    let result = responses_to_chat_completions_with_reasoning(input, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
     let messages = result["messages"].as_array().unwrap();
 
     assert_eq!(messages[0]["role"], "assistant");
@@ -1897,7 +2033,7 @@ fn responses_request_to_chat_attaches_trailing_reasoning_to_previous_assistant()
         ]
     });
 
-    let result = responses_to_chat_completions_with_reasoning(input, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
     let messages = result["messages"].as_array().unwrap();
 
     assert_eq!(messages[0]["role"], "assistant");
@@ -1924,7 +2060,7 @@ fn responses_request_to_chat_keeps_embedded_assistant_reasoning() {
         ]
     });
 
-    let result = responses_to_chat_completions_with_reasoning(input, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
     let messages = result["messages"].as_array().unwrap();
 
     assert_eq!(messages[0]["role"], "assistant");
@@ -1960,7 +2096,7 @@ fn responses_request_to_chat_preserves_trailing_reasoning_after_embedded_reasoni
         ]
     });
 
-    let result = responses_to_chat_completions_with_reasoning(input, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
     let messages = result["messages"].as_array().unwrap();
 
     assert_eq!(messages[0]["role"], "assistant");
@@ -1996,7 +2132,7 @@ fn responses_request_to_chat_attaches_reasoning_to_tool_call_message() {
         ]
     });
 
-    let result = responses_to_chat_completions_with_reasoning(input, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
     let messages = result["messages"].as_array().unwrap();
 
     assert_eq!(messages[0]["role"], "assistant");
@@ -2025,7 +2161,7 @@ fn responses_request_to_chat_recovers_reasoning_from_function_call_item() {
         ]
     });
 
-    let result = responses_to_chat_completions_with_reasoning(input, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
     let messages = result["messages"].as_array().unwrap();
 
     assert_eq!(messages[0]["role"], "assistant");
@@ -2055,7 +2191,7 @@ fn responses_request_to_chat_injects_placeholder_reasoning_for_bare_tool_call() 
         ]
     });
 
-    let result = responses_to_chat_completions_with_reasoning(input, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
     let messages = result["messages"].as_array().unwrap();
 
     assert_eq!(messages[0]["role"], "assistant");
@@ -2087,7 +2223,7 @@ fn responses_request_to_chat_attaches_trailing_reasoning_to_tool_call_message() 
         ]
     });
 
-    let result = responses_to_chat_completions_with_reasoning(input, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
     let messages = result["messages"].as_array().unwrap();
 
     assert_eq!(messages[0]["role"], "assistant");
@@ -2129,7 +2265,7 @@ fn responses_request_to_chat_attaches_reasoning_forward_to_following_assistant()
         ]
     });
 
-    let result = responses_to_chat_completions_with_reasoning(input, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
     let messages = result["messages"].as_array().unwrap();
 
     assert_eq!(messages[0]["role"], "assistant");
@@ -2182,7 +2318,7 @@ fn responses_request_to_chat_keeps_reasoning_on_final_answer_after_tool_call() {
         ]
     });
 
-    let result = responses_to_chat_completions_with_reasoning(input, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
     let messages = result["messages"].as_array().unwrap();
 
     assert_eq!(messages[0]["role"], "assistant");
@@ -2230,7 +2366,7 @@ fn responses_request_to_chat_keeps_multiple_tool_calls_adjacent_to_outputs() {
         ]
     });
 
-    let result = responses_to_chat_completions_with_reasoning(input, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
     let messages = result["messages"].as_array().unwrap();
 
     assert_eq!(messages.len(), 4);
@@ -2264,7 +2400,7 @@ fn responses_request_to_chat_canonicalizes_json_string_tool_payloads() {
         ]
     });
 
-    let result = responses_to_chat_completions_with_reasoning(input, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
     let messages = result["messages"].as_array().unwrap();
 
     assert_eq!(
@@ -2293,7 +2429,7 @@ fn responses_request_to_chat_preserves_plain_text_tool_output() {
         ]
     });
 
-    let result = responses_to_chat_completions_with_reasoning(input, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
     let messages = result["messages"].as_array().unwrap();
 
     assert_eq!(messages[0]["tool_calls"][0]["function"]["arguments"], "{}");
@@ -2322,9 +2458,12 @@ fn malformed_history_request(arguments: Value) -> Value {
 #[test]
 fn malformed_history_arguments_preserve_attempt_and_error_as_text() {
     let raw = r#"{"query":"unfinished"#;
-    let result =
-        responses_to_chat_completions_with_reasoning(malformed_history_request(json!(raw)), None)
-            .unwrap();
+    let result = responses_to_chat_completions_with_reasoning(
+        malformed_history_request(json!(raw)),
+        None,
+        true,
+    )
+    .unwrap();
     let messages = result_messages(&result);
     assert_eq!(messages.len(), 2);
     assert_eq!(messages[0]["role"], "assistant");
@@ -2352,6 +2491,7 @@ fn malformed_history_arguments_recover_non_object_json_without_guessing() {
         let result = responses_to_chat_completions_with_reasoning(
             malformed_history_request(json!(arguments)),
             None,
+            true,
         )
         .unwrap();
         let messages = result_messages(&result);
@@ -2379,7 +2519,7 @@ fn malformed_history_arguments_keep_valid_parallel_calls_paired() {
                 "type": "function_call_output", "call_id": "call_ok", "output": "sunny"
             }),
         );
-        let result = responses_to_chat_completions_with_reasoning(body, None).unwrap();
+        let result = responses_to_chat_completions_with_reasoning(body, None, true).unwrap();
         let messages = result_messages(&result);
         assert_eq!(messages.len(), 3);
         assert_eq!(
@@ -2413,6 +2553,7 @@ fn malformed_history_arguments_do_not_affect_valid_objects_or_no_arg_calls() {
         let result = responses_to_chat_completions_with_reasoning(
             malformed_history_request(arguments),
             None,
+            true,
         )
         .unwrap();
         let messages = result_messages(&result);
@@ -2434,7 +2575,7 @@ fn malformed_history_arguments_preserve_tool_result_media() {
         {"type": "input_text", "text": "failed to parse function arguments"},
         {"type": "input_image", "image_url": image_url}
     ]);
-    let result = responses_to_chat_completions_with_reasoning(body, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(body, None, true).unwrap();
     let messages = result_messages(&result);
     assert!(messages
         .iter()
@@ -2452,7 +2593,7 @@ fn malformed_history_arguments_preserve_tool_result_media() {
 fn malformed_history_arguments_without_a_result_remain_visible_as_context() {
     let mut body = malformed_history_request(json!("{broken"));
     body["input"].as_array_mut().unwrap().remove(2);
-    let result = responses_to_chat_completions_with_reasoning(body, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(body, None, true).unwrap();
     let messages = result_messages(&result);
     assert!(messages
         .iter()
@@ -3186,7 +3327,7 @@ fn responses_request_to_chat_coalesces_custom_tool_call_with_commentary() {
         ]
     });
 
-    let result = responses_to_chat_completions_with_reasoning(input, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
     let messages = result["messages"].as_array().unwrap();
 
     assert_eq!(message_roles(&result), vec!["assistant", "tool"]);
@@ -3353,8 +3494,8 @@ fn responses_request_to_chat_media_conversion_is_deterministic() {
         ]
     });
 
-    let first = responses_to_chat_completions_with_reasoning(input.clone(), None).unwrap();
-    let second = responses_to_chat_completions_with_reasoning(input, None).unwrap();
+    let first = responses_to_chat_completions_with_reasoning(input.clone(), None, true).unwrap();
+    let second = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
 
     assert_eq!(first, second);
 }
@@ -3997,7 +4138,7 @@ fn responses_request_to_chat_drops_tool_choice_when_no_tools() {
         "input": "hi"
     });
 
-    let result = responses_to_chat_completions_with_reasoning(input, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
 
     assert!(
         result.get("tool_choice").is_none(),
@@ -4017,7 +4158,7 @@ fn responses_request_to_chat_drops_tool_choice_when_tools_empty_array() {
         "input": "hi"
     });
 
-    let result = responses_to_chat_completions_with_reasoning(input, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
 
     assert!(
         result.get("tool_choice").is_none(),
@@ -4040,7 +4181,7 @@ fn responses_request_to_chat_drops_parallel_tool_calls_when_no_tools() {
         "input": "hi"
     });
 
-    let result = responses_to_chat_completions_with_reasoning(input, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
 
     assert!(
         result.get("tool_choice").is_none(),
@@ -4065,7 +4206,7 @@ fn responses_request_to_chat_drops_tool_choice_when_all_tools_filtered() {
         "input": "hi"
     });
 
-    let result = responses_to_chat_completions_with_reasoning(input, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
 
     assert!(
         result.get("tool_choice").is_none(),
@@ -4093,7 +4234,7 @@ fn responses_request_to_chat_keeps_tool_choice_when_tools_present() {
         "input": "hi"
     });
 
-    let result = responses_to_chat_completions_with_reasoning(input, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
 
     assert!(
         result.get("tool_choice").is_some(),
@@ -4129,7 +4270,7 @@ fn responses_request_to_chat_keeps_tool_choice_function_when_tools_present() {
         "input": "hi"
     });
 
-    let result = responses_to_chat_completions_with_reasoning(input, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
 
     assert!(
         result.get("tool_choice").is_some(),
@@ -4147,7 +4288,7 @@ fn responses_request_to_chat_no_tool_choice_no_tools_stays_clean() {
         "input": "hi"
     });
 
-    let result = responses_to_chat_completions_with_reasoning(input, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
 
     assert!(
         result.get("tool_choice").is_none(),
@@ -4170,7 +4311,7 @@ fn responses_request_to_chat_tool_choice_none_dropped_when_no_tools() {
         "input": "hi"
     });
 
-    let result = responses_to_chat_completions_with_reasoning(input, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
 
     assert!(
         result.get("tool_choice").is_none(),
@@ -4203,7 +4344,7 @@ fn responses_request_to_chat_tool_search_output_provides_tools_keeps_tool_choice
         }]
     });
 
-    let result = responses_to_chat_completions_with_reasoning(input, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
 
     assert!(
         result.get("tool_choice").is_some(),
@@ -4236,7 +4377,7 @@ fn compaction_request_becomes_tool_free_summary_turn() {
         "tool_choice": "auto",
         "parallel_tool_calls": true
     });
-    let result = responses_to_chat_completions_with_reasoning(body, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(body, None, true).unwrap();
     assert!(result.get("tools").is_none());
     assert!(result.get("tool_choice").is_none());
     assert!(result.get("parallel_tool_calls").is_none());
@@ -4264,7 +4405,7 @@ fn foreign_compaction_blob_becomes_readable_note_instead_of_vanishing() {
             { "type": "message", "role": "user", "content": "continue" }
         ]
     });
-    let result = responses_to_chat_completions_with_reasoning(body, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(body, None, true).unwrap();
     let rendered = serde_json::to_string(&result["messages"]).unwrap();
     assert!(rendered.contains(codex_compaction::OPAQUE_COMPACTION_NOTE));
     assert!(!rendered.contains("gAAAAB-openai-blob"));
@@ -4288,7 +4429,7 @@ fn developer_resize_notice_between_parallel_image_outputs_keeps_tool_messages_co
         ]
     });
 
-    let result = responses_to_chat_completions_with_reasoning(body, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(body, None, true).unwrap();
     let messages = result["messages"].as_array().unwrap();
     let roles: Vec<&str> = messages
         .iter()
@@ -4329,7 +4470,7 @@ fn developer_resize_notice_between_call_and_output_preserves_commentary_merge() 
         ]
     });
 
-    let result = responses_to_chat_completions_with_reasoning(body, None).unwrap();
+    let result = responses_to_chat_completions_with_reasoning(body, None, true).unwrap();
     let messages = result["messages"].as_array().unwrap();
     let roles: Vec<&str> = messages
         .iter()

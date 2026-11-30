@@ -433,6 +433,7 @@ dependencies = [
 name = "cc-switch-web"
 version = "3.3.2"
 dependencies = [
+ "aho-corasick",
  "anyhow",
  "async-stream",
  "auto-launch",

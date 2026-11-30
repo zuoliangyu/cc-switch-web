@@ -25,20 +25,23 @@ fn sse_block(event: &Value) -> String {
 }
 
 #[test]
-fn encrypted_task_stream_start_waits_for_first_meaningful_event() {
+fn opaque_state_stream_start_waits_for_first_meaningful_event() {
     let request = encrypted_sub_agent_request();
     assert!(super::super::opaque_state_rectifier::carries_encrypted_agent_task(&request));
+    assert!(super::super::opaque_state_rectifier::carries_opaque_state(
+        &request
+    ));
 
     let created = json!({ "type": "response.created", "response": { "id": "r1" } });
     assert!(matches!(
-        encrypted_task_stream_start(&sse_block(&created), &request),
+        opaque_state_stream_start(&sse_block(&created), &request),
         StreamStart::Pending
     ));
 
     let output = json!({ "type": "response.output_item.added", "output_index": 0,
             "item": { "type": "message", "id": "msg_1", "role": "assistant", "content": [] } });
     assert!(matches!(
-        encrypted_task_stream_start(&sse_block(&output), &request),
+        opaque_state_stream_start(&sse_block(&output), &request),
         StreamStart::Commit
     ));
 
@@ -47,7 +50,7 @@ fn encrypted_task_stream_start_waits_for_first_meaningful_event() {
             "error": { "code": "server_error",
                        "message": "Encrypted function output content could not be decrypted or decoded." } } });
     assert!(matches!(
-        encrypted_task_stream_start(&sse_block(&rejected), &request),
+        opaque_state_stream_start(&sse_block(&rejected), &request),
         StreamStart::Rejected(_)
     ));
 
@@ -55,8 +58,51 @@ fn encrypted_task_stream_start_waits_for_first_meaningful_event() {
     let other = json!({ "type": "response.failed", "response": { "id": "r1", "status": "failed",
             "error": { "code": "server_error", "message": "overloaded" } } });
     assert!(matches!(
-        encrypted_task_stream_start(&sse_block(&other), &request),
+        opaque_state_stream_start(&sse_block(&other), &request),
         StreamStart::Commit
+    ));
+}
+
+/// 普通会话换了一家续接（#9476）：历史里有别家签发的推理和函数输出密文，上游先回 200、
+/// 再在输出前说解不开（中转转述时加了自己的前缀，照样认）。这种请求要压流，判成上游错误
+/// 回到重试循环整流；新会话不带这些状态，不压流。
+/// （上游用模拟上游验证整条重试；Web 的 forwarder 测试没有模拟上游，改为验压流判定与流内判错。）
+#[test]
+fn resumed_thread_rejected_in_stream_is_held_and_rejected() {
+    let request = json!({
+        "model": "listed",
+        "stream": true,
+        "input": [
+            { "type": "message", "role": "user", "content": [{ "type": "input_text", "text": "hi" }] },
+            { "type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "gAAAA-provider-a" },
+            { "type": "function_call", "call_id": "call_1", "name": "shell", "arguments": "{}" },
+            { "type": "function_call_output", "call_id": "call_1", "output": [
+                { "type": "input_text", "text": "ok" },
+                { "type": "encrypted_content", "encrypted_content": "enc-provider-a" }
+            ] },
+            { "type": "message", "role": "user", "content": [{ "type": "input_text", "text": "again" }] }
+        ]
+    });
+    assert!(!super::super::opaque_state_rectifier::carries_encrypted_agent_task(&request));
+    assert!(super::super::opaque_state_rectifier::carries_opaque_state(
+        &request
+    ));
+
+    let relayed = json!({ "type": "response.failed", "response": { "id": "r1", "status": "failed",
+            "error": { "code": "server_error",
+                       "message": "OpenAI Responses bad request: Encrypted function output content could not be decrypted or decoded." } } });
+    assert!(matches!(
+        opaque_state_stream_start(&sse_block(&relayed), &request),
+        StreamStart::Rejected(_)
+    ));
+
+    let fresh = json!({
+        "model": "listed",
+        "stream": true,
+        "input": [{ "type": "message", "role": "user", "content": [{ "type": "input_text", "text": "hi" }] }]
+    });
+    assert!(!super::super::opaque_state_rectifier::carries_opaque_state(
+        &fresh
     ));
 }
 
@@ -1068,6 +1114,18 @@ fn copilot_transport_selects_protocol_by_vendor_and_endpoints() {
         "openai_chat"
     );
     assert_eq!(copilot_api_format_for_model(None, &messages), "openai_chat");
+    for responses_only in [["/responses"], ["/v1/responses"]] {
+        let endpoints = responses_only.map(String::from);
+        assert_eq!(
+            copilot_api_format_for_model(Some("xAI"), &endpoints),
+            "openai_responses"
+        );
+    }
+    let both = ["/v1/chat/completions", "/responses"].map(String::from);
+    assert_eq!(
+        copilot_api_format_for_model(Some("xAI"), &both),
+        "openai_chat"
+    );
 }
 
 #[test]
@@ -1223,10 +1281,10 @@ fn native_responses_keeps_hosted_search_and_async_history() {
     assert_eq!(body, original);
 }
 
-/// 官方 ChatGPT 后端认 `output.encrypted_content`；转 Chat / Anthropic 的路径本来就不带它。
-/// 三条都跳过，其余原生 Responses 的 Codex 请求都要去掉（#9042）。
+/// 官方 ChatGPT 后端认这些字段；转 Chat / Anthropic 的路径本来就不带它们。都跳过，
+/// 其余原生 Responses 的 Codex 请求都要去掉（#9042）。
 #[test]
-fn private_include_marker_gate_skips_official_and_converted_requests() {
+fn openai_only_fields_gate_skips_official_and_converted_requests() {
     let mut third_party = test_provider_with_type(None);
     third_party.settings_config = json!({
         "config": "base_url = \"https://relay.example.com/v1\""
@@ -1235,33 +1293,41 @@ fn private_include_marker_gate_skips_official_and_converted_requests() {
     official.id = crate::database::CODEX_OFFICIAL_PROVIDER_ID.to_string();
     official.category = Some("official".to_string());
 
-    assert!(should_drop_codex_private_include_markers(
+    assert!(should_strip_codex_openai_only_fields(
         &AppType::Codex,
         &third_party,
         false,
         false
     ));
-    assert!(!should_drop_codex_private_include_markers(
+    assert!(!should_strip_codex_openai_only_fields(
         &AppType::Codex,
         &official,
         false,
         false
     ));
+    // ChatGPT 托管账号发往 ChatGPT 后端，同样认这些字段。
+    let managed = test_provider_with_type(Some("codex_oauth"));
+    assert!(!should_strip_codex_openai_only_fields(
+        &AppType::Codex,
+        &managed,
+        false,
+        false
+    ));
     // 转 Chat / 转 Anthropic 的路径不带原生 Responses 字段。
-    assert!(!should_drop_codex_private_include_markers(
+    assert!(!should_strip_codex_openai_only_fields(
         &AppType::Codex,
         &third_party,
         true,
         false
     ));
-    assert!(!should_drop_codex_private_include_markers(
+    assert!(!should_strip_codex_openai_only_fields(
         &AppType::Codex,
         &third_party,
         false,
         true
     ));
     // Grok Build 走 xAI 自己的清洗，不归这里管。
-    assert!(!should_drop_codex_private_include_markers(
+    assert!(!should_strip_codex_openai_only_fields(
         &AppType::GrokBuild,
         &third_party,
         false,

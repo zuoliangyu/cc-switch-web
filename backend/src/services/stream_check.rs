@@ -14,8 +14,8 @@ use crate::error::AppError;
 use crate::provider::Provider;
 use crate::proxy::gemini_url::{normalize_gemini_model_id, resolve_gemini_native_url};
 use crate::proxy::providers::copilot_auth;
-use crate::proxy::providers::transform::anthropic_to_openai;
-use crate::proxy::providers::transform_gemini::anthropic_to_gemini;
+use crate::proxy::providers::transform::anthropic_to_openai_with_reasoning_content;
+use crate::proxy::providers::transform_gemini::anthropic_to_gemini_with_shadow;
 use crate::proxy::providers::transform_responses::anthropic_to_responses;
 use crate::proxy::providers::{
     get_adapter, AuthInfo, AuthStrategy, ClaudeAdapter, ProviderAdapter,
@@ -437,10 +437,10 @@ impl StreamCheckService {
             anthropic_to_responses(anthropic_body, Some(&provider.id), is_codex_oauth, false)
                 .map_err(|e| AppError::Message(format!("Failed to build test request: {e}")))?
         } else if is_gemini_native {
-            anthropic_to_gemini(anthropic_body)
+            anthropic_to_gemini_with_shadow(anthropic_body, None, None, None)
                 .map_err(|e| AppError::Message(format!("Failed to build test request: {e}")))?
         } else if is_openai_chat {
-            anthropic_to_openai(anthropic_body)
+            anthropic_to_openai_with_reasoning_content(anthropic_body, false)
                 .map_err(|e| AppError::Message(format!("Failed to build test request: {e}")))?
         } else {
             anthropic_body

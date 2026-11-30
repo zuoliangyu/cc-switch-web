@@ -1,0 +1,1647 @@
+use super::response_check::*;
+use super::*;
+use axum::http::header::{HeaderValue, ACCEPT};
+use axum::http::HeaderMap;
+use serde_json::json;
+
+fn encrypted_sub_agent_request() -> Value {
+    json!({
+        "model": "listed",
+        "stream": true,
+        "input": [{
+            "type": "agent_message",
+            "author": "/root",
+            "recipient": "/root/worker",
+            "content": [
+                { "type": "input_text", "text": "Message Type: NEW_TASK\nTask name: /root/worker\nSender: /root\nPayload:\n" },
+                { "type": "encrypted_content", "encrypted_content": "gAAAAB-task-from-main" }
+            ]
+        }]
+    })
+}
+
+fn sse_block(event: &Value) -> String {
+    format!("event: {}\ndata: {event}", event["type"].as_str().unwrap())
+}
+
+#[test]
+fn encrypted_task_stream_start_waits_for_first_meaningful_event() {
+    let request = encrypted_sub_agent_request();
+    assert!(super::super::opaque_state_rectifier::carries_encrypted_agent_task(&request));
+
+    let created = json!({ "type": "response.created", "response": { "id": "r1" } });
+    assert!(matches!(
+        encrypted_task_stream_start(&sse_block(&created), &request),
+        StreamStart::Pending
+    ));
+
+    let output = json!({ "type": "response.output_item.added", "output_index": 0,
+            "item": { "type": "message", "id": "msg_1", "role": "assistant", "content": [] } });
+    assert!(matches!(
+        encrypted_task_stream_start(&sse_block(&output), &request),
+        StreamStart::Commit
+    ));
+
+    // 输出之前上游自证解不开任务密文：回到重试循环
+    let rejected = json!({ "type": "response.failed", "response": { "id": "r1", "status": "failed",
+            "error": { "code": "server_error",
+                       "message": "Encrypted function output content could not be decrypted or decoded." } } });
+    assert!(matches!(
+        encrypted_task_stream_start(&sse_block(&rejected), &request),
+        StreamStart::Rejected(_)
+    ));
+
+    // 与密文无关的失败照常交给客户端
+    let other = json!({ "type": "response.failed", "response": { "id": "r1", "status": "failed",
+            "error": { "code": "server_error", "message": "overloaded" } } });
+    assert!(matches!(
+        encrypted_task_stream_start(&sse_block(&other), &request),
+        StreamStart::Commit
+    ));
+}
+
+#[test]
+fn opencode_upstream_host_matching() {
+    // With or without a port, and subdomains, count as OpenCode; other
+    // upstreams must not (they would otherwise gain a stray header).
+    for host in ["opencode.ai", "opencode.ai:443", "zen.opencode.ai"] {
+        assert!(
+            is_opencode_upstream(Some(host)),
+            "{host} should be recognised as OpenCode"
+        );
+    }
+    for host in [
+        "api.anthropic.com",
+        "notopencode.ai",
+        "example.com",
+        "127.0.0.1:15721",
+    ] {
+        assert!(
+            !is_opencode_upstream(Some(host)),
+            "{host} must not be recognised as OpenCode"
+        );
+    }
+    assert!(!is_opencode_upstream(None));
+}
+
+#[test]
+fn conversation_fingerprint_is_stable_per_conversation() {
+    let turn1 = json!({
+        "system": "You are an assistant.",
+        "messages": [{"role": "user", "content": "first question"}]
+    });
+    // Later turns of the same conversation append messages; system and the
+    // first user message stay put.
+    let turn2 = json!({
+        "system": "You are an assistant.",
+        "messages": [
+            {"role": "user", "content": "first question"},
+            {"role": "assistant", "content": "answer"},
+            {"role": "user", "content": "follow-up"}
+        ]
+    });
+    let other = json!({
+        "system": "You are an assistant.",
+        "messages": [{"role": "user", "content": "another conversation"}]
+    });
+
+    let a = conversation_fingerprint(&turn1).expect("fingerprint");
+    let b = conversation_fingerprint(&turn2).expect("fingerprint");
+    let c = conversation_fingerprint(&other).expect("fingerprint");
+    assert_eq!(a, b, "one conversation must keep a single session id");
+    assert_ne!(a, c, "different conversations must not share a session id");
+    assert!(
+        a.starts_with("ccsw-"),
+        "prefix keeps the origin recognisable: {a}"
+    );
+}
+
+#[test]
+fn conversation_fingerprint_requires_conversation_content() {
+    assert!(conversation_fingerprint(&json!({"model": "x"})).is_none());
+}
+
+#[test]
+fn conversation_fingerprint_ignores_cache_control() {
+    // Clients move `cache_control` between messages as a conversation grows
+    // (Claude Code puts it on the first user message, then on the last one);
+    // the session id must not change with it.
+    let first = json!({
+        "system": "You are an assistant.",
+        "messages": [{
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "hello", "cache_control": {"type": "ephemeral"}}
+            ]
+        }]
+    });
+    let later = json!({
+        "system": "You are an assistant.",
+        "messages": [
+            {"role": "user", "content": [{"type": "text", "text": "hello"}]},
+            {"role": "assistant", "content": "hi"},
+            {"role": "user", "content": [
+                {"type": "text", "text": "again", "cache_control": {"type": "ephemeral"}}
+            ]}
+        ]
+    });
+    assert_eq!(
+        conversation_fingerprint(&first),
+        conversation_fingerprint(&later),
+        "cache_control placement must not change the session id"
+    );
+}
+
+#[test]
+fn opencode_session_precedence() {
+    // native client header > client-provided id > fingerprint > generated id
+    assert_eq!(
+        pick_opencode_session(Some("native"), Some("client"), Some("fp"), "gen").as_deref(),
+        Some("native")
+    );
+    assert_eq!(
+        pick_opencode_session(None, Some("client"), Some("fp"), "gen").as_deref(),
+        Some("client")
+    );
+    assert_eq!(
+        pick_opencode_session(None, None, Some("fp"), "gen").as_deref(),
+        Some("fp")
+    );
+    assert_eq!(
+        pick_opencode_session(None, None, None, "gen").as_deref(),
+        Some("gen")
+    );
+    // Blank candidates are skipped, and nothing is sent when all are blank.
+    assert_eq!(
+        pick_opencode_session(Some("   "), None, None, "gen").as_deref(),
+        Some("gen")
+    );
+    assert_eq!(pick_opencode_session(None, None, None, "  "), None);
+}
+
+#[test]
+fn native_session_header_recognises_real_client_headers() {
+    // Claude Code and Codex each send one of these; unknown headers do not count.
+    for name in [
+        "x-claude-code-session-id",
+        "session-id",
+        "session_id",
+        "x-session-id",
+    ] {
+        let mut headers = http::HeaderMap::new();
+        headers.insert(
+            http::HeaderName::from_static(name),
+            http::HeaderValue::from_static("abc123"),
+        );
+        assert_eq!(native_session_header(&headers), Some("abc123"), "{name}");
+    }
+
+    let mut blank = http::HeaderMap::new();
+    blank.insert(
+        http::HeaderName::from_static("session_id"),
+        http::HeaderValue::from_static("  "),
+    );
+    assert_eq!(native_session_header(&blank), None);
+
+    let mut other = http::HeaderMap::new();
+    other.insert(
+        http::HeaderName::from_static("x-request-id"),
+        http::HeaderValue::from_static("ignored"),
+    );
+    assert_eq!(native_session_header(&other), None);
+    assert_eq!(native_session_header(&http::HeaderMap::new()), None);
+}
+
+fn managed_codex_provider(account_id: &str) -> Provider {
+    let mut provider = Provider::with_id(
+        "follow-login".to_string(),
+        "Follow Login".to_string(),
+        json!({}),
+        None,
+    );
+    provider.meta = Some(crate::provider::ProviderMeta {
+        auth_binding: Some(crate::provider::AuthBinding {
+            source: crate::provider::AuthBindingSource::ManagedAccount,
+            auth_provider: Some("codex_oauth".to_string()),
+            account_id: Some(account_id.to_string()),
+        }),
+        ..Default::default()
+    });
+    provider
+}
+
+#[test]
+fn managed_codex_provider_requires_matching_session_account() {
+    // 本地账号 ID 与 workspace ID 分离：请求头比对 workspace（上游 c2ec78dd）。
+    let provider = managed_codex_provider("local-account-one");
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        http::header::AUTHORIZATION,
+        HeaderValue::from_static("Bearer access-token"),
+    );
+
+    let missing = validate_codex_official_authorization(
+        &headers,
+        &provider,
+        Some("workspace-one"),
+        Some(true),
+    )
+    .unwrap_err();
+    assert!(matches!(missing, ProxyError::AuthError(_)));
+
+    headers.insert(
+        "chatgpt-account-id",
+        HeaderValue::from_static("workspace-two"),
+    );
+    let mismatch = validate_codex_official_authorization(
+        &headers,
+        &provider,
+        Some("workspace-one"),
+        Some(true),
+    )
+    .unwrap_err();
+    assert!(matches!(mismatch, ProxyError::AuthError(_)));
+
+    headers.insert(
+        "chatgpt-account-id",
+        HeaderValue::from_static("local-account-one"),
+    );
+    assert!(validate_codex_official_authorization(
+        &headers,
+        &provider,
+        Some("workspace-one"),
+        Some(true),
+    )
+    .is_err());
+
+    headers.insert(
+        "chatgpt-account-id",
+        HeaderValue::from_static("workspace-one"),
+    );
+    assert!(validate_codex_official_authorization(
+        &headers,
+        &provider,
+        Some("workspace-one"),
+        Some(true),
+    )
+    .is_ok());
+}
+
+#[test]
+fn managed_codex_official_rejects_a_different_session_account() {
+    let provider = managed_codex_provider("local-account-b");
+
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        http::header::AUTHORIZATION,
+        HeaderValue::from_static("Bearer account-a-token"),
+    );
+    headers.insert(
+        "chatgpt-account-id",
+        HeaderValue::from_static("workspace-shared"),
+    );
+    let error = validate_codex_official_authorization(
+        &headers,
+        &provider,
+        Some("workspace-shared"),
+        Some(false),
+    )
+    .expect_err("another user's bearer in the same workspace must be rejected");
+    assert!(matches!(error, ProxyError::AuthError(message) if message.contains("重启 Codex")));
+
+    validate_codex_official_authorization(
+        &headers,
+        &provider,
+        Some("workspace-shared"),
+        Some(true),
+    )
+    .expect("the selected account may pass through");
+}
+
+#[test]
+fn codex_bearer_access_token_requires_single_bearer_token() {
+    let mut headers = HeaderMap::new();
+    assert_eq!(codex_bearer_access_token(&headers), None);
+    headers.insert(
+        http::header::AUTHORIZATION,
+        HeaderValue::from_static("bearer  token-one "),
+    );
+    assert_eq!(codex_bearer_access_token(&headers), Some("token-one"));
+    headers.insert(
+        http::header::AUTHORIZATION,
+        HeaderValue::from_static("Basic token-one"),
+    );
+    assert_eq!(codex_bearer_access_token(&headers), None);
+    headers.insert(
+        http::header::AUTHORIZATION,
+        HeaderValue::from_static("Bearer token-one extra"),
+    );
+    assert_eq!(codex_bearer_access_token(&headers), None);
+}
+
+#[test]
+fn single_provider_retryable_log_uses_single_provider_code() {
+    let error = ProxyError::UpstreamError {
+        status: 429,
+        body: Some(r#"{"error":{"message":"rate limit exceeded"}}"#.to_string()),
+    };
+
+    let (code, message) = build_retryable_failure_log("PackyCode-response", 1, 1, &error);
+
+    assert_eq!(code, log_fwd::SINGLE_PROVIDER_FAILED);
+    assert!(message.contains("Provider PackyCode-response 请求失败"));
+    assert!(message.contains("上游 HTTP 429"));
+    assert!(message.contains("rate limit exceeded"));
+    assert!(!message.contains("切换下一个"));
+}
+
+#[test]
+fn multi_provider_retryable_log_keeps_failover_wording() {
+    let error = ProxyError::Timeout("upstream timed out after 30s".to_string());
+
+    let (code, message) = build_retryable_failure_log("primary", 1, 3, &error);
+
+    assert_eq!(code, log_fwd::PROVIDER_FAILED_RETRY);
+    assert!(message.contains("继续尝试下一个 (1/3)"));
+    assert!(message.contains("请求超时"));
+}
+
+#[test]
+fn xai_oauth_token_auth_failures_are_not_retryable() {
+    let mut provider =
+        Provider::with_id("xai".to_string(), "xAI OAuth".to_string(), json!({}), None);
+    provider.meta = Some(crate::provider::ProviderMeta {
+        provider_type: Some("xai_oauth".to_string()),
+        ..Default::default()
+    });
+
+    assert_eq!(
+        RequestForwarder::categorize_proxy_error(
+            &ProxyError::AuthError("xAI OAuth 认证失败".to_string()),
+            &provider,
+        ),
+        ErrorCategory::NonRetryable
+    );
+    assert_eq!(
+        RequestForwarder::categorize_proxy_error(
+            &ProxyError::UpstreamError {
+                status: 401,
+                body: None,
+            },
+            &provider,
+        ),
+        ErrorCategory::Retryable
+    );
+}
+
+#[test]
+fn single_provider_has_no_terminal_all_failed_log() {
+    assert!(build_terminal_failure_log(1, 1, None).is_none());
+}
+
+#[test]
+fn multi_provider_terminal_log_contains_last_error_summary() {
+    let error = ProxyError::ForwardFailed("connection reset by peer".to_string());
+
+    let (code, message) =
+        build_terminal_failure_log(2, 2, Some(&error)).expect("expected terminal log");
+
+    assert_eq!(code, log_fwd::ALL_PROVIDERS_FAILED);
+    assert!(message.contains("已尝试 2/2 个 Provider，均失败"));
+    assert!(message.contains("connection reset by peer"));
+}
+
+#[test]
+fn summarize_upstream_body_prefers_json_message() {
+    let body = json!({
+        "error": {
+            "message": "invalid_request_error: unsupported field"
+        },
+        "request_id": "req_123"
+    });
+
+    let summary = summarize_upstream_body(&body.to_string());
+
+    assert_eq!(summary, "invalid_request_error: unsupported field");
+}
+
+#[test]
+fn summarize_text_for_log_collapses_whitespace_and_truncates() {
+    let summary = summarize_text_for_log("line1\n\n line2   line3", 12);
+
+    assert_eq!(summary, "line1 line2...");
+}
+
+#[test]
+fn local_proxy_body_overrides_deep_merge_final_body_without_stream() {
+    let mut body = json!({
+        "model": "before",
+        "stream": false,
+        "metadata": { "keep": true, "temperature": 1 },
+        "messages": [{ "role": "user", "content": "hello" }]
+    });
+    let overrides = LocalProxyRequestOverrides {
+        headers: std::collections::HashMap::new(),
+        body: Some(json!({
+            "model": "after",
+            "stream": true,
+            "metadata": { "temperature": 0.2, "top_p": 0.9 },
+            "messages": []
+        })),
+    };
+
+    assert!(apply_local_proxy_body_overrides(&mut body, &overrides));
+    assert_eq!(body["model"], "after");
+    assert_eq!(body["stream"], false);
+    assert_eq!(body["metadata"]["keep"], true);
+    assert_eq!(body["metadata"]["temperature"], 0.2);
+    assert_eq!(body["metadata"]["top_p"], 0.9);
+    assert_eq!(body["messages"], json!([]));
+}
+
+#[test]
+fn local_proxy_header_overrides_replace_allowed_headers_only() {
+    let mut headers = http::HeaderMap::new();
+    headers.insert(
+        http::header::USER_AGENT,
+        http::HeaderValue::from_static("original"),
+    );
+    headers.insert(
+        http::header::AUTHORIZATION,
+        http::HeaderValue::from_static("Bearer good"),
+    );
+    headers.insert(
+        http::header::CONTENT_TYPE,
+        http::HeaderValue::from_static("application/json"),
+    );
+    let overrides = LocalProxyRequestOverrides {
+        headers: std::collections::HashMap::from([
+            ("User-Agent".to_string(), "custom".to_string()),
+            ("X-Test".to_string(), "ok".to_string()),
+            ("Authorization".to_string(), "Bearer bad".to_string()),
+            ("Content-Type".to_string(), "text/plain".to_string()),
+            ("X-Bad".to_string(), "bad\nvalue".to_string()),
+        ]),
+        body: None,
+    };
+
+    apply_local_proxy_header_overrides(&mut headers, Some(&overrides), false);
+    assert_eq!(
+        headers
+            .get(http::header::USER_AGENT)
+            .and_then(|value| value.to_str().ok()),
+        Some("custom")
+    );
+    assert_eq!(
+        headers
+            .get(http::header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok()),
+        Some("Bearer good")
+    );
+    assert_eq!(
+        headers
+            .get(http::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok()),
+        Some("application/json")
+    );
+    assert_eq!(
+        headers.get("x-test").and_then(|value| value.to_str().ok()),
+        Some("ok")
+    );
+    assert!(headers.get("x-bad").is_none());
+}
+
+#[test]
+fn local_proxy_header_overrides_are_skipped_for_copilot() {
+    let mut headers = http::HeaderMap::new();
+    headers.insert(
+        http::header::USER_AGENT,
+        http::HeaderValue::from_static("copilot"),
+    );
+    let overrides = LocalProxyRequestOverrides {
+        headers: std::collections::HashMap::from([(
+            "User-Agent".to_string(),
+            "custom".to_string(),
+        )]),
+        body: None,
+    };
+
+    apply_local_proxy_header_overrides(&mut headers, Some(&overrides), true);
+    assert_eq!(
+        headers
+            .get(http::header::USER_AGENT)
+            .and_then(|value| value.to_str().ok()),
+        Some("copilot")
+    );
+}
+
+#[test]
+fn rewrite_claude_transform_endpoint_strips_beta_for_chat_completions() {
+    let (endpoint, passthrough_query) = rewrite_claude_transform_endpoint(
+        "/v1/messages?beta=true&foo=bar",
+        "openai_chat",
+        false,
+        &serde_json::json!({}),
+    );
+
+    assert_eq!(endpoint, "/v1/chat/completions?foo=bar");
+    assert_eq!(passthrough_query.as_deref(), Some("foo=bar"));
+}
+
+#[test]
+fn rewrite_claude_transform_endpoint_strips_beta_for_responses() {
+    let (endpoint, passthrough_query) = rewrite_claude_transform_endpoint(
+        "/claude/v1/messages?beta=true&x-id=1",
+        "openai_responses",
+        false,
+        &serde_json::json!({}),
+    );
+
+    assert_eq!(endpoint, "/v1/responses?x-id=1");
+    assert_eq!(passthrough_query.as_deref(), Some("x-id=1"));
+}
+
+#[test]
+fn rewrite_claude_transform_endpoint_uses_copilot_path() {
+    let (endpoint, passthrough_query) = rewrite_claude_transform_endpoint(
+        "/v1/messages?beta=true&x-id=1",
+        "anthropic",
+        true,
+        &serde_json::json!({}),
+    );
+
+    assert_eq!(endpoint, "/chat/completions?x-id=1");
+    assert_eq!(passthrough_query.as_deref(), Some("x-id=1"));
+}
+
+#[test]
+fn rewrite_claude_transform_endpoint_uses_copilot_responses_path() {
+    let (endpoint, passthrough_query) = rewrite_claude_transform_endpoint(
+        "/v1/messages?beta=true&x-id=1",
+        "openai_responses",
+        true,
+        &serde_json::json!({}),
+    );
+
+    assert_eq!(endpoint, "/v1/responses?x-id=1");
+    assert_eq!(passthrough_query.as_deref(), Some("x-id=1"));
+}
+
+#[test]
+fn append_query_to_full_url_preserves_existing_query_string() {
+    let url = append_query_to_full_url("https://relay.example/api?foo=bar", Some("x-id=1"));
+
+    assert_eq!(url, "https://relay.example/api?foo=bar&x-id=1");
+}
+
+#[test]
+fn alpha_search_rewrites_known_full_responses_urls() {
+    let cases = [
+            (
+                "https://relay.example/Gateway/%2F/v1/Responses/Compact/?api-version=CaseValue#fragment",
+                "https://relay.example/Gateway/%2F/v1/alpha/search?api-version=CaseValue&client_version=0.144.6",
+            ),
+            (
+                "https://relay.example/v1/responses",
+                "https://relay.example/v1/alpha/search?client_version=0.144.6",
+            ),
+            (
+                "https://relay.example/backend-api/codex/responses/compact/",
+                "https://relay.example/backend-api/codex/alpha/search?client_version=0.144.6",
+            ),
+            (
+                "https://relay.example/custom/%2F/v1/responses?api-version=2026-07",
+                "https://relay.example/custom/%2F/v1/alpha/search?api-version=2026-07&client_version=0.144.6",
+            ),
+        ];
+
+    for (base_url, expected) in cases {
+        assert_eq!(
+            rewrite_codex_standalone_full_url(
+                base_url,
+                Some("client_version=0.144.6"),
+                CodexStandaloneEndpoint::AlphaSearch,
+            )
+            .expect("known Responses full URL should be rewritable"),
+            expected
+        );
+    }
+}
+
+#[test]
+fn images_generations_rewrites_known_full_codex_urls() {
+    let cases = [
+            (
+                "https://relay.example/Gateway/v1/Images/Edits/?api-version=CaseValue#fragment",
+                "https://relay.example/Gateway/v1/images/generations?api-version=CaseValue&client_version=0.145.0",
+            ),
+            (
+                "https://relay.example/v1/responses",
+                "https://relay.example/v1/images/generations?client_version=0.145.0",
+            ),
+            (
+                "https://relay.example/backend-api/codex/responses/compact/",
+                "https://relay.example/backend-api/codex/images/generations?client_version=0.145.0",
+            ),
+            (
+                "https://relay.example/custom/%2F/v1/responses?api-version=2026-07",
+                "https://relay.example/custom/%2F/v1/images/generations?api-version=2026-07&client_version=0.145.0",
+            ),
+            (
+                "https://relay.example/v1/chat/completions?api-version=2026-07",
+                "https://relay.example/v1/images/generations?api-version=2026-07&client_version=0.145.0",
+            ),
+            (
+                "https://relay.example/v1/images/edits",
+                "https://relay.example/v1/images/generations?client_version=0.145.0",
+            ),
+        ];
+
+    for (base_url, expected) in cases {
+        assert_eq!(
+            rewrite_codex_standalone_full_url(
+                base_url,
+                Some("client_version=0.145.0"),
+                CodexStandaloneEndpoint::ImagesGenerations,
+            )
+            .expect("known Codex full URL should be rewritable"),
+            expected
+        );
+    }
+}
+
+#[test]
+fn images_generations_preserves_existing_full_images_url() {
+    let url = rewrite_codex_standalone_full_url(
+        "https://relay.example/v1/images/generations?api-version=2026-07",
+        Some("client_version=0.145.0"),
+        CodexStandaloneEndpoint::ImagesGenerations,
+    )
+    .expect("full Images URL should be preserved");
+
+    assert_eq!(
+        url,
+        "https://relay.example/v1/images/generations?api-version=2026-07&client_version=0.145.0"
+    );
+}
+
+#[test]
+fn images_generations_rejects_opaque_full_url_instead_of_misrouting_payload() {
+    let error = rewrite_codex_standalone_full_url(
+        "https://relay.example/custom/rpc-endpoint",
+        Some("client_version=0.145.0"),
+        CodexStandaloneEndpoint::ImagesGenerations,
+    )
+    .expect_err("opaque endpoint must fail closed");
+
+    assert!(matches!(
+        error,
+        ProxyError::ConfigError(message)
+            if message.contains("cannot derive /images/generations")
+    ));
+}
+
+#[test]
+fn codex_standalone_endpoint_recognizes_images_edits() {
+    assert!(matches!(
+        CodexStandaloneEndpoint::from_effective_endpoint("/images/edits?client_version=0.145.0"),
+        Some(CodexStandaloneEndpoint::ImagesEdits)
+    ));
+    // Codex ImageGen never calls the variations route; keep it unrouted.
+    assert!(CodexStandaloneEndpoint::from_effective_endpoint("/images/variations").is_none());
+}
+
+#[test]
+fn images_edits_rewrites_known_full_codex_urls() {
+    let cases = [
+            (
+                "https://relay.example/Gateway/v1/Chat/Completions/?api-version=CaseValue#fragment",
+                "https://relay.example/Gateway/v1/images/edits?api-version=CaseValue&client_version=0.145.0",
+            ),
+            (
+                "https://relay.example/v1/responses",
+                "https://relay.example/v1/images/edits?client_version=0.145.0",
+            ),
+            (
+                "https://relay.example/backend-api/codex/responses/compact/",
+                "https://relay.example/backend-api/codex/images/edits?client_version=0.145.0",
+            ),
+            (
+                "https://relay.example/v1/chat/completions?api-version=2026-07",
+                "https://relay.example/v1/images/edits?api-version=2026-07&client_version=0.145.0",
+            ),
+            (
+                "https://relay.example/v1/images/generations?api-version=2026-07",
+                "https://relay.example/v1/images/edits?api-version=2026-07&client_version=0.145.0",
+            ),
+        ];
+
+    for (base_url, expected) in cases {
+        assert_eq!(
+            rewrite_codex_standalone_full_url(
+                base_url,
+                Some("client_version=0.145.0"),
+                CodexStandaloneEndpoint::ImagesEdits,
+            )
+            .expect("known Codex full URL should be rewritable"),
+            expected
+        );
+    }
+}
+
+#[test]
+fn images_edits_preserves_existing_full_edits_url() {
+    let url = rewrite_codex_standalone_full_url(
+        "https://relay.example/v1/images/edits?api-version=2026-07",
+        Some("client_version=0.145.0"),
+        CodexStandaloneEndpoint::ImagesEdits,
+    )
+    .expect("full Images edits URL should be preserved");
+
+    assert_eq!(
+        url,
+        "https://relay.example/v1/images/edits?api-version=2026-07&client_version=0.145.0"
+    );
+}
+
+#[test]
+fn images_edits_rejects_opaque_full_url_instead_of_misrouting_payload() {
+    let error = rewrite_codex_standalone_full_url(
+        "https://relay.example/custom/rpc-endpoint",
+        Some("client_version=0.145.0"),
+        CodexStandaloneEndpoint::ImagesEdits,
+    )
+    .expect_err("opaque endpoint must fail closed");
+
+    assert!(matches!(
+        error,
+        ProxyError::ConfigError(message)
+            if message.contains("cannot derive /images/edits")
+    ));
+}
+
+#[test]
+fn alpha_search_rejects_opaque_full_url_instead_of_misrouting_payload() {
+    let error = rewrite_codex_standalone_full_url(
+        "https://relay.example/custom/rpc-endpoint",
+        Some("client_version=0.144.6"),
+        CodexStandaloneEndpoint::AlphaSearch,
+    )
+    .expect_err("opaque endpoint must fail closed");
+
+    assert!(matches!(
+        error,
+        ProxyError::ConfigError(message)
+            if message.contains("cannot derive /alpha/search")
+    ));
+}
+
+#[test]
+fn force_identity_for_stream_flag_requests() {
+    let headers = HeaderMap::new();
+
+    assert!(should_force_identity_encoding(
+        "/v1/responses",
+        &json!({ "stream": true }),
+        &headers
+    ));
+}
+
+#[test]
+fn force_identity_for_gemini_stream_endpoints() {
+    let headers = HeaderMap::new();
+
+    assert!(should_force_identity_encoding(
+        "/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse",
+        &json!({ "model": "gemini-2.5-pro" }),
+        &headers
+    ));
+}
+
+#[test]
+fn force_identity_for_sse_accept_header() {
+    let mut headers = HeaderMap::new();
+    headers.insert(ACCEPT, HeaderValue::from_static("text/event-stream"));
+
+    assert!(should_force_identity_encoding(
+        "/v1/responses",
+        &json!({ "model": "gpt-5" }),
+        &headers
+    ));
+}
+
+#[test]
+fn non_streaming_requests_allow_automatic_compression() {
+    let headers = HeaderMap::new();
+
+    assert!(!should_force_identity_encoding(
+        "/v1/responses",
+        &json!({ "model": "gpt-5" }),
+        &headers
+    ));
+}
+
+#[test]
+fn rewrite_codex_responses_endpoint_to_chat_preserves_query() {
+    let (endpoint, passthrough_query) =
+        rewrite_codex_responses_endpoint_to_chat("/v1/responses?foo=bar");
+
+    assert_eq!(endpoint, "/chat/completions?foo=bar");
+    assert_eq!(passthrough_query.as_deref(), Some("foo=bar"));
+}
+
+#[test]
+fn rewrite_codex_responses_compact_endpoint_to_chat_preserves_query() {
+    let (endpoint, passthrough_query) =
+        rewrite_codex_responses_endpoint_to_chat("/v1/responses/compact?foo=bar");
+
+    assert_eq!(endpoint, "/chat/completions?foo=bar");
+    assert_eq!(passthrough_query.as_deref(), Some("foo=bar"));
+}
+
+#[test]
+fn managed_account_upstream_rejects_proxy_managed_placeholder_header() {
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        "authorization",
+        HeaderValue::from_static("Bearer PROXY_MANAGED"),
+    );
+
+    let err = reject_proxy_placeholder_for_managed_account_upstream(
+        "https://api.githubcopilot.com/chat/completions",
+        &headers,
+    )
+    .expect_err("placeholder should be rejected before upstream");
+
+    assert!(matches!(
+        err,
+        ProxyError::AuthError(message) if message.contains("PROXY_MANAGED")
+    ));
+
+    let xai_err = reject_proxy_placeholder_for_managed_account_upstream(
+        "https://api.x.ai/v1/responses",
+        &headers,
+    )
+    .expect_err("xAI placeholder should be rejected before upstream");
+    assert!(matches!(
+        xai_err,
+        ProxyError::AuthError(message) if message.contains("PROXY_MANAGED")
+    ));
+}
+
+#[test]
+fn codex_oauth_upstream_rejects_proxy_managed_placeholder_header() {
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        "authorization",
+        HeaderValue::from_static("Bearer PROXY_MANAGED"),
+    );
+
+    let err = reject_proxy_placeholder_for_managed_account_upstream(
+        "https://chatgpt.com/backend-api/codex/responses",
+        &headers,
+    )
+    .expect_err("placeholder should be rejected before upstream");
+
+    assert!(matches!(
+        err,
+        ProxyError::AuthError(message) if message.contains("PROXY_MANAGED")
+    ));
+}
+
+#[test]
+fn non_managed_upstream_allows_proxy_managed_placeholder_guard() {
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        "authorization",
+        HeaderValue::from_static("Bearer PROXY_MANAGED"),
+    );
+
+    reject_proxy_placeholder_for_managed_account_upstream(
+        "https://api.example.com/v1/messages",
+        &headers,
+    )
+    .expect("guard is scoped to managed-account upstreams");
+}
+
+#[test]
+fn codex_anthropic_routing_helpers_preserve_query_and_strip_fingerprints() {
+    let (endpoint, query) = rewrite_codex_responses_endpoint_to_anthropic("/responses?beta=true");
+    assert_eq!(endpoint, "/v1/messages?beta=true");
+    assert_eq!(query.as_deref(), Some("beta=true"));
+    assert!(base_url_is_full_endpoint(
+        "https://example.com/api/v1/messages?x=1",
+        "/v1/messages"
+    ));
+    assert!(is_codex_client_fingerprint_header("x-stainless-runtime"));
+    assert!(!is_codex_client_fingerprint_header("anthropic-version"));
+    assert!(is_codex_client_fingerprint_header("version"));
+    // 聚合请求发往原生 Responses 第三方：只保留非身份的 beta 标记
+    assert!(!should_strip_codex_client_fingerprint_header(
+        "x-codex-beta-features",
+        "/v1/responses",
+        false,
+        false,
+        true,
+        false,
+        false
+    ));
+    assert!(should_strip_codex_client_fingerprint_header(
+        "x-codex-beta-features",
+        "/v1/responses",
+        false,
+        true,
+        true,
+        false,
+        false
+    ));
+    assert!(should_strip_codex_client_fingerprint_header(
+        "x-codex-turn-state",
+        "/v1/responses",
+        false,
+        false,
+        true,
+        false,
+        false
+    ));
+    assert!(should_strip_codex_client_fingerprint_header(
+        "x-codex-beta-features",
+        "/v1/responses",
+        true,
+        false,
+        false,
+        false,
+        false
+    ));
+    assert_eq!(strip_one_m_suffix("claude-opus-4-6[1m]"), "claude-opus-4-6");
+}
+
+#[test]
+fn anthropic_2xx_error_envelope_is_retryable() {
+    assert_eq!(
+        codex_anthropic_error_envelope_message(
+            br#"{"type":"error","error":{"type":"overloaded_error","message":"busy"}}"#
+        )
+        .as_deref(),
+        Some("overloaded_error: busy")
+    );
+}
+
+#[test]
+fn official_codex_rejects_placeholder_and_auth_failures_do_not_failover() {
+    let mut provider = Provider::with_id(
+        crate::database::CODEX_OFFICIAL_PROVIDER_ID.to_string(),
+        "OpenAI Official".to_string(),
+        json!({ "auth": {}, "config": "" }),
+        None,
+    );
+    provider.category = Some("official".to_string());
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        http::header::AUTHORIZATION,
+        HeaderValue::from_static("Bearer PROXY_MANAGED"),
+    );
+    assert!(matches!(
+        validate_codex_official_authorization(&headers, &provider, None, None),
+        Err(ProxyError::AuthError(message)) if message.contains("重启 Codex")
+    ));
+    assert_eq!(
+        RequestForwarder::categorize_proxy_error(
+            &ProxyError::UpstreamError {
+                status: 401,
+                body: None,
+            },
+            &provider,
+        ),
+        ErrorCategory::NonRetryable
+    );
+}
+
+/// Codex → Copilot 用例（上游 f9db9f70、9403960f）：只测纯函数，不构造转发器。
+fn copilot_test_provider(provider_type: Option<&str>) -> Provider {
+    let mut provider = Provider::with_id(
+        "copilot-test".to_string(),
+        "Copilot".to_string(),
+        json!({}),
+        None,
+    );
+    provider.meta = provider_type.map(|provider_type| crate::provider::ProviderMeta {
+        provider_type: Some(provider_type.to_string()),
+        ..Default::default()
+    });
+    provider
+}
+
+#[test]
+fn anthropic_rectifiers_cover_copilot_native_messages() {
+    for provider_type in [
+        ProviderType::Claude,
+        ProviderType::ClaudeAuth,
+        ProviderType::GitHubCopilot,
+    ] {
+        assert!(uses_anthropic_rectifiers(provider_type));
+    }
+    for provider_type in [
+        ProviderType::Codex,
+        ProviderType::OpenRouter,
+        ProviderType::CodexOAuth,
+    ] {
+        assert!(!uses_anthropic_rectifiers(provider_type));
+    }
+}
+
+#[test]
+fn copilot_transport_selects_protocol_by_vendor_and_endpoints() {
+    let messages = vec!["/v1/messages".to_string(), "/chat/completions".to_string()];
+    let chat_only = vec!["/chat/completions".to_string()];
+    assert_eq!(
+        copilot_api_format_for_model(Some("OpenAI"), &chat_only),
+        "openai_responses"
+    );
+    assert_eq!(
+        copilot_api_format_for_model(Some("Anthropic"), &messages),
+        "anthropic"
+    );
+    assert_eq!(
+        copilot_api_format_for_model(Some("Anthropic"), &chat_only),
+        "openai_chat"
+    );
+    assert_eq!(
+        copilot_api_format_for_model(Some("Anthropic"), &[]),
+        "openai_chat"
+    );
+    assert_eq!(copilot_api_format_for_model(None, &messages), "openai_chat");
+}
+
+#[test]
+fn copilot_unversioned_url_does_not_add_v1_prefix() {
+    assert_eq!(
+        build_copilot_unversioned_url(
+            "https://api.githubcopilot.com/",
+            "/chat/completions?client_version=0.149"
+        ),
+        "https://api.githubcopilot.com/chat/completions?client_version=0.149"
+    );
+    assert_eq!(
+        build_copilot_unversioned_url(
+            "https://api.githubcopilot.com",
+            "/responses?client_version=0.149"
+        ),
+        "https://api.githubcopilot.com/responses?client_version=0.149"
+    );
+}
+
+#[test]
+fn codex_copilot_lookup_errors_preserve_cause_and_allow_failover() {
+    let copilot = copilot_test_provider(Some("github_copilot"));
+    for (cause, expected_kind) in [
+        (CopilotAuthError::AuthorizationPending, "auth"),
+        (CopilotAuthError::AccessDenied, "auth"),
+        (CopilotAuthError::ExpiredToken, "auth"),
+        (CopilotAuthError::GitHubTokenInvalid, "auth"),
+        (CopilotAuthError::NoCopilotSubscription, "auth"),
+        (CopilotAuthError::AccountNotFound("missing".into()), "auth"),
+        (
+            CopilotAuthError::NetworkError("connection reset".into()),
+            "upstream",
+        ),
+        (
+            CopilotAuthError::CopilotTokenFetchFailed("models HTTP 503".into()),
+            "upstream",
+        ),
+        (
+            CopilotAuthError::ParseError("invalid models JSON".into()),
+            "config",
+        ),
+        (
+            CopilotAuthError::IoError("permission denied".into()),
+            "config",
+        ),
+    ] {
+        let cause_text = cause.to_string();
+        let error = codex_copilot_lookup_error("gpt-5.5", cause);
+        let (kind, message) = match &error {
+            ProxyError::AuthError(message) => ("auth", message),
+            ProxyError::ForwardFailed(message) => ("upstream", message),
+            ProxyError::ConfigError(message) => ("config", message),
+            _ => panic!("unexpected capability error: {error}"),
+        };
+        assert_eq!(kind, expected_kind, "{error}");
+        assert!(message.contains(&cause_text), "{message}");
+        assert!(message.contains("gpt-5.5"), "{message}");
+        assert!(!message.contains("unavailable"), "{message}");
+        assert_eq!(
+            RequestForwarder::categorize_proxy_error(&error, &copilot),
+            ErrorCategory::Retryable
+        );
+    }
+}
+
+#[test]
+fn codex_copilot_unavailable_model_is_provider_scoped() {
+    let copilot = copilot_test_provider(Some("github_copilot"));
+    for api_format in [
+        CodexCopilotApiFormat::Auto,
+        CodexCopilotApiFormat::OpenaiResponses,
+        CodexCopilotApiFormat::OpenaiChat,
+    ] {
+        let mut body = json!({"model": "gpt-6-astra"});
+        let error = apply_codex_copilot_model(&mut body, None, api_format).unwrap_err();
+        assert!(matches!(&error, ProxyError::ConfigError(message)
+                if message.contains("gpt-6-astra") && message.contains("unavailable")));
+        assert_eq!(
+            RequestForwarder::categorize_proxy_error(&error, &copilot),
+            ErrorCategory::Retryable
+        );
+        assert_eq!(body["model"], "gpt-6-astra");
+    }
+}
+
+#[test]
+fn native_responses_rewrites_call_id_less_outputs_for_non_xai_providers() {
+    let provider = test_provider_with_type(None);
+    for call_id in [None, Some(json!(null)), Some(json!("")), Some(json!("  "))] {
+        let mut receipt = json!({
+            "type": "function_call_output", "id": "fco_receipt",
+            "name": "send_message_to_thread", "namespace": "codex_app",
+            "output": "<codex_delegation>Review the diff.</codex_delegation>"
+        });
+        if let Some(call_id) = call_id {
+            receipt["call_id"] = call_id;
+        }
+        let mut body = json!({
+            "model": "gpt-example", "previous_response_id": "resp_previous",
+            "input": [receipt, {
+                "type": "function_call_output", "call_id": "call_previous", "output": "kept"
+            }]
+        });
+        let previous_output = body["input"][1].clone();
+        apply_native_responses_request_compat(&provider, &mut body, false).unwrap();
+        assert_eq!(body["input"][0]["type"], "message");
+        assert_eq!(
+                body["input"][0]["content"][0]["text"],
+                "[tool_result without a matching tool_call]\n<codex_delegation>Review the diff.</codex_delegation>"
+            );
+        assert_eq!(body["input"][1], previous_output);
+        assert_eq!(body["model"], "gpt-example");
+        assert_eq!(body["previous_response_id"], "resp_previous");
+        let once = body.clone();
+        apply_native_responses_request_compat(&provider, &mut body, false).unwrap();
+        assert_eq!(body, once);
+    }
+}
+
+#[test]
+fn native_responses_keeps_official_call_id_less_outputs() {
+    let mut provider = test_provider_with_type(None);
+    provider.category = Some("official".to_string());
+    provider.settings_config = json!({"auth": {}, "config": ""});
+    assert!(super::super::providers::is_codex_official_provider(
+        &provider
+    ));
+    let original = json!({
+        "model": "gpt-example",
+        "input": [{"type": "function_call_output", "name": "automation_update", "output": "receipt"}]
+    });
+    let mut body = original.clone();
+    apply_native_responses_request_compat(&provider, &mut body, false).unwrap();
+    assert_eq!(body, original);
+}
+
+#[test]
+fn native_responses_keeps_hosted_search_and_async_history() {
+    let provider = test_provider_with_type(None);
+    let original = json!({"input": [
+        {"type": "tool_search_output", "execution": "server", "call_id": null,
+         "status": "completed", "tools": [{"type": "function", "name": "lookup"}]},
+        {"type": "function_call", "call_id": "slow", "name": "shell", "arguments": "{}", "async": true},
+        {"type": "message", "role": "assistant", "content": "Still working."},
+        {"type": "message", "role": "user", "content": "Query the flight as well."},
+        {"type": "function_call", "call_id": "fast", "name": "lookup", "arguments": "{}"},
+        {"type": "function_call_output", "call_id": "fast", "output": "flight"},
+        {"type": "function_call_output", "call_id": "slow", "output": "done"}
+    ]});
+    let mut body = original.clone();
+    apply_native_responses_request_compat(&provider, &mut body, false).unwrap();
+    assert_eq!(body, original);
+}
+
+/// 官方 ChatGPT 后端认 `output.encrypted_content`；转 Chat / Anthropic 的路径本来就不带它。
+/// 三条都跳过，其余原生 Responses 的 Codex 请求都要去掉（#9042）。
+#[test]
+fn private_include_marker_gate_skips_official_and_converted_requests() {
+    let mut third_party = test_provider_with_type(None);
+    third_party.settings_config = json!({
+        "config": "base_url = \"https://relay.example.com/v1\""
+    });
+    let mut official = third_party.clone();
+    official.id = crate::database::CODEX_OFFICIAL_PROVIDER_ID.to_string();
+    official.category = Some("official".to_string());
+
+    assert!(should_drop_codex_private_include_markers(
+        &AppType::Codex,
+        &third_party,
+        false,
+        false
+    ));
+    assert!(!should_drop_codex_private_include_markers(
+        &AppType::Codex,
+        &official,
+        false,
+        false
+    ));
+    // 转 Chat / 转 Anthropic 的路径不带原生 Responses 字段。
+    assert!(!should_drop_codex_private_include_markers(
+        &AppType::Codex,
+        &third_party,
+        true,
+        false
+    ));
+    assert!(!should_drop_codex_private_include_markers(
+        &AppType::Codex,
+        &third_party,
+        false,
+        true
+    ));
+    // Grok Build 走 xAI 自己的清洗，不归这里管。
+    assert!(!should_drop_codex_private_include_markers(
+        &AppType::GrokBuild,
+        &third_party,
+        false,
+        false
+    ));
+}
+
+fn test_provider_with_type(provider_type: Option<&str>) -> Provider {
+    let mut provider = Provider::with_id(
+        "provider-1".to_string(),
+        "Provider 1".to_string(),
+        json!({}),
+        None,
+    );
+    provider.meta = provider_type.map(|value| crate::provider::ProviderMeta {
+        provider_type: Some(value.to_string()),
+        ..Default::default()
+    });
+    provider
+}
+
+#[test]
+fn copilot_grok_native_request_reuses_xai_compat_without_model_fallback() {
+    let mut copilot = test_provider_with_type(Some("github_copilot"));
+    copilot.settings_config = json!({
+        "config": "model = \"gpt-6.1-sol\"",
+        "modelCatalog": {"models": [{"model": "gpt-6.1-sol"}]}
+    });
+    let mut body = grok_desktop_request("grok-4.7");
+    let reasoning = body["reasoning"].clone();
+    apply_native_responses_request_compat(&copilot, &mut body, false).unwrap();
+
+    assert_eq!(body["model"], "grok-4.7");
+    assert_eq!(body["reasoning"], reasoning);
+    assert!(body.get("safety_identifier").is_none());
+    assert!(body.get("prompt_cache_retention").is_none());
+    assert_eq!(body["tools"].as_array().unwrap().len(), 1);
+    assert_eq!(body["tools"][0]["type"], "function");
+    assert_eq!(body["tools"][0]["name"], "diagnostic__ping");
+    assert_eq!(body["tools"][0]["parameters"]["type"], "object");
+    assert!(body["tools"][0]["parameters"].get("anyOf").is_none());
+    assert!(body["tools"][0].get("external_web_access").is_none());
+    assert_eq!(body["input"][0]["name"], "diagnostic__ping");
+    assert!(body["input"][0].get("namespace").is_none());
+    assert_eq!(body["input"][0]["call_id"], "call_1");
+    assert_eq!(body["input"][1]["output"], "pong");
+    assert_eq!(body["input"][2]["type"], "message");
+    assert_eq!(body["input"][2]["content"][0]["text"], "Continue.");
+
+    let sanitized = body.clone();
+    apply_native_responses_request_compat(&copilot, &mut body, false).unwrap();
+    assert_eq!(body, sanitized);
+}
+
+fn grok_desktop_request(model: &str) -> Value {
+    json!({
+        "model": model,
+        "stream": true,
+        "reasoning": {"effort": "high"},
+        "safety_identifier": "diagnostic",
+        "prompt_cache_retention": "24h",
+        "tools": [
+            {"type": "namespace", "name": "diagnostic", "tools": [
+                {"type": "function", "name": "ping", "external_web_access": false,
+                 "parameters": {"anyOf": [
+                     {"type": "object", "properties": {"count": {"type": "integer"}}},
+                     {"type": "null"}
+                 ]}}
+            ]},
+            {"type": "tool_search"}
+        ],
+        "input": [
+            {"type": "function_call", "namespace": "diagnostic", "name": "ping",
+             "call_id": "call_1", "arguments": "{\"count\":1}"},
+            {"type": "function_call_output", "call_id": "call_1", "output": "pong"},
+            {"type": "agent_message", "content": [{"type": "input_text", "text": "Continue."}]}
+        ]
+    })
+}
+
+#[test]
+fn native_grok_compat_leaves_other_copilot_models_and_providers_unchanged() {
+    for provider_type in [Some("github_copilot"), None] {
+        let provider = test_provider_with_type(provider_type);
+        for model in ["gpt-6.1-sol", "claude-sonnet-4.6", "grok-4.7"] {
+            if provider_type == Some("github_copilot") && model == "grok-4.7" {
+                continue;
+            }
+            let original = grok_desktop_request(model);
+            let mut body = original.clone();
+            apply_native_responses_request_compat(&provider, &mut body, false).unwrap();
+            assert_eq!(body, original, "{provider_type:?}: {model}");
+        }
+    }
+}
+
+#[test]
+fn direct_xai_model_fallback_and_stack_preservation_are_unchanged() {
+    let mut xai = test_provider_with_type(Some("xai_oauth"));
+    xai.settings_config = json!({"config": "model = \"grok-4.5\""});
+    for keep_resolved_model in [false, true] {
+        let mut body = grok_desktop_request("gpt-subagent");
+        body["presence_penalty"] = json!(1);
+        apply_native_responses_request_compat(&xai, &mut body, keep_resolved_model).unwrap();
+        assert_eq!(body["tools"][0]["type"], "function");
+        if keep_resolved_model {
+            assert_eq!(body["model"], "gpt-subagent");
+            assert_eq!(body["presence_penalty"], 1);
+        } else {
+            assert_eq!(body["model"], "grok-4.5");
+            assert!(body.get("presence_penalty").is_none());
+        }
+    }
+}
+
+#[test]
+fn copilot_grok_namespace_collisions_keep_the_existing_error() {
+    let copilot = test_provider_with_type(Some("github_copilot"));
+    let mut body = grok_desktop_request("grok-4.7");
+    body["tools"].as_array_mut().unwrap().push(json!({
+        "type": "function", "name": "diagnostic__ping",
+        "parameters": {"type": "object", "properties": {}}
+    }));
+    let original = body.clone();
+    let error = apply_native_responses_request_compat(&copilot, &mut body, false).unwrap_err();
+    assert!(matches!(error, ProxyError::TransformError(message) if message.contains("collides")));
+    assert_eq!(body, original);
+}
+
+#[test]
+fn codex_failover_model_mapping_skips_standalone_endpoints() {
+    assert!(!maps_codex_failover_model(
+        false,
+        &AppType::Codex,
+        "/responses"
+    ));
+    for endpoint in ["/responses", "/responses/compact", "/chat/completions"] {
+        assert!(
+            maps_codex_failover_model(true, &AppType::Codex, endpoint),
+            "{endpoint}"
+        );
+    }
+    for endpoint in [
+        "/images/generations",
+        "/images/edits",
+        "/images/generations?client_version=0.145.0",
+        "/alpha/search",
+    ] {
+        assert!(
+            !maps_codex_failover_model(true, &AppType::Codex, endpoint),
+            "{endpoint}"
+        );
+    }
+    assert!(!maps_codex_failover_model(
+        true,
+        &AppType::GrokBuild,
+        "/responses"
+    ));
+}
+
+#[test]
+fn chatgpt_identity_reaches_only_official_or_managed_account_upstreams() {
+    let strip = |key: &str, passthrough: bool, unmanaged: bool| {
+        should_strip_codex_client_fingerprint_header(
+            key,
+            "/responses",
+            false,
+            false,
+            false,
+            passthrough,
+            unmanaged,
+        )
+    };
+    for key in ["chatgpt-account-id", "x-oai-attestation", "version"] {
+        assert!(strip(key, false, true), "{key} to a third party");
+        assert!(!strip(key, true, true), "{key} to the official upstream");
+        assert!(
+            !strip(key, false, false),
+            "{key} to a managed ChatGPT account"
+        );
+    }
+    for key in [
+        "session_id",
+        "originator",
+        "x-codex-turn-state",
+        "openai-beta",
+    ] {
+        assert!(!strip(key, false, true), "{key} is not account identity");
+    }
+}
+
+#[test]
+fn codex_copilot_metadata_selects_advertised_transport_at_forwarding_seam() {
+    use super::super::providers::copilot_auth::CopilotModel;
+    use super::super::providers::copilot_model_map::resolve_model_with_format;
+    use crate::provider::ProviderMeta;
+
+    let copilot = copilot_test_provider(Some("github_copilot"));
+    for (metadata, endpoints, expected) in [
+        (
+            json!({}),
+            vec!["/responses", "/chat/completions"],
+            Some((CopilotProtocol::Responses, "/responses")),
+        ),
+        (
+            json!({"apiFormat": "openai_chat"}),
+            vec!["/v1/chat/completions", "/v1/responses"],
+            Some((CopilotProtocol::Responses, "/v1/responses")),
+        ),
+        (
+            json!({"apiFormat": "openai_responses"}),
+            vec!["/chat/completions"],
+            Some((CopilotProtocol::Chat, "/chat/completions")),
+        ),
+        (
+            json!({"codexCopilotApiFormat": "auto"}),
+            vec!["/chat/completions", "/responses"],
+            Some((CopilotProtocol::Responses, "/responses")),
+        ),
+        (
+            json!({"codexCopilotApiFormat": "auto"}),
+            vec!["/v1/messages", "/v1/chat/completions"],
+            Some((CopilotProtocol::Chat, "/v1/chat/completions")),
+        ),
+        (
+            json!({"codexCopilotApiFormat": "openai_chat"}),
+            vec!["/responses", "/chat/completions"],
+            Some((CopilotProtocol::Chat, "/chat/completions")),
+        ),
+        (
+            json!({"apiFormat": "openai_responses", "codexCopilotApiFormat": "openai_chat"}),
+            vec!["/v1/responses", "/v1/chat/completions"],
+            Some((CopilotProtocol::Chat, "/v1/chat/completions")),
+        ),
+        (
+            json!({"codexCopilotApiFormat": "openai_responses"}),
+            vec!["/chat/completions", "/responses"],
+            Some((CopilotProtocol::Responses, "/responses")),
+        ),
+        (
+            json!({"apiFormat": "openai_chat", "codexCopilotApiFormat": "openai_responses"}),
+            vec!["/v1/chat/completions", "/v1/responses/"],
+            Some((CopilotProtocol::Responses, "/v1/responses")),
+        ),
+        (
+            json!({"codexCopilotApiFormat": "openai_chat"}),
+            vec!["/responses"],
+            None,
+        ),
+        (
+            json!({"codexCopilotApiFormat": "openai_responses"}),
+            vec!["/v1/chat/completions"],
+            None,
+        ),
+        (
+            json!({"codexCopilotApiFormat": "auto"}),
+            vec!["/v1/messages"],
+            None,
+        ),
+        (
+            json!({"codexCopilotApiFormat": "openai_chat"}),
+            vec!["/v1/messages"],
+            None,
+        ),
+        (
+            json!({"codexCopilotApiFormat": "openai_responses"}),
+            vec![],
+            None,
+        ),
+    ] {
+        let meta: ProviderMeta = serde_json::from_value(metadata.clone()).unwrap();
+        let api_format = CodexCopilotApiFormat::from_meta(Some(&meta));
+        let models = [CopilotModel {
+            id: "gpt-5.6".to_string(),
+            name: "GPT-5.6".to_string(),
+            vendor: "OpenAI".to_string(),
+            model_picker_enabled: false,
+            context_window: Some(400_000),
+            supported_endpoints: endpoints.into_iter().map(str::to_string).collect(),
+            supports_parallel_tool_calls: None,
+            reasoning_effort: None,
+        }];
+        let mut body = json!({"model": "GPT-5.6", "input": "Hello"});
+        let resolved = resolve_model_with_format("GPT-5.6", &models, api_format);
+        let result = apply_codex_copilot_model(&mut body, resolved, api_format);
+        if let Some((protocol, endpoint)) = expected {
+            let transport = result.unwrap();
+            assert_eq!(transport.protocol, protocol, "{metadata}");
+            assert_eq!(transport.endpoint, endpoint, "{metadata}");
+            assert_eq!(body["model"], "gpt-5.6");
+            assert_eq!(body["input"], "Hello");
+            let expected_compact = if protocol == CopilotProtocol::Responses {
+                "/compact"
+            } else {
+                ""
+            };
+            assert_eq!(
+                rewrite_codex_endpoint_for_copilot(
+                    "/v1/responses/compact?x=1",
+                    &transport.endpoint
+                ),
+                (
+                    format!("{endpoint}{expected_compact}?x=1"),
+                    Some("x=1".to_string())
+                ),
+                "{metadata}"
+            );
+        } else {
+            let error = result.unwrap_err();
+            assert_eq!(
+                RequestForwarder::categorize_proxy_error(&error, &copilot),
+                ErrorCategory::Retryable,
+                "{metadata}: {error}"
+            );
+            let ProxyError::ConfigError(message) = error else {
+                panic!("expected provider ConfigError for {metadata}");
+            };
+            assert!(message.contains("gpt-5.6"), "{message}");
+            assert!(message.contains("does not advertise"), "{message}");
+            if api_format != CodexCopilotApiFormat::Auto {
+                assert!(
+                    message.contains(metadata["codexCopilotApiFormat"].as_str().unwrap()),
+                    "{message}"
+                );
+            }
+            assert_eq!(body["model"], "GPT-5.6");
+        }
+    }
+}
+
+#[test]
+fn copilot_endpoint_rewrite_preserves_advertised_version_and_compact() {
+    assert_eq!(
+        rewrite_codex_endpoint_for_copilot("/v1/responses?x=1", "/responses"),
+        ("/responses?x=1".to_string(), Some("x=1".to_string()))
+    );
+    assert_eq!(
+        rewrite_codex_endpoint_for_copilot("/responses", "/v1/responses"),
+        ("/v1/responses".to_string(), None)
+    );
+    assert_eq!(
+        rewrite_codex_endpoint_for_copilot("/v1/responses/compact", "/responses"),
+        ("/responses/compact".to_string(), None)
+    );
+}
+
+#[test]
+fn copilot_detection_via_provider_type() {
+    let provider = copilot_test_provider(Some("github_copilot"));
+    assert!(is_managed_copilot_request(
+        &AppType::Codex,
+        &provider,
+        "https://copilot-api.corp.example.com"
+    ));
+}
+
+#[test]
+fn copilot_detection_via_base_url() {
+    let ordinary = copilot_test_provider(None);
+    assert!(is_managed_copilot_request(
+        &AppType::Claude,
+        &ordinary,
+        "https://api.githubcopilot.com"
+    ));
+    assert!(!is_managed_copilot_request(
+        &AppType::Codex,
+        &ordinary,
+        "https://api.githubcopilot.com"
+    ));
+    assert!(!is_managed_copilot_request(
+        &AppType::Codex,
+        &ordinary,
+        "https://copilot-api.example.com"
+    ));
+    assert!(!is_managed_copilot_request(
+        &AppType::Claude,
+        &ordinary,
+        "https://api.anthropic.com"
+    ));
+}

@@ -21,7 +21,6 @@ export type {
   PiPromptTemplate,
   PiSessionDiscovery,
 } from "./pi";
-export { workspaceApi } from "./workspace";
 export * as modelFetchApi from "./model-fetch";
 export { subscriptionApi } from "./subscription";
 export * as configApi from "./config";

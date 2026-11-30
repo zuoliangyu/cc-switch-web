@@ -1,10 +1,10 @@
 import type * as React from "react";
 import { useMemo, useState, useEffect } from "react";
-import { ChevronDown, ChevronUp } from "lucide-react";
+import { AlertTriangle, ChevronDown, ChevronUp } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { QueryKey } from "@tanstack/react-query";
+import { useQuery, type QueryKey } from "@tanstack/react-query";
 import type { Provider } from "@/types";
-import type { AppId } from "@/lib/api";
+import { authApi, type AppId } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { ProviderCardActions } from "@/components/providers/ProviderCardActions";
 import type {
@@ -251,8 +251,9 @@ export function ProviderCard({
     return true;
   }, [provider.notes, displayUrl, fallbackUrlText]);
 
-  const isBoundCodexOfficial =
-    resolveCodexOfficialIdentity(appId, provider) === "managed_account";
+  const manualNote = provider.notes?.trim() || undefined;
+  const codexOfficialIdentity = resolveCodexOfficialIdentity(appId, provider);
+  const isBoundCodexOfficial = codexOfficialIdentity === "managed_account";
   const isOfficial = isOfficialProvider(provider, appId);
   // Claude 官方卡绑了 Claude 官方账号：副标题写账号，额度按这个号查
   const claudeBoundAccountId =
@@ -298,6 +299,57 @@ export function ProviderCard({
   const isCodexOauth =
     provider.meta?.providerType === PROVIDER_TYPES.CODEX_OAUTH ||
     isBoundCodexOfficial;
+  // Codex OAuth 卡（Codex 官方卡绑了托管账号、别的应用里的 Codex 反代卡）副标题写账号身份：
+  // 绑了就写绑定的号，没绑回落授权中心的默认账号（上游 2abcaa6e 及之前的身份行）
+  const managedCodexAccountId =
+    resolveManagedAccountId(
+      provider.meta,
+      PROVIDER_TYPES.CODEX_OAUTH,
+    )?.trim() || undefined;
+  const {
+    data: codexAuthStatus,
+    isSuccess: isCodexAuthStatusSuccess,
+    isError: isCodexAuthStatusError,
+  } = useQuery({
+    queryKey: ["managed-auth-status", "codex_oauth"],
+    queryFn: () => authApi.authGetStatus("codex_oauth"),
+    enabled: isCodexOauth,
+    staleTime: 30_000,
+  });
+  const managedCodexAccount = codexAuthStatus?.accounts.find(
+    (account) =>
+      account.id ===
+      (managedCodexAccountId ?? codexAuthStatus?.default_account_id),
+  );
+  const providerNameIncludesAccountLogin = Boolean(
+    managedCodexAccount?.login &&
+    (provider.name.trim() === managedCodexAccount.login ||
+      provider.name.trim() ===
+        `OpenAI Official (${managedCodexAccount.login})`),
+  );
+  // Copilot 反代卡和 Codex OAuth 卡同一套写法：副标题（官网地址的位置）写绑定的
+  // GitHub 账号，未绑定时回落授权中心的默认账号；账号读不到就保留原来的网址。
+  const copilotAccountId = isCopilot
+    ? resolveManagedAccountId(
+        provider.meta,
+        PROVIDER_TYPES.GITHUB_COPILOT,
+      )?.trim() || undefined
+    : undefined;
+  const { data: copilotAuthStatus, isSuccess: isCopilotAuthStatusSuccess } =
+    useQuery({
+      queryKey: ["managed-auth-status", "github_copilot"],
+      queryFn: () => authApi.authGetStatus("github_copilot"),
+      enabled: isCopilot,
+      staleTime: 30_000,
+    });
+  const copilotAccount = copilotAuthStatus?.accounts.find(
+    (account) =>
+      account.id ===
+      (copilotAccountId ?? copilotAuthStatus?.default_account_id),
+  );
+  const providerNameIncludesCopilotLogin = Boolean(
+    copilotAccount?.login && provider.name.includes(copilotAccount.login),
+  );
   const isXaiOauth = provider.meta?.providerType === PROVIDER_TYPES.XAI_OAUTH;
   // Antigravity 官方卡绑了授权中心的账号：额度查绑定的号（服务端不支持切号时忽略绑定），
   // 与 AgyOfficialQuotaFooter 一致
@@ -458,7 +510,77 @@ export function ProviderCard({
             )}
           </div>
 
-          {claudeBoundAccountId ? (
+          {codexOfficialIdentity === "native_login" || isCodexOauth ? (
+            <div className="mt-0.5 flex min-w-0 items-center text-xs text-muted-foreground">
+              {codexOfficialIdentity === "native_login" ? (
+                <>
+                  <span className="min-w-0 truncate" title={manualNote}>
+                    {manualNote ??
+                      t("codex.followCodexLoginDescription", {
+                        defaultValue: "账号会随 Codex CLI 当前登录变化",
+                      })}
+                  </span>
+                  {quotaPlan && <PlanSuffix plan={quotaPlan} />}
+                </>
+              ) : managedCodexAccount ? (
+                <>
+                  <span
+                    className="min-w-0 truncate"
+                    title={manualNote ?? managedCodexAccount.login}
+                  >
+                    {manualNote ??
+                      (providerNameIncludesAccountLogin
+                        ? t("codex.openAiAccount", {
+                            defaultValue: "OpenAI 账号",
+                          })
+                        : managedCodexAccount.login)}
+                  </span>
+                  {quotaPlan && <PlanSuffix plan={quotaPlan} />}
+                  {managedCodexAccount.reauth_required && (
+                    <span className="ms-2 inline-flex shrink-0 items-center gap-1 text-amber-600 dark:text-amber-400">
+                      <AlertTriangle className="h-3.5 w-3.5" />
+                      {t("codexOauth.reauthBadge", "需要重新登录")}
+                    </span>
+                  )}
+                </>
+              ) : isCodexAuthStatusError ? (
+                <span className="inline-flex min-w-0 items-center gap-1 text-amber-600 dark:text-amber-400">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">
+                    {t("codex.accountStatusUnavailable", {
+                      defaultValue: "无法读取账号信息",
+                    })}
+                  </span>
+                </span>
+              ) : isCodexAuthStatusSuccess ? (
+                <>
+                  <span className="inline-flex min-w-0 items-center gap-1 text-amber-600 dark:text-amber-400">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">
+                      {t("codex.boundAccountUnavailable", {
+                        defaultValue: "绑定的账号不可用",
+                      })}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    className="ms-2 shrink-0 font-medium text-primary hover:underline"
+                    onClick={() => onEdit(provider)}
+                  >
+                    {t("codex.chooseAccount", {
+                      defaultValue: "选择账号",
+                    })}
+                  </button>
+                </>
+              ) : (
+                <span className="min-w-0 truncate">
+                  {t("codex.accountLoading", {
+                    defaultValue: "正在加载账号…",
+                  })}
+                </span>
+              )}
+            </div>
+          ) : claudeBoundAccountId ? (
             <ClaudeBoundAccountLine
               accountId={claudeBoundAccountId}
               providerName={provider.name}
@@ -471,6 +593,30 @@ export function ProviderCard({
             >
               <span className="min-w-0 truncate">{agyModel}</span>
               {quotaPlan && <PlanSuffix plan={quotaPlan} />}
+            </div>
+          ) : isCopilot && copilotAccount ? (
+            <div className="mt-0.5 flex min-w-0 items-center text-xs text-muted-foreground">
+              <span
+                className="min-w-0 truncate"
+                title={manualNote ?? copilotAccount.login}
+              >
+                {manualNote ??
+                  (providerNameIncludesCopilotLogin
+                    ? t("copilot.githubAccount", {
+                        defaultValue: "GitHub 账号",
+                      })
+                    : copilotAccount.login)}
+              </span>
+              {quotaPlan && <PlanSuffix plan={quotaPlan} />}
+            </div>
+          ) : isCopilot && copilotAccountId && isCopilotAuthStatusSuccess ? (
+            <div className="mt-0.5 flex min-w-0 items-center gap-1 text-xs text-amber-600 dark:text-amber-400">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+              <span className="min-w-0 truncate">
+                {t("copilot.statusUnavailable", {
+                  defaultValue: "状态不可用",
+                })}
+              </span>
             </div>
           ) : (
             displayUrl && (

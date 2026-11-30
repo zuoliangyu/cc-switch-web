@@ -1023,8 +1023,9 @@ export const extractCodexBaseUrl = (
   }
 };
 
-// 与后端 backend/src/codex_config.rs 的 CODEX_RESERVED_MODEL_PROVIDER_IDS 保持同步。
-const CODEX_RESERVED_MODEL_PROVIDER_IDS = new Set([
+// 与后端 backend/src/codex_config.rs 的 CODEX_RESERVED_MODEL_PROVIDER_IDS 相同，
+// tests/config/backendConstants.test.ts 校验两边。
+export const CODEX_RESERVED_MODEL_PROVIDER_IDS = new Set([
   "amazon-bedrock",
   "amazon-bedrock-runtime",
   "openai",

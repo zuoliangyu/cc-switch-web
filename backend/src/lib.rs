@@ -20,6 +20,8 @@ mod database;
 mod dsh_config;
 mod error;
 mod events;
+#[cfg(test)]
+mod frontend_parity_tests;
 mod gemini_config;
 mod gemini_mcp;
 mod grok_config;

@@ -38,7 +38,7 @@ export interface GroupAccountRow {
   details: React.ReactNode[];
   isDefault: boolean;
   needsReauth: boolean;
-  /** 在用这个账号的供应商（第二行末尾写「N 个供应商在用」，悬停列名字） */
+  /** 在用这个账号的供应商（第三行写「N 个供应商在用」，悬停列名字） */
   users: ManagedAccountUser[];
   /** 右侧的额度（AccountQuotaColumn）；需要重新登录的账号不传 */
   quota?: React.ReactNode;
@@ -112,7 +112,7 @@ const PILL =
 
 /**
  * 授权中心的一个服务（v7 Auth 画板）：标题行（图标、名字、「?」、添加账号），
- * 每个账号一行（头像、名字 + 默认 / 需要重新登录、第二行、额度、⋯），空状态，
+ * 每个账号一行（头像、名字 + 默认 / 需要重新登录、第二行、在用的供应商、额度、⋯），空状态，
  * 登录等待块。删账号走确认框（列出受影响的供应商），由调用方传进 children。
  */
 export function ManagedAccountsGroup({
@@ -608,7 +608,7 @@ function AccountRow({
   const separator = " · ";
 
   return (
-    <div className="flex flex-wrap md:flex-nowrap min-h-[56px] items-center gap-3 border-t border-border py-2 pe-2.5 ps-4">
+    <div className="auth-account-row flex flex-wrap md:flex-nowrap min-h-[56px] items-center gap-3 border-t border-border py-2 pe-2.5 ps-4">
       <AccountAvatar login={account.login} avatarUrl={account.avatarUrl} />
       <div className="flex min-w-0 flex-1 max-md:basis-[calc(100%-6rem)] flex-col">
         <div className="flex min-w-0 items-center gap-1.5">
@@ -632,27 +632,33 @@ function AccountRow({
             </span>
           )}
         </div>
-        <div
-          id={subId}
-          className="flex min-w-0 items-center text-xs text-muted-foreground"
-        >
-          <span className="min-w-0 truncate">
+        {account.details.length > 0 && (
+          <div
+            id={subId}
+            className="min-w-0 truncate text-xs text-muted-foreground"
+          >
             {account.details.map((part, index) => (
               <React.Fragment key={index}>
                 {index > 0 && separator}
                 {part}
               </React.Fragment>
             ))}
-            {account.details.length > 0 && account.users.length > 0
-              ? separator
-              : null}
-          </span>
-          <ManagedAccountUsage users={account.users} />
-        </div>
+          </div>
+        )}
+        {/* 单独一行：跟在第二行后面时，窄窗口里会把域名、登录日期挤成省略号 */}
+        {account.users.length > 0 && (
+          <div className="flex min-w-0">
+            <ManagedAccountUsage
+              users={account.users}
+              className="min-w-0 shrink truncate text-muted-foreground"
+            />
+          </div>
+        )}
       </div>
 
-      {!account.needsReauth && (
-        <div className="order-3 flex w-full flex-wrap gap-2 [&>div]:max-w-full md:contents">
+      {/* 手机宽度（< md）整行换到下面；md 起是一格，分组卡片窄于 560 时同样换行（见 index.css 的 .auth-account-quota） */}
+      {!account.needsReauth && account.quota && (
+        <div className="auth-account-quota order-3 flex w-full flex-wrap gap-2 [&>div]:max-w-full md:order-none md:w-auto md:shrink-0 md:flex-nowrap md:items-center md:gap-3">
           {account.quota}
         </div>
       )}

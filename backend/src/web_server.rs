@@ -501,13 +501,6 @@ struct RequestLogsPayload {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ToolVersionsRequest {
-    tools: Option<Vec<String>>,
-    wsl_shell_by_tool: Option<HashMap<String, crate::commands::WslShellPreferenceInput>>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct ToolManagementRequest {
     tools: Option<Vec<String>>,
     action: Option<String>,
@@ -3513,15 +3506,6 @@ async fn set_stream_check_config(
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn get_tool_versions(
-    Json(payload): Json<ToolVersionsRequest>,
-) -> Result<Json<Vec<crate::commands::ToolVersion>>, ApiError> {
-    let versions = crate::commands::get_tool_versions(payload.tools, payload.wsl_shell_by_tool)
-        .await
-        .map_err(|e| ApiError::internal(format!("failed to load tool versions: {e}")))?;
-    Ok(Json(versions))
-}
-
 async fn get_managed_tool_versions(
     Json(payload): Json<ToolManagementRequest>,
 ) -> Result<Json<Vec<crate::commands::tool_management::ToolVersion>>, ApiError> {
@@ -5297,7 +5281,6 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
             "/api/settings/stream-check-config",
             get(get_stream_check_config).put(set_stream_check_config),
         )
-        .route("/api/settings/tool-versions", post(get_tool_versions))
         .route("/api/tools/versions", post(get_managed_tool_versions))
         .route("/api/tools/installations", post(probe_tool_installations))
         .route("/api/tools/action", post(run_tool_lifecycle_action))

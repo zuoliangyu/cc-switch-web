@@ -8,6 +8,9 @@ mod tool_lifecycle_progress;
 mod tool_node_requirement;
 #[path = "tool_uninstall.rs"]
 mod tool_uninstall;
+#[path = "tool_version.rs"]
+pub(super) mod tool_version;
+use tool_version::*;
 
 use indexmap::IndexSet;
 use regex::Regex;
@@ -22,6 +25,19 @@ use std::sync::LazyLock;
 use tool_lifecycle_progress::ToolLifecycleProgress;
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+/// `%SystemRoot%\System32` 下的系统程序。子进程的 PATH 被换成补全后的工具 PATH
+/// （含 npm 全局目录等用户可写目录）时，裸名 `cmd` / `taskkill` 会先在这些目录里找，
+/// 所以系统程序一律按绝对路径启动。
+#[cfg(target_os = "windows")]
+pub(crate) fn windows_system_executable(name: &str) -> PathBuf {
+    PathBuf::from(
+        std::env::var_os("SystemRoot").unwrap_or_else(|| std::ffi::OsString::from(r"C:/Windows")),
+    )
+    .join("System32")
+    .join(name)
+}
+
 #[derive(serde::Serialize)]
 pub struct ToolVersion {
     name: String,
@@ -39,10 +55,144 @@ pub struct ToolVersion {
     update_blocked_by_node: Option<tool_node_requirement::NodeRequirementGap>,
 }
 
-const VALID_TOOLS: [&str; 14] = [
-    "claude", "codex", "gemini", "grok", "opencode", "openclaw", "hermes", "pi", "mcode", "kimi",
-    "dsh", "agy", "omp", "copilot",
+/// 「应用」页管理的一个 CLI 工具。新增工具只在 `TOOLS` 里加一项。
+struct ToolSpec {
+    id: &'static str,
+    display_name: &'static str,
+    /// npm 上的包名：版本检查、Node 要求检查、锚定升级与卸载都读它。
+    /// hermes 走自己的 CLI/installer，agy 不在 npm。
+    npm_package: Option<&'static str>,
+    /// `npm i -g` 能否装上它。omp 的入口是 bun 脚本，npm 装上也跑不起来。
+    npm_installable: bool,
+    /// `npm i -g` 时须追加的参数（前导空格已含），静态安装命令和锚定到某处 npm 的
+    /// 升级命令共用。
+    ///
+    /// Claude Code / OpenCode 的 postinstall 把平台 optional dependency 中的原生程序放到
+    /// bin/claude.exe / bin/opencode.exe。npm 12 拦截该脚本时会留下文本占位文件，
+    /// Windows 执行后报“与 Windows 版本不兼容”。
+    /// Grok Build 的 bin/grok 是 node launcher，postinstall 才把 optional dependency 里的
+    /// 平台二进制解到 `~/.grok/bin/grok-<version>` 并 relink `grok`；被拦后 launcher 只要见到
+    /// `~/.grok/bin/grok` 就直接运行它、不比对版本，于是 npm 升级 exit 0 却仍跑旧版。
+    /// MiniMax Code 依赖 better-sqlite3 的安装脚本：npm 12 默认拦截依赖的 install 脚本，
+    /// 只放行 `--allow-scripts` 列出的包（按注册表包名匹配），被拦后 SQLite 不可用；
+    /// `--ignore-scripts=false` / `--include=optional` 抵消用户 npmrc 里的相反设置。
+    /// npm 10/11 上这串参数无副作用（实测 exit 0、脚本照常执行）。整段 `--allow-scripts=…`
+    /// 加双引号：逗号在 PowerShell 里会被当成数组分隔符，bash/cmd 都会剥掉这层引号。
+    npm_install_args: &'static str,
+    /// 工具自带的升级子命令。
+    ///
+    /// `omp update` 自己识别 brew / mise / nix / bun / npm / 预编译二进制并照原渠道升级，
+    /// 非 TTY 下不询问，失败退出码非 0；Nix 安装它只打印提示就 exit 0，见
+    /// `anchored_command_from_paths` 的 Nix 门控。
+    /// MiniMax Code 虽有 `mcode update`，却刻意不填：它在 stdin/stdout 非 TTY 时只打印
+    /// "No interactive confirmation is available" 就 exit 0、并不安装。静默 lifecycle 的
+    /// `cmd.output()` 正是非 TTY，填上会让 `mcode update || <fallback>` 的兜底永不触发。
+    official_update_args: Option<&'static str>,
+    /// 该工具在 npm 上的预发布通道 tag(靠前者优先)。仅当本地版本已**严格领先**
+    /// `latest` 时才会被补查 —— 让主动在抢先通道的用户(如走 Claude Code 的 `next`)
+    /// 看到与所在通道对齐的"最新版本",同时绝不把稳定通道用户暴露给预发布版。
+    /// 空切片表示该工具只看 `latest`、不补查。
+    ///
+    /// 为何不通用覆盖所有工具:各家预发布 tag 命名互不统一(codex=alpha/beta/native、
+    /// gemini=nightly/preview、openclaw=alpha/beta),且 codex 的 beta/native 是
+    /// `0.1.x` 时间戳式版本、gemini 有误发的 `false` tag —— 这些脏值虽会被
+    /// `pick_latest_version` 的版本比较挡掉,但维护成本与误报风险不值当,故暂只为
+    /// Claude Code 启用。
+    npm_prerelease_tags: &'static [&'static str],
+}
+
+impl ToolSpec {
+    const fn npm(id: &'static str, display_name: &'static str, package: &'static str) -> Self {
+        Self {
+            npm_package: Some(package),
+            ..Self::not_on_npm(id, display_name)
+        }
+    }
+
+    const fn not_on_npm(id: &'static str, display_name: &'static str) -> Self {
+        Self {
+            id,
+            display_name,
+            npm_package: None,
+            npm_installable: true,
+            npm_install_args: "",
+            official_update_args: None,
+            npm_prerelease_tags: &[],
+        }
+    }
+
+    const fn npm_install_args(mut self, args: &'static str) -> Self {
+        self.npm_install_args = args;
+        self
+    }
+
+    const fn not_npm_installable(mut self) -> Self {
+        self.npm_installable = false;
+        self
+    }
+
+    const fn official_update(mut self, args: &'static str) -> Self {
+        self.official_update_args = Some(args);
+        self
+    }
+
+    const fn npm_prerelease(mut self, tags: &'static [&'static str]) -> Self {
+        self.npm_prerelease_tags = tags;
+        self
+    }
+
+    fn npm_install_command(&self) -> Option<String> {
+        let package = self.npm_package.filter(|_| self.npm_installable)?;
+        Some(format!(
+            "npm i -g {package}@latest{}",
+            self.npm_install_args
+        ))
+    }
+}
+
+/// 不认识的工具名：没有 npm 包、没有自升级命令。
+static UNKNOWN_TOOL: ToolSpec = ToolSpec::not_on_npm("", "Unknown");
+
+/// 顺序即「应用」页与批量安装 / 升级的顺序。
+static TOOLS: [ToolSpec; 14] = [
+    ToolSpec::npm("claude", "Claude Code", "@anthropic-ai/claude-code")
+        .npm_install_args(
+            " --ignore-scripts=false --include=optional --allow-scripts=@anthropic-ai/claude-code",
+        )
+        .official_update("update")
+        .npm_prerelease(&["next"]),
+    ToolSpec::npm("codex", "Codex", "@openai/codex").official_update("update"),
+    ToolSpec::npm("gemini", "Gemini CLI", "@google/gemini-cli"),
+    ToolSpec::npm("grok", "Grok Build", "@xai-official/grok")
+        .npm_install_args(
+            " --ignore-scripts=false --include=optional --allow-scripts=@xai-official/grok",
+        )
+        .official_update("update"),
+    ToolSpec::npm("opencode", "OpenCode", "opencode-ai")
+        .npm_install_args(" --ignore-scripts=false --include=optional --allow-scripts=opencode-ai")
+        .official_update("upgrade"),
+    ToolSpec::npm("openclaw", "OpenClaw", "openclaw").official_update("update --yes"),
+    ToolSpec::not_on_npm("hermes", "Hermes").official_update("update"),
+    ToolSpec::npm("pi", "Pi", "@earendil-works/pi-coding-agent"),
+    ToolSpec::npm("mcode", "MiniMax Code", "@minimax-ai/code").npm_install_args(
+        " --ignore-scripts=false --include=optional \"--allow-scripts=@minimax-ai/code,better-sqlite3\"",
+    ),
+    ToolSpec::npm("kimi", "Kimi Code", "@moonshot-ai/kimi-code").official_update("upgrade --yes"),
+    ToolSpec::npm("dsh", "DeepSeek Harness", "@deepseek-ai/dsh").npm_install_args(" --engine-strict"),
+    ToolSpec::not_on_npm("agy", "Antigravity CLI").official_update("update"),
+    ToolSpec::npm("omp", "Oh My Pi", "@oh-my-pi/pi-coding-agent")
+        .not_npm_installable()
+        .official_update("update"),
+    ToolSpec::npm("copilot", "GitHub Copilot CLI", "@github/copilot"),
 ];
+
+fn known_tool(id: &str) -> Option<&'static ToolSpec> {
+    TOOLS.iter().find(|tool| tool.id == id)
+}
+
+fn tool_spec(id: &str) -> &'static ToolSpec {
+    known_tool(id).unwrap_or(&UNKNOWN_TOOL)
+}
 
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -82,15 +232,9 @@ pub async fn get_tool_versions(
     tools: Option<Vec<String>>,
     wsl_shell_by_tool: Option<HashMap<String, WslShellPreferenceInput>>,
 ) -> Result<Vec<ToolVersion>, String> {
-    let requested: Vec<&str> = if let Some(tools) = tools.as_ref() {
-        let set: std::collections::HashSet<&str> = tools.iter().map(|s| s.as_str()).collect();
-        VALID_TOOLS
-            .iter()
-            .copied()
-            .filter(|t| set.contains(t))
-            .collect()
-    } else {
-        VALID_TOOLS.to_vec()
+    let requested: Vec<&str> = match tools.as_deref() {
+        Some(tools) => normalize_requested_tools(tools),
+        None => TOOLS.iter().map(|tool| tool.id).collect(),
     };
     let mut results = Vec::new();
 
@@ -115,9 +259,9 @@ struct ToolLifecycleCoordinator {
 impl Default for ToolLifecycleCoordinator {
     fn default() -> Self {
         Self {
-            tools: VALID_TOOLS
+            tools: TOOLS
                 .iter()
-                .map(|&tool| (tool, Arc::new(tokio::sync::Mutex::new(()))))
+                .map(|tool| (tool.id, Arc::new(tokio::sync::Mutex::new(()))))
                 .collect(),
             execution: Arc::new(tokio::sync::Mutex::new(())),
         }
@@ -298,7 +442,7 @@ fn run_tool_lifecycle_silently(
 
 #[cfg(target_os = "windows")]
 fn windows_lifecycle_command(bat_file: &Path, effective_path: &str) -> std::process::Command {
-    let mut command = std::process::Command::new("cmd");
+    let mut command = std::process::Command::new(windows_system_executable("cmd.exe"));
     command
         .arg("/C")
         .arg(bat_file)
@@ -454,9 +598,9 @@ fn decode_windows_command_output(bytes: &[u8]) -> String {
 
 fn normalize_requested_tools(tools: &[String]) -> Vec<&'static str> {
     let set: std::collections::HashSet<&str> = tools.iter().map(|s| s.as_str()).collect();
-    VALID_TOOLS
+    TOOLS
         .iter()
-        .copied()
+        .map(|tool| tool.id)
         .filter(|tool| set.contains(tool))
         .collect()
 }
@@ -506,7 +650,7 @@ fn build_tool_lifecycle_command(
     }
 
     for tool in tools {
-        let label = tool_display_name(tool);
+        let label = tool_spec(tool).display_name;
         lines.push(format!("echo ========== {label} =========="));
 
         let pref = wsl_shell_by_tool.and_then(|m| m.get(*tool));
@@ -530,26 +674,6 @@ fn build_tool_lifecycle_command(
     } else {
         "\n"
     }))
-}
-
-fn tool_display_name(tool: &str) -> &'static str {
-    match tool {
-        "claude" => "Claude Code",
-        "codex" => "Codex",
-        "gemini" => "Gemini CLI",
-        "grok" => "Grok Build",
-        "opencode" => "OpenCode",
-        "openclaw" => "OpenClaw",
-        "hermes" => "Hermes",
-        "pi" => "Pi",
-        "omp" => "Oh My Pi",
-        "mcode" => "MiniMax Code",
-        "kimi" => "Kimi Code",
-        "dsh" => "DeepSeek Harness",
-        "agy" => "Antigravity CLI",
-        "copilot" => "GitHub Copilot CLI",
-        _ => "Unknown",
-    }
 }
 
 /// 官方 shell installer 都不用 `curl | bash` 这种 pipe 形式（仍然用 curl 下载，
@@ -751,71 +875,10 @@ enum LifecycleCommandShell {
     WindowsBatch,
 }
 
-fn npm_install_command_for(tool: &str) -> Option<&'static str> {
-    match tool {
-        "claude" => Some(
-            "npm i -g @anthropic-ai/claude-code@latest --ignore-scripts=false --include=optional --allow-scripts=@anthropic-ai/claude-code",
-        ),
-        "codex" => Some("npm i -g @openai/codex@latest"),
-        "gemini" => Some("npm i -g @google/gemini-cli@latest"),
-        "grok" => Some(
-            "npm i -g @xai-official/grok@latest --ignore-scripts=false --include=optional --allow-scripts=@xai-official/grok",
-        ),
-        "opencode" => Some(
-            "npm i -g opencode-ai@latest --ignore-scripts=false --include=optional --allow-scripts=opencode-ai",
-        ),
-        "openclaw" => Some("npm i -g openclaw@latest"),
-        "pi" => Some("npm i -g @earendil-works/pi-coding-agent@latest"),
-        "kimi" => Some("npm i -g @moonshot-ai/kimi-code@latest"),
-        "copilot" => Some("npm i -g @github/copilot@latest"),
-        "dsh" => Some("npm i -g @deepseek-ai/dsh@latest --engine-strict"),
-        "mcode" => Some(
-            "npm i -g @minimax-ai/code@latest --ignore-scripts=false --include=optional \"--allow-scripts=@minimax-ai/code,better-sqlite3\"",
-        ),
-        _ => None,
-    }
-}
-
-/// `npm i -g` 时须追加的参数（前导空格已含），与 `npm_install_command_for` 的静态命令
-/// 保持一致，供锚定到某处 npm 的升级命令复用。
-///
-/// Claude Code 的 postinstall 把平台 optional dependency 中的原生程序放到 bin/claude.exe。
-/// npm 12 拦截该脚本时会留下文本占位文件，Windows 执行后报“与 Windows 版本不兼容”。
-/// MiniMax Code 依赖 better-sqlite3 的安装脚本：npm 12 默认拦截依赖的 install 脚本，
-/// 只放行 `--allow-scripts` 列出的包（按注册表包名匹配），被拦后 SQLite 不可用；
-/// `--ignore-scripts=false` / `--include=optional` 抵消用户 npmrc 里的相反设置。
-/// npm 10/11 上这串参数无副作用（实测 exit 0、脚本照常执行）。整段 `--allow-scripts=…`
-/// 加双引号：逗号在 PowerShell 里会被当成数组分隔符，bash/cmd 都会剥掉这层引号。
-fn npm_install_extra_args(tool: &str) -> &'static str {
-    match tool {
-        "dsh" => " --engine-strict",
-        "claude" => {
-            " --ignore-scripts=false --include=optional --allow-scripts=@anthropic-ai/claude-code"
-        }
-        "grok" => " --ignore-scripts=false --include=optional --allow-scripts=@xai-official/grok",
-        "opencode" => " --ignore-scripts=false --include=optional --allow-scripts=opencode-ai",
-        "mcode" => {
-            " --ignore-scripts=false --include=optional \"--allow-scripts=@minimax-ai/code,better-sqlite3\""
-        }
-        _ => "",
-    }
-}
-
-// MiniMax Code 虽有 `mcode update`，却刻意不列在这里：它在 stdin/stdout 非 TTY 时只打印
-// "No interactive confirmation is available" 就 exit 0、并不安装。静默 lifecycle 的
-// `cmd.output()` 正是非 TTY，放进来会让 `mcode update || <fallback>` 的兜底永不触发。
-fn official_update_args(tool: &str) -> Option<&'static str> {
-    match tool {
-        "claude" | "codex" | "grok" | "hermes" | "agy" | "omp" => Some("update"),
-        "openclaw" => Some("update --yes"),
-        "opencode" => Some("upgrade"),
-        "kimi" => Some("upgrade --yes"),
-        _ => None,
-    }
-}
-
 fn bare_official_update_command(tool: &str) -> Option<String> {
-    official_update_args(tool).map(|args| format!("{tool} {args}"))
+    tool_spec(tool)
+        .official_update_args
+        .map(|args| format!("{tool} {args}"))
 }
 
 fn chain_update_commands(
@@ -871,7 +934,7 @@ fn tool_action_shell_command_for_shell(
         if let Some(installer) = installer {
             return Some(chain_update_commands(
                 installer,
-                npm_install_command_for(tool)?.to_string(),
+                tool_spec(tool).npm_install_command()?,
                 shell,
             ));
         }
@@ -913,15 +976,15 @@ fn tool_action_shell_command_for_shell(
         );
     }
 
-    let install = npm_install_command_for(tool)?;
+    let install = tool_spec(tool).npm_install_command()?;
     match action {
-        ToolLifecycleAction::Install => Some(install.to_string()),
+        ToolLifecycleAction::Install => Some(install),
         ToolLifecycleAction::Update => match prefers_official_update(tool, shell)
             .then(|| bare_official_update_command(tool))
             .flatten()
         {
-            Some(update) => Some(chain_update_commands(update, install.to_string(), shell)),
-            None => Some(install.to_string()),
+            Some(update) => Some(chain_update_commands(update, install, shell)),
+            None => Some(install),
         },
     }
 }
@@ -1079,512 +1142,6 @@ fn windows_cmd_double_quote_arg(value: &str) -> String {
     win_double_quote(value)
 }
 
-/// 获取单个工具的版本信息（内部实现）
-/// 本机工具的版本（只探测本地，不联网）。
-fn probe_local_version(
-    tool: &str,
-    wsl_distro: Option<&str>,
-    wsl_shell: Option<&str>,
-    wsl_shell_flag: Option<&str>,
-) -> ShellProbe {
-    if let Some(distro) = wsl_distro {
-        try_get_version_wsl(tool, distro, wsl_shell, wsl_shell_flag)
-    } else {
-        #[cfg(target_os = "windows")]
-        {
-            // Probe the PATH-default entry (what `tool` resolves to in a
-            // terminal) first, and only fall back to the directory scan when it
-            // is genuinely absent (NotFound). Two goals:
-            // 1. Keep the displayed "current version" aligned with the version
-            //    the user actually runs — a stale shim in a hardcoded fallback
-            //    dir (e.g. an old `%APPDATA%\npm`) must not override a newer
-            //    PATH install (#4701: "updated but still shows the old version").
-            // 2. Mirror the non-Windows structure (`try_get_version` →
-            //    `scan_cli_version`).
-            // `probe_path_default_version` executes only the real executable
-            //    resolved by `where` (App Execution Aliases filtered out), so
-            //    it never `cmd /C tool` into a protocol handler.
-            match probe_path_default_version(tool) {
-                ShellProbe::NotFound(_) => scan_cli_version(tool),
-                found => found,
-            }
-        }
-
-        #[cfg(not(target_os = "windows"))]
-        {
-            // PATH 第一个命令优先；只有它确实没装(NotFound)才去常见目录兜底扫描。
-            match try_get_version(tool) {
-                ShellProbe::NotFound(_) => scan_cli_version(tool),
-                found => found,
-            }
-        }
-    }
-}
-
-async fn get_single_tool_version_impl(
-    tool: &str,
-    wsl_shell: Option<&str>,
-    wsl_shell_flag: Option<&str>,
-) -> ToolVersion {
-    debug_assert!(
-        VALID_TOOLS.contains(&tool),
-        "unexpected tool name in get_single_tool_version_impl: {tool}"
-    );
-
-    // 判断该工具的运行环境 & WSL distro（如有）
-    let (env_type, wsl_distro) = tool_env_type_and_wsl_distro(tool);
-
-    // 使用全局 HTTP 客户端（已包含代理配置）
-    let client = crate::proxy::http_client::get();
-
-    // 1. 获取本地版本
-    let probe = probe_local_version(tool, wsl_distro.as_deref(), wsl_shell, wsl_shell_flag);
-    let (local_version, local_error, installed_but_broken) = match probe {
-        ShellProbe::Found(v) => (Some(v), None, false),
-        ShellProbe::FoundButFailed(e) => (None, Some(e), true),
-        // 纯粹没装不带 error：版本列已显示「未安装」，再显示一行英文原因是重复的。
-        // WSL 的 shell 参数非法、执行失败等其它原因仍照常上报。
-        ShellProbe::NotFound(e) if e.ends_with(NOT_INSTALLED) => (None, None, false),
-        ShellProbe::NotFound(e) => (None, Some(e), false),
-    };
-
-    // 2. 获取远程最新版本（npm 工具在本地领先 latest 时会按预发布通道补查，见
-    //    fetch_npm_latest_for_tool / npm_prerelease_tags）
-    let local = local_version.as_deref();
-    let latest_version = match tool {
-        "claude" => {
-            fetch_npm_latest_for_tool(&client, "@anthropic-ai/claude-code", tool, local).await
-        }
-        "codex" => fetch_npm_latest_for_tool(&client, "@openai/codex", tool, local).await,
-        "gemini" => fetch_npm_latest_for_tool(&client, "@google/gemini-cli", tool, local).await,
-        "grok" => fetch_npm_latest_for_tool(&client, "@xai-official/grok", tool, local).await,
-        "opencode" => {
-            if let Some(version) =
-                fetch_npm_latest_for_tool(&client, "opencode-ai", tool, local).await
-            {
-                Some(version)
-            } else {
-                fetch_github_latest_version(&client, "anomalyco/opencode").await
-            }
-        }
-        "openclaw" => fetch_npm_latest_for_tool(&client, "openclaw", tool, local).await,
-        "hermes" => fetch_hermes_latest_version(&client, local).await,
-        "pi" => {
-            fetch_npm_latest_for_tool(&client, "@earendil-works/pi-coding-agent", tool, local).await
-        }
-        "mcode" => fetch_npm_latest_for_tool(&client, "@minimax-ai/code", tool, local).await,
-        "kimi" => fetch_npm_latest_for_tool(&client, "@moonshot-ai/kimi-code", tool, local).await,
-        "dsh" => fetch_npm_latest_for_tool(&client, "@deepseek-ai/dsh", tool, local).await,
-        "agy" => fetch_agy_latest_version(&client).await,
-        "omp" => fetch_npm_latest_for_tool(&client, "@oh-my-pi/pi-coding-agent", tool, local).await,
-        "copilot" => fetch_npm_latest_for_tool(&client, "@github/copilot", tool, local).await,
-        _ => None,
-    };
-
-    // 3. 有新版本时，看新版本要求的 Node 与这处安装用的对不对得上
-    let update_blocked_by_node = match (local, latest_version.as_deref()) {
-        (Some(local), Some(latest))
-            if compare_semver(local, latest) == Some(std::cmp::Ordering::Less) =>
-        {
-            tool_node_requirement::update_node_gap(&client, tool, latest).await
-        }
-        _ => None,
-    };
-
-    ToolVersion {
-        name: tool.to_string(),
-        version: local_version,
-        latest_version,
-        error: local_error,
-        installed_but_broken,
-        env_type,
-        wsl_distro,
-        update_blocked_by_node,
-    }
-}
-
-/// 该工具在 npm 上的预发布通道 tag(靠前者优先)。仅当本地版本已**严格领先**
-/// `latest` 时才会被补查 —— 让主动在抢先通道的用户(如走 Claude Code 的 `next`)
-/// 看到与所在通道对齐的"最新版本",同时绝不把稳定通道用户暴露给预发布版。
-/// 返回空切片表示该工具只看 `latest`、不补查。
-///
-/// 为何不通用覆盖所有工具:各家预发布 tag 命名互不统一(codex=alpha/beta/native、
-/// gemini=nightly/preview、openclaw=alpha/beta),且 codex 的 beta/native 是
-/// `0.1.x` 时间戳式版本、gemini 有误发的 `false` tag —— 这些脏值虽会被
-/// `pick_latest_version` 的版本比较挡掉,但维护成本与误报风险不值当,故暂只为
-/// Claude Code 启用。
-fn npm_prerelease_tags(tool: &str) -> &'static [&'static str] {
-    match tool {
-        "claude" => &["next"],
-        _ => &[],
-    }
-}
-
-/// 解析 "2.1.156" / "2.1.156-beta.1" → (主版本三段, 预发布段)。无法解析返回 None。
-/// 与前端 `src/lib/version.ts` 的 parseVersion 语义对称(跨语言各实现一份)。
-/// patch 用 u64 以容纳 codex 的 `0.1.2505172116` 时间戳式版本而不溢出。
-fn parse_semver(v: &str) -> Option<([u64; 3], Vec<String>)> {
-    let v = v.trim();
-    // `+local` 段命中开发构建形态(git describe `238.g<sha>`,或含 canary /
-    // nightly / dev 等开发通道标识,如 Hermes main/canary 自报的
-    // `0.22.1+238.g<sha>`)时,版本号可能低于最新 release、内容反而更新,与
-    // release 不可比 —— 返回 None,调用方据此保守处理。普通 semver build
-    // metadata(如 `1.0.0+linux.1`)按 semver 规范忽略后照常比较。
-    if let Some((_, local)) = v.split_once('+') {
-        if is_dev_local(local) {
-            return None;
-        }
-    }
-    let core_and_pre = v.split('+').next().unwrap_or("");
-    let (core, pre) = match core_and_pre.split_once('-') {
-        Some((c, p)) => (c, Some(p)),
-        None => (core_and_pre, None),
-    };
-    let mut parts = core.split('.');
-    let major = parts.next()?.parse::<u64>().ok()?;
-    let minor = parts.next()?.parse::<u64>().ok()?;
-    let patch = parts.next()?.parse::<u64>().ok()?;
-    if parts.next().is_some() {
-        return None; // 多于三段,非法
-    }
-    let pre_segments = pre
-        .map(|p| p.split('.').map(|s| s.to_string()).collect())
-        .unwrap_or_default();
-    Some(([major, minor, patch], pre_segments))
-}
-
-/// 比较两个版本号(遵循 semver:主版本三段优先;core 相等时有预发布 < 无预发布;
-/// 预发布段逐段比 —— 数字段按数值、数字段 < 非数字段、非数字段按 ASCII、前缀相同
-/// 则段更多者更大)。任一无法解析返回 None,调用方据此保守处理。
-fn compare_semver(a: &str, b: &str) -> Option<std::cmp::Ordering> {
-    use std::cmp::Ordering;
-    let (ac, ap) = parse_semver(a)?;
-    let (bc, bp) = parse_semver(b)?;
-    for i in 0..3 {
-        match ac[i].cmp(&bc[i]) {
-            Ordering::Equal => continue,
-            other => return Some(other),
-        }
-    }
-    match (ap.is_empty(), bp.is_empty()) {
-        (true, true) => return Some(Ordering::Equal),
-        (true, false) => return Some(Ordering::Greater),
-        (false, true) => return Some(Ordering::Less),
-        (false, false) => {}
-    }
-    for (x, y) in ap.iter().zip(bp.iter()) {
-        let ord = match (x.parse::<u64>(), y.parse::<u64>()) {
-            (Ok(xv), Ok(yv)) => xv.cmp(&yv),
-            (Ok(_), Err(_)) => Ordering::Less, // 数字段 < 非数字段
-            (Err(_), Ok(_)) => Ordering::Greater,
-            (Err(_), Err(_)) => x.as_str().cmp(y.as_str()),
-        };
-        if ord != Ordering::Equal {
-            return Some(ord);
-        }
-    }
-    Some(ap.len().cmp(&bp.len()))
-}
-
-/// 从一次 registry 请求得到的完整 dist-tags 出发,挑选要展示的"最新版本"。
-///
-/// 规则:默认就是 `latest`;仅当本地版本已**严格领先** `latest`(说明用户主动在
-/// 抢先通道)时,才把 `prerelease_tags` 指向的版本纳入比较,取其中能被解析、且
-/// 高于 `latest` 的最高者。无法解析或不高于 latest 的脏 tag 一律落选。
-fn pick_latest_version(
-    dist_tags: &serde_json::Map<String, serde_json::Value>,
-    prerelease_tags: &[&str],
-    local_version: Option<&str>,
-) -> Option<String> {
-    use std::cmp::Ordering;
-    let latest = dist_tags.get("latest").and_then(|v| v.as_str())?;
-
-    // 本地是否严格领先 latest;任一无法解析则按"未领先"保守处理(只看 latest)。
-    let local_ahead = local_version
-        .and_then(|local| compare_semver(local, latest))
-        .map(|ord| ord == Ordering::Greater)
-        .unwrap_or(false);
-    if prerelease_tags.is_empty() || !local_ahead {
-        return Some(latest.to_string());
-    }
-
-    let mut best = latest.to_string();
-    for tag in prerelease_tags {
-        if let Some(candidate) = dist_tags.get(*tag).and_then(|v| v.as_str()) {
-            if compare_semver(candidate, &best) == Some(Ordering::Greater) {
-                best = candidate.to_string();
-            }
-        }
-    }
-    Some(best)
-}
-
-/// npm 包 dist-tags 专用端点的 URL。
-///
-/// 该端点的响应体就是 dist-tags 对象本身(几十到几千字节);而 `/{package}` 返回的是
-/// 含每个历史版本元数据的完整 packument,codex / opencode / openclaw 这类高频发版的包
-/// 已有十几到二十几 MB,一次刷新要下几十 MB(#7339)。scoped 包名的 `/` 按 registry
-/// 约定转义成 `%2f`。
-fn npm_dist_tags_url(package: &str) -> String {
-    format!(
-        "https://registry.npmjs.org/-/package/{}/dist-tags",
-        package.replace('/', "%2f")
-    )
-}
-
-/// 拉取 npm 包的完整 dist-tags(单次请求即含 latest/next/beta/...)。
-///
-/// 与 GitHub / PyPI 两条来源一样套 `LATEST_PROBE_TIMEOUT`:取不到就返回 None,由调用方
-/// 显示「未知」,而不是沿用全局客户端的 600s 总超时让卡片一直「加载中」。包不存在时
-/// 端点返回 404 与一个 JSON 字符串体,解析成 Map 失败,同样落到 None。
-async fn fetch_npm_dist_tags(
-    client: &reqwest::Client,
-    package: &str,
-) -> Option<serde_json::Map<String, serde_json::Value>> {
-    let resp = client
-        .get(npm_dist_tags_url(package))
-        .timeout(LATEST_PROBE_TIMEOUT)
-        .send()
-        .await
-        .ok()?;
-    resp.json::<serde_json::Map<String, serde_json::Value>>()
-        .await
-        .ok()
-}
-
-/// 查询某 npm 工具要展示的"最新版本":取 `latest`,并在本地版本领先时按工具的
-/// 预发布通道(见 `npm_prerelease_tags`)补查 —— 复用同一次 registry 响应,无额外请求。
-async fn fetch_npm_latest_for_tool(
-    client: &reqwest::Client,
-    package: &str,
-    tool: &str,
-    local_version: Option<&str>,
-) -> Option<String> {
-    let dist_tags = fetch_npm_dist_tags(client, package).await?;
-    pick_latest_version(&dist_tags, npm_prerelease_tags(tool), local_version)
-}
-
-/// 版本探测请求的请求级超时。全局客户端是给代理转发用的（总超时 600s / 连接 30s），
-/// 探测 latest 若沿用它，api.github.com / pypi.org 被阻断或握手后挂起时，Hermes 卡片
-/// 与「刷新 / 全部升级」按钮会一直等；探测拿不到就退到下一来源或显示未知即可。
-const LATEST_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
-
-/// Helper function to fetch latest version from GitHub releases
-async fn fetch_github_latest_version(client: &reqwest::Client, repo: &str) -> Option<String> {
-    let url = format!("https://api.github.com/repos/{repo}/releases/latest");
-    let resp = client
-        .get(&url)
-        .header("User-Agent", "cc-switch")
-        .header("Accept", "application/vnd.github+json")
-        .timeout(LATEST_PROBE_TIMEOUT)
-        .send()
-        .await
-        .ok()?;
-    let json = resp.json::<serde_json::Value>().await.ok()?;
-    github_release_version_from_json(&json)
-}
-
-/// 从 GitHub latest release 的 JSON 中提取展示用版本号。
-///
-/// 优先取 release `name` 里能解析为语义版本的数字，其次才是 `tag_name`（去 `v` 前缀）：
-/// Hermes 的 tag 是日历式（`v2026.8.31`），CLI 自报的语义版本 `0.21.0` 只出现在
-/// name（"Hermes Agent v0.21.0 (v2026.8.31)"）里。两条路都经 `release_display_version`
-/// 过滤——日历式数字若被当成版本号，前端三段解析会成功（2026 > 0）并永久判定
-/// "有可用更新"，点升级后版本不变又触发"版本未变"误报；拿不到语义版本宁可返回
-/// None，让调用方退到别的来源。限流（403 JSON 只有 message）同样落到 None。
-fn github_release_version_from_json(json: &serde_json::Value) -> Option<String> {
-    let from_name = json
-        .get("name")
-        .and_then(|v| v.as_str())
-        .and_then(|name| release_display_version(&extract_version(name)));
-    from_name.or_else(|| {
-        json.get("tag_name")
-            .and_then(|v| v.as_str())
-            .and_then(|tag| release_display_version(tag.strip_prefix('v').unwrap_or(tag)))
-    })
-}
-
-/// 只接受能按语义版本解析、且首段不像年份（< 1000）的字符串作展示版本。
-fn release_display_version(candidate: &str) -> Option<String> {
-    match parse_semver(candidate) {
-        Some(([major, ..], _)) if major < 1000 => Some(candidate.to_string()),
-        _ => None,
-    }
-}
-
-/// 兜底来源给出的 latest 若已被本地版本严格超过，则不展示（返回 None）——
-/// 展示一个比当前还旧的"最新版本"只会复现用户报告的"最新 < 当前"矛盾。
-/// 任一侧无法解析时按"未领先"保守处理，照常展示。
-fn drop_latest_behind_local(latest: Option<String>, local_version: Option<&str>) -> Option<String> {
-    let latest = latest?;
-    let local_leads = local_version
-        .and_then(|local| compare_semver(local, &latest))
-        .is_some_and(|ord| ord == std::cmp::Ordering::Greater);
-    (!local_leads).then_some(latest)
-}
-
-/// Hermes 的「最新版本」：GitHub Releases 为主，PyPI 兜底。
-///
-/// cc-switch 安装/升级 Hermes 走的是官方 install.sh（`git clone` main 分支）与
-/// `hermes update`（`git pull`），整条链路与 PyPI 无关；而 PyPI 的 `hermes-agent`
-/// 自 0.19.0（2026-07-20）起停更，上游只在 GitHub Releases 发版
-/// （#6475 / #6618 / #7033：「最新版本」长期停在 0.19.0、比当前还旧、升级按钮不出现）。
-/// 仅当 GitHub 不可达或被限流时才退到 PyPI，且该值已被本地超过时不展示，宁可显示未知。
-async fn fetch_hermes_latest_version(
-    client: &reqwest::Client,
-    local_version: Option<&str>,
-) -> Option<String> {
-    if let Some(version) = fetch_github_latest_version(client, "NousResearch/hermes-agent").await {
-        return Some(version);
-    }
-    let pypi = fetch_pypi_latest_version(client, "hermes-agent").await;
-    drop_latest_behind_local(pypi, local_version)
-}
-
-/// Helper function to fetch latest version from PyPI
-async fn fetch_pypi_latest_version(client: &reqwest::Client, package: &str) -> Option<String> {
-    let url = format!("https://pypi.org/pypi/{package}/json");
-    match client.get(&url).timeout(LATEST_PROBE_TIMEOUT).send().await {
-        Ok(resp) => {
-            if let Ok(json) = resp.json::<serde_json::Value>().await {
-                json.get("info")
-                    .and_then(|info| info.get("version"))
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string())
-            } else {
-                None
-            }
-        }
-        Err(_) => None,
-    }
-}
-
-/// 预编译的版本号正则表达式
-static VERSION_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\d+\.\d+\.\d+(-[\w.]+)?(\+[\w.-]+)?").expect("Invalid version regex")
-});
-
-/// WSL 版本探测载荷先打印的哨兵。用户 shell 的启动文件（Ubuntu 的 update-motd、
-/// `/etc/bash.bashrc` 的 sudo 提示、nvm 的 `Using Node vX.Y.Z` 等）输出都在它前面，
-/// 解析时只看它之后的内容（#7347）。
-#[cfg_attr(not(windows), allow(dead_code))]
-const VERSION_PROBE_SENTINEL: &str = "__CCSWITCH_VERSION__";
-
-/// 版本探测交给用户 shell 执行的命令：先打哨兵，再跑 `--version`。
-/// 不含单引号，可以直接嵌进外层 `'...'`。
-#[cfg_attr(not(windows), allow(dead_code))]
-fn version_probe_payload(tool: &str) -> String {
-    format!("echo {VERSION_PROBE_SENTINEL}; {tool} --version")
-}
-
-/// 取哨兵**最后一次**出现之后的输出。
-///
-/// 取最后一次：兜底链 `-lic || -lc || -c` 失败重试时会多次打印哨兵。
-/// 按子串而非整行查找：OSC 序列可能没有换行、直接粘在哨兵前面。
-/// 找不到哨兵（shell 在执行载荷之前就失败）时原样返回，保持原有行为。
-#[cfg_attr(not(windows), allow(dead_code))]
-fn after_version_sentinel(output: &str) -> &str {
-    match output.rfind(VERSION_PROBE_SENTINEL) {
-        Some(i) => output[i + VERSION_PROBE_SENTINEL.len()..].trim(),
-        None => output,
-    }
-}
-
-/// 判断 shell 输出是否表示"找不到该命令"。
-/// 只认各 shell 的固定格式，避免把工具自身的 `module not found` 之类错误当成没装：
-/// bash/zsh `command not found`，dash/sh `<tool>: not found`，fish `Unknown command`。
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-fn is_shell_command_missing(err: &str, tool: &str) -> bool {
-    err.contains("command not found")
-        || err.contains(&format!("{tool}: not found"))
-        || err.contains("Unknown command")
-}
-
-/// 从版本输出中提取纯版本号
-fn extract_version(raw: &str) -> String {
-    VERSION_RE
-        .find(raw)
-        .map(|m| m.as_str().to_string())
-        .unwrap_or_else(|| raw.to_string())
-}
-
-/// 工具未安装时的统一错误文案；WSL 路径会再拼上 `[WSL:{distro}] ` 前缀。
-const NOT_INSTALLED: &str = "not installed or not executable";
-
-/// CLI 版本探测的三态结果，跨平台统一各 probe（`try_get_version` /
-/// `try_get_version_wsl` / `scan_cli_version`）的返回，进而在 `ToolVersion` 上给出
-/// 结构化的 `installed_but_broken` 信号——避免前端靠匹配错误文案反推语义。
-///
-/// 关键区分"没装"与"装了但 `--version` 自身报错退出"（如工具要求更高的 Node 版本）：
-/// 后者必须如实上报、不去别处捞旧版掩盖，否则"升级到新版却跑不起来"会被旧版盖住，
-/// 表现为"升级成功但版本号不变"。
-enum ShellProbe {
-    /// 成功拿到版本号
-    Found(String),
-    /// 可执行存在、但 `--version` 非零退出（携带诊断信息，如 stderr 末尾若干行）
-    FoundButFailed(String),
-    /// 没找到该命令（携带描述性消息，供 UI 展示）
-    NotFound(String),
-}
-
-/// 在非 Windows 平台用用户 shell 执行 `{tool} --version` 探测版本。
-///
-/// Windows 不走此路径：`cmd /C {tool}` 可能误触发 App Execution Alias /
-/// 协议处理器（曾导致 Windows 版整体被禁用），那里改由 `scan_cli_version`
-/// 只执行已定位到的真实可执行文件。
-#[cfg(not(target_os = "windows"))]
-fn try_get_version(tool: &str) -> ShellProbe {
-    use std::process::{Command, Stdio};
-
-    let output = {
-        let shell = std::env::var("SHELL")
-            .ok()
-            .filter(|s| is_valid_shell(s))
-            .unwrap_or_else(|| "sh".to_string());
-        let flag = default_flag_for_shell(&shell);
-        let mut cmd = Command::new(shell);
-        cmd.arg(flag)
-            .arg(format!("{tool} --version"))
-            // 与 `resolve_path_default` 相同：交互式 shell（-lic）不能读到继承来的
-            // stdin，也不能因持有控制终端被 SIGTTIN 停住（从终端启动时整个应用卡死）。
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        isolate_child_process_group(&mut cmd);
-        cmd.spawn().map_err(|e| e.to_string()).and_then(|child| {
-            wait_child_output(
-                child,
-                CommandDeadline::from_timeout(Some(INSTALL_PROBE_TIMEOUT)),
-            )
-        })
-    };
-
-    match output {
-        Ok(out) => {
-            let stdout = decode_command_output(&out.stdout).trim().to_string();
-            let stderr = decode_command_output(&out.stderr).trim().to_string();
-            if out.status.success() {
-                let raw = if stdout.is_empty() { &stderr } else { &stdout };
-                if raw.is_empty() {
-                    ShellProbe::NotFound(NOT_INSTALLED.to_string())
-                } else {
-                    ShellProbe::Found(extract_version(raw))
-                }
-            } else {
-                // exit 127 = shell 找不到命令（可放心 fallback 到搜索路径）；其它非零码
-                // = 命令存在但 --version 自身报错退出，须如实上报、不 fallback 掩盖。
-                let err = if stderr.is_empty() { stdout } else { stderr };
-                if out.status.code() == Some(127) || err.is_empty() {
-                    ShellProbe::NotFound(NOT_INSTALLED.to_string())
-                } else {
-                    ShellProbe::FoundButFailed(last_lines(err.trim(), 4))
-                }
-            }
-        }
-        Err(_) => ShellProbe::NotFound(NOT_INSTALLED.to_string()),
-    }
-}
-
 /// `hermes dashboard` 的启动命令行（交给终端启动器）。
 ///
 /// Windows 上 Hermes 配置目录指向 WSL（UNC 路径）时，要进对应发行版里启动，
@@ -1647,111 +1204,6 @@ fn default_flag_for_shell(shell: &str) -> &'static str {
         "fish" => "-lc",
         _ => "-lic",
     }
-}
-
-#[cfg(target_os = "windows")]
-fn try_get_version_wsl(
-    tool: &str,
-    distro: &str,
-    force_shell: Option<&str>,
-    force_shell_flag: Option<&str>,
-) -> ShellProbe {
-    use std::process::Command;
-
-    // 防御性断言：tool 只能是预定义的值
-    debug_assert!(VALID_TOOLS.contains(&tool), "unexpected tool name: {tool}");
-
-    // 校验 distro 名称，防止命令注入
-    if !is_valid_wsl_distro_name(distro) {
-        return ShellProbe::NotFound(format!("[WSL:{distro}] invalid distro name"));
-    }
-
-    // 构建 Shell 脚本检测逻辑
-    let (shell, flag, cmd) = if let Some(shell) = force_shell {
-        // Defensive validation: never allow an arbitrary executable name here.
-        if !is_valid_shell(shell) {
-            return ShellProbe::NotFound(format!("[WSL:{distro}] invalid shell: {shell}"));
-        }
-        let shell = shell.rsplit('/').next().unwrap_or(shell);
-        let flag = if let Some(flag) = force_shell_flag {
-            if !is_valid_shell_flag(flag) {
-                return ShellProbe::NotFound(format!("[WSL:{distro}] invalid shell flag: {flag}"));
-            }
-            flag
-        } else {
-            default_flag_for_shell(shell)
-        };
-
-        (shell.to_string(), flag, version_probe_payload(tool))
-    } else {
-        if let Some(flag) = force_shell_flag {
-            if !is_valid_shell_flag(flag) {
-                return ShellProbe::NotFound(format!("[WSL:{distro}] invalid shell flag: {flag}"));
-            }
-        }
-        let cmd = wsl_auto_shell_command(&version_probe_payload(tool), force_shell_flag);
-
-        ("sh".to_string(), "-c", cmd)
-    };
-
-    let output = Command::new("wsl.exe")
-        .args(["-d", distro, "--", &shell, flag, &cmd])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output();
-
-    match output {
-        Ok(out) => {
-            let stdout = decode_command_output(&out.stdout).trim().to_string();
-            let stderr = decode_command_output(&out.stderr).trim().to_string();
-            // 启动文件的输出都在哨兵之前，只看它之后（#7347）
-            let payload_out = after_version_sentinel(&stdout).to_string();
-            if out.status.success() {
-                let raw = if payload_out.is_empty() {
-                    &stderr
-                } else {
-                    &payload_out
-                };
-                if raw.is_empty() {
-                    ShellProbe::NotFound(format!("[WSL:{distro}] {NOT_INSTALLED}"))
-                } else {
-                    ShellProbe::Found(extract_version(raw))
-                }
-            } else {
-                let err = if stderr.is_empty() {
-                    payload_out
-                } else {
-                    stderr
-                };
-                // wsl.exe 透传的退出码不总可靠，故同时用 exit 127 与 shell 的"找不到命令"
-                // 文本兜底判别"没装"；其余非零退出视作"装了但 --version 报错"。
-                let not_found = err.is_empty()
-                    || out.status.code() == Some(127)
-                    || is_shell_command_missing(&err, tool);
-                if not_found {
-                    ShellProbe::NotFound(format!("[WSL:{distro}] {NOT_INSTALLED}"))
-                } else {
-                    ShellProbe::FoundButFailed(format!(
-                        "[WSL:{distro}] {}",
-                        last_lines(err.trim(), 4)
-                    ))
-                }
-            }
-        }
-        Err(e) => ShellProbe::NotFound(format!("[WSL:{distro}] exec failed: {e}")),
-    }
-}
-
-/// 非 Windows 平台的 WSL 版本检测存根
-/// 注意：此函数实际上不会被调用，因为 `wsl_distro_from_path` 在非 Windows 平台总是返回 None。
-/// 保留此函数是为了保持 API 一致性，防止未来重构时遗漏。
-#[cfg(not(target_os = "windows"))]
-fn try_get_version_wsl(
-    _tool: &str,
-    _distro: &str,
-    _force_shell: Option<&str>,
-    _force_shell_flag: Option<&str>,
-) -> ShellProbe {
-    ShellProbe::NotFound("WSL check not supported on this platform".to_string())
 }
 
 fn push_unique_path(paths: &mut IndexSet<std::path::PathBuf>, path: std::path::PathBuf) {
@@ -2065,7 +1517,7 @@ fn extend_mise_node_search_paths(paths: &mut IndexSet<std::path::PathBuf>, home:
 /// See `env_checker::check_system_env` for the same set of registry keys; here
 /// we read only the `Path` value.
 #[cfg(target_os = "windows")]
-fn effective_path_string() -> String {
+pub(super) fn effective_path_string() -> String {
     use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
     use winreg::RegKey;
 
@@ -2191,7 +1643,7 @@ fn expand_env_chars(raw: &str) -> String {
 /// come first to respect runtime overrides, followed by user- and
 /// machine-level registry segments.
 #[cfg(target_os = "windows")]
-fn merge_path_segments_win(parts: &[&str]) -> String {
+pub(super) fn merge_path_segments_win(parts: &[&str]) -> String {
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut merged: Vec<&str> = Vec::new();
     for part in parts {
@@ -2468,7 +1920,7 @@ fn build_windows_tool_command(
                 format!(" {args}")
             }
         );
-        let mut cmd = Command::new("cmd");
+        let mut cmd = Command::new(windows_system_executable("cmd.exe"));
         cmd.args(["/D", "/S", "/C"])
             .raw_arg(&command)
             .env("PATH", new_path)
@@ -2962,26 +2414,6 @@ fn enumerate_tool_installations(tool: &str) -> Vec<ToolInstallation> {
     installs
 }
 
-/// 工具对应的 npm 包名（hermes 走自己的 CLI/installer，不在此表）。锚定升级据此拼 `npm i -g`。
-/// 全平台共用一张表——Windows 锚定层(`anchored_command_from_paths` 的 windows 版)也读这里。
-fn npm_package_for(tool: &str) -> Option<&'static str> {
-    match tool {
-        "claude" => Some("@anthropic-ai/claude-code"),
-        "codex" => Some("@openai/codex"),
-        "gemini" => Some("@google/gemini-cli"),
-        "grok" => Some("@xai-official/grok"),
-        "opencode" => Some("opencode-ai"),
-        "openclaw" => Some("openclaw"),
-        "pi" => Some("@earendil-works/pi-coding-agent"),
-        "mcode" => Some("@minimax-ai/code"),
-        "kimi" => Some("@moonshot-ai/kimi-code"),
-        "omp" => Some("@oh-my-pi/pi-coding-agent"),
-        "copilot" => Some("@github/copilot"),
-        "dsh" => Some("@deepseek-ai/dsh"),
-        _ => None,
-    }
-}
-
 /// 取路径的父目录(纯字符串截断,不碰 fs):`/a/b/npm` → `/a/b`、`C:\a\b\npm.cmd`
 /// → `C:\a\b`、混合分隔符 `C:\a/b\npm` → `C:\a/b`。无父目录返回空串。
 ///
@@ -3273,7 +2705,7 @@ fn anchored_npm_command(bin_path: &str, args: &str) -> Option<String> {
 }
 
 /// POSIX 官方自升级内部再调 npm 时，用环境变量放行该包的 postinstall 与 optional
-/// dependency（含义同 `npm_install_extra_args`），只作用于紧随其后的那条命令。
+/// dependency（含义同 `ToolSpec::npm_install_args`），只作用于紧随其后的那条命令。
 #[cfg(not(target_os = "windows"))]
 fn npm_scripts_env_prefix(pkg: &str) -> String {
     format!("npm_config_allow_scripts={pkg} npm_config_ignore_scripts=false npm_config_include=optional ")
@@ -3281,12 +2713,16 @@ fn npm_scripts_env_prefix(pkg: &str) -> String {
 
 #[cfg(not(target_os = "windows"))]
 fn anchored_official_update_command(tool: &str, bin_path: &str) -> Option<String> {
-    official_update_args(tool).map(|args| format!("{} {args}", quote_path_if_spaced(bin_path)))
+    tool_spec(tool)
+        .official_update_args
+        .map(|args| format!("{} {args}", quote_path_if_spaced(bin_path)))
 }
 
 #[cfg(target_os = "windows")]
 fn anchored_official_update_command(tool: &str, bin_path: &str) -> Option<String> {
-    official_update_args(tool).map(|args| format!("{} {args}", win_quote_path_for_batch(bin_path)))
+    tool_spec(tool)
+        .official_update_args
+        .map(|args| format!("{} {args}", win_quote_path_for_batch(bin_path)))
 }
 
 /// Grok Build 原生安装的升级命令 = `<bin 绝对> update || <官方 installer>`。
@@ -3448,7 +2884,7 @@ fn package_manager_anchored_command_from_paths(
         let brew = sibling_bin(bin_path, "brew")?;
         return Some(format!("{} upgrade {formula}", quote_path_if_spaced(&brew)));
     }
-    let pkg = npm_package_for(tool)?;
+    let pkg = tool_spec(tool).npm_package?;
     let source = infer_install_source(Path::new(bin_path));
     // omp 的 npm 包只能由 bun 运行：除 bun 外的 node 管理器装不出能跑的 omp。
     if tool == "omp" && source != "bun" {
@@ -3474,7 +2910,7 @@ fn package_manager_anchored_command_from_paths(
     }
     anchored_npm_command(
         bin_path,
-        &format!("i -g {pkg}@latest{}", npm_install_extra_args(tool)),
+        &format!("i -g {pkg}@latest{}", tool_spec(tool).npm_install_args),
     )
 }
 
@@ -3588,7 +3024,7 @@ fn package_manager_anchored_command_from_paths(tool: &str, bin_path: &str) -> Op
     if tool == "omp" {
         return None;
     }
-    let pkg = npm_package_for(tool)?;
+    let pkg = tool_spec(tool).npm_package?;
 
     match infer_install_source(Path::new(bin_path)) {
         "volta" => {
@@ -3612,7 +3048,7 @@ fn package_manager_anchored_command_from_paths(tool: &str, bin_path: &str) -> Op
             Some(format!(
                 "{} i -g {pkg}@latest{}",
                 win_quote_path_for_batch(&npm),
-                npm_install_extra_args(tool)
+                tool_spec(tool).npm_install_args
             ))
         }
     }
@@ -3726,7 +3162,7 @@ pub(crate) fn terminate_child_tree(child: &mut std::process::Child) -> bool {
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
 
-    let status = Command::new("taskkill")
+    let status = Command::new(windows_system_executable("taskkill.exe"))
         .args(["/PID", &child.id().to_string(), "/T", "/F"])
         .creation_flags(CREATE_NO_WINDOW)
         .stdout(Stdio::null())
@@ -3984,7 +3420,7 @@ fn unmanaged_update_error(tool: &str, installs: &[ToolInstallation]) -> String {
         .unwrap_or_default();
     format!(
         "{} at {path} was not installed by npm or a recognized installer; update it the way it was installed",
-        tool_display_name(tool)
+        tool_spec(tool).display_name
     )
 }
 
@@ -4007,12 +3443,10 @@ fn unmanaged_update_error(tool: &str, installs: &[ToolInstallation]) -> String {
 ///   与 MiniMax Code 使用官方 PowerShell installer，并同样保留 npm fallback。WSL 作为 Linux 环境
 ///   复用这套 POSIX 安装优先级。
 fn installer_with_npm_fallback(installer: &str, tool: &str) -> String {
-    match npm_install_command_for(tool) {
-        Some(npm) => chain_update_commands(
-            installer.to_string(),
-            npm.to_string(),
-            LifecycleCommandShell::Posix,
-        ),
+    match tool_spec(tool).npm_install_command() {
+        Some(npm) => {
+            chain_update_commands(installer.to_string(), npm, LifecycleCommandShell::Posix)
+        }
         None => installer.to_string(),
     }
 }
@@ -4222,41 +3656,6 @@ fn agy_install_windows_command() -> String {
     )
 }
 
-/// Helper function to fetch latest version from GitHub releases
-/// Antigravity CLI 的 installer 和自升级共用的发布清单：`manifests/<平台>.json` 的 `version`。
-async fn fetch_agy_latest_version(client: &reqwest::Client) -> Option<String> {
-    let os = match std::env::consts::OS {
-        "macos" => "darwin",
-        "linux" => "linux",
-        "windows" => "windows",
-        _ => return None,
-    };
-    let arch = match std::env::consts::ARCH {
-        "x86_64" => "amd64",
-        "aarch64" => "arm64",
-        _ => return None,
-    };
-    let url = format!(
-        "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/{os}_{arch}.json"
-    );
-    let resp = client
-        .get(&url)
-        .timeout(LATEST_PROBE_TIMEOUT)
-        .send()
-        .await
-        .ok()?
-        .error_for_status()
-        .ok()?;
-    let json = resp.json::<serde_json::Value>().await.ok()?;
-    json.get("version")
-        .and_then(|v| v.as_str())
-        .and_then(release_display_version)
-}
-
-fn is_dev_local(local: &str) -> bool {
-    DEV_LOCAL_RE.is_match(local)
-}
-
 /// WSL 未指定 shell 时的版本检测命令（由外层 `sh -c` 执行）：在 `$SHELL` 里按
 /// `WSL_AUTO_SHELL_FLAGS` 依次重试，或只用调用方已校验过的 `flag`。
 #[cfg(any(target_os = "windows", test))]
@@ -4310,14 +3709,6 @@ const OMP_INSTALL_WINDOWS_SCRIPT: &str = "irm https://omp.sh/install.ps1 | iex";
 
 #[cfg(target_os = "windows")]
 const AGY_INSTALL_WINDOWS_SCRIPT: &str = "irm https://antigravity.google/cli/install.ps1 | iex";
-
-/// local version 段的开发构建形态:git describe(`238.g<sha>`)或常见开发通道标识
-/// (canary / nightly / dev / dirty / snapshot)。普通 semver build metadata
-/// (如 `linux.1`)不命中 —— 与前端 `src/lib/version.ts` 的 DEV_LOCAL_RE 语义对称。
-static DEV_LOCAL_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^\d+\.g[0-9a-f]{4,}|(^|\.)(canary|nightly|dev|dirty|snapshot)(\.|$)")
-        .expect("Invalid dev-local regex")
-});
 
 /// Pi ships only through npm, but PyPI has an unrelated Python 2 package also named
 /// `pi` whose console script lands in a Python `Scripts` dir as `pi.exe`. That file is
@@ -4429,17 +3820,6 @@ fn expand_env_chars_with_lookup(
     }
     out.push_str(rest);
     out
-}
-
-/// 已定位到的可执行文件跑 `--version` 却什么都没输出时的诊断。文件在、拿不到版本，
-/// 就是「装了但跑不起来」：安装位置列表照样会列出它，这里若报没装，同一行会既在
-/// 「已安装」组里、又显示「未安装」和安装按钮。
-fn silent_version_probe_detail(status: std::process::ExitStatus) -> String {
-    match status.code() {
-        Some(0) => "`--version` printed nothing".to_string(),
-        Some(code) => format!("`--version` exited with code {code} and printed nothing"),
-        None => "`--version` was terminated and printed nothing".to_string(),
-    }
 }
 
 fn scan_cli_version_in(tool: &str, search_paths: &[std::path::PathBuf]) -> ShellProbe {
@@ -4572,11 +3952,6 @@ fn kimi_legacy_update_command(bin_path: &str, real_target: &str) -> Option<Strin
     })
 }
 
-/// 已定位到的可执行文件启动失败（文件损坏、被安全软件拦截、不是有效程序等）时的诊断。
-fn launch_failure_detail(tool_path: &Path, err: &std::io::Error) -> String {
-    format!("failed to launch {}: {err}", tool_path.display())
-}
-
 /// Kimi Code 官方 installer 的布局：两平台都是 `<KIMI_INSTALL_DIR>/bin/kimi[.exe]`
 /// 原生二进制。npm 版的真身在 `node_modules` 下（Windows 入口是 `kimi.cmd`），不算。
 /// 先看真身：POSIX 用户自建的软链（如 `~/.local/bin/kimi`）指回安装目录时，installer
@@ -4639,7 +4014,7 @@ pub async fn prepare_tool_uninstall(
     tool: String,
     wsl_shell_by_tool: Option<HashMap<String, WslShellPreferenceInput>>,
 ) -> Result<Vec<ToolUninstallCandidate>, String> {
-    if !VALID_TOOLS.contains(&tool.as_str()) {
+    if known_tool(&tool).is_none() {
         return Err(format!("Unsupported tool action target: {tool}"));
     }
     tokio::task::spawn_blocking(move || {
@@ -4659,7 +4034,7 @@ pub(crate) fn run_detected_tool_command_with_timeout(
     extra_env: &[(&str, String)],
     working_dir: &Path,
 ) -> Result<std::process::Output, String> {
-    if !VALID_TOOLS.contains(&tool) {
+    if known_tool(tool).is_none() {
         return Err(format!("Unsupported tool: {tool}"));
     }
     if args.iter().any(|arg| {
@@ -4769,7 +4144,7 @@ pub(crate) fn detected_tool_command(
     args: &[&str],
     timeout: std::time::Duration,
 ) -> Result<std::process::Command, String> {
-    if !VALID_TOOLS.contains(&tool) {
+    if known_tool(tool).is_none() {
         return Err(format!("Unsupported tool: {tool}"));
     }
     let deadline = CommandDeadline::from_timeout(Some(timeout));
@@ -5085,34 +4460,35 @@ fn wsl_unc_path_to_linux(path: &Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn shell_command_missing_matches_shell_formats_only() {
-        assert!(is_shell_command_missing(
-            "bash: line 1: claude: command not found",
-            "claude"
-        ));
-        assert!(is_shell_command_missing(
-            "zsh:1: command not found: claude",
-            "claude"
-        ));
-        assert!(is_shell_command_missing(
-            "sh: 1: claude: not found",
-            "claude"
-        ));
-        assert!(is_shell_command_missing(
-            "fish: Unknown command: claude",
-            "claude"
-        ));
-        assert!(!is_shell_command_missing(
-            "Error: Cannot find module 'x'\nmodule not found",
-            "claude"
-        ));
-        assert!(!is_shell_command_missing("config file not found", "claude"));
-    }
 
     use super::*;
 
     use std::path::{Path, PathBuf};
+
+    /// 前端「应用」页的工具表（`TOOL_NAMES` / `TOOL_DISPLAY_NAMES`）对照
+    /// `tests/config/tools.json`，这份文件由这里从 [`TOOLS`] 生成。改了 `TOOLS` 后用
+    /// `CC_SWITCH_UPDATE_GOLDEN=1 cargo test tools_match_shared_fixture` 重新生成。
+    #[test]
+    fn tools_match_shared_fixture() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/config/tools.json");
+        let tools: serde_json::Map<String, serde_json::Value> = TOOLS
+            .iter()
+            .map(|tool| (tool.id.to_string(), tool.display_name.into()))
+            .collect();
+        let expected = serde_json::to_string_pretty(&tools).unwrap() + "\n";
+        if std::env::var_os("CC_SWITCH_UPDATE_GOLDEN").is_some() {
+            std::fs::write(&path, &expected).unwrap();
+        }
+        // Windows 上 git 可能把夹具检出成 CRLF，与 appSpecs.json 一样按 LF 比。
+        let actual = std::fs::read_to_string(&path)
+            .unwrap()
+            .replace("\r\n", "\n");
+        assert_eq!(
+            actual, expected,
+            "tests/config/tools.json 和 TOOLS 不一致；确认改动后用 CC_SWITCH_UPDATE_GOLDEN=1 重新生成，再同步前端 TOOL_DISPLAY_NAMES"
+        );
+    }
 
     #[tokio::test]
     async fn lifecycle_coordinator_serializes_writes_and_rejects_duplicate_tools() {
@@ -5539,179 +4915,22 @@ mod tests {
     }
 
     #[test]
-    fn version_probe_sentinel_drops_shell_startup_output() {
-        assert_eq!(
-            version_probe_payload("claude"),
-            "echo __CCSWITCH_VERSION__; claude --version"
-        );
-
-        // Ubuntu 的 update-motd 在当天第一个交互式 login shell 里打印 MOTD，
-        // 整段取第一个版本号会拿到 24.04.4（#7347）
-        let motd = "Welcome to Ubuntu 24.04.4 LTS (GNU/Linux 6.6.87.2-microsoft-standard-WSL2 x86_64)\n\n * Documentation:  https://help.ubuntu.com\n__CCSWITCH_VERSION__\n2.1.270 (Claude Code)";
-        assert_eq!(after_version_sentinel(motd), "2.1.270 (Claude Code)");
-
-        // 兜底链 `-lic || -lc || -c` 会多次打印哨兵：取最后一次之后
-        let chained = "__CCSWITCH_VERSION__\nbash: warning\n__CCSWITCH_VERSION__\n1.2.3";
-        assert_eq!(after_version_sentinel(chained), "1.2.3");
-
-        // OSC 序列没有换行、直接粘在哨兵前面（地址取自 RFC 5737 文档保留段）
-        let glued = "\x1b]1337;RemoteHost=user@198.51.100.23\x07__CCSWITCH_VERSION__\n0.154.0";
-        assert_eq!(after_version_sentinel(glued), "0.154.0");
-
-        // 版本打在 stderr 的工具：哨兵之后为空，调用方回退到 stderr
-        assert_eq!(after_version_sentinel("__CCSWITCH_VERSION__\n"), "");
-
-        // 没有哨兵（shell 在执行载荷前就失败）：原样返回，行为不变
-        assert_eq!(
-            after_version_sentinel("sh: 1: bad: not found"),
-            "sh: 1: bad: not found"
-        );
-    }
-
-    #[test]
-    fn test_extract_version() {
-        assert_eq!(extract_version("claude 1.0.20"), "1.0.20");
-        assert_eq!(extract_version("v2.3.4-beta.1"), "2.3.4-beta.1");
-        // Hermes main/canary 开发构建:保留 local version 段,前端据此识别、不误报升级
-        assert_eq!(
-            extract_version("Hermes Agent v0.22.1+238.g8211bb9 (2026.9.24) · upstream 8211bb96"),
-            "0.22.1+238.g8211bb9"
-        );
-        assert_eq!(extract_version("no version here"), "no version here");
-    }
-
-    #[test]
-    fn local_versions_are_dev_builds_and_incomparable() {
-        // 开发构建(git describe / 开发通道标识)与任何版本不可比
-        assert!(parse_semver("0.22.1+238.g8211bb9").is_none());
-        assert!(parse_semver("0.22.1+canary.20261015T070051Z").is_none());
-        assert!(compare_semver("0.22.2", "0.22.1+238.g8211bb9").is_none());
-        assert!(compare_semver("0.22.1+238.g8211bb9", "0.22.1").is_none());
-        // 普通 semver build metadata 按规范忽略后照常比较
-        assert_eq!(parse_semver("1.0.0+linux.1"), Some(([1, 0, 0], vec![])));
-        assert_eq!(
-            compare_semver("1.0.1", "1.0.0+linux.1"),
-            Some(std::cmp::Ordering::Greater)
-        );
-        // 正式版与预发布版不受影响
-        assert_eq!(
-            compare_semver("0.22.2", "0.22.1"),
-            Some(std::cmp::Ordering::Greater)
-        );
-        assert_eq!(
-            compare_semver("2.1.156-beta.1", "2.1.156"),
-            Some(std::cmp::Ordering::Less)
-        );
-    }
-
-    #[test]
-    fn github_release_version_prefers_semver_in_name_over_calendar_tag() {
-        // Hermes 官方 release：tag 日历式，语义版本只在 name 里；2026-08-19 起括号内还多了个 v
-        for (name, tag, want) in [
-            ("Hermes Agent v0.20.4 (2026.8.18)", "v2026.8.18", "0.20.4"),
-            ("Hermes Agent v0.21.0 (v2026.8.31)", "v2026.8.31", "0.21.0"),
-            (
-                "Hermes Agent v0.20.3 (2026.8.16.2)",
-                "v2026.8.16.2",
-                "0.20.3",
-            ),
-        ] {
-            let json = serde_json::json!({ "name": name, "tag_name": tag });
-            assert_eq!(
-                github_release_version_from_json(&json).as_deref(),
-                Some(want),
-                "{name}"
-            );
-        }
-    }
-
-    #[test]
-    fn github_release_version_falls_back_to_semver_tag() {
-        // opencode：name == tag，走 name 或 tag 结果一致
-        let named = serde_json::json!({ "name": "v1.18.18", "tag_name": "v1.18.18" });
-        assert_eq!(
-            github_release_version_from_json(&named).as_deref(),
-            Some("1.18.18")
-        );
-        let prose = serde_json::json!({ "name": "August refresh", "tag_name": "v1.18.18" });
-        assert_eq!(
-            github_release_version_from_json(&prose).as_deref(),
-            Some("1.18.18")
-        );
-        let unnamed = serde_json::json!({ "tag_name": "v1.2.3" });
-        assert_eq!(
-            github_release_version_from_json(&unnamed).as_deref(),
-            Some("1.2.3")
-        );
-    }
-
-    #[test]
-    fn github_release_version_rejects_calendar_versions_and_rate_limit_body() {
-        // name 与 tag 都只有日历式数字：不得把 2026.8.31 当版本号（前端会永久判定"可更新"）
-        let calendar = serde_json::json!({
-            "name": "Hermes Agent (2026.8.31)",
-            "tag_name": "v2026.8.31"
-        });
-        assert_eq!(github_release_version_from_json(&calendar), None);
-        let four_seg = serde_json::json!({ "tag_name": "v2026.8.16.2" });
-        assert_eq!(github_release_version_from_json(&four_seg), None);
-        // GitHub 未认证限流响应只有 message / documentation_url
-        let limited = serde_json::json!({
-            "message": "API rate limit exceeded for 1.2.3.4.",
-            "documentation_url": "https://docs.github.com/rest"
-        });
-        assert_eq!(github_release_version_from_json(&limited), None);
-        assert_eq!(
-            github_release_version_from_json(&serde_json::json!({})),
-            None
-        );
-    }
-
-    #[test]
-    fn hermes_pypi_fallback_is_hidden_when_local_leads() {
-        let pypi = || Some("0.19.0".to_string());
-        // GitHub 不可达、PyPI 仍停在 0.19.0：本地 0.21.0 时不展示旧值（否则"最新 < 当前"）
-        assert_eq!(drop_latest_behind_local(pypi(), Some("0.21.0")), None);
-        // 本地等于 / 落后 PyPI，或本地未知：照常展示
-        assert_eq!(
-            drop_latest_behind_local(pypi(), Some("0.19.0")).as_deref(),
-            Some("0.19.0")
-        );
-        assert_eq!(
-            drop_latest_behind_local(pypi(), Some("0.18.2")).as_deref(),
-            Some("0.19.0")
-        );
-        assert_eq!(
-            drop_latest_behind_local(pypi(), None).as_deref(),
-            Some("0.19.0")
-        );
-        // 本地无法解析时保守视为未领先
-        assert_eq!(
-            drop_latest_behind_local(pypi(), Some("unknown")).as_deref(),
-            Some("0.19.0")
-        );
-        assert_eq!(drop_latest_behind_local(None, Some("0.21.0")), None);
-    }
-
-    #[test]
     fn grok_lifecycle_metadata_is_consistent() {
         let requested = vec!["unsupported".to_string(), "grok".to_string()];
         assert_eq!(normalize_requested_tools(&requested), vec!["grok"]);
-        assert_eq!(tool_display_name("grok"), "Grok Build");
-        assert_eq!(npm_package_for("grok"), Some("@xai-official/grok"));
+        assert_eq!(tool_spec("grok").npm_package, Some("@xai-official/grok"));
         assert_eq!(
-            npm_install_command_for("grok"),
+            tool_spec("grok").npm_install_command().as_deref(),
             Some(
                 "npm i -g @xai-official/grok@latest --ignore-scripts=false --include=optional --allow-scripts=@xai-official/grok"
             )
         );
-        assert_eq!(official_update_args("grok"), Some("update"));
+        assert_eq!(tool_spec("grok").official_update_args, Some("update"));
 
         for action in [ToolLifecycleAction::Install, ToolLifecycleAction::Update] {
             assert_eq!(
-                tool_action_shell_command_for_shell("grok", action, LifecycleCommandShell::Posix)
-                    .as_deref(),
-                npm_install_command_for("grok")
+                tool_action_shell_command_for_shell("grok", action, LifecycleCommandShell::Posix),
+                tool_spec("grok").npm_install_command()
             );
         }
 
@@ -5722,9 +4941,8 @@ mod tests {
                 "grok",
                 ToolLifecycleAction::Update,
                 LifecycleCommandShell::WindowsBatch,
-            )
-            .as_deref(),
-            npm_install_command_for("grok")
+            ),
+            tool_spec("grok").npm_install_command()
         );
     }
 
@@ -5732,7 +4950,7 @@ mod tests {
     fn dsh_lifecycle_uses_npm_and_keeps_engine_checks_for_anchored_updates() {
         let expected = "npm i -g @deepseek-ai/dsh@latest --engine-strict";
         assert_eq!(posix_install_command_for("dsh"), expected);
-        assert_eq!(npm_package_for("dsh"), Some("@deepseek-ai/dsh"));
+        assert_eq!(tool_spec("dsh").npm_package, Some("@deepseek-ai/dsh"));
         for action in [ToolLifecycleAction::Install, ToolLifecycleAction::Update] {
             assert_eq!(
                 tool_action_shell_command_for_shell("dsh", action, LifecycleCommandShell::Posix)
@@ -5749,8 +4967,8 @@ mod tests {
                 Some(expected)
             );
         }
-        assert_eq!(official_update_args("dsh"), None);
-        assert_eq!(npm_install_extra_args("dsh"), " --engine-strict");
+        assert_eq!(tool_spec("dsh").official_update_args, None);
+        assert_eq!(tool_spec("dsh").npm_install_args, " --engine-strict");
     }
 
     #[test]
@@ -5903,34 +5121,32 @@ mod tests {
     fn pi_lifecycle_metadata_matches_pinned_distribution() {
         let requested = vec!["unsupported".to_string(), "pi".to_string()];
         assert_eq!(normalize_requested_tools(&requested), vec!["pi"]);
-        assert_eq!(tool_display_name("pi"), "Pi");
         assert_eq!(
-            npm_package_for("pi"),
+            tool_spec("pi").npm_package,
             Some("@earendil-works/pi-coding-agent")
         );
         assert_eq!(
-            npm_install_command_for("pi"),
+            tool_spec("pi").npm_install_command().as_deref(),
             Some("npm i -g @earendil-works/pi-coding-agent@latest")
         );
         // The verified distribution exposes `pi --version`, but no updater
         // contract is assumed; upgrades stay on the package-manager path.
-        assert_eq!(official_update_args("pi"), None);
+        assert_eq!(tool_spec("pi").official_update_args, None);
     }
 
     #[test]
-    fn omp_lifecycle_metadata_names_the_tool_and_keeps_one_package() {
+    fn omp_lifecycle_metadata_keeps_one_package() {
         let requested = vec!["unsupported".to_string(), "omp".to_string()];
         assert_eq!(normalize_requested_tools(&requested), vec!["omp"]);
-        // Without this arm the user-facing strings read "Unknown at
-        // <path> was not installed by npm..." and the batch header prints
-        // `========== Unknown ==========`.
-        assert_eq!(tool_display_name("omp"), "Oh My Pi");
         // The version check reads this package; npm cannot run it (the entry is
         // a bun script), so there is no npm install command at all.
-        assert_eq!(npm_package_for("omp"), Some("@oh-my-pi/pi-coding-agent"));
-        assert_eq!(npm_install_command_for("omp"), None);
+        assert_eq!(
+            tool_spec("omp").npm_package,
+            Some("@oh-my-pi/pi-coding-agent")
+        );
+        assert_eq!(tool_spec("omp").npm_install_command(), None);
         // `omp update` routes every install source itself and never prompts.
-        assert_eq!(official_update_args("omp"), Some("update"));
+        assert_eq!(tool_spec("omp").official_update_args, Some("update"));
         #[cfg(not(target_os = "windows"))]
         {
             assert_eq!(install_command_for("omp"), OMP_INSTALL_UNIX);
@@ -5950,34 +5166,24 @@ mod tests {
     fn mcode_lifecycle_metadata_skips_non_tty_self_update() {
         let requested = vec!["unsupported".to_string(), "mcode".to_string()];
         assert_eq!(normalize_requested_tools(&requested), vec!["mcode"]);
-        assert_eq!(tool_display_name("mcode"), "MiniMax Code");
         // npm 上同名的 `mcode` 是无关项目，官方包是 scoped 的 @minimax-ai/code。
-        assert_eq!(npm_package_for("mcode"), Some("@minimax-ai/code"));
-        let npm = npm_install_command_for("mcode").unwrap();
-        assert_eq!(
-            npm,
-            format!(
-                "npm i -g @minimax-ai/code@latest{}",
-                npm_install_extra_args("mcode")
-            )
-        );
+        assert_eq!(tool_spec("mcode").npm_package, Some("@minimax-ai/code"));
+        let npm = tool_spec("mcode").npm_install_command().unwrap();
         assert!(
             npm.contains("\"--allow-scripts=@minimax-ai/code,better-sqlite3\""),
             "npm 12 blocks better-sqlite3's install script without it: {npm}"
         );
-        assert_eq!(npm_install_extra_args("codex"), "");
 
         // `mcode update` exits 0 without installing when stdin/stdout are not a
         // TTY, which is exactly how silent lifecycle actions run it.
-        assert_eq!(official_update_args("mcode"), None);
+        assert_eq!(tool_spec("mcode").official_update_args, None);
         for shell in [
             LifecycleCommandShell::Posix,
             LifecycleCommandShell::WindowsBatch,
         ] {
             assert_eq!(
-                tool_action_shell_command_for_shell("mcode", ToolLifecycleAction::Update, shell)
-                    .as_deref(),
-                Some(npm)
+                tool_action_shell_command_for_shell("mcode", ToolLifecycleAction::Update, shell),
+                Some(npm.clone())
             );
         }
     }
@@ -6162,101 +5368,6 @@ mod tests {
             false,
         );
         assert_eq!(mcode_receipt_install_root(&entry, layout), None);
-    }
-
-    #[test]
-    fn test_compare_semver() {
-        use std::cmp::Ordering;
-        assert_eq!(
-            compare_semver("2.1.156", "2.1.154"),
-            Some(Ordering::Greater)
-        );
-        assert_eq!(compare_semver("2.1.154", "2.1.156"), Some(Ordering::Less));
-        assert_eq!(compare_semver("2.1.156", "2.1.156"), Some(Ordering::Equal));
-        // 预发布 < 同核心正式版
-        assert_eq!(
-            compare_semver("2.1.156-beta.1", "2.1.156"),
-            Some(Ordering::Less)
-        );
-        // core 更高的预发布仍高于较低的正式版（gemini nightly 场景）
-        assert_eq!(
-            compare_semver("0.45.0-nightly.1", "0.44.1"),
-            Some(Ordering::Greater)
-        );
-        // 大 patch（codex 时间戳式）不溢出
-        assert_eq!(
-            compare_semver("0.1.2505172116", "0.135.0"),
-            Some(Ordering::Less)
-        );
-        // 无法解析返回 None（gemini 的 `false` 脏 tag）
-        assert_eq!(compare_semver("false", "1.0.0"), None);
-    }
-
-    #[test]
-    fn test_pick_latest_version() {
-        use serde_json::json;
-        let tags = json!({
-            "latest": "2.1.154",
-            "next": "2.1.156",
-            "stable": "2.1.145"
-        });
-        let map = tags.as_object().unwrap();
-
-        // 本地领先 latest（在 next 通道）→ 补查到 next，数字对齐
-        assert_eq!(
-            pick_latest_version(map, &["next"], Some("2.1.156")),
-            Some("2.1.156".to_string())
-        );
-        // 本地等于 latest → 不补查，仍显示 latest
-        assert_eq!(
-            pick_latest_version(map, &["next"], Some("2.1.154")),
-            Some("2.1.154".to_string())
-        );
-        // 本地落后 latest（稳定通道用户）→ 不补查，不被推向预发布版
-        assert_eq!(
-            pick_latest_version(map, &["next"], Some("2.1.145")),
-            Some("2.1.154".to_string())
-        );
-        // 无预发布白名单 → 永远只看 latest（不解析 local，避免脏 local 触发）
-        assert_eq!(
-            pick_latest_version(map, &[], Some("2.1.156")),
-            Some("2.1.154".to_string())
-        );
-        // 本地版本未知 → 保守只看 latest
-        assert_eq!(
-            pick_latest_version(map, &["next"], None),
-            Some("2.1.154".to_string())
-        );
-    }
-
-    #[test]
-    fn test_pick_latest_version_filters_dirty_prerelease() {
-        use serde_json::json;
-        // 模拟 codex：beta 是低于 latest 的时间戳式脏版本
-        let tags = json!({
-            "latest": "0.135.0",
-            "beta": "0.1.2505172116"
-        });
-        let map = tags.as_object().unwrap();
-        // 即便本地领先 latest，低于 latest 的脏 beta 也不会被选
-        assert_eq!(
-            pick_latest_version(map, &["beta"], Some("0.200.0")),
-            Some("0.135.0".to_string())
-        );
-    }
-
-    #[test]
-    fn test_npm_dist_tags_url() {
-        // 普通包名直接拼进路径
-        assert_eq!(
-            npm_dist_tags_url("openclaw"),
-            "https://registry.npmjs.org/-/package/openclaw/dist-tags"
-        );
-        // scoped 包名的 `/` 按 registry 约定转义成 %2f
-        assert_eq!(
-            npm_dist_tags_url("@openai/codex"),
-            "https://registry.npmjs.org/-/package/@openai%2fcodex/dist-tags"
-        );
     }
 
     /// `parent_dir` 是锚定层"由 bin 路径推导同目录绝对路径"的基石,跨平台共用——
@@ -6588,7 +5699,7 @@ mod tests {
         #[test]
         fn opencode_windows_static_fallback_skips_official_upgrade() {
             let cmd = static_fallback_command("opencode");
-            assert_eq!(cmd, npm_install_command_for("opencode").unwrap());
+            assert_eq!(cmd, tool_spec("opencode").npm_install_command().unwrap());
             assert!(!cmd.contains("opencode upgrade"));
         }
 
@@ -6615,7 +5726,7 @@ mod tests {
             let expected = format!(
                 "{} i -g @xai-official/grok@latest{}",
                 expect_quoted_path(&npm_full),
-                npm_install_extra_args("grok")
+                tool_spec("grok").npm_install_args
             );
             assert_eq!(cmd.as_deref(), Some(expected.as_str()));
         }
@@ -6690,7 +5801,7 @@ mod tests {
             let expected = format!(
                 "{} i -g @minimax-ai/code@latest{}",
                 expect_quoted_path(&npm_full),
-                npm_install_extra_args("mcode")
+                tool_spec("mcode").npm_install_args
             );
             assert_eq!(cmd.as_deref(), Some(expected.as_str()));
         }
@@ -6703,7 +5814,7 @@ mod tests {
                 install,
                 format!(
                     "{native} || call {}",
-                    npm_install_command_for("mcode").unwrap()
+                    tool_spec("mcode").npm_install_command().unwrap()
                 )
             );
             let expected_encoded = powershell_encoded_command(MCODE_INSTALL_WINDOWS_SCRIPT);
@@ -6726,7 +5837,7 @@ mod tests {
             assert!(
                 install.ends_with(&format!(
                     "|| call {}",
-                    npm_install_command_for("grok").unwrap()
+                    tool_spec("grok").npm_install_command().unwrap()
                 )),
                 "npm fallback should remain available: {install}"
             );
@@ -7074,7 +6185,10 @@ mod tests {
             assert!(
                 grok.starts_with(
                     "bash -c 'tmp=$(mktemp) && curl -fsSL https://x.ai/cli/install.sh "
-                ) && grok.ends_with(&format!(" || {}", npm_install_command_for("grok").unwrap())),
+                ) && grok.ends_with(&format!(
+                    " || {}",
+                    tool_spec("grok").npm_install_command().unwrap()
+                )),
                 "WSL grok install should prefer native POSIX installer with npm fallback: {grok}"
             );
             assert!(!grok.contains("| bash"));
@@ -8430,7 +7544,7 @@ mod tests {
             // npm 12 拦截 postinstall 时升级 exit 0 却留在旧版（#8863）。
             assert_eq!(
                 parts[1].trim(),
-                npm_install_command_for("grok").unwrap(),
+                tool_spec("grok").npm_install_command().unwrap(),
                 "npm second: {cmd}"
             );
         }
@@ -8449,7 +7563,10 @@ mod tests {
                 !installer.contains('|'),
                 "native installer should avoid pipe: {cmd}"
             );
-            assert_eq!(Some(fallback), npm_install_command_for("mcode"));
+            assert_eq!(
+                Some(fallback),
+                tool_spec("mcode").npm_install_command().as_deref()
+            );
         }
 
         #[test]
@@ -8500,8 +7617,8 @@ mod tests {
             );
             assert!(!static_fallback_command("pi").contains("pi update"));
             assert_eq!(
-                Some(static_fallback_command("mcode").as_str()),
-                npm_install_command_for("mcode")
+                Some(static_fallback_command("mcode")),
+                tool_spec("mcode").npm_install_command()
             );
             assert!(!static_fallback_command("mcode").contains("mcode update"));
         }
@@ -9138,66 +8255,6 @@ mod tests {
         let candidates = tool_executable_candidates("opencode", &dir);
 
         assert_eq!(candidates, vec![PathBuf::from("/usr/local/bin/opencode")]);
-    }
-
-    /// 文件在、却拿不到版本（起不来 / 没输出）算「装了但跑不起来」，不算没装：
-    /// 安装位置列表照样列出这类文件，报没装会让应用页同一行既在「已安装」组又显示安装按钮。
-    #[cfg(not(target_os = "windows"))]
-    #[test]
-    fn scan_cli_version_reports_present_but_silent_executable_as_broken() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let root = tempfile::tempdir().expect("temp dir should be created");
-        let make_dir = |name: &str, script: Option<&str>| {
-            let dir = root.path().join(name);
-            std::fs::create_dir_all(&dir).expect("dir should be created");
-            let tool = dir.join("kimi");
-            match script {
-                Some(body) => {
-                    std::fs::write(&tool, format!("#!/bin/sh\n{body}\n"))
-                        .expect("script should be written");
-                    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755))
-                        .expect("script should be executable");
-                }
-                // 不可执行的文件：启动失败
-                None => std::fs::write(&tool, "").expect("file should be written"),
-            }
-            dir
-        };
-        let silent = make_dir("silent", Some("exit 0"));
-        let silent_failure = make_dir("silent-failure", Some("exit 3"));
-        let not_executable = make_dir("not-executable", None);
-        let loud_failure = make_dir("loud-failure", Some("echo boom >&2\nexit 1"));
-        let working = make_dir("working", Some("echo 'kimi 1.2.3'"));
-        let empty = root.path().join("empty");
-        std::fs::create_dir_all(&empty).expect("dir should be created");
-        // 与工具同名的目录不是安装
-        let same_name_dir = root.path().join("same-name-dir");
-        std::fs::create_dir_all(same_name_dir.join("kimi")).expect("dir should be created");
-
-        let broken_detail = |paths: &[PathBuf]| match scan_cli_version_in("kimi", paths) {
-            ShellProbe::FoundButFailed(detail) => detail,
-            ShellProbe::Found(v) => panic!("expected broken, got version {v}"),
-            ShellProbe::NotFound(e) => panic!("expected broken, got not found: {e}"),
-        };
-
-        assert!(broken_detail(std::slice::from_ref(&silent)).contains("printed nothing"));
-        assert!(broken_detail(std::slice::from_ref(&silent_failure))
-            .contains("exited with code 3 and printed nothing"));
-        assert!(
-            broken_detail(std::slice::from_ref(&not_executable)).starts_with("failed to launch")
-        );
-        // 具体报错优先于笼统诊断
-        assert_eq!(broken_detail(&[silent.clone(), loud_failure]), "boom");
-        // 别处有能跑的安装仍以它为准
-        assert!(matches!(
-            scan_cli_version_in("kimi", &[silent, working]),
-            ShellProbe::Found(v) if v == "1.2.3"
-        ));
-        assert!(matches!(
-            scan_cli_version_in("kimi", &[empty, same_name_dir]),
-            ShellProbe::NotFound(_)
-        ));
     }
 
     #[test]

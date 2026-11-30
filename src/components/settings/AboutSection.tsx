@@ -131,7 +131,7 @@ export function AboutSection() {
     ) => {
       if (toolNames.length === 0) return;
 
-      // 单工具刷新使用统一后端入口（get_tool_versions）并带工具过滤。
+      // 单工具刷新与「应用」页共用同一个后端入口（get_managed_tool_versions）并带工具过滤。
       setLoadingTools((prev) => {
         const next = { ...prev };
         for (const name of toolNames) next[name] = true;
@@ -139,7 +139,7 @@ export function AboutSection() {
       });
 
       try {
-        const updated = await settingsApi.getToolVersions(
+        const updated = await settingsApi.getManagedToolVersions(
           toolNames,
           wslOverrides,
         );
@@ -171,7 +171,7 @@ export function AboutSection() {
     setIsLoadingTools(true);
     try {
       // Respect current UI overrides (shell / flag) when doing a full refresh.
-      const versions = await settingsApi.getToolVersions(
+      const versions = await settingsApi.getManagedToolVersions(
         [...TOOL_NAMES],
         wslShellByTool,
       );

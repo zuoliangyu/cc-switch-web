@@ -2,15 +2,17 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { AboutSection } from "@/components/settings/AboutSection";
 
-const { getToolVersions, copy } = vi.hoisted(() => ({
-  getToolVersions: vi.fn().mockResolvedValue([
+const { getManagedToolVersions, copy } = vi.hoisted(() => ({
+  getManagedToolVersions: vi.fn().mockResolvedValue([
     {
       name: "mcode",
       version: "1.2.3",
       latest_version: "1.2.4",
       error: null,
+      installed_but_broken: false,
       env_type: "linux",
       wsl_distro: null,
+      update_blocked_by_node: null,
     },
   ]),
   copy: vi.fn().mockResolvedValue(undefined),
@@ -20,7 +22,7 @@ vi.mock("@/lib/runtime/client/app", () => ({
   getVersion: async () => "2.2.0",
 }));
 vi.mock("@/lib/api", () => ({
-  settingsApi: { getToolVersions, openExternal: vi.fn() },
+  settingsApi: { getManagedToolVersions, openExternal: vi.fn() },
 }));
 vi.mock("@/contexts/UpdateContext", () => ({
   useUpdate: () => ({
@@ -36,7 +38,7 @@ describe("AboutSection tool detection", () => {
   it("requests and displays the MiniMax Code version", async () => {
     render(<AboutSection />);
     await waitFor(() =>
-      expect(getToolVersions).toHaveBeenCalledWith(
+      expect(getManagedToolVersions).toHaveBeenCalledWith(
         ["claude", "codex", "gemini", "mcode", "opencode"],
         {},
       ),

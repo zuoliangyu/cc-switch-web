@@ -64,7 +64,6 @@ import {
   getWebGlobalProxyUrl,
   getWebLogConfig,
   getWebConfigDir,
-  getWebToolVersions,
   getWebLatestReleaseInfo,
   getWebAutoLaunchStatus,
   setWebAutoLaunch,
@@ -714,16 +713,6 @@ export async function invoke<T>(
       return (await setWebHermesMemoryEnabled(
         args?.kind as any,
         Boolean(args?.enabled),
-      )) as T;
-    case "get_tool_versions":
-      return (await getWebToolVersions(
-        args?.tools as string[] | undefined,
-        args?.wslShellByTool as
-          | Record<
-              string,
-              { wslShell?: string | null; wslShellFlag?: string | null }
-            >
-          | undefined,
       )) as T;
     case "get_latest_release_info":
       return (await getWebLatestReleaseInfo(

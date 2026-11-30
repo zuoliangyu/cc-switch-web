@@ -512,28 +512,6 @@ export async function setWebAppConfigDirOverride(
   );
 }
 
-export async function getWebToolVersions(
-  tools?: string[],
-  wslShellByTool?: Record<
-    string,
-    { wslShell?: string | null; wslShellFlag?: string | null }
-  >,
-): Promise<
-  Array<{
-    name: string;
-    version: string | null;
-    latest_version: string | null;
-    error: string | null;
-    env_type: "windows" | "wsl" | "macos" | "linux" | "unknown";
-    wsl_distro: string | null;
-  }>
-> {
-  return requestWithBody("/api/settings/tool-versions", "POST", {
-    tools,
-    wslShellByTool,
-  });
-}
-
 export async function getWebLatestReleaseInfo(
   currentVersion?: string,
 ): Promise<import("@/lib/api/settings").LatestReleaseInfo> {

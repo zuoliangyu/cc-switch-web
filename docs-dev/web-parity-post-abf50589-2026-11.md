@@ -50,7 +50,7 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | R | 同源文件的结构重构 / 测试整理 | 70 | 69 | 1 | 0 | 进行中（R1、R2a 完成；R2a-2 做 4 项（`f9e40d4f` 只做了 proxy 标志一段，其余 DAO 待续）；R2c 做 7 项、推迟 5 项；R2d 做 3 项、`cfe78474` 做了代理 / 故障转移一段，`8f465ebd` 未开始；R2e 续做 `f9e40d4f`：settings 配置片段、prompts、failover、proxy 全部改完，只剩 providers；R2e-2 改完 providers，`f9e40d4f` 已迁移；R2b-1 做工具管理 6 项：`3bd8b457`、`57d17960`、`f4ef3eba` 已迁移，`06e7d4d5` 部分迁移，`26831d4e`、`176bb05e` 推迟；R2b-2 做 7 项全部已迁移：`26831d4e`、`176bb05e`、`06e7d4d5`、`0f5c767d`、`01e68a44`、`5fd8300f`、`c8b5481d`（tray 一段不适用）） |
 | A | 代理 / 协议转换 | 53 | 51 | 2 | 0 | 未开始 |
-| B | 用量 / 价格 | 43 | 42 | 1 | 0 | 未开始 |
+| B | 用量 / 价格 | 43 | 42 | 1 | 0 | 进行中（B1 完成 12 项） |
 | C | 供应商 / 预设 / 深链 / 配置写入 | 57 | 55 | 2 | 0 | 未开始 |
 | D | 账号与额度 | 40 | 36 | 0 | 4 | 未开始 |
 | E | Skills / MCP / 同步 / 备份 / 安全 | 32 | 31 | 0 | 1 | 未开始 |
@@ -654,3 +654,26 @@
   - 其余用编辑工具：`ToolInstallation` 8 个字段与 `McodeLayout::NATIVE` 的 `pub(super)`、`tool_management.rs` 的子模块声明与 `use`、删新测试模块里多余的 `use std::path::{Path, PathBuf};`、`commands/mod.rs` 再导出 `login_shell_path` / `merge_path_segments`、`services/mcp_connectivity.rs` 两处调用路径、`skill.rs` 的 8 个 `mod` 声明与三个分节注释的位置、两处 `//!` 去掉 Web 没有的功能、`database/dao/skills.rs` 的 `0f5c767d` 改动、台账。
 - 与上游的差异：上游 `tool_discovery.rs` 的 `resolve_mise_shim_install`（`ce967158`，批次 G 待迁移）Web 没有；`ToolInstallation` 字段的 `pub(super)` 上游在这次拆分里给了，Web 原来是私有，同样补上；`commands/mod.rs` 里 Web 没有 `tool_process`，再导出路径是 `tool_management::tool_discovery::…`；Web 的 skills 表列与上游不同（22 列，无 `enabled_workbuddy` / `repo_host`），`INSTALLED_SKILL_SELECT` 用 Web 的列；`services/skill/repo.rs`、`update.rs` 的 `//!` 按 Web 实际内容删了「托管平台识别」「本地元数据刷新」；Web 独有的 `resolve_uninstall_backup_source` 放 `backup.rs`。
 - 验证：`cargo check --locked --lib --tests -j 12` 与 `cargo check --locked --bin cc-switch-web -j 12` 无警告；改动与新增的 Rust 文件 `rustfmt --edition 2021 --check` 干净（改动文件的 HEAD 版本也都干净）；`cargo test --locked --lib -j 12`（PATH 去掉 `~/.bun/bin`）3910 项通过、10 项忽略、0 失败（与 R2b-1 相同，本批只搬移不增删用例）；新增与改动文件没有 U+FFFD 替换字符。没动前端，未跑 `pnpm typecheck` / `pnpm test:unit` / Prettier。本机是 Windows，非 Windows 分支（`login_shell_path` 再导出、macOS / Linux 专属 cfg 的条目与用例）编译不到；试过 `--target x86_64-unknown-linux-gnu` 的 `cargo check`，因本机没有 Linux 交叉 C 编译器（`ring`、`aws-lc-sys`、`zstd-sys` 构建脚本失败）没跑成。未做 Docker Linux 检查。
+### 2026-11-30 批次 B1（用量 / 价格：Gemini 流式归因与 Vertex 计数、三条价格种子、agy 同步游标与 Orchestrator 计价、Codex 解析优化与序号分叉、状态码筛选、locale 回落、汇率文案句号，12 项）
+
+- 处置：已迁移 12（`7d5fb657`、`49a57446`、`210103c6`、`16092b97`、`4376e5df`、`457f898c`、`72fe4edf`、`f37b4ba2`、`70b95694`、`bcb29997`、`db09fcb8`、`6daff81b`）。逐项见第 5 节。
+- 起点：分身 worktree 建在 `a17162b0c`（比 main 落后 12 个提交，没有台账和 R1–R2b-2 的改动），开工前在 worktree 分支上 `git merge --ff-only main` 快进到 `422a76d4c` 再做；没有动 main，也没有合并其他分支。
+- 顺序：先做小项 `72fe4edf`、`70b95694`、`bcb29997`，再做价格种子 `49a57446`、`210103c6`、`6daff81b`，再 `7d5fb657`，然后按依赖做 `16092b97` → `f37b4ba2` → `db09fcb8`、`4376e5df` → `457f898c`。
+- 价格种子写法：Web 与上游一样，`seed_model_pricing` 只在 v1→v2、v8→v9 迁移里全量重灌，平时每次启动由 `ensure_model_pricing_seeded` 执行 `INSERT OR IGNORE`（再跑 `repair_current_model_pricing`）。所以新加的 `claude-fable-5-2`、`gemini-4-carbon`、`qwen4-max`、`gemini-4-hydrogen` 只加进种子数组，已有库下次启动自动补上、不覆盖用户自定义价；不需要迁移步骤，`SCHEMA_VERSION` 仍为 23。`gemini-4-carbon` 上游到本轮终点只有这一次提交，最终值即 2.00/10.00/0.10/0。
+- 命令行机械操作（用户允许的三类）：
+  - `git apply` 套用上游补丁（`-p2 --directory=backend`，只取 `src-tauri` 部分）：`7d5fb657`、`16092b97`、`f37b4ba2` 整个补丁干净套上；`4376e5df`、`457f898c` 只取 `mod tests` 之前的 hunk（分别 10 个、7 个），因 Web 多一行 `use crate::sync_utils::MutexExt;`，加 `-C2`；`db09fcb8` 取 `orchestrator_tests.rs` 与 `usage_stats.rs` 主体那一个 hunk。
+  - rustfmt：只格式化 `services/session_usage_codex/tests.rs`（手写用例里一处布尔表达式的折行）；格式化后该文件 diff 只有本批新增内容与回放 harness 的 4 行改动。
+  - 其余用编辑工具：三条种子与注释、`database/tests.rs` 三个种子用例、`usage_stats/tests.rs` 的回填用例改名加 `qwen/qwen4-max` 与 `db09fcb8` 两个用例、`session_usage_codex/tests.rs` 里 `4376e5df` 的四个用例与回放 harness 改动、`457f898c` 的用例、`response_processor.rs` 用例去掉 Web 没有的第五个参数、前端三个文件与三语 locale、台账。
+- 与上游的差异：
+  - 上游内联测试在 Web 已分别移到 `services/session_usage_codex/tests.rs`、`services/usage_stats/tests.rs`（R2b-2），新用例按顶层缩进写进这两个文件。
+  - `4376e5df` 的两处 JSON 代理对转义（U+1F600 的 `\ud83d` + `\ude00`）上游写成原始字符串，Web 写成取值相同的普通字符串字面量（编辑工具会把相邻的两个转义合并成一个字符）。
+  - `7d5fb657` 的流式收集用例：Web `create_logged_passthrough_stream` 只有 4 个参数，去掉上游的第五个 `None`。
+  - `70b95694`：Web 测试缺上游此前已有的 `zhb` / `jam` 用例，整条补上并加新断言。
+  - `bcb29997` 只改 zh / en / ja；en 的 `rateAutoFailed` 原本就有句号。
+  - `f37b4ba2`、`db09fcb8` 的 `docs/user-manual` 说明不适用（Web 无用户手册）。
+- 验证：
+  - 后端（`-j 4`）：`cargo check --locked --lib --tests` 与 `cargo check --locked --bin cc-switch-web` 均无警告；`cargo test --locked --lib`（PATH 去掉 `~/.bun/bin`）3929 通过、0 失败、10 忽略；本批新增 / 改动的 20 个用例全部通过；改动的 13 个 Rust 文件 rustfmt 干净。
+  - 前端：`pnpm typecheck` 通过；`pnpm test:unit` 272 个文件、2905 个用例全部通过（worktree 内无 `.claude/worktrees/**` 用例）；改动的 6 个前端文件 `npx prettier --check` 干净；`ProviderForm.presetRows.golden.test.tsx.snap` 只有换行变化，已 `git checkout` 还原。
+  - 含中文的改动文件已检查无 U+FFFD 替换字符。
+- 未做的检查：没有在真实 Antigravity / Codex 0.167 数据上回放（`replay_real_codex_corpus` 为手动 harness，未跑）；没有启动 Web 界面目测状态码筛选与汇率文案。
+- 协调者合入：main 快进到 B1 提交 `77ae561c6`（B1 开工后 main 无新提交）；复核 `cargo test --locked --lib` 3929 项通过、10 项忽略，编译检查无警告，`pnpm typecheck` 通过，前端 Vitest 272 个文件通过。

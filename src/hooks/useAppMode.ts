@@ -5,9 +5,9 @@ import type { AppMode, RouteSwitchResult } from "@/types/proxy";
 import { proxyApi } from "@/lib/api/proxy";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { appModeQueryKey } from "@/lib/query/appModeKeys";
+import { appHas } from "@/config/appSpecs";
 
-export const supportsAppMode = (app: AppId) =>
-  ["claude", "claude-desktop", "codex", "gemini", "grokbuild"].includes(app);
+export const supportsAppMode = (app: AppId) => appHas(app, "routeMode");
 
 type Action =
   | { kind: "restartDaemon" }

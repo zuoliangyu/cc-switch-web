@@ -3,6 +3,7 @@
  * 累加式应用会展开的危险写法（上游 cc-switch deeplink/provider.rs 的 Web 适配）。
  */
 import type { AppId } from "@/lib/api";
+import { appHas } from "@/config/appSpecs";
 import type { DeepLinkApiFormat, DeepLinkImportRequest } from "./types";
 
 /** 可以通过链接导入的供应商应用 */
@@ -68,22 +69,12 @@ export const MCP_LINK_APPS: readonly AppId[] = [
   "copilot",
 ];
 
-/** 累加式应用：没有「切换」，开关决定写不写进应用的配置文件（同后端 `is_additive_mode`） */
-const ADDITIVE_APPS = new Set<AppId>([
-  "opencode",
-  "openclaw",
-  "hermes",
-  "pi",
-  "mcode",
-  "kimi",
-  "dsh",
-  "omp",
-  // Copilot CLI 是混合的：自带模型卡累加式写进 providers.json，官方卡不经链接导入
-  "copilot",
-]);
-
+/**
+ * 累加式应用：没有「切换」，开关决定写不写进应用的配置文件（同后端 `AppSpec::additive`）。
+ * Copilot CLI 是混合的：自带模型卡累加式写进 providers.json，官方卡不经链接导入。
+ */
 export const isAdditiveLinkApp = (app: AppId | undefined): boolean =>
-  !!app && ADDITIVE_APPS.has(app);
+  !!app && appHas(app, "additive");
 
 /** 卡片只用来打开终端、没有「启用」的应用：链接只导入，忽略 `enabled` */
 export const isLaunchOnlyLinkApp = (app: AppId | undefined): boolean =>

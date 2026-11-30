@@ -8,6 +8,7 @@ import {
 import { subscriptionApi } from "@/lib/api/subscription";
 import { kimiOAuthApi } from "@/lib/api/kimiOAuth";
 import type { AppId } from "@/lib/api/types";
+import { appHas } from "@/config/appSpecs";
 import type { ProviderMeta } from "@/types";
 import type {
   ClaudeAccountPlan,
@@ -100,8 +101,7 @@ export function useSubscriptionQuota(
   const query = useQuery({
     queryKey: subscriptionKeys.quota(appId),
     queryFn: () => subscriptionApi.getQuota(appId),
-    enabled:
-      enabled && ["claude", "codex", "gemini", "grokbuild"].includes(appId),
+    enabled: enabled && appHas(appId, "officialSubscription"),
     refetchInterval,
     refetchIntervalInBackground: Boolean(refetchInterval),
     refetchOnWindowFocus: Boolean(refetchInterval),

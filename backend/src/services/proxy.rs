@@ -302,9 +302,6 @@ impl ProxyService {
             .await
             .map(|c| c.enabled)
             .unwrap_or(false);
-        // OpenCode and OpenClaw don't support proxy features, always return false
-        let opencode_enabled = false;
-        let openclaw_enabled = false;
 
         Ok(ProxyTakeoverStatus {
             claude: claude_enabled,
@@ -315,8 +312,6 @@ impl ProxyService {
             claude_desktop: crate::mode::current::is_proxy(
                 &crate::app_config::AppType::ClaudeDesktop,
             ),
-            opencode: opencode_enabled,
-            openclaw: openclaw_enabled,
         })
     }
 
@@ -2109,7 +2104,7 @@ impl ProxyService {
             .get_provider_by_id(provider_id, app_type)
             .map_err(|e| format!("读取供应商失败: {e}"))?
             .ok_or_else(|| format!("供应商不存在: {provider_id}"))?;
-        if provider.category.as_deref() == Some("official")
+        if provider.has_official_category()
             && !crate::services::provider::official_provider_supports_proxy_takeover(
                 &app_type_enum,
                 &provider,

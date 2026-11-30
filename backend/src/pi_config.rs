@@ -37,7 +37,7 @@ pub(crate) fn get_pi_agent_dir() -> Result<PathBuf, AppError> {
         return require_absolute(path, "Pi test override");
     }
 
-    if let Some(path) = crate::settings::get_pi_override_dir() {
+    if let Some(path) = crate::settings::get_override_dir(&crate::app_config::AppType::Pi) {
         return require_absolute(path, "Pi settings override");
     }
     if let Some(raw) = std::env::var_os("PI_CODING_AGENT_DIR").filter(|value| !value.is_empty()) {

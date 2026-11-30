@@ -5,6 +5,22 @@ use crate::settings::{get_settings, update_settings, AppSettings};
 use serde_json::{json, Value};
 use serial_test::serial;
 use std::{ffi::OsString, sync::Arc};
+
+/// 启动、退出、重写路由按这个顺序处理各应用，Claude Desktop 在最后。
+#[test]
+fn route_mode_apps_keep_desktop_last() {
+    assert_eq!(
+        route_mode_apps().collect::<Vec<_>>(),
+        [
+            AppType::Claude,
+            AppType::Codex,
+            AppType::Gemini,
+            AppType::GrokBuild,
+            AppType::ClaudeDesktop,
+        ]
+    );
+}
+
 pub(crate) struct Fixture {
     pub(crate) state: AppState,
     previous_home: Option<OsString>,

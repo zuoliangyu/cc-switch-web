@@ -32,6 +32,7 @@ import {
   type ModeView,
 } from "@/components/providers/presentation";
 import { RouteSettingsSheet } from "./RouteSettingsSheet";
+import { appHas } from "@/config/appSpecs";
 import { StackSettingsSheet } from "./StackSettingsSheet";
 import { useCodexPauseOfficialLogin } from "./CodexPauseOfficialLogin";
 import {
@@ -87,9 +88,7 @@ const RESTART_TO_APPLY = new Set<AppId>([
 
 /** Gemini CLI、Grok Build 没有聚合模式：那一格隐藏，前两格位置不变。 */
 const modesFor = (app: AppId): ModeView[] =>
-  app === "claude" || app === "codex" || app === "claude-desktop"
-    ? ["direct", "route", "stack"]
-    : ["direct", "route"];
+  appHas(app, "stack") ? ["direct", "route", "stack"] : ["direct", "route"];
 
 /**
  * 切换式应用的供应商页（上游 v7）：模式行 → 通知 → 按正在查看的模式分区的列表。

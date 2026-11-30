@@ -18,7 +18,7 @@ import {
 } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { DndContextProps, DragEndEvent } from "@dnd-kit/core";
-import { APP_IDS } from "@/config/appConfig";
+import { APP_IDS } from "@/config/appSpecs";
 import { emitRuntimeEvent } from "../msw/runtimeMocks";
 import type {
   settingsApi,

@@ -19,6 +19,21 @@ pub struct McpAppSyncOutcome {
     pub error: Option<String>,
 }
 
+/// 这些应用的 live 写入和数据库提交在同一步完成（各自的 `sync_and_commit`），
+/// 保存/删除之后的逐应用同步和移除要跳过它们。
+fn commits_with_db(app: &AppType) -> bool {
+    matches!(
+        app,
+        AppType::Mcode
+            | AppType::Pi
+            | AppType::Kimi
+            | AppType::Dsh
+            | AppType::Agy
+            | AppType::Copilot
+            | AppType::Omp
+    )
+}
+
 impl McpService {
     pub fn resync_app(state: &AppState, app: &AppType) -> McpAppSyncOutcome {
         match Self::sync_enabled_for_app(state, app) {
@@ -176,24 +191,14 @@ impl McpService {
         }
 
         // 处理禁用：若旧版本启用但新版本取消，则需要从该应用的 live 配置移除
-        if prev_apps.claude && !server.apps.claude {
-            Self::remove_server_from_app(state, &server.id, &AppType::Claude)?;
-        }
-        if prev_apps.codex && !server.apps.codex {
-            Self::remove_server_from_app(state, &server.id, &AppType::Codex)?;
-        }
-        if prev_apps.gemini && !server.apps.gemini {
-            Self::remove_server_from_app(state, &server.id, &AppType::Gemini)?;
-        }
-        if prev_apps.grokbuild && !server.apps.grokbuild {
-            Self::remove_server_from_app(state, &server.id, &AppType::GrokBuild)?;
-        }
-        if prev_apps.opencode && !server.apps.opencode {
-            Self::remove_server_from_app(state, &server.id, &AppType::OpenCode)?;
+        for app in AppType::all().filter(|app| !commits_with_db(app)) {
+            if prev_apps.is_enabled_for(&app) && !server.apps.is_enabled_for(&app) {
+                Self::remove_server_from_app(&server.id, &app)?;
+            }
         }
 
         // 同步到各个启用的应用
-        Self::sync_server_to_apps(state, &server)?;
+        Self::sync_server_to_apps(&server)?;
 
         Ok(())
     }
@@ -272,7 +277,7 @@ impl McpService {
             }
 
             // 从所有应用的 live 配置中移除
-            Self::remove_server_from_all_apps(state, id, &server)?;
+            Self::remove_server_from_all_apps(id, &server)?;
             Ok(true)
         } else {
             Ok(false)
@@ -301,16 +306,7 @@ impl McpService {
         app: AppType,
         enabled: bool,
     ) -> Result<(), AppError> {
-        if matches!(
-            app,
-            AppType::Mcode
-                | AppType::Pi
-                | AppType::Kimi
-                | AppType::Dsh
-                | AppType::Agy
-                | AppType::Copilot
-                | AppType::Omp
-        ) {
+        if commits_with_db(&app) {
             if let Some(server) = state.db.get_all_mcp_servers()?.get(server_id) {
                 let spec = enabled.then_some(&server.server);
                 let commit = || {
@@ -355,9 +351,9 @@ impl McpService {
         {
             // 同步到对应应用
             if enabled {
-                Self::sync_server_to_app(state, &server, &app)?;
+                Self::sync_server_to_app(&server, &app)?;
             } else {
-                Self::remove_server_from_app(state, server_id, &app)?;
+                Self::remove_server_from_app(server_id, &app)?;
             }
         }
 
@@ -365,36 +361,19 @@ impl McpService {
     }
 
     /// 将 MCP 服务器同步到所有启用的应用
-    fn sync_server_to_apps(_state: &AppState, server: &McpServer) -> Result<(), AppError> {
+    fn sync_server_to_apps(server: &McpServer) -> Result<(), AppError> {
         for app in server.apps.enabled_apps() {
-            if matches!(
-                app,
-                AppType::Mcode
-                    | AppType::Pi
-                    | AppType::Kimi
-                    | AppType::Dsh
-                    | AppType::Agy
-                    | AppType::Copilot
-                    | AppType::Omp
-            ) {
+            if commits_with_db(&app) {
                 continue; // Already written before saving the managed state.
             }
-            Self::sync_server_to_app_no_config(server, &app)?;
+            Self::sync_server_to_app(server, &app)?;
         }
 
         Ok(())
     }
 
     /// 将 MCP 服务器同步到指定应用
-    fn sync_server_to_app(
-        _state: &AppState,
-        server: &McpServer,
-        app: &AppType,
-    ) -> Result<(), AppError> {
-        Self::sync_server_to_app_no_config(server, app)
-    }
-
-    fn sync_server_to_app_no_config(server: &McpServer, app: &AppType) -> Result<(), AppError> {
+    fn sync_server_to_app(server: &McpServer, app: &AppType) -> Result<(), AppError> {
         match app {
             AppType::Claude => {
                 mcp::sync_single_server_to_claude(&server.id, &server.server)?;
@@ -440,31 +419,18 @@ impl McpService {
     }
 
     /// 从所有曾启用过该服务器的应用中移除
-    fn remove_server_from_all_apps(
-        state: &AppState,
-        id: &str,
-        server: &McpServer,
-    ) -> Result<(), AppError> {
+    fn remove_server_from_all_apps(id: &str, server: &McpServer) -> Result<(), AppError> {
         // 从所有曾启用的应用中移除
         for app in server.apps.enabled_apps() {
-            if matches!(
-                app,
-                AppType::Mcode
-                    | AppType::Pi
-                    | AppType::Kimi
-                    | AppType::Dsh
-                    | AppType::Agy
-                    | AppType::Copilot
-                    | AppType::Omp
-            ) {
+            if commits_with_db(&app) {
                 continue; // Already removed before deleting the managed record.
             }
-            Self::remove_server_from_app(state, id, &app)?;
+            Self::remove_server_from_app(id, &app)?;
         }
         Ok(())
     }
 
-    fn remove_server_from_app(_state: &AppState, id: &str, app: &AppType) -> Result<(), AppError> {
+    fn remove_server_from_app(id: &str, app: &AppType) -> Result<(), AppError> {
         match app {
             AppType::Claude => {
                 mcp::remove_server_from_claude(id)?;
@@ -508,7 +474,7 @@ impl McpService {
         let mut failures = Vec::new();
 
         for app in AppType::all() {
-            if let Err(error) = Self::project_servers_to_app(state, &servers, &app) {
+            if let Err(error) = Self::project_servers_to_app(&servers, &app) {
                 log::warn!("同步 MCP 到 {app:?} 失败: {error}");
                 failures.push(format!("{}: {error}", app.as_str()));
             }
@@ -527,11 +493,10 @@ impl McpService {
     /// 只重投影目标应用，避免无关应用配置损坏牵连关键路径。
     pub fn sync_enabled_for_app(state: &AppState, app: &AppType) -> Result<(), AppError> {
         let servers = Self::get_all_servers(state)?;
-        Self::project_servers_to_app(state, &servers, app)
+        Self::project_servers_to_app(&servers, app)
     }
 
     fn project_servers_to_app(
-        state: &AppState,
         servers: &IndexMap<String, McpServer>,
         app: &AppType,
     ) -> Result<(), AppError> {
@@ -548,18 +513,9 @@ impl McpService {
         let mut failures: IndexMap<String, Vec<&str>> = IndexMap::new();
         for server in servers.values() {
             let result = if server.apps.is_enabled_for(app) {
-                Self::sync_server_to_app(state, server, app)
-            } else if !matches!(
-                app,
-                AppType::Mcode
-                    | AppType::Pi
-                    | AppType::Kimi
-                    | AppType::Dsh
-                    | AppType::Agy
-                    | AppType::Copilot
-                    | AppType::Omp
-            ) {
-                Self::remove_server_from_app(state, &server.id, app)
+                Self::sync_server_to_app(server, app)
+            } else if !commits_with_db(app) {
+                Self::remove_server_from_app(&server.id, app)
             } else {
                 // MCode / Pi's false flag also covers pre-existing, unmanaged servers.
                 // Only explicit disable/delete operations may remove those entries.
@@ -619,71 +575,57 @@ impl McpService {
         Ok(new_count)
     }
 
-    /// 从 Claude 导入 MCP（v3.7.0 已更新为统一结构）
-    pub fn import_from_claude(state: &AppState) -> Result<usize, AppError> {
+    /// 从一个应用的 live 配置导入 MCP 服务器，返回新导入的数量。按 [`AppType`] 穷尽匹配：
+    /// 新增应用必须写明它怎么导入（或不导入）。
+    pub fn import_from_app(state: &AppState, app: &AppType) -> Result<usize, AppError> {
+        let read_live: fn(&mut ImportedMcpServers) -> Result<usize, AppError> = match app {
+            AppType::Claude => mcp::import_from_claude,
+            AppType::Codex => mcp::import_from_codex,
+            AppType::Gemini => mcp::import_from_gemini,
+            AppType::GrokBuild => mcp::import_from_grokbuild,
+            AppType::OpenCode => mcp::import_from_opencode,
+            AppType::Mcode => return mcp::mcode::import(state),
+            AppType::Pi => return mcp::pi::import(state),
+            AppType::Kimi => return mcp::kimi::import(state),
+            AppType::Dsh => return mcp::dsh::import(state),
+            AppType::Agy => return mcp::agy::import(state),
+            AppType::Omp => return mcp::omp::import(state),
+            AppType::Copilot => return mcp::copilot::import(state),
+            // Web 后端还没有 Hermes 的 MCP 同步（见 `sync_server_to_app`），不导入。
+            AppType::ClaudeDesktop | AppType::OpenClaw | AppType::Hermes => return Ok(0),
+        };
         let mut imported = ImportedMcpServers::new();
-        crate::mcp::import_from_claude(&mut imported)?;
-        Self::persist_imported_servers(state, imported, AppType::Claude)
+        read_live(&mut imported)?;
+        Self::persist_imported_servers(state, imported, app.clone())
     }
 
-    /// 从 Codex 导入 MCP（v3.7.0 已更新为统一结构）
-    pub fn import_from_codex(state: &AppState) -> Result<usize, AppError> {
-        let mut imported = ImportedMcpServers::new();
-        crate::mcp::import_from_codex(&mut imported)?;
-        Self::persist_imported_servers(state, imported, AppType::Codex)
-    }
-
-    /// 从 Gemini 导入 MCP（v3.7.0 已更新为统一结构）
-    pub fn import_from_gemini(state: &AppState) -> Result<usize, AppError> {
-        let mut imported = ImportedMcpServers::new();
-        crate::mcp::import_from_gemini(&mut imported)?;
-        Self::persist_imported_servers(state, imported, AppType::Gemini)
-    }
-
-    /// 从 Grok Build 的 `[mcp_servers]` 导入 MCP。
-    pub fn import_from_grokbuild(state: &AppState) -> Result<usize, AppError> {
-        let mut imported = ImportedMcpServers::new();
-        crate::mcp::import_from_grokbuild(&mut imported)?;
-        Self::persist_imported_servers(state, imported, AppType::GrokBuild)
-    }
-
-    /// 从 OpenCode 导入 MCP（v3.9.2+ 新增）
-    pub fn import_from_opencode(state: &AppState) -> Result<usize, AppError> {
-        let mut imported = ImportedMcpServers::new();
-        crate::mcp::import_from_opencode(&mut imported)?;
-        Self::persist_imported_servers(state, imported, AppType::OpenCode)
-    }
-
-    /// Best-effort 导入所有当前支持 MCP 的应用，并在结束后聚合上报失败。
-    /// 从 Oh My Pi 导入 MCP
-    pub fn import_from_omp(state: &AppState) -> Result<usize, AppError> {
-        mcp::omp::import(state)
-    }
-
+    /// 从所有支持 MCP 的应用导入服务器，返回新导入的数量。
+    ///
+    /// Best-effort：单个应用导入失败（如坏 config.toml）不阻断其余应用；
+    /// 全部跑完后若有失败，聚合成一个错误上报。
     pub fn import_from_all_apps(state: &AppState) -> Result<usize, AppError> {
-        let results = [
-            ("claude", Self::import_from_claude(state)),
-            ("codex", Self::import_from_codex(state)),
-            ("gemini", Self::import_from_gemini(state)),
-            ("grokbuild", Self::import_from_grokbuild(state)),
-            ("opencode", Self::import_from_opencode(state)),
-            ("mcode", mcp::mcode::import(state)),
-            ("pi", mcp::pi::import(state)),
-            ("kimi", mcp::kimi::import(state)),
-            ("dsh", mcp::dsh::import(state)),
-            ("agy", mcp::agy::import(state)),
-            ("omp", Self::import_from_omp(state)),
-            ("copilot", mcp::copilot::import(state)),
-        ];
         let mut total = 0;
         let mut failures = Vec::new();
 
-        for (app, result) in results {
-            match result {
+        for app in [
+            AppType::Claude,
+            AppType::Codex,
+            AppType::Gemini,
+            AppType::GrokBuild,
+            AppType::OpenCode,
+            AppType::Mcode,
+            AppType::Pi,
+            AppType::Kimi,
+            AppType::Dsh,
+            AppType::Agy,
+            AppType::Omp,
+            AppType::Copilot,
+        ] {
+            match Self::import_from_app(state, &app) {
                 Ok(count) => total += count,
                 Err(error) => {
-                    log::warn!("从 {app} 导入 MCP 失败: {error}");
-                    failures.push(format!("{app}: {error}"));
+                    log::warn!("从 {} 导入 MCP 失败: {error}", app.as_str());
+                    failures.push(format!("{}: {error}", app.as_str()));
                 }
             }
         }
@@ -1278,7 +1220,10 @@ mod tests {
             let (_home, _agent, state, path) = omp_test_state();
             let native = json!({"mcpServers":{"demo":{"command":"node","args":["mcp.js"],"enabled":false,"timeout":0,"requestIdFormat":"string","instructions":false}},"disabledServers":["demo","other"],"enabledServers":["other"]});
             fs::write(&path, native.to_string()).unwrap();
-            assert_eq!(McpService::import_from_omp(&state).unwrap(), 1);
+            assert_eq!(
+                McpService::import_from_app(&state, &AppType::Omp).unwrap(),
+                1
+            );
             assert!(!state.db.get_all_mcp_servers().unwrap()["demo"].apps.omp);
             McpService::toggle_app(&state, "demo", AppType::Omp, true).unwrap();
             let enabled = read(&path);
@@ -1332,7 +1277,7 @@ mod tests {
             assert_eq!(fs::read_to_string(&path).unwrap(), native.to_string());
             assert!(McpService::toggle_app(&state, &server.id, AppType::Omp, true).is_err());
             assert!(!state.db.get_all_mcp_servers().unwrap()[&server.id].apps.omp);
-            assert!(McpService::import_from_omp(&state)
+            assert!(McpService::import_from_app(&state, &AppType::Omp)
                 .unwrap_err()
                 .to_string()
                 .contains("context7"));

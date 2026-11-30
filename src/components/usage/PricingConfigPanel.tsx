@@ -34,9 +34,11 @@ import { Plus, Pencil, Trash2, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { proxyApi } from "@/lib/api/proxy";
 import { ModelsDevAutoSyncPanel } from "./ModelsDevAutoSyncPanel";
+import { APP_IDS_WITH, type AppIdWith } from "@/config/appSpecs";
 
-const PRICING_APPS = ["claude", "codex", "gemini", "grokbuild"] as const;
-type PricingApp = (typeof PRICING_APPS)[number];
+/** 计费默认配置只管有路由用量管线的应用（`APP_SPECS` 的 `localProxy`） */
+const PRICING_APPS = APP_IDS_WITH.localProxy;
+type PricingApp = AppIdWith<"localProxy">;
 type PricingModelSource = "request" | "response";
 
 interface AppConfig {

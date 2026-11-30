@@ -33,17 +33,16 @@ pub(crate) enum EditorEdits<'a> {
     Grok(&'a crate::services::provider::editor_toml::TomlEdits),
 }
 
-/// 有路由模式的应用（[`AppType::has_route_mode`]）。Claude Desktop 也在内：它经同一个路由
-/// 服务转发，只是没有故障转移。
-pub const PROXY_APPS: [AppType; 5] = [
-    AppType::Claude,
-    AppType::Codex,
-    AppType::Gemini,
-    AppType::GrokBuild,
-    AppType::ClaudeDesktop,
-];
+/// 有路由模式的应用（[`AppSpec::route_mode`](crate::app_config::AppSpec::route_mode)）：本地路由的
+/// 在前，Claude Desktop 在最后（它经同一个路由服务转发，只是没有故障转移）。
+pub(crate) fn route_mode_apps() -> impl Iterator<Item = AppType> {
+    let apps = || AppType::ALL.into_iter().filter(|app| app.spec().route_mode);
+    apps()
+        .filter(|app| app.spec().local_proxy)
+        .chain(apps().filter(|app| !app.spec().local_proxy))
+}
 fn require_app(app: &AppType) -> Result<(), AppError> {
-    if PROXY_APPS.contains(app) {
+    if app.spec().route_mode {
         Ok(())
     } else {
         Err(AppError::Message(format!(
@@ -62,7 +61,7 @@ fn stored_mode(app: &AppType) -> Result<ModeState, AppError> {
     state::mode_state(&DeviceStore::for_device(), app.as_str())
 }
 fn reject_official(app: &AppType, row: &Provider) -> Result<(), AppError> {
-    if row.category.as_deref() == Some("official")
+    if row.has_official_category()
         && !crate::services::provider::official_provider_supports_proxy_takeover(app, row)
     {
         Err(AppError::Message("该官方供应商不支持本地路由".into()))
@@ -626,7 +625,7 @@ pub async fn enter_mode(
     route: Option<&str>,
     aggregation: bool,
 ) -> Result<(), AppError> {
-    if aggregation && !stack::supports_stack(app) {
+    if aggregation && !app.spec().stack {
         return Err(AppError::Message("该应用不支持聚合".into()));
     }
     require_app(app)?;
@@ -766,7 +765,7 @@ pub async fn exit(state: &AppState, app: &AppType) -> Result<(), AppError> {
     state.mode_startup_errors.write().await.remove(app.as_str());
     // 没有应用接着路由（含 Claude Desktop 的路由模式）时停掉服务。
     let mut attached = false;
-    for app in PROXY_APPS {
+    for app in route_mode_apps() {
         attached |= stored_mode(&app)?.attached;
     }
     if !attached && state.proxy_service.is_running().await {
@@ -955,10 +954,10 @@ fn check_desktop_member(row: &Provider) -> Result<(), AppError> {
 }
 
 fn add_default(app: &AppType, roster: &mut StackState, row: &Provider) {
-    if !stack::supports_stack(app)
+    if !app.spec().stack
         || (matches!(app, AppType::Codex) && codex_direct::is_official(row))
         || (matches!(app, AppType::ClaudeDesktop)
-            && (row.category.as_deref() == Some("official") || check_desktop_member(row).is_err()))
+            && (row.has_official_category() || check_desktop_member(row).is_err()))
     {
         return;
     }
@@ -975,7 +974,7 @@ pub async fn set_stack_member(
     id: &str,
     present: bool,
 ) -> Result<(), AppError> {
-    if !stack::supports_stack(app) {
+    if !app.spec().stack {
         return Err(AppError::Message("该应用不支持聚合".into()));
     }
     let _service = SERVICE_LOCK.lock().await;
@@ -985,7 +984,7 @@ pub async fn set_stack_member(
     let mut roster = state::stack(&DeviceStore::for_device(), app.as_str())?;
     if present {
         let row = provider(state, app, id)?;
-        if row.category.as_deref() == Some("official")
+        if row.has_official_category()
             || (matches!(app, AppType::Codex) && codex_direct::is_official(&row))
         {
             return Err(AppError::Message(
@@ -1268,10 +1267,7 @@ async fn exit_all_locked(state: &AppState, detach: bool) -> Result<(), AppError>
     // Claude Desktop 不分离：它只在启动时读配置，运行中的 Desktop 改了文件也照样连着路由；
     // 分离反而会在 CC Switch 关着时把 Desktop 换成直连那家（映射卡写不进去时是官方登录），
     // 下次打开 CC Switch 又换回来，每次都要重启 Desktop。
-    for app in PROXY_APPS
-        .into_iter()
-        .filter(|app| !detach || *app != AppType::ClaudeDesktop)
-    {
+    for app in route_mode_apps().filter(|app| !detach || *app != AppType::ClaudeDesktop) {
         let _app = state.proxy_service.lock_switch_for_app(app.as_str()).await;
         let result = operation::settle(&state.db, app.as_str()).and_then(|_| {
             if stored_mode(&app)?.attached || !detach {
@@ -1301,7 +1297,7 @@ async fn exit_all_locked(state: &AppState, detach: bool) -> Result<(), AppError>
 /// 返回逐应用失败信息供 Web 展示；一个失败不会阻止其它应用恢复。
 pub async fn startup(state: &AppState) -> Vec<(String, String)> {
     let mut failures = Vec::new();
-    for app in PROXY_APPS {
+    for app in route_mode_apps() {
         let result = startup_app(state, &app).await;
         if let Err(error) = result {
             log::error!("恢复 {} 模式失败: {error}", app.as_str());
@@ -1513,7 +1509,7 @@ pub async fn set_proxy_client_host(state: &AppState, host: &str) -> Result<(), A
     let _service = SERVICE_LOCK.lock().await;
     crate::settings::set_proxy_client_host(host)?;
     let mut failures = Vec::new();
-    for app in PROXY_APPS {
+    for app in route_mode_apps() {
         let _app = state.proxy_service.lock_switch_for_app(app.as_str()).await;
         let result = match operation::settle(&state.db, app.as_str()) {
             Ok(_) => reapply_after_save_locked(state, &app, None)
@@ -1597,7 +1593,7 @@ pub async fn configure_service(
                 Err(restore) => format!("新监听地址不可用: {error}；恢复原服务失败: {restore}"),
             }));
         }
-        for app in PROXY_APPS {
+        for app in route_mode_apps() {
             let _app = state.proxy_service.lock_switch_for_app(app.as_str()).await;
             operation::settle(&state.db, app.as_str())?;
             reapply_after_save_locked(state, &app, None).await?;

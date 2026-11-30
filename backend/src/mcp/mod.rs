@@ -85,6 +85,7 @@ pub(crate) use opencode::{
 pub(crate) mod agy;
 pub(crate) mod copilot;
 pub(crate) mod dsh;
+mod json_file;
 pub(crate) mod kimi;
 pub(crate) mod mcode;
 pub(crate) mod omp;

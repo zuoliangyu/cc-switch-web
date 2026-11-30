@@ -66,9 +66,6 @@ export const getDefaultProxyTakeoverStatus = (): ProxyTakeoverStatus => ({
   codex: false,
   gemini: false,
   grokbuild: false,
-  opencode: false,
-  openclaw: false,
-  hermes: false,
 });
 
 export const getDefaultProxyConfig = (): ProxyConfig => ({

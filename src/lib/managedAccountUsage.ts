@@ -3,20 +3,10 @@ import type { ManagedAuthProvider } from "@/lib/api/auth";
 import type { Provider } from "@/types";
 import { resolveManagedAccountId } from "@/lib/authBinding";
 import { resolveCodexOfficialIdentity } from "@/utils/providerCapabilities";
+import { APP_IDS_WITH, type AppIdWith } from "@/config/appSpecs";
 
-/**
- * 能用托管账号（授权中心里的账号）的应用；其他应用的供应商不走代理注入的托管凭据。
- * Antigravity 官方卡只算明确绑了号的（没绑的跟着 agy 自己的登录，不用授权中心的账号）。
- */
-export const MANAGED_ACCOUNT_APPS = [
-  "claude",
-  "claude-desktop",
-  "codex",
-  "agy",
-  "copilot",
-] as const;
-
-export type ManagedAccountApp = (typeof MANAGED_ACCOUNT_APPS)[number];
+/** 能用托管账号的应用（`APP_SPECS` 的 `managedAccount`） */
+type ManagedAccountApp = AppIdWith<"managedAccount">;
 
 export type ProvidersByApp = Partial<
   Record<ManagedAccountApp, Record<string, Provider> | undefined>
@@ -81,7 +71,7 @@ export function findManagedAccountUsers(
 ): ManagedAccountUser[] {
   const ids = new Set(accountIds);
   const users: ManagedAccountUser[] = [];
-  for (const appId of MANAGED_ACCOUNT_APPS) {
+  for (const appId of APP_IDS_WITH.managedAccount) {
     const providers = providersByApp[appId];
     if (!providers) continue;
     for (const provider of Object.values(providers)) {
@@ -119,15 +109,17 @@ export function findManagedAccountUsers(
   );
 }
 
-/** 按应用分组（保持 MANAGED_ACCOUNT_APPS 的顺序），确认框里一行一个应用 */
+/** 按应用分组（保持 APP_IDS_WITH.managedAccount 的顺序），确认框里一行一个应用 */
 export function groupUsersByApp(
   users: readonly ManagedAccountUser[],
 ): { appId: AppId; names: string[] }[] {
-  return MANAGED_ACCOUNT_APPS.map((appId) => ({
-    appId,
-    names: users
-      .filter((user) => user.appId === appId)
-      .map((u) => u.name)
-      .sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base" })),
-  })).filter((group) => group.names.length > 0);
+  return APP_IDS_WITH.managedAccount
+    .map((appId) => ({
+      appId,
+      names: users
+        .filter((user) => user.appId === appId)
+        .map((u) => u.name)
+        .sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base" })),
+    }))
+    .filter((group) => group.names.length > 0);
 }

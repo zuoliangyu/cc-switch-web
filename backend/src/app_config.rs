@@ -7,268 +7,127 @@ use std::collections::HashMap;
 #[cfg(test)]
 use crate::services::skill::SkillStore;
 
-/// MCP 服务器应用状态（标记应用到哪些客户端）
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
-pub struct McpApps {
-    #[serde(default)]
-    pub mcode: bool,
-    #[serde(default)]
-    pub claude: bool,
-    #[serde(default)]
-    pub codex: bool,
-    #[serde(default)]
-    pub gemini: bool,
-    #[serde(default)]
-    pub grokbuild: bool,
-    #[serde(default)]
-    pub opencode: bool,
-    #[serde(default)]
-    pub hermes: bool,
-    #[serde(default)]
-    pub pi: bool,
-    #[serde(default)]
-    pub kimi: bool,
-    #[serde(default)]
-    pub agy: bool,
-    #[serde(default)]
-    pub copilot: bool,
-    #[serde(default)]
-    pub omp: bool,
-    #[serde(default)]
-    pub dsh: bool,
+/// 「启用到了哪些应用」的一组开关（Claude Desktop、OpenClaw 不参与）。
+///
+/// MCP 和 Skill 各生成一个同样的结构体；分成两个具名类型只是为了让 serde 的
+/// 报错（`expected struct McpApps`）保持原样。新增应用时在字段、`ORDER`、`slot` 各加一行。
+macro_rules! app_flags {
+    ($(#[$doc:meta])* $name:ident) => {
+        $(#[$doc])*
+        #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+        pub struct $name {
+            #[serde(default)]
+            pub mcode: bool,
+            #[serde(default)]
+            pub claude: bool,
+            #[serde(default)]
+            pub codex: bool,
+            #[serde(default)]
+            pub gemini: bool,
+            #[serde(default)]
+            pub grokbuild: bool,
+            #[serde(default)]
+            pub opencode: bool,
+            #[serde(default)]
+            pub hermes: bool,
+            #[serde(default)]
+            pub pi: bool,
+            #[serde(default)]
+            pub kimi: bool,
+            #[serde(default)]
+            pub agy: bool,
+            #[serde(default)]
+            pub copilot: bool,
+            #[serde(default)]
+            pub omp: bool,
+            #[serde(default)]
+            pub dsh: bool,
+        }
+
+        impl $name {
+            /// [`Self::enabled_apps`] 的顺序：同步、移除都按它走，不要随意调整
+            const ORDER: [AppType; 13] = [
+                AppType::Claude,
+                AppType::Codex,
+                AppType::Gemini,
+                AppType::GrokBuild,
+                AppType::OpenCode,
+                AppType::Mcode,
+                AppType::Hermes,
+                AppType::Pi,
+                AppType::Kimi,
+                AppType::Agy,
+                AppType::Copilot,
+                AppType::Omp,
+                AppType::Dsh,
+            ];
+
+            fn slot(&mut self, app: &AppType) -> Option<&mut bool> {
+                match app {
+                    AppType::Claude => Some(&mut self.claude),
+                    AppType::Codex => Some(&mut self.codex),
+                    AppType::Gemini => Some(&mut self.gemini),
+                    AppType::GrokBuild => Some(&mut self.grokbuild),
+                    AppType::OpenCode => Some(&mut self.opencode),
+                    AppType::Hermes => Some(&mut self.hermes),
+                    AppType::Mcode => Some(&mut self.mcode),
+                    AppType::Pi => Some(&mut self.pi),
+                    AppType::Kimi => Some(&mut self.kimi),
+                    AppType::Agy => Some(&mut self.agy),
+                    AppType::Copilot => Some(&mut self.copilot),
+                    AppType::Omp => Some(&mut self.omp),
+                    AppType::Dsh => Some(&mut self.dsh),
+                    AppType::OpenClaw | AppType::ClaudeDesktop => None,
+                }
+            }
+
+            /// 检查指定应用是否启用
+            pub fn is_enabled_for(&self, app: &AppType) -> bool {
+                // 只维护一张 `slot` 映射表；读取时复制十几个 bool 换取不写第二张表
+                self.clone().slot(app).is_some_and(|enabled| *enabled)
+            }
+
+            /// 设置指定应用的启用状态（Claude Desktop、OpenClaw 忽略）
+            pub fn set_enabled_for(&mut self, app: &AppType, enabled: bool) {
+                if let Some(slot) = self.slot(app) {
+                    *slot = enabled;
+                }
+            }
+
+            /// 获取所有启用的应用列表
+            pub fn enabled_apps(&self) -> Vec<AppType> {
+                Self::ORDER
+                    .into_iter()
+                    .filter(|app| self.is_enabled_for(app))
+                    .collect()
+            }
+
+            /// 检查是否所有应用都未启用
+            // Web 的 McpApps 用不到这两个（SkillApps 在用），宏一并生成
+            #[allow(dead_code)]
+            pub fn is_empty(&self) -> bool {
+                self.enabled_apps().is_empty()
+            }
+
+            /// 仅启用指定应用（其他应用设为禁用）
+            #[allow(dead_code)]
+            pub fn only(app: &AppType) -> Self {
+                let mut apps = Self::default();
+                apps.set_enabled_for(app, true);
+                apps
+            }
+        }
+    };
 }
 
-impl McpApps {
-    /// 检查指定应用是否启用
-    pub fn is_enabled_for(&self, app: &AppType) -> bool {
-        match app {
-            AppType::Claude => self.claude,
-            AppType::Codex => self.codex,
-            AppType::Gemini => self.gemini,
-            AppType::GrokBuild => self.grokbuild,
-            AppType::OpenCode => self.opencode,
-            AppType::OpenClaw => false, // OpenClaw doesn't support MCP
-            AppType::Hermes => self.hermes,
-            AppType::Mcode => self.mcode,
-            AppType::Pi => self.pi,
-            AppType::Kimi => self.kimi,
-            AppType::Agy => self.agy,
-            AppType::Copilot => self.copilot,
-            AppType::Omp => self.omp,
-            AppType::Dsh => self.dsh,
-            AppType::ClaudeDesktop => false,
-        }
-    }
-
-    /// 设置指定应用的启用状态
-    pub fn set_enabled_for(&mut self, app: &AppType, enabled: bool) {
-        match app {
-            AppType::Claude => self.claude = enabled,
-            AppType::Codex => self.codex = enabled,
-            AppType::Gemini => self.gemini = enabled,
-            AppType::GrokBuild => self.grokbuild = enabled,
-            AppType::OpenCode => self.opencode = enabled,
-            AppType::OpenClaw => {} // OpenClaw doesn't support MCP, ignore
-            AppType::Hermes => self.hermes = enabled,
-            AppType::Mcode => self.mcode = enabled,
-            AppType::Pi => self.pi = enabled,
-            AppType::Kimi => self.kimi = enabled,
-            AppType::Agy => self.agy = enabled,
-            AppType::Copilot => self.copilot = enabled,
-            AppType::Omp => self.omp = enabled,
-            AppType::Dsh => self.dsh = enabled,
-            AppType::ClaudeDesktop => {}
-        }
-    }
-
-    /// 获取所有启用的应用列表
-    pub fn enabled_apps(&self) -> Vec<AppType> {
-        let mut apps = Vec::new();
-        if self.claude {
-            apps.push(AppType::Claude);
-        }
-        if self.codex {
-            apps.push(AppType::Codex);
-        }
-        if self.gemini {
-            apps.push(AppType::Gemini);
-        }
-        if self.grokbuild {
-            apps.push(AppType::GrokBuild);
-        }
-        if self.opencode {
-            apps.push(AppType::OpenCode);
-        }
-        if self.mcode {
-            apps.push(AppType::Mcode);
-        }
-        if self.hermes {
-            apps.push(AppType::Hermes);
-        }
-        if self.pi {
-            apps.push(AppType::Pi);
-        }
-        if self.kimi {
-            apps.push(AppType::Kimi);
-        }
-        if self.agy {
-            apps.push(AppType::Agy);
-        }
-        if self.copilot {
-            apps.push(AppType::Copilot);
-        }
-        if self.omp {
-            apps.push(AppType::Omp);
-        }
-        if self.dsh {
-            apps.push(AppType::Dsh);
-        }
-        apps
-    }
+app_flags! {
+    /// MCP 服务器应用状态（标记应用到哪些客户端）
+    McpApps
 }
 
-/// Skill 应用启用状态（标记 Skill 应用到哪些客户端）
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
-pub struct SkillApps {
-    #[serde(default)]
-    pub mcode: bool,
-    #[serde(default)]
-    pub claude: bool,
-    #[serde(default)]
-    pub codex: bool,
-    #[serde(default)]
-    pub gemini: bool,
-    #[serde(default)]
-    pub grokbuild: bool,
-    #[serde(default)]
-    pub opencode: bool,
-    #[serde(default)]
-    pub hermes: bool,
-    #[serde(default)]
-    pub pi: bool,
-    #[serde(default)]
-    pub kimi: bool,
-    #[serde(default)]
-    pub agy: bool,
-    #[serde(default)]
-    pub copilot: bool,
-    #[serde(default)]
-    pub omp: bool,
-    #[serde(default)]
-    pub dsh: bool,
-}
-
-impl SkillApps {
-    /// 检查指定应用是否启用
-    pub fn is_enabled_for(&self, app: &AppType) -> bool {
-        match app {
-            AppType::Claude => self.claude,
-            AppType::Codex => self.codex,
-            AppType::Gemini => self.gemini,
-            AppType::GrokBuild => self.grokbuild,
-            AppType::OpenCode => self.opencode,
-            AppType::OpenClaw => false, // OpenClaw doesn't support Skills
-            AppType::Hermes => self.hermes,
-            AppType::Pi => self.pi,
-            AppType::Mcode => self.mcode,
-            AppType::Kimi => self.kimi,
-            AppType::Agy => self.agy,
-            AppType::Copilot => self.copilot,
-            AppType::Omp => self.omp,
-            AppType::Dsh => self.dsh,
-            AppType::ClaudeDesktop => false, // C-Phase0：claude-desktop 暂不支持 Skills
-        }
-    }
-
-    /// 设置指定应用的启用状态
-    pub fn set_enabled_for(&mut self, app: &AppType, enabled: bool) {
-        match app {
-            AppType::Claude => self.claude = enabled,
-            AppType::Codex => self.codex = enabled,
-            AppType::Gemini => self.gemini = enabled,
-            AppType::GrokBuild => self.grokbuild = enabled,
-            AppType::OpenCode => self.opencode = enabled,
-            AppType::OpenClaw => {} // OpenClaw doesn't support Skills, ignore
-            AppType::Hermes => self.hermes = enabled,
-            AppType::Pi => self.pi = enabled,
-            AppType::Mcode => self.mcode = enabled,
-            AppType::Kimi => self.kimi = enabled,
-            AppType::Agy => self.agy = enabled,
-            AppType::Copilot => self.copilot = enabled,
-            AppType::Omp => self.omp = enabled,
-            AppType::Dsh => self.dsh = enabled,
-            AppType::ClaudeDesktop => {} // C-Phase0：claude-desktop 暂不支持 Skills
-        }
-    }
-
-    /// 获取所有启用的应用列表
-    pub fn enabled_apps(&self) -> Vec<AppType> {
-        let mut apps = Vec::new();
-        if self.claude {
-            apps.push(AppType::Claude);
-        }
-        if self.codex {
-            apps.push(AppType::Codex);
-        }
-        if self.gemini {
-            apps.push(AppType::Gemini);
-        }
-        if self.grokbuild {
-            apps.push(AppType::GrokBuild);
-        }
-        if self.opencode {
-            apps.push(AppType::OpenCode);
-        }
-        if self.mcode {
-            apps.push(AppType::Mcode);
-        }
-        if self.hermes {
-            apps.push(AppType::Hermes);
-        }
-        if self.pi {
-            apps.push(AppType::Pi);
-        }
-        if self.kimi {
-            apps.push(AppType::Kimi);
-        }
-        if self.agy {
-            apps.push(AppType::Agy);
-        }
-        if self.copilot {
-            apps.push(AppType::Copilot);
-        }
-        if self.omp {
-            apps.push(AppType::Omp);
-        }
-        if self.dsh {
-            apps.push(AppType::Dsh);
-        }
-        apps
-    }
-
-    /// 检查是否所有应用都未启用
-    pub fn is_empty(&self) -> bool {
-        !self.claude
-            && !self.codex
-            && !self.gemini
-            && !self.grokbuild
-            && !self.opencode
-            && !self.hermes
-            && !self.mcode
-            && !self.pi
-            && !self.kimi
-            && !self.agy
-            && !self.copilot
-            && !self.omp
-            && !self.dsh
-    }
-
-    /// 仅启用指定应用（其他应用设为禁用）
-    pub fn only(app: &AppType) -> Self {
-        let mut apps = Self::default();
-        apps.set_enabled_for(app, true);
-        apps
-    }
+app_flags! {
+    /// Skill 应用启用状态（标记 Skill 应用到哪些客户端）
+    SkillApps
 }
 
 /// 已安装的 Skill（v3.10.0+ 统一结构）
@@ -435,21 +294,14 @@ use crate::prompt_files::prompt_file_path;
 #[cfg(test)]
 use crate::provider::ProviderManager;
 
-/// 应用类型
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+/// 应用类型。不走 serde：输出用 [`AppType::as_str`]，解析只走 [`FromStr`]（唯一的别名表）。
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum AppType {
     Claude,
-    // Desktop 使用独立 profile，不参与通用 CLI 批量同步。
-    #[serde(
-        rename = "claude-desktop",
-        alias = "claude_desktop",
-        alias = "claudeDesktop"
-    )]
+    // Desktop 使用独立 profile，不参与通用 CLI 批量同步（不在 [`AppType::all`] 里）。
     ClaudeDesktop,
     Codex,
     Gemini,
-    #[serde(alias = "grok-build", alias = "grok_build", alias = "grok")]
     GrokBuild,
     OpenCode,
     OpenClaw,
@@ -463,85 +315,176 @@ pub enum AppType {
     Copilot,
 }
 
-impl AppType {
-    pub fn as_str(&self) -> &str {
-        match self {
-            AppType::Claude => "claude",
-            AppType::ClaudeDesktop => "claude-desktop",
-            AppType::Codex => "codex",
-            AppType::Gemini => "gemini",
-            AppType::GrokBuild => "grokbuild",
-            AppType::OpenCode => "opencode",
-            AppType::OpenClaw => "openclaw",
-            AppType::Hermes => "hermes",
-            AppType::Pi => "pi",
-            AppType::Mcode => "mcode",
-            AppType::Kimi => "kimi",
-            AppType::Agy => "agy",
-            AppType::Omp => "omp",
-            AppType::Dsh => "dsh",
-            AppType::Copilot => "copilot",
-        }
-    }
-
-    /// Check if this app uses additive mode
-    ///
-    /// - Switch mode (false): Only the current provider is written to live config (Claude, Codex, Gemini)
-    /// - Additive mode (true): Providers coexist in native config and can be enabled independently
-    ///   (OpenCode, OpenClaw, Hermes, Pi, MiniMax Code, Kimi Code, DeepSeek Harness, Oh My Pi,
-    ///   GitHub Copilot CLI)
+/// 一个应用支持哪些功能。每个应用都在 [`AppType::spec`] 里写全每一项，新增应用时漏写
+/// 就编译不过。前端 `src/config/appSpecs.ts` 的 `APP_SPECS` 有同样的几项，
+/// `tests/config/appSpecs.json` 由这里的测试生成，前端测试拿它比对两边。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppSpec {
+    /// 序列化、命令参数和前端用的应用 ID
+    pub id: &'static str,
+    /// 累加式：供应商并存在一个 live 文件里，可以各自启用。
     ///
     /// GitHub Copilot CLI 是混合的：自带模型卡累加式写进 `providers.json`，官方登录卡仍是
     /// 启动式（只打开终端、不写文件，启动时照旧从 settings.json 导入）。
-    pub fn is_additive_mode(&self) -> bool {
-        matches!(
-            self,
-            AppType::OpenCode
-                | AppType::OpenClaw
-                | AppType::Hermes
-                | AppType::Pi
-                | AppType::Mcode
-                | AppType::Kimi
-                | AppType::Omp
-                | AppType::Dsh
-                | AppType::Copilot
-        )
+    pub additive: bool,
+    /// 有完整的本地路由和故障转移（`proxy_config` 行）
+    pub local_proxy: bool,
+    /// 有设备级的直连 / 路由模式（`live-state.json`，`mode::controller`）。Claude Desktop 经
+    /// 同一个路由服务转发，但没有 `proxy_config` 行、不做故障转移，所以只有这一项。
+    pub route_mode: bool,
+    /// 支持聚合（Stack）模式（`mode::stack`）
+    pub stack: bool,
+}
+
+impl AppType {
+    /// 这个应用的功能表。不要加 `_ =>` 分支：新增应用必须在这里写全每一项。
+    pub const fn spec(&self) -> AppSpec {
+        match self {
+            AppType::Claude => AppSpec {
+                id: "claude",
+                additive: false,
+                local_proxy: true,
+                route_mode: true,
+                stack: true,
+            },
+            AppType::ClaudeDesktop => AppSpec {
+                id: "claude-desktop",
+                additive: false,
+                local_proxy: false,
+                route_mode: true,
+                stack: true,
+            },
+            AppType::Codex => AppSpec {
+                id: "codex",
+                additive: false,
+                local_proxy: true,
+                route_mode: true,
+                stack: true,
+            },
+            AppType::Gemini => AppSpec {
+                id: "gemini",
+                additive: false,
+                local_proxy: true,
+                route_mode: true,
+                stack: false,
+            },
+            AppType::GrokBuild => AppSpec {
+                id: "grokbuild",
+                additive: false,
+                local_proxy: true,
+                route_mode: true,
+                stack: false,
+            },
+            AppType::OpenCode => AppSpec {
+                id: "opencode",
+                additive: true,
+                local_proxy: false,
+                route_mode: false,
+                stack: false,
+            },
+            AppType::OpenClaw => AppSpec {
+                id: "openclaw",
+                additive: true,
+                local_proxy: false,
+                route_mode: false,
+                stack: false,
+            },
+            AppType::Hermes => AppSpec {
+                id: "hermes",
+                additive: true,
+                local_proxy: false,
+                route_mode: false,
+                stack: false,
+            },
+            AppType::Pi => AppSpec {
+                id: "pi",
+                additive: true,
+                local_proxy: false,
+                route_mode: false,
+                stack: false,
+            },
+            AppType::Mcode => AppSpec {
+                id: "mcode",
+                additive: true,
+                local_proxy: false,
+                route_mode: false,
+                stack: false,
+            },
+            AppType::Kimi => AppSpec {
+                id: "kimi",
+                additive: true,
+                local_proxy: false,
+                route_mode: false,
+                stack: false,
+            },
+            AppType::Dsh => AppSpec {
+                id: "dsh",
+                additive: true,
+                local_proxy: false,
+                route_mode: false,
+                stack: false,
+            },
+            AppType::Agy => AppSpec {
+                id: "agy",
+                additive: false,
+                local_proxy: false,
+                route_mode: false,
+                stack: false,
+            },
+            AppType::Omp => AppSpec {
+                id: "omp",
+                additive: true,
+                local_proxy: false,
+                route_mode: false,
+                stack: false,
+            },
+            AppType::Copilot => AppSpec {
+                id: "copilot",
+                additive: true,
+                local_proxy: false,
+                route_mode: false,
+                stack: false,
+            },
+        }
     }
 
-    /// 有 `proxy_config` 行的本地路由应用：重试、熔断、故障转移只对它们有意义。
-    pub fn supports_local_proxy(&self) -> bool {
-        matches!(
-            self,
-            AppType::Claude | AppType::Codex | AppType::Gemini | AppType::GrokBuild
-        )
+    pub fn as_str(&self) -> &str {
+        self.spec().id
     }
 
-    /// 有设备级的直连 / 路由模式（`live-state.json`，`mode::controller`）：本地路由的四个应用，
-    /// 加上 Claude Desktop。Desktop 经同一个路由服务转发，但没有 `proxy_config` 行、不做故障
-    /// 转移，所以不算 [`Self::supports_local_proxy`]。
-    pub fn has_route_mode(&self) -> bool {
-        self.supports_local_proxy() || matches!(self, AppType::ClaudeDesktop)
-    }
+    /// 所有应用（含 Claude Desktop），按默认顺序（与上游一致）。
+    pub const ALL: [AppType; 15] = [
+        AppType::Claude,
+        AppType::ClaudeDesktop,
+        AppType::Codex,
+        AppType::Gemini,
+        AppType::GrokBuild,
+        AppType::OpenCode,
+        AppType::OpenClaw,
+        AppType::Hermes,
+        AppType::Pi,
+        AppType::Mcode,
+        AppType::Kimi,
+        AppType::Dsh,
+        AppType::Agy,
+        AppType::Omp,
+        AppType::Copilot,
+    ];
 
-    /// 通用 CLI 同步目标；Desktop 使用独立的 profile 写入入口。
+    /// 通用 CLI 同步目标：[`Self::ALL`] 去掉 Claude Desktop（它用独立的 profile 写入入口）。
+    /// 与上游不同：上游的 `all()` 含 Desktop，各调用方自己跳过；Web 的调用方一直按不含
+    /// Desktop 写，保持不变。
     pub fn all() -> impl Iterator<Item = AppType> {
-        [
-            AppType::Claude,
-            AppType::Codex,
-            AppType::Gemini,
-            AppType::GrokBuild,
-            AppType::OpenCode,
-            AppType::OpenClaw,
-            AppType::Hermes,
-            AppType::Pi,
-            AppType::Mcode,
-            AppType::Kimi,
-            AppType::Agy,
-            AppType::Omp,
-            AppType::Dsh,
-            AppType::Copilot,
-        ]
-        .into_iter()
+        Self::ALL
+            .into_iter()
+            .filter(|app| *app != AppType::ClaudeDesktop)
+    }
+}
+
+impl std::fmt::Display for AppType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
     }
 }
 
@@ -1079,6 +1022,67 @@ mod tests {
     use std::fs;
     use tempfile::TempDir;
 
+    /// 前后端共用的应用功能表：`tests/config/appSpecs.json` 从这里生成，前端
+    /// `tests/config/appSpecs.test.ts` 拿它比对 `APP_SPECS`。改了 [`AppType::spec`] 后用
+    /// `CC_SWITCH_UPDATE_GOLDEN=1 cargo test app_specs_match_shared_fixture` 重新生成。
+    #[test]
+    fn app_specs_match_shared_fixture() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/config/appSpecs.json");
+        let specs: Vec<AppSpec> = AppType::ALL.iter().map(|app| app.spec()).collect();
+        let expected = serde_json::to_string_pretty(&specs).unwrap() + "\n";
+        if std::env::var_os("CC_SWITCH_UPDATE_GOLDEN").is_some() {
+            std::fs::write(&path, &expected).unwrap();
+        }
+        let actual = std::fs::read_to_string(&path)
+            .unwrap()
+            .replace("\r\n", "\n");
+        assert_eq!(
+            actual, expected,
+            "tests/config/appSpecs.json 和 AppType::spec 不一致；确认改动后用 CC_SWITCH_UPDATE_GOLDEN=1 重新生成，再同步前端 APP_SPECS"
+        );
+        for app in AppType::ALL {
+            assert_eq!(app.as_str().parse::<AppType>().unwrap(), app);
+        }
+        assert_eq!(
+            AppType::all().collect::<Vec<_>>(),
+            AppType::ALL
+                .into_iter()
+                .filter(|app| *app != AppType::ClaudeDesktop)
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn app_type_displays_its_id() {
+        for app in AppType::ALL {
+            assert_eq!(app.to_string(), app.as_str());
+        }
+    }
+
+    /// 应用 ID 只经 [`FromStr`] 解析（上游 #9642）：别名、大小写、首尾空白都认，
+    /// 不认识的返回统一的 unsupported_app 错误。
+    #[test]
+    fn app_type_parses_only_through_from_str() {
+        for (raw, expected) in [
+            ("claude", AppType::Claude),
+            ("Claude", AppType::Claude),
+            (" CLAUDE ", AppType::Claude),
+            ("claude_desktop", AppType::ClaudeDesktop),
+            ("claudeDesktop", AppType::ClaudeDesktop),
+            ("grok-build", AppType::GrokBuild),
+            ("kimi-code", AppType::Kimi),
+            ("oh-my-pi", AppType::Omp),
+            ("github-copilot", AppType::Copilot),
+        ] {
+            assert_eq!(raw.parse::<AppType>().unwrap(), expected, "{raw}");
+        }
+        let unknown = "open-code".parse::<AppType>().unwrap_err().to_string();
+        assert!(
+            unknown.contains("open-code"),
+            "unknown app id error should name the id: {unknown}"
+        );
+    }
     #[test]
     fn app_type_parses_omp_aliases() {
         assert_eq!("omp".parse::<AppType>().unwrap(), AppType::Omp);

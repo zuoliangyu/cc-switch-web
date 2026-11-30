@@ -83,10 +83,7 @@ pub(crate) use live::{
 };
 
 // Internal re-exports
-use live::{
-    remove_hermes_provider_from_live, remove_openclaw_provider_from_live,
-    remove_opencode_provider_from_live,
-};
+use live::remove_provider_from_live;
 use usage::validate_usage_script;
 
 /// Provider business logic service
@@ -2006,7 +2003,7 @@ impl ProviderService {
                 provider.settings_config.clone(),
                 Self::provider_live_config_managed(provider),
             );
-            if provider.category.as_deref() != Some("official") {
+            if !provider.has_official_category() {
                 if let Some(converted) =
                     crate::copilot_config::convert_legacy_settings(&provider.settings_config)
                 {
@@ -2185,7 +2182,7 @@ impl ProviderService {
             crate::mode::operation::settle(state.db.as_ref(), app_type.as_str())?;
         }
         // Additive mode apps have no "current" provider concept
-        if app_type.is_additive_mode() {
+        if app_type.spec().additive {
             return Ok(String::new());
         }
         crate::mode::current::provider_for(
@@ -2306,7 +2303,7 @@ impl ProviderService {
         app_type: AppType,
         provider: Provider,
     ) -> Result<bool, AppError> {
-        if app_type.is_additive_mode() {
+        if app_type.spec().additive {
             return Self::add(state, app_type, provider, false);
         }
         if !matches!(
@@ -2392,7 +2389,7 @@ impl ProviderService {
         Self::normalize_provider_if_claude(&app_type, &mut provider);
         Self::validate_provider_settings(&app_type, &provider)?;
         normalize_provider_common_config_for_storage(state.db.as_ref(), &app_type, &mut provider)?;
-        if app_type.is_additive_mode() {
+        if app_type.spec().additive {
             Self::set_provider_live_config_managed(&mut provider, add_to_live);
         }
 
@@ -2502,7 +2499,7 @@ impl ProviderService {
         }
 
         // 累加式写 live 失败（如配置文件解析不了）时要撤回这一行，先记下原来的
-        let existing_row = if app_type.is_additive_mode() {
+        let existing_row = if app_type.spec().additive {
             state
                 .db
                 .get_provider_by_id(&provider.id, app_type.as_str())?
@@ -2530,7 +2527,7 @@ impl ProviderService {
         }
 
         // Additive mode apps (OpenCode, OpenClaw) - optionally write to live config
-        if app_type.is_additive_mode() {
+        if app_type.spec().additive {
             // OMO / OMO Slim providers use exclusive mode and write to dedicated config file.
             if matches!(app_type, AppType::OpenCode)
                 && matches!(provider.category.as_deref(), Some("omo") | Some("omo-slim"))
@@ -2770,7 +2767,7 @@ impl ProviderService {
         }
 
         if provider_id_changed {
-            if !app_type.is_additive_mode() {
+            if !app_type.spec().additive {
                 return Err(AppError::Message(
                     "Only additive-mode providers support changing provider key".to_string(),
                 ));
@@ -2836,7 +2833,7 @@ impl ProviderService {
             return Ok(true);
         }
 
-        if app_type.is_additive_mode() {
+        if app_type.spec().additive {
             if matches!(app_type, AppType::OpenCode) && provider.category.as_deref() == Some("omo")
             {
                 state.db.save_provider(app_type.as_str(), &provider)?;
@@ -2976,7 +2973,7 @@ impl ProviderService {
             return Ok(());
         }
         // Additive mode apps - no current provider concept
-        if app_type.is_additive_mode() {
+        if app_type.spec().additive {
             let existing = state.db.get_provider_by_id(id, app_type.as_str())?;
 
             if matches!(app_type, AppType::OpenCode) {
@@ -3012,13 +3009,7 @@ impl ProviderService {
                 .as_ref()
                 .and_then(Self::provider_live_config_managed);
             if Self::check_live_config_exists(&app_type, id, live_managed)? {
-                match app_type {
-                    AppType::OpenCode => remove_opencode_provider_from_live(id)?,
-                    AppType::OpenClaw => remove_openclaw_provider_from_live(id)?,
-                    AppType::Hermes => remove_hermes_provider_from_live(id)?,
-                    AppType::Mcode => crate::mcode_config::remove_provider(id)?,
-                    _ => {}
-                }
+                remove_provider_from_live(&app_type, id)?;
             }
             state.db.delete_provider(app_type.as_str(), id)?;
             return Ok(());
@@ -3137,56 +3128,34 @@ impl ProviderService {
                 Ok(())
             });
         }
-        match app_type {
-            AppType::OpenCode => {
-                let provider_category = state
-                    .db
-                    .get_provider_by_id(id, app_type.as_str())?
-                    .and_then(|p| p.category);
-
-                if provider_category.as_deref() == Some("omo") {
-                    state
-                        .db
-                        .clear_omo_provider_current(app_type.as_str(), id, "omo")?;
-                    let still_has_current = state
-                        .db
-                        .get_current_omo_provider("opencode", "omo")?
-                        .is_some();
-                    if still_has_current {
-                        OmoService::write_config_to_file(state, &crate::services::omo::STANDARD)?;
-                    } else {
-                        OmoService::delete_config_file(&crate::services::omo::STANDARD)?;
-                    }
-                } else if provider_category.as_deref() == Some("omo-slim") {
-                    state
-                        .db
-                        .clear_omo_provider_current(app_type.as_str(), id, "omo-slim")?;
-                    let still_has_current = state
-                        .db
-                        .get_current_omo_provider("opencode", "omo-slim")?
-                        .is_some();
-                    if still_has_current {
-                        OmoService::write_config_to_file(state, &crate::services::omo::SLIM)?;
-                    } else {
-                        OmoService::delete_config_file(&crate::services::omo::SLIM)?;
-                    }
-                } else {
-                    remove_opencode_provider_from_live(id)?;
-                }
+        let omo_variant = if app_type == AppType::OpenCode {
+            let provider_category = state
+                .db
+                .get_provider_by_id(id, app_type.as_str())?
+                .and_then(|p| p.category);
+            match provider_category.as_deref() {
+                Some("omo") => Some(&crate::services::omo::STANDARD),
+                Some("omo-slim") => Some(&crate::services::omo::SLIM),
+                _ => None,
             }
-            AppType::OpenClaw => {
-                remove_openclaw_provider_from_live(id)?;
+        } else {
+            None
+        };
+        if let Some(variant) = omo_variant {
+            state
+                .db
+                .clear_omo_provider_current(app_type.as_str(), id, variant.category)?;
+            let still_has_current = state
+                .db
+                .get_current_omo_provider("opencode", variant.category)?
+                .is_some();
+            if still_has_current {
+                OmoService::write_config_to_file(state, variant)?;
+            } else {
+                OmoService::delete_config_file(variant)?;
             }
-            AppType::Hermes => {
-                remove_hermes_provider_from_live(id)?;
-            }
-            AppType::Mcode => crate::mcode_config::remove_provider(id)?,
-            _ => {
-                return Err(AppError::Message(format!(
-                    "App {} does not support remove from live config",
-                    app_type.as_str()
-                )));
-            }
+        } else {
+            remove_provider_from_live(&app_type, id)?;
         }
 
         if let Some(mut provider) = state.db.get_provider_by_id(id, app_type.as_str())? {
@@ -3265,7 +3234,7 @@ impl ProviderService {
             Self::add_copilot_to_live(state, id)?;
             return Ok(SwitchResult::default());
         }
-        let _service = if crate::mode::controller::PROXY_APPS.contains(&app_type) {
+        let _service = if app_type.spec().route_mode {
             Some(futures::executor::block_on(
                 crate::mode::controller::lock_service(),
             ))
@@ -3375,7 +3344,7 @@ impl ProviderService {
         let should_hot_switch = is_app_taken_over || live_taken_over;
 
         if should_hot_switch
-            && _provider.category.as_deref() == Some("official")
+            && _provider.has_official_category()
             && !official_provider_supports_proxy_takeover(&app_type, _provider)
         {
             return Err(AppError::localized(
@@ -3506,7 +3475,7 @@ impl ProviderService {
             if current_id != id {
                 // Additive mode apps - all providers coexist in the same file,
                 // no backfill needed (backfill is for exclusive mode apps like Claude/Codex/Gemini)
-                if !app_type.is_additive_mode() {
+                if !app_type.spec().additive {
                     // Only backfill when switching to a different provider
                     if let Ok(live_config) = read_live_settings(app_type.clone()) {
                         if let Some(mut current_provider) = providers.get(current_id).cloned() {
@@ -3636,7 +3605,7 @@ impl ProviderService {
                 live::preflight_codex_live_write(state.db.as_ref(), provider_for_live)?;
             }
             // Additive mode apps skip setting is_current (no such concept)
-            if !app_type.is_additive_mode() {
+            if !app_type.spec().additive {
                 crate::settings::set_current_provider(&app_type, Some(id))?;
                 state.db.set_current_provider(app_type.as_str(), id)?;
             }
@@ -3665,7 +3634,7 @@ impl ProviderService {
         // auth.json。删除失败（只读目录、ACL、文件锁）不应让切换失败——config 与
         // current 已提交——但要以切换警告提示用户官方登录仍留在磁盘上。
         if matches!(app_type, AppType::Codex)
-            && provider.category.as_deref() != Some("official")
+            && !provider.has_official_category()
             && !crate::proxy::providers::is_codex_official_provider(provider)
             && !crate::settings::preserve_codex_official_auth_on_switch()
             && crate::codex_config::get_codex_auth_path().exists()
@@ -3679,22 +3648,11 @@ impl ProviderService {
             crate::hermes_config::apply_switch_defaults(&provider.id, &provider.settings_config)?;
         }
 
-        if app_type.is_additive_mode() && Self::provider_live_config_managed(provider) != Some(true)
-        {
+        if app_type.spec().additive && Self::provider_live_config_managed(provider) != Some(true) {
             let mut updated = provider.clone();
             Self::set_provider_live_config_managed(&mut updated, true);
             if let Err(e) = state.db.save_provider(app_type.as_str(), &updated) {
-                let rollback_result = match app_type {
-                    AppType::OpenCode => remove_opencode_provider_from_live(&provider.id),
-                    AppType::OpenClaw => remove_openclaw_provider_from_live(&provider.id),
-                    AppType::Hermes => remove_hermes_provider_from_live(&provider.id),
-                    AppType::Mcode => crate::mcode_config::remove_provider(&provider.id),
-                    AppType::Kimi => crate::kimi_config::remove_provider(&provider.id),
-                    AppType::Dsh => crate::dsh_config::remove_provider(&provider.id),
-                    _ => Ok(()),
-                };
-
-                match rollback_result {
+                match remove_provider_from_live(&app_type, &provider.id) {
                     Ok(()) => {
                         return Err(AppError::Message(format!(
                             "Failed to persist live_config_managed for '{}' after writing live config; live changes were rolled back: {e}",
@@ -3727,7 +3685,7 @@ impl ProviderService {
         state: &AppState,
         app_type: AppType,
     ) -> Result<(), AppError> {
-        if app_type.is_additive_mode() {
+        if app_type.spec().additive {
             return sync_current_provider_for_app_to_live(state, &app_type);
         }
         let _service = futures::executor::block_on(crate::mode::controller::lock_service());
@@ -3798,7 +3756,7 @@ impl ProviderService {
         ) {
             return Ok(());
         }
-        if app_type.is_additive_mode() || legacy_snippet.trim().is_empty() {
+        if app_type.spec().additive || legacy_snippet.trim().is_empty() {
             return Ok(());
         }
 
@@ -3851,7 +3809,7 @@ impl ProviderService {
         state: &AppState,
         app_type: AppType,
     ) -> Result<(), AppError> {
-        if app_type.is_additive_mode() {
+        if app_type.spec().additive {
             return Ok(());
         }
 
@@ -4642,7 +4600,7 @@ impl ProviderService {
                             "Grok Build configuration is missing the config field",
                         )
                     })?;
-                if provider.category.as_deref() == Some("official") {
+                if provider.has_official_category() {
                     crate::grok_config::validate_config_toml_syntax(config)?;
                 } else {
                     crate::grok_config::validate_config_toml(config)?;

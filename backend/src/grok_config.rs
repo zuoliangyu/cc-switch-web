@@ -24,7 +24,8 @@ pub struct GrokModelConfig {
 }
 
 pub fn get_grok_config_dir() -> PathBuf {
-    crate::settings::get_grok_override_dir().unwrap_or_else(|| get_home_dir().join(".grok"))
+    crate::settings::get_override_dir(&crate::app_config::AppType::GrokBuild)
+        .unwrap_or_else(|| get_home_dir().join(".grok"))
 }
 
 pub fn get_grok_config_path() -> PathBuf {
@@ -380,7 +381,7 @@ pub fn write_grok_provider_live(provider: &Provider) -> Result<(), AppError> {
                 "Grok Build configuration is missing the config field",
             )
         })?;
-    if provider.category.as_deref() != Some("official") {
+    if !provider.has_official_category() {
         validate_config_toml(config)?;
     }
     write_grok_live_settings(&json!({ "config": config }))

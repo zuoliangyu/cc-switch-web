@@ -2,7 +2,7 @@ import type { TFunction } from "i18next";
 import type { Provider } from "@/types";
 import type { AppId } from "@/lib/api";
 import type { AppMode } from "@/types/proxy";
-import { isPiFamilyApp } from "@/config/appConfig";
+import { appHas } from "@/config/appSpecs";
 import {
   isOfficialAccount,
   providerNeedsRouting,
@@ -707,7 +707,7 @@ export function buildAdditiveSections(input: AdditiveInput): ProviderSection[] {
   // Copilot CLI 的官方卡：仍是启动式，单独一组排在最前
   const official: ProviderSection["items"] = [];
   const piBlocked =
-    isPiFamilyApp(app) && input.piStateUnavailable
+    appHas(app, "piFamily") && input.piStateUnavailable
       ? t(`${app}.current.stateUnavailableHint`)
       : undefined;
 
@@ -899,7 +899,7 @@ export function buildAdditiveSections(input: AdditiveInput): ProviderSection[] {
           buttons: [
             {
               key: "add",
-              label: isPiFamilyApp(app)
+              label: appHas(app, "piFamily")
                 ? t("providerCard.action.enable")
                 : t("providerCard.action.add"),
               onClick: () => actions.add(p),

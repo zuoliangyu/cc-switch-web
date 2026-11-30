@@ -39,7 +39,8 @@ import { hermesApi, providersApi, settingsApi, type AppId } from "@/lib/api";
 import { piApi } from "@/lib/api/pi";
 import { checkAllEnvConflicts, checkEnvConflicts } from "@/lib/api/env";
 import { useProviderActions } from "@/hooks/useProviderActions";
-import { APP_IDS, isPiFamilyApp, orderAppIds } from "@/config/appConfig";
+import { orderAppIds } from "@/config/appConfig";
+import { APP_IDS, appHas } from "@/config/appSpecs";
 import { OpenTerminalDialog } from "@/components/providers/OpenTerminalDialog";
 import {
   hermesKeys,
@@ -466,14 +467,7 @@ function App() {
     status: proxyStatus,
   } = useProxyStatus();
   const isCurrentAppTakeoverActive =
-    activeApp !== "pi" &&
-    activeApp !== "mcode" &&
-    activeApp !== "kimi" &&
-    activeApp !== "dsh" &&
-    activeApp !== "agy" &&
-    activeApp !== "omp" &&
-    activeApp !== "copilot" &&
-    (takeoverStatus?.[activeApp] || false);
+    (appHas(activeApp, "routeMode") && takeoverStatus?.[activeApp]) || false;
 
   const { data, isLoading, refetch } = useProvidersQuery(activeApp, {
     isProxyRunning,
@@ -706,7 +700,7 @@ function App() {
       } catch (error) {
         const detail = extractErrorMessage(error);
         const description =
-          (isPiFamilyApp(activeApp)
+          (appHas(activeApp, "piFamily")
             ? translatePiProviderMutationError(detail, t)
             : activeApp === "kimi"
               ? translateKimiProviderMutationError(detail, t)
@@ -1072,15 +1066,7 @@ function App() {
                               : switchProvider
                           }
                           onRemoveFromConfig={
-                            activeApp === "opencode" ||
-                            activeApp === "openclaw" ||
-                            activeApp === "hermes" ||
-                            activeApp === "pi" ||
-                            activeApp === "omp" ||
-                            activeApp === "mcode" ||
-                            activeApp === "kimi" ||
-                            activeApp === "dsh" ||
-                            activeApp === "copilot"
+                            appHas(activeApp, "additive")
                               ? (provider) =>
                                   setConfirmAction({
                                     provider,

@@ -1,6 +1,6 @@
 use crate::config::{atomic_write, get_home_dir};
 use crate::error::AppError;
-use crate::settings::get_hermes_override_dir;
+use crate::settings::get_override_dir;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
@@ -21,7 +21,7 @@ fn hermes_write_guard() -> Result<MutexGuard<'static, ()>, AppError> {
 }
 
 pub fn get_hermes_dir() -> PathBuf {
-    if let Some(override_dir) = get_hermes_override_dir() {
+    if let Some(override_dir) = get_override_dir(&crate::app_config::AppType::Hermes) {
         return override_dir;
     }
 

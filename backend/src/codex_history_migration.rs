@@ -744,7 +744,7 @@ fn collect_history_model_provider_ids(
 }
 
 fn is_official_codex_provider(provider: &crate::provider::Provider) -> bool {
-    provider.category.as_deref() == Some("official")
+    provider.has_official_category()
         || provider.id == CODEX_OFFICIAL_PROVIDER_ID
         || provider.is_codex_oauth()
 }

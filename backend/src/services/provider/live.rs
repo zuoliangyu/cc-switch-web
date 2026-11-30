@@ -37,7 +37,45 @@ pub(crate) fn provider_exists_in_live_config(
         }
         AppType::Omp => Ok(crate::omp_config::get_providers()?.contains_key(provider_id)),
         AppType::Copilot => crate::copilot_config::provider_key_exists(provider_id),
-        _ => Ok(false),
+        // 切换式应用的 live 只有当前那一家，没有按标识存的条目。
+        AppType::Claude
+        | AppType::ClaudeDesktop
+        | AppType::Codex
+        | AppType::Gemini
+        | AppType::GrokBuild
+        | AppType::Agy => Ok(false),
+        // Web 的 Pi 启用状态由 `services::provider::pi` 自己判断，这里一直按不在 live 处理。
+        AppType::Pi => Ok(false),
+    }
+}
+
+/// 只从累加式应用的 live 配置里删掉这家供应商的条目，不动 DB。
+///
+/// Pi、Omp、Kimi、DSH、Copilot 的条目和 DB 由各自的服务在同一个操作里提交，调用方在走到
+/// 这里之前就分流了；切换式应用没有按标识存的条目。这些应用都报错，不静默跳过。
+pub(crate) fn remove_provider_from_live(
+    app_type: &AppType,
+    provider_id: &str,
+) -> Result<(), AppError> {
+    match app_type {
+        AppType::OpenCode => remove_opencode_provider_from_live(provider_id),
+        AppType::OpenClaw => remove_openclaw_provider_from_live(provider_id),
+        AppType::Hermes => remove_hermes_provider_from_live(provider_id),
+        AppType::Mcode => crate::mcode_config::remove_provider(provider_id),
+        AppType::Claude
+        | AppType::ClaudeDesktop
+        | AppType::Codex
+        | AppType::Gemini
+        | AppType::GrokBuild
+        | AppType::Pi
+        | AppType::Kimi
+        | AppType::Dsh
+        | AppType::Agy
+        | AppType::Omp
+        | AppType::Copilot => Err(AppError::Message(format!(
+            "App {} does not support remove from live config",
+            app_type.as_str()
+        ))),
     }
 }
 
@@ -723,7 +761,7 @@ fn restore_live_settings_for_provider_backfill(
     // 的 live auth 等同于字段缺失而非用户清空了 key——数据库是唯一副本，切走时的回填
     // 不能抹掉它。live 携带凭据时仍以 live 为准；官方 Provider 以 live 登录为权威来源
     // （上游 5a80e300）。
-    if provider.category.as_deref() != Some("official")
+    if !provider.has_official_category()
         && !crate::proxy::providers::is_codex_official_provider(provider)
     {
         let stored_auth = provider.settings_config.get("auth");
@@ -1031,7 +1069,7 @@ pub(crate) fn sync_current_provider_for_app_to_live(
     if *app_type == AppType::Pi {
         return Ok(());
     }
-    if app_type.is_additive_mode() {
+    if app_type.spec().additive {
         sync_all_providers_to_live(state, app_type)?;
     } else {
         let current_id = match crate::settings::get_effective_current_provider(&state.db, app_type)?
@@ -1106,7 +1144,7 @@ pub fn sync_current_to_live(state: &AppState) -> Result<(), AppError> {
         ) {
             continue;
         }
-        if app_type.is_additive_mode() {
+        if app_type.spec().additive {
             // Additive mode: sync ALL providers
             sync_all_providers_to_live(state, &app_type)?;
         } else {
@@ -1277,7 +1315,7 @@ pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool
         let has_user_provider = providers.values().any(|provider| {
             !(matches!(app_type, AppType::GrokBuild)
                 && provider.id == crate::grok_config::OFFICIAL_PROVIDER_ID
-                && provider.category.as_deref() == Some("official"))
+                && provider.has_official_category())
         });
         if has_user_provider {
             return Ok(false); // 已有供应商，跳过
@@ -1413,7 +1451,7 @@ pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool
 
     state.db.save_provider(app_type.as_str(), &provider)?;
     // Copilot 是累加式，没有直连指针：「默认」看 Copilot 自己的 settings.json。
-    if !app_type.is_additive_mode() {
+    if !app_type.spec().additive {
         state
             .db
             .set_current_provider(app_type.as_str(), &provider.id)?;
@@ -1425,14 +1463,14 @@ pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool
 /// 这个应用是否从 live 导入 `default` 供应商：切换式应用都导入；累加式应用里只有 Copilot
 /// （它的官方登录卡是启动式，从 settings.json 的模型导入，自带模型卡才是累加式）。
 pub(crate) fn imports_default_config(app_type: &AppType) -> bool {
-    !app_type.is_additive_mode() || matches!(app_type, AppType::Copilot)
+    !app_type.spec().additive || matches!(app_type, AppType::Copilot)
 }
 
 /// Remove an OpenCode provider from the live configuration
 ///
 /// This is specific to OpenCode's additive mode - removing a provider
 /// from the opencode.json file.
-pub(crate) fn remove_opencode_provider_from_live(provider_id: &str) -> Result<(), AppError> {
+fn remove_opencode_provider_from_live(provider_id: &str) -> Result<(), AppError> {
     use crate::opencode_config;
 
     // Check if OpenCode config directory exists
@@ -1609,7 +1647,7 @@ pub fn import_hermes_providers_from_live(state: &AppState) -> Result<usize, AppE
 ///
 /// This removes a specific provider from ~/.openclaw/openclaw.json
 /// without affecting other providers in the file.
-pub fn remove_openclaw_provider_from_live(provider_id: &str) -> Result<(), AppError> {
+fn remove_openclaw_provider_from_live(provider_id: &str) -> Result<(), AppError> {
     use crate::openclaw_config;
 
     // Check if OpenClaw config directory exists
@@ -1624,7 +1662,7 @@ pub fn remove_openclaw_provider_from_live(provider_id: &str) -> Result<(), AppEr
     Ok(())
 }
 
-pub fn remove_hermes_provider_from_live(provider_id: &str) -> Result<(), AppError> {
+fn remove_hermes_provider_from_live(provider_id: &str) -> Result<(), AppError> {
     crate::hermes_config::remove_provider(provider_id)
 }
 

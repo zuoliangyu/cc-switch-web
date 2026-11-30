@@ -106,7 +106,7 @@ const MANAGED_OAUTH_PROVIDER_TYPES: &[&str] = &["github_copilot", "codex_oauth",
 /// 这张 Codex 卡必须经本地路由才能用（直连写进去也用不了）。和前端
 /// `providerNeedsRouting`（`src/utils/providerCapabilities.ts`）是同一条规则，改一边要改另一边。
 pub(crate) fn needs_routing(provider: &Provider) -> bool {
-    if provider.category.as_deref() == Some("official")
+    if provider.has_official_category()
         || crate::proxy::providers::is_codex_official_provider(provider)
     {
         return false;
@@ -127,26 +127,16 @@ pub(crate) fn needs_routing(provider: &Provider) -> bool {
             .get("config")
             .and_then(Value::as_str)
             .and_then(codex_wire_api)
-            .is_some_and(|wire_api| is_chat_or_anthropic_wire_api(&wire_api))
+            .is_some_and(|wire_api| {
+                crate::codex_config::is_chat_wire_api(&wire_api)
+                    || crate::codex_config::is_anthropic_wire_api(&wire_api)
+            })
 }
 
 /// 配置里当前供应商的 `wire_api`；TOML 读不懂时退回唯一的一条赋值。
 fn codex_wire_api(config_text: &str) -> Option<String> {
     if let Ok(doc) = config_text.parse::<toml::Value>() {
-        if let Some(active) = doc.get("model_provider").and_then(|v| v.as_str()) {
-            if let Some(wire_api) = doc
-                .get("model_providers")
-                .and_then(|providers| providers.get(active))
-                .and_then(|provider| provider.get("wire_api"))
-                .and_then(|v| v.as_str())
-            {
-                return Some(wire_api.to_string());
-            }
-        }
-        return doc
-            .get("wire_api")
-            .and_then(|v| v.as_str())
-            .map(str::to_string);
+        return crate::codex_config::active_provider_str(&doc, "wire_api").map(str::to_string);
     }
     let mut found = config_text.lines().filter_map(|line| {
         let (key, value) = line.split_once('=')?;
@@ -159,23 +149,6 @@ fn codex_wire_api(config_text: &str) -> Option<String> {
     });
     let first = found.next()?;
     found.next().is_none().then_some(first)
-}
-
-fn is_chat_or_anthropic_wire_api(value: &str) -> bool {
-    matches!(
-        value.trim().to_ascii_lowercase().as_str(),
-        "chat"
-            | "chat_completions"
-            | "chat-completions"
-            | "openai_chat"
-            | "openai-chat"
-            | "openai_chat_completions"
-            | "anthropic"
-            | "anthropic_messages"
-            | "anthropic-messages"
-            | "messages"
-            | "claude"
-    )
 }
 
 /// 指向临时模型目录的 `-c` 值。

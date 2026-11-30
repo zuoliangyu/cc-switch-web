@@ -1,5 +1,7 @@
 import React from "react";
 import type { AppId } from "@/lib/api/types";
+import type { VisibleApps } from "@/types";
+import { APP_IDS } from "./appSpecs";
 import {
   ClaudeIcon,
   CodexIcon,
@@ -14,62 +16,6 @@ export interface AppConfig {
   activeClass: string;
   badgeClass: string;
 }
-
-export const APP_IDS: AppId[] = [
-  "claude",
-  "claude-desktop",
-  "codex",
-  "gemini",
-  "grokbuild",
-  "opencode",
-  "openclaw",
-  "hermes",
-  "pi",
-  "mcode",
-  "kimi",
-  "dsh",
-  "agy",
-  "omp",
-  "copilot",
-];
-
-/** Claude Desktop、OpenClaw 不由 CC Switch 管理 MCP；Pi 1.0 起内置 MCP（`~/.pi/agent/mcp.json`） */
-export const MCP_APP_IDS = [
-  "claude",
-  "codex",
-  "gemini",
-  "grokbuild",
-  "opencode",
-  "hermes",
-  "pi",
-  "mcode",
-  "kimi",
-  "dsh",
-  "agy",
-  "omp",
-  "copilot",
-] as const satisfies readonly AppId[];
-export type McpAppId = (typeof MCP_APP_IDS)[number];
-
-export function isMcpAppId(appId: string): appId is McpAppId {
-  return (MCP_APP_IDS as readonly string[]).includes(appId);
-}
-
-export const SKILLS_APP_IDS = [
-  "claude",
-  "codex",
-  "gemini",
-  "grokbuild",
-  "opencode",
-  "hermes",
-  "mcode",
-  "kimi",
-  "dsh",
-  "agy",
-  "pi",
-  "omp",
-  "copilot",
-] as const satisfies readonly AppId[];
 
 export function getAppLabel(appId: string): string {
   return APP_ICON_MAP[appId as AppId]?.label ?? appId;
@@ -191,23 +137,9 @@ export const APP_ICON_MAP: Record<AppId, AppConfig> = {
   },
 };
 
-export const DEFAULT_VISIBLE_APPS: import("@/types").VisibleApps = {
-  claude: true,
-  "claude-desktop": true,
-  codex: true,
-  gemini: true,
-  grokbuild: true,
-  opencode: true,
-  openclaw: true,
-  hermes: true,
-  pi: true,
-  mcode: true,
-  kimi: true,
-  dsh: true,
-  agy: true,
-  omp: true,
-  copilot: true,
-};
+export const DEFAULT_VISIBLE_APPS = Object.fromEntries(
+  APP_IDS.map((app) => [app, true]),
+) as VisibleApps;
 
 /**
  * 应用页和侧栏的应用顺序：先按用户拖出来的顺序（`settings.appOrder`，不认识的 ID 忽略），
@@ -230,14 +162,6 @@ export function orderAppIds(saved: readonly string[] | undefined): AppId[] {
     ordered.splice(previous ? ordered.indexOf(previous) + 1 : 0, 0, app);
   });
   return ordered;
-}
-
-/** Oh My Pi 是 Pi 的分支：供应商表单、启用状态和用量脚本命令与 Pi 共用。 */
-export type PiFamilyAppId = Extract<AppId, "pi" | "omp">;
-export const PI_FAMILY_APP_IDS: PiFamilyAppId[] = ["pi", "omp"];
-
-export function isPiFamilyApp(appId: string): appId is PiFamilyAppId {
-  return (PI_FAMILY_APP_IDS as string[]).includes(appId);
 }
 
 /** 用 Gemini 那套表单（env + settings.json）的应用：Antigravity 的卡与 Gemini 同形 */

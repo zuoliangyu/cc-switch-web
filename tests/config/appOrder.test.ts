@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { APP_IDS, orderAppIds } from "@/config/appConfig";
+import { orderAppIds } from "@/config/appConfig";
+import { APP_IDS } from "@/config/appSpecs";
 
 describe("orderAppIds", () => {
   it("falls back to the default order when nothing is saved", () => {

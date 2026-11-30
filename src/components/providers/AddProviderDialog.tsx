@@ -32,6 +32,7 @@ import type { OpenClawSuggestedDefaults } from "@/config/openclawProviderPresets
 import type { UniversalProviderPreset } from "@/config/universalProviderPresets";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import type { ModeView } from "@/components/providers/presentation";
+import { appHas } from "@/config/appSpecs";
 
 interface AddProviderDialogProps {
   open: boolean;
@@ -211,18 +212,7 @@ export function AddProviderDialog({
       }
 
       // 累加模式应用：传递 providerKey 作为 Provider ID
-      if (
-        (appId === "opencode" ||
-          appId === "openclaw" ||
-          appId === "hermes" ||
-          appId === "pi" ||
-          appId === "omp" ||
-          appId === "mcode" ||
-          appId === "kimi" ||
-          appId === "dsh" ||
-          appId === "copilot") &&
-        values.providerKey
-      ) {
+      if (appHas(appId, "additive") && values.providerKey) {
         providerData.providerKey = values.providerKey;
       }
 

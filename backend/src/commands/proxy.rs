@@ -60,7 +60,6 @@ pub(crate) async fn get_proxy_takeover_status_internal(
         gemini,
         grokbuild,
         claude_desktop,
-        ..Default::default()
     })
 }
 

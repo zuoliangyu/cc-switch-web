@@ -69,7 +69,7 @@ fn user_config_path() -> PathBuf {
 }
 
 fn ensure_mcp_override_migrated() {
-    if crate::settings::get_claude_override_dir().is_none() {
+    if crate::settings::get_override_dir(&crate::app_config::AppType::Claude).is_none() {
         return;
     }
 

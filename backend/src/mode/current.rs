@@ -23,7 +23,7 @@ pub enum Purpose {
 
 /// 这个应用的模式状态；没有路由模式的应用恒为直连。
 pub fn mode_state(app: &AppType) -> ModeState {
-    if !app.has_route_mode() {
+    if !app.spec().route_mode {
         return ModeState::default();
     }
     state::mode_state(&DeviceStore::for_device(), app.as_str()).unwrap_or_else(|err| {

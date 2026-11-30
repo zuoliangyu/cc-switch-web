@@ -34,13 +34,11 @@ import {
 } from "@/components/settings/SettingsLayout";
 import { cn } from "@/lib/utils";
 import { appModeQueryKey } from "@/lib/query/appModeKeys";
-
-/** 有故障转移与路由设置的应用；Claude Desktop 经同一个路由服务转发，但没有故障转移。 */
-const PROXY_APP_IDS = ["claude", "codex", "gemini", "grokbuild"] as const;
-type ProxyAppId = (typeof PROXY_APP_IDS)[number];
-
-/** 有直连 / 路由模式的应用：上面四个加 Claude Desktop。 */
-const MODE_APP_IDS: AppId[] = [...PROXY_APP_IDS, "claude-desktop"];
+import {
+  APP_IDS_WITH,
+  ROUTE_MODE_APP_IDS,
+  type AppIdWith,
+} from "@/config/appSpecs";
 
 interface RoutingSectionProps {
   /** 「前往」打开这个应用的供应商页 */
@@ -116,7 +114,8 @@ export function RoutingSection({ onOpenApp }: RoutingSectionProps) {
   const [clientHost, setClientHost] = useState("");
   const [clientHostError, setClientHostError] = useState<string | null>(null);
   const [confirmExitAll, setConfirmExitAll] = useState(false);
-  const [failoverApp, setFailoverApp] = useState<ProxyAppId>("claude");
+  const [failoverApp, setFailoverApp] =
+    useState<AppIdWith<"localProxy">>("claude");
 
   useEffect(() => {
     if (config) {
@@ -130,7 +129,7 @@ export function RoutingSection({ onOpenApp }: RoutingSectionProps) {
   }, [savedClientHost]);
 
   const modeQueries = useQueries({
-    queries: MODE_APP_IDS.map((app) => ({
+    queries: ROUTE_MODE_APP_IDS.map((app) => ({
       queryKey: appModeQueryKey(app),
       queryFn: () => proxyApi.getAppMode(app),
     })),
@@ -145,7 +144,7 @@ export function RoutingSection({ onOpenApp }: RoutingSectionProps) {
     "claude-desktop": useProvidersQuery("claude-desktop").data,
   };
 
-  const usingApps = MODE_APP_IDS.flatMap((app, index) => {
+  const usingApps = ROUTE_MODE_APP_IDS.flatMap((app, index) => {
     const view = modeQueries[index]?.data;
     if (!view || view.mode === "direct") return [];
     const routeName =
@@ -483,7 +482,7 @@ export function RoutingSection({ onOpenApp }: RoutingSectionProps) {
             value={failoverApp}
             onValueChange={setFailoverApp}
             className="max-w-full overflow-x-auto"
-            items={PROXY_APP_IDS.map((app) => ({
+            items={APP_IDS_WITH.localProxy.map((app) => ({
               value: app,
               label: APP_DISPLAY_NAME[app],
             }))}

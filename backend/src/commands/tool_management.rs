@@ -4150,20 +4150,9 @@ pub async fn list_tool_installations(
 
 #[cfg(target_os = "windows")]
 fn wsl_distro_for_tool(tool: &str) -> Option<String> {
-    let override_dir = match tool {
-        "claude" => crate::settings::get_claude_override_dir(),
-        "codex" => crate::settings::get_codex_override_dir(),
-        "gemini" => crate::settings::get_gemini_override_dir(),
-        "grok" => crate::settings::get_grok_override_dir(),
-        "opencode" => crate::settings::get_opencode_override_dir(),
-        "openclaw" => crate::settings::get_openclaw_override_dir(),
-        "hermes" => crate::settings::get_hermes_override_dir(),
-        "pi" => crate::settings::get_pi_override_dir(),
-        // Oh My Pi 的配置目录覆盖随批次 2d 接入
-        "omp" => None,
-        "dsh" => crate::settings::get_dsh_override_dir(),
-        _ => None,
-    }?;
+    // 工具名按应用 ID 解析（`grok` 是 Grok Build 的别名）；目录覆盖按应用统一取（上游 #9619）
+    let app = tool.parse::<crate::app_config::AppType>().ok()?;
+    let override_dir = crate::settings::get_override_dir(&app)?;
 
     wsl_distro_from_path(&override_dir)
 }

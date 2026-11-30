@@ -82,7 +82,10 @@ fn switch_and_oauth_keep_global_settings_env_comments_and_credentials_store() {
     state.db.save_provider("gemini", &row).unwrap();
     state
         .db
-        .set_config_snippet("gemini", Some(json!({"SHARED":"ignored"}).to_string()))
+        .set_config_snippet(
+            &AppType::Gemini,
+            Some(json!({"SHARED":"ignored"}).to_string()),
+        )
         .unwrap();
     ProviderService::switch(state, AppType::Gemini, "a").unwrap();
     assert!(env().contains("# user\r\nDEBUG=1\r\n"));

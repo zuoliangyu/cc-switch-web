@@ -2,13 +2,14 @@
 //!
 //! 提供键值对形式的通用设置存储。
 
+use crate::app_config::AppType;
 use crate::database::{lock_conn, Database};
 use crate::error::AppError;
 use rusqlite::params;
 
 impl Database {
-    fn config_snippet_cleared_key(app_type: &str) -> String {
-        format!("common_config_{app_type}_cleared")
+    fn config_snippet_cleared_key(snippet_id: &str) -> String {
+        format!("common_config_{snippet_id}_cleared")
     }
 
     /// 获取设置值
@@ -43,16 +44,25 @@ impl Database {
     }
 
     // --- 通用配置片段 (Common Config Snippet) ---
+    //
+    // 按应用的入口收 `&AppType`（键名 `common_config_{AppType::as_str}`，与旧存储一致）。
+    // `*_by_id` 三个函数收任意片段 id：Web 的 `/api/settings/common-config/:app` 路由
+    // 除应用外还存 OMO 片段（`omo` / `omo-slim`），这些 id 不是 `AppType`，只能按字符串存取。
 
     /// 获取通用配置片段
-    pub fn get_config_snippet(&self, app_type: &str) -> Result<Option<String>, AppError> {
-        self.get_setting(&format!("common_config_{app_type}"))
+    pub fn get_config_snippet(&self, app_type: &AppType) -> Result<Option<String>, AppError> {
+        self.get_config_snippet_by_id(app_type.as_str())
+    }
+
+    /// 按任意片段 id 获取通用配置片段（含 OMO 片段）
+    pub fn get_config_snippet_by_id(&self, snippet_id: &str) -> Result<Option<String>, AppError> {
+        self.get_setting(&format!("common_config_{snippet_id}"))
     }
 
     /// 检查通用配置片段是否被用户显式清空
-    pub fn is_config_snippet_cleared(&self, app_type: &str) -> Result<bool, AppError> {
+    pub fn is_config_snippet_cleared(&self, app_type: &AppType) -> Result<bool, AppError> {
         Ok(self
-            .get_setting(&Self::config_snippet_cleared_key(app_type))?
+            .get_setting(&Self::config_snippet_cleared_key(app_type.as_str()))?
             .as_deref()
             == Some("true"))
     }
@@ -60,10 +70,19 @@ impl Database {
     /// 设置通用配置片段是否被显式清空
     pub fn set_config_snippet_cleared(
         &self,
-        app_type: &str,
+        app_type: &AppType,
         cleared: bool,
     ) -> Result<(), AppError> {
-        let key = Self::config_snippet_cleared_key(app_type);
+        self.set_config_snippet_cleared_by_id(app_type.as_str(), cleared)
+    }
+
+    /// 按任意片段 id 设置通用配置片段是否被显式清空（含 OMO 片段）
+    pub fn set_config_snippet_cleared_by_id(
+        &self,
+        snippet_id: &str,
+        cleared: bool,
+    ) -> Result<(), AppError> {
+        let key = Self::config_snippet_cleared_key(snippet_id);
         if cleared {
             self.set_setting(&key, "true")
         } else {
@@ -75,7 +94,7 @@ impl Database {
     }
 
     /// 当前是否允许从 live 配置自动抽取通用配置片段
-    pub fn should_auto_extract_config_snippet(&self, app_type: &str) -> Result<bool, AppError> {
+    pub fn should_auto_extract_config_snippet(&self, app_type: &AppType) -> Result<bool, AppError> {
         Ok(self.get_config_snippet(app_type)?.is_none()
             && !self.is_config_snippet_cleared(app_type)?)
     }
@@ -83,10 +102,19 @@ impl Database {
     /// 设置通用配置片段
     pub fn set_config_snippet(
         &self,
-        app_type: &str,
+        app_type: &AppType,
         snippet: Option<String>,
     ) -> Result<(), AppError> {
-        let key = format!("common_config_{app_type}");
+        self.set_config_snippet_by_id(app_type.as_str(), snippet)
+    }
+
+    /// 按任意片段 id 设置通用配置片段（含 OMO 片段）
+    pub fn set_config_snippet_by_id(
+        &self,
+        snippet_id: &str,
+        snippet: Option<String>,
+    ) -> Result<(), AppError> {
+        let key = format!("common_config_{snippet_id}");
         if let Some(value) = snippet {
             self.set_setting(&key, &value)
         } else {

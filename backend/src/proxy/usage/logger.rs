@@ -2,6 +2,7 @@
 
 use super::calculator::{CostBreakdown, CostCalculator, ModelPricing};
 use super::parser::TokenUsage;
+use crate::app_config::AppType;
 use crate::database::Database;
 use crate::error::AppError;
 use crate::services::sql_helpers::{INPUT_TOKEN_SEMANTICS_FRESH, INPUT_TOKEN_SEMANTICS_TOTAL};
@@ -372,12 +373,13 @@ impl<'a> UsageLogger<'a> {
     pub async fn resolve_pricing_config(&self, app_type: &str) -> String {
         // Claude Desktop 网关没有独立的全局计费配置（proxy_config 不含
         // claude-desktop 行），继承 claude 的设置。
-        let app_type = if app_type == "claude-desktop" {
-            "claude"
-        } else {
-            app_type
+        let app_type = match app_type.parse::<AppType>() {
+            Ok(AppType::ClaudeDesktop) => AppType::Claude,
+            Ok(app) => app,
+            // 不认识的应用没有 proxy_config 行，和查不到行一样按返回模型计费。
+            Err(_) => return "response".to_string(),
         };
-        match self.db.get_pricing_model_source(app_type).await {
+        match self.db.get_pricing_model_source(&app_type).await {
             Ok(source) if matches!(source.as_str(), "request" | "response") => source,
             _ => "response".to_string(),
         }

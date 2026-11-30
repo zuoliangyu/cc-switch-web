@@ -108,7 +108,10 @@ async fn route_selection_and_request_routing_leave_direct_pointer_untouched() {
         Some("b")
     );
     let router = ProviderRouter::new(state.db.clone());
-    assert_eq!(router.select_providers("claude").await.unwrap()[0].id, "b");
+    assert_eq!(
+        router.select_providers(&AppType::Claude).await.unwrap()[0].id,
+        "b"
+    );
     write_direct(state, &AppType::Claude, false).unwrap();
     let live: Value = crate::config::read_json_file(&path).unwrap();
     assert_eq!(live["env"]["ANTHROPIC_AUTH_TOKEN"], "a-key");
@@ -119,7 +122,10 @@ async fn route_selection_and_request_routing_leave_direct_pointer_untouched() {
             .as_deref(),
         Some("b")
     );
-    assert_eq!(router.select_providers("claude").await.unwrap()[0].id, "a");
+    assert_eq!(
+        router.select_providers(&AppType::Claude).await.unwrap()[0].id,
+        "a"
+    );
 }
 #[tokio::test]
 #[serial]
@@ -530,7 +536,12 @@ async fn editing_aggregation_route_commits_global_edits_and_contract_together() 
         state.db.get_current_provider("claude").unwrap().as_deref(),
         Some("a")
     );
-    assert!(state.db.get_live_backup("claude").await.unwrap().is_none());
+    assert!(state
+        .db
+        .get_live_backup(&AppType::Claude)
+        .await
+        .unwrap()
+        .is_none());
     exit(state, &AppType::Claude).await.unwrap();
 }
 
@@ -645,7 +656,12 @@ async fn codex_member_editor_conflict_keeps_catalog_and_success_republishes_memb
         .unwrap()
         .contains("personality = 'mine'"));
     ProviderService::sync_current_provider_for_app(state, AppType::Codex).unwrap();
-    assert!(state.db.get_live_backup("codex").await.unwrap().is_none());
+    assert!(state
+        .db
+        .get_live_backup(&AppType::Codex)
+        .await
+        .unwrap()
+        .is_none());
     assert_eq!(
         state.db.get_current_provider("codex").unwrap().as_deref(),
         Some("a")
@@ -749,12 +765,7 @@ async fn gemini_and_grok_editors_keep_proxy_contract_while_updating_globals() {
                 .as_deref(),
             Some("a")
         );
-        assert!(state
-            .db
-            .get_live_backup(app.as_str())
-            .await
-            .unwrap()
-            .is_none());
+        assert!(state.db.get_live_backup(&app).await.unwrap().is_none());
         exit(state, &app).await.unwrap();
     }
 }
@@ -770,7 +781,11 @@ async fn service_restart_failure_restores_listener_and_preserves_per_app_config(
     enter(state, &AppType::Claude, Some("b")).await.unwrap();
     let previous = state.proxy_service.get_status().await.unwrap();
     let client_before = std::fs::read(crate::config::get_claude_settings_path()).unwrap();
-    let mut per_app = state.db.get_proxy_config_for_app("claude").await.unwrap();
+    let mut per_app = state
+        .db
+        .get_proxy_config_for_app(&AppType::Claude)
+        .await
+        .unwrap();
     per_app.max_retries = 7;
     per_app.streaming_idle_timeout = 239;
     state.db.update_proxy_config_for_app(per_app).await.unwrap();
@@ -790,7 +805,11 @@ async fn service_restart_failure_restores_listener_and_preserves_per_app_config(
         std::fs::read(crate::config::get_claude_settings_path()).unwrap(),
         client_before
     );
-    let per_app = state.db.get_proxy_config_for_app("claude").await.unwrap();
+    let per_app = state
+        .db
+        .get_proxy_config_for_app(&AppType::Claude)
+        .await
+        .unwrap();
     assert_eq!(per_app.max_retries, 7);
     assert_eq!(per_app.streaming_idle_timeout, 239);
     let global = state.db.get_global_proxy_config().await.unwrap();

@@ -129,7 +129,7 @@ pub(crate) fn get_common_config_snippet_internal(
 ) -> Result<Option<String>, String> {
     state
         .db
-        .get_config_snippet(app_type)
+        .get_config_snippet_by_id(app_type)
         .map_err(|e| e.to_string())
 }
 
@@ -141,7 +141,7 @@ pub(crate) fn set_common_config_snippet_internal(
     let is_cleared = snippet.trim().is_empty();
     let old_snippet = state
         .db
-        .get_config_snippet(app_type)
+        .get_config_snippet_by_id(app_type)
         .map_err(|e| ConfigCommandError::internal(e.to_string()))?;
 
     validate_common_config_snippet(app_type, &snippet).map_err(ConfigCommandError::bad_request)?;
@@ -166,11 +166,11 @@ pub(crate) fn set_common_config_snippet_internal(
 
     state
         .db
-        .set_config_snippet(app_type, value)
+        .set_config_snippet_by_id(app_type, value)
         .map_err(|e| ConfigCommandError::internal(e.to_string()))?;
     state
         .db
-        .set_config_snippet_cleared(app_type, is_cleared)
+        .set_config_snippet_cleared_by_id(app_type, is_cleared)
         .map_err(|e| ConfigCommandError::internal(e.to_string()))?;
 
     if matches!(app_type, "claude" | "codex" | "gemini") {

@@ -87,7 +87,7 @@ impl ProviderService {
             (!mode.is_proxy() || mode.attached) && current.as_deref() == Some(provider.id.as_str());
         let (taken_over, has_backup) = super::proxy_owns_live_config(state, &AppType::Gemini);
         let old_backup = if mode.mode.is_none() && taken_over && active {
-            futures::executor::block_on(state.db.get_live_backup("gemini"))?
+            futures::executor::block_on(state.db.get_live_backup(&AppType::Gemini))?
         } else {
             None
         };
@@ -108,7 +108,9 @@ impl ProviderService {
             if mode.mode.is_none() && taken_over && active {
                 futures::executor::block_on(
                     crate::services::proxy::ProxyService::update_live_backup_from_provider_for_db(
-                        &state.db, "gemini", &provider,
+                        &state.db,
+                        &AppType::Gemini,
+                        &provider,
                     ),
                 )
                 .map_err(AppError::Message)?;
@@ -135,9 +137,13 @@ impl ProviderService {
                 if mode.mode.is_none() && taken_over && active {
                     match old_backup {
                         Some(backup) => futures::executor::block_on(
-                            state.db.save_live_backup("gemini", &backup.original_config),
+                            state
+                                .db
+                                .save_live_backup(&AppType::Gemini, &backup.original_config),
                         )?,
-                        None => futures::executor::block_on(state.db.delete_live_backup("gemini"))?,
+                        None => futures::executor::block_on(
+                            state.db.delete_live_backup(&AppType::Gemini),
+                        )?,
                     }
                 }
                 match existing {

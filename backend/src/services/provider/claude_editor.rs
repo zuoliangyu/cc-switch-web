@@ -83,7 +83,7 @@ impl ProviderService {
             .get_or_insert_with(Default::default)
             .common_config_enabled = Some(true);
         let old_backup = if mode.mode.is_none() && taken_over && active {
-            futures::executor::block_on(state.db.get_live_backup("claude"))?
+            futures::executor::block_on(state.db.get_live_backup(&AppType::Claude))?
         } else {
             None
         };
@@ -109,7 +109,7 @@ impl ProviderService {
                 futures::executor::block_on(
                     crate::services::proxy::ProxyService::update_live_backup_from_provider_for_db(
                         state.db.as_ref(),
-                        "claude",
+                        &AppType::Claude,
                         &provider,
                     ),
                 )
@@ -141,9 +141,13 @@ impl ProviderService {
                 if mode.mode.is_none() && taken_over && active {
                     match old_backup {
                         Some(backup) => futures::executor::block_on(
-                            state.db.save_live_backup("claude", &backup.original_config),
+                            state
+                                .db
+                                .save_live_backup(&AppType::Claude, &backup.original_config),
                         )?,
-                        None => futures::executor::block_on(state.db.delete_live_backup("claude"))?,
+                        None => futures::executor::block_on(
+                            state.db.delete_live_backup(&AppType::Claude),
+                        )?,
                     }
                 }
                 match existing {

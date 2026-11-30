@@ -24,7 +24,12 @@ use tokio::sync::RwLock;
 const PROXY_TOKEN_PLACEHOLDER: &str = "PROXY_MANAGED";
 // 旧接管入口仅保留作兼容回归；生产模式切换由 mode::controller 管理。
 #[cfg(test)]
-const PROXY_TAKEOVER_APPS: [&str; 4] = ["claude", "codex", "gemini", "grokbuild"];
+const PROXY_TAKEOVER_APPS: [AppType; 4] = [
+    AppType::Claude,
+    AppType::Codex,
+    AppType::Gemini,
+    AppType::GrokBuild,
+];
 
 /// 代理接管模式下需要从 Claude Live 配置中移除的"模型覆盖"字段。
 ///
@@ -144,7 +149,7 @@ impl ProxyService {
             .map_err(|e| format!("获取全局代理配置失败: {e}"))?;
         let claude_config = self
             .db
-            .get_proxy_config_for_app("claude")
+            .get_proxy_config_for_app(&AppType::Claude)
             .await
             .map_err(|e| format!("获取 Claude 代理配置失败: {e}"))?;
 
@@ -163,7 +168,7 @@ impl ProxyService {
 
     async fn set_takeover_enabled_for_app(
         &self,
-        app_type: &str,
+        app_type: &AppType,
         enabled: bool,
     ) -> Result<(), String> {
         let mut config = self
@@ -279,25 +284,25 @@ impl ProxyService {
         // 从 proxy_config.enabled 读取（优先），兼容旧的 live_backup 备份检测
         let claude_enabled = self
             .db
-            .get_proxy_config_for_app("claude")
+            .get_proxy_config_for_app(&AppType::Claude)
             .await
             .map(|c| c.enabled)
             .unwrap_or(false);
         let codex_enabled = self
             .db
-            .get_proxy_config_for_app("codex")
+            .get_proxy_config_for_app(&AppType::Codex)
             .await
             .map(|c| c.enabled)
             .unwrap_or(false);
         let gemini_enabled = self
             .db
-            .get_proxy_config_for_app("gemini")
+            .get_proxy_config_for_app(&AppType::Gemini)
             .await
             .map(|c| c.enabled)
             .unwrap_or(false);
         let grokbuild_enabled = self
             .db
-            .get_proxy_config_for_app("grokbuild")
+            .get_proxy_config_for_app(&AppType::GrokBuild)
             .await
             .map(|c| c.enabled)
             .unwrap_or(false);
@@ -349,12 +354,12 @@ impl ProxyService {
             // 2) 已接管则直接返回（幂等）；但如果缺少备份或占位符残留，需要重建接管
             let current_config = self
                 .db
-                .get_proxy_config_for_app(app_type_str)
+                .get_proxy_config_for_app(&app)
                 .await
                 .map_err(|e| format!("获取 {app_type_str} 配置失败: {e}"))?;
 
             if current_config.enabled {
-                let has_backup = match self.db.get_live_backup(app_type_str).await {
+                let has_backup = match self.db.get_live_backup(&app).await {
                     Ok(v) => v.is_some(),
                     Err(e) => {
                         log::warn!("读取 {app_type_str} 备份失败（将继续重建接管）: {e}");
@@ -377,7 +382,7 @@ impl ProxyService {
 
             // 4) 同步 Live Token 到数据库（仅当前 app）
             if let Err(e) = self.sync_live_to_provider(&app).await {
-                let _ = self.db.delete_live_backup(app_type_str).await;
+                let _ = self.db.delete_live_backup(&app).await;
                 return Err(e);
             }
 
@@ -387,7 +392,7 @@ impl ProxyService {
                 match self.restore_live_config_for_app(&app).await {
                     Ok(()) => {
                         // 恢复成功才清理备份，避免失败场景下丢失唯一可回滚来源
-                        let _ = self.db.delete_live_backup(app_type_str).await;
+                        let _ = self.db.delete_live_backup(&app).await;
                     }
                     Err(restore_err) => {
                         log::error!(
@@ -399,15 +404,14 @@ impl ProxyService {
             }
 
             // 6) 设置 proxy_config.enabled = true
-            self.set_takeover_enabled_for_app(app_type_str, true)
-                .await?;
+            self.set_takeover_enabled_for_app(&app, true).await?;
             return Ok(());
         }
 
         // 关闭接管：检查 enabled 状态
         let current_config = self
             .db
-            .get_proxy_config_for_app(app_type_str)
+            .get_proxy_config_for_app(&app)
             .await
             .map_err(|e| format!("获取 {app_type_str} 配置失败: {e}"))?;
 
@@ -436,17 +440,16 @@ impl ProxyService {
 
         // 2) 删除该 app 的备份（避免长期存储敏感 Token）
         self.db
-            .delete_live_backup(app_type_str)
+            .delete_live_backup(app)
             .await
             .map_err(|e| format!("删除 {app_type_str} Live 备份失败: {e}"))?;
 
         // 3) 设置 proxy_config.enabled = false
-        self.set_takeover_enabled_for_app(app_type_str, false)
-            .await?;
+        self.set_takeover_enabled_for_app(app, false).await?;
 
         // 4) 清除该应用的健康状态（关闭代理时重置队列状态）
         self.db
-            .clear_provider_health_for_app(app_type_str)
+            .clear_provider_health_for_app(app)
             .await
             .map_err(|e| format!("清除 {app_type_str} 健康状态失败: {e}"))?;
 
@@ -811,7 +814,7 @@ impl ProxyService {
         self.restore_live_configs().await?;
 
         // 3. 清除所有应用的 enabled 状态（用户手动关闭，不需要下次自动恢复）
-        for app_type in PROXY_TAKEOVER_APPS {
+        for app_type in &PROXY_TAKEOVER_APPS {
             if let Err(e) = self.set_takeover_enabled_for_app(app_type, false).await {
                 log::warn!("清除 {app_type} enabled 状态失败: {e}");
             }
@@ -873,7 +876,7 @@ impl ProxyService {
         let json_str = serde_json::to_string(&config)
             .map_err(|e| format!("序列化 {app_type_str} 配置失败: {e}"))?;
         self.db
-            .save_live_backup(app_type_str, &json_str)
+            .save_live_backup(app_type, &json_str)
             .await
             .map_err(|e| format!("备份 {app_type_str} 配置失败: {e}"))?;
 
@@ -1251,7 +1254,7 @@ impl ProxyService {
                 return Err("claude-desktop 运行时尚未实现（C-Phase0 脚手架）".to_string())
             }
             AppType::Claude => {
-                if let Ok(Some(backup)) = self.db.get_live_backup("claude").await {
+                if let Ok(Some(backup)) = self.db.get_live_backup(&AppType::Claude).await {
                     let config: Value = serde_json::from_str(&backup.original_config)
                         .map_err(|e| format!("解析 Claude 备份失败: {e}"))?;
                     self.write_claude_live(&config)?;
@@ -1259,7 +1262,7 @@ impl ProxyService {
                 }
             }
             AppType::Codex => {
-                if let Ok(Some(backup)) = self.db.get_live_backup("codex").await {
+                if let Ok(Some(backup)) = self.db.get_live_backup(&AppType::Codex).await {
                     let mut config: Value = serde_json::from_str(&backup.original_config)
                         .map_err(|e| format!("解析 Codex 备份失败: {e}"))?;
                     self.preserve_codex_login_on_restore(&mut config);
@@ -1276,7 +1279,7 @@ impl ProxyService {
                 }
             }
             AppType::Gemini => {
-                if let Ok(Some(backup)) = self.db.get_live_backup("gemini").await {
+                if let Ok(Some(backup)) = self.db.get_live_backup(&AppType::Gemini).await {
                     let config: Value = serde_json::from_str(&backup.original_config)
                         .map_err(|e| format!("解析 Gemini 备份失败: {e}"))?;
                     self.write_gemini_live(&config)?;
@@ -1284,7 +1287,7 @@ impl ProxyService {
                 }
             }
             AppType::GrokBuild => {
-                if let Ok(Some(backup)) = self.db.get_live_backup("grokbuild").await {
+                if let Ok(Some(backup)) = self.db.get_live_backup(&AppType::GrokBuild).await {
                     let config: Value = serde_json::from_str(&backup.original_config)
                         .map_err(|e| format!("解析 Grok Build 备份失败: {e}"))?;
                     self.write_grok_live(&config)?;
@@ -1355,7 +1358,7 @@ impl ProxyService {
         // 1) 优先从 Live 备份恢复（这是"原始 Live"的唯一可靠来源）
         let backup = self
             .db
-            .get_live_backup(app_type_str)
+            .get_live_backup(app_type)
             .await
             .map_err(|e| format!("获取 {app_type_str} Live 备份失败: {e}"))?;
         if let Some(backup) = backup {
@@ -1774,25 +1777,23 @@ impl ProxyService {
     #[cfg_attr(not(test), allow(dead_code))] // 与上游对等保留，Web 运行时暂未接入（仅测试覆盖）
     pub async fn update_live_backup_from_provider(
         &self,
-        app_type: &str,
+        app_type: &AppType,
         provider: &Provider,
     ) -> Result<(), String> {
-        let _guard = self.switch_locks.lock_for_app(app_type).await;
+        let _guard = self.switch_locks.lock_for_app(app_type.as_str()).await;
         Self::update_live_backup_from_provider_for_db(self.db.as_ref(), app_type, provider).await
     }
 
     pub async fn update_live_backup_from_provider_for_db(
         db: &Database,
-        app_type: &str,
+        app_type: &AppType,
         provider: &Provider,
     ) -> Result<(), String> {
-        let app_type_enum =
-            AppType::from_str(app_type).map_err(|_| format!("未知的应用类型: {app_type}"))?;
         let mut effective_settings =
-            build_effective_settings_with_common_config(db, &app_type_enum, provider)
+            build_effective_settings_with_common_config(db, app_type, provider)
                 .map_err(|e| format!("构建 {app_type} 有效配置失败: {e}"))?;
 
-        if matches!(app_type_enum, AppType::Codex) {
+        if matches!(app_type, AppType::Codex) {
             let existing_backup_value = db
                 .get_live_backup(app_type)
                 .await
@@ -1829,7 +1830,7 @@ impl ProxyService {
             )?;
         }
 
-        if matches!(app_type_enum, AppType::GrokBuild) {
+        if matches!(app_type, AppType::GrokBuild) {
             let existing_value = db
                 .get_live_backup(app_type)
                 .await
@@ -1849,11 +1850,11 @@ impl ProxyService {
             }
         }
 
-        if Self::live_has_proxy_placeholder_for_app(db, &app_type_enum, &effective_settings) {
+        if Self::live_has_proxy_placeholder_for_app(db, app_type, &effective_settings) {
             return Err(format!("{app_type} 备份包含代理占位符，拒绝持久化"));
         }
 
-        let backup_json = match app_type_enum {
+        let backup_json = match app_type {
             // C-Phase0 脚手架：claude-desktop 运行时尚未实现
             AppType::ClaudeDesktop => {
                 return Err("claude-desktop 运行时尚未实现（C-Phase0 脚手架）".to_string())
@@ -2123,7 +2124,7 @@ impl ProxyService {
         // 仅在确实处于接管状态时才更新 Live 备份，避免无接管时误写覆盖 Live
         let has_backup = self
             .db
-            .get_live_backup(app_type_enum.as_str())
+            .get_live_backup(&app_type_enum)
             .await
             .ok()
             .flatten()
@@ -2132,8 +2133,12 @@ impl ProxyService {
 
         // 同步更新 Live 备份（用于 stop_with_restore 恢复）
         if has_backup || live_taken_over {
-            Self::update_live_backup_from_provider_for_db(self.db.as_ref(), app_type, &provider)
-                .await?;
+            Self::update_live_backup_from_provider_for_db(
+                self.db.as_ref(),
+                &app_type_enum,
+                &provider,
+            )
+            .await?;
             if matches!(app_type_enum, AppType::Claude) {
                 self.sync_claude_live_from_provider_while_proxy_active(&provider)
                     .await?;
@@ -2363,7 +2368,7 @@ impl ProxyService {
     pub async fn reset_provider_circuit_breaker(
         &self,
         provider_id: &str,
-        app_type: &str,
+        app_type: &AppType,
     ) -> Result<(), String> {
         if let Some(server) = self.server.read().await.as_ref() {
             server
@@ -2389,8 +2394,13 @@ mod tests {
         crate::settings::reload_settings().unwrap();
         let db = Arc::new(Database::memory().unwrap());
         let mut expected = Vec::new();
-        for (app, retries) in [("claude", 6), ("codex", 0), ("gemini", 2), ("grokbuild", 3)] {
-            let mut config = db.get_proxy_config_for_app(app).await.unwrap();
+        for (app, retries) in [
+            (AppType::Claude, 6),
+            (AppType::Codex, 0),
+            (AppType::Gemini, 2),
+            (AppType::GrokBuild, 3),
+        ] {
+            let mut config = db.get_proxy_config_for_app(&app).await.unwrap();
             config.auto_failover_enabled = retries % 2 != 0;
             config.max_retries = retries;
             config.streaming_first_byte_timeout = 30 + retries;
@@ -2407,7 +2417,10 @@ mod tests {
         service.stop_with_restore().await.unwrap();
         for expected in &expected {
             let app = expected["appType"].as_str().unwrap();
-            let actual = db.get_proxy_config_for_app(app).await.unwrap();
+            let actual = db
+                .get_proxy_config_for_app(&AppType::from_str(app).unwrap())
+                .await
+                .unwrap();
             assert_eq!(serde_json::to_value(actual).unwrap(), *expected, "{app}");
         }
     }
@@ -3092,7 +3105,7 @@ base_url = \"https://old.example/v1\"
         let service = ProxyService::new(db.clone());
 
         db.save_live_backup(
-            "codex",
+            &AppType::Codex,
             &serde_json::to_string(&json!({
                 "auth": { "OPENAI_API_KEY": "sk-third-party" },
                 "config": "model_provider = \"any\"\n[model_providers.any]\nbase_url = \"https://third.example/v1\"\n"
@@ -3162,10 +3175,10 @@ base_url = \"https://old.example/v1\"
         crate::settings::set_current_provider(&AppType::Codex, Some(&provider.id)).unwrap();
 
         service
-            .update_live_backup_from_provider("codex", &provider)
+            .update_live_backup_from_provider(&AppType::Codex, &provider)
             .await
             .unwrap();
-        let backup = db.get_live_backup("codex").await.unwrap().unwrap();
+        let backup = db.get_live_backup(&AppType::Codex).await.unwrap().unwrap();
         assert!(!backup.original_config.contains("latest-refresh"));
         assert!(!backup.original_config.contains("latest-access"));
 
@@ -3251,7 +3264,7 @@ base_url = \"https://old.example/v1\"
             .unwrap();
 
         service.set_takeover_for_app("codex", true).await.unwrap();
-        assert!(db.get_live_backup("codex").await.unwrap().is_some());
+        assert!(db.get_live_backup(&AppType::Codex).await.unwrap().is_some());
 
         {
             let manager = service.codex_oauth_state.read().await;
@@ -3274,7 +3287,7 @@ base_url = \"https://old.example/v1\"
         assert!(error.contains("选择账号"), "{error}");
 
         service.set_takeover_for_app("codex", false).await.unwrap();
-        assert!(db.get_live_backup("codex").await.unwrap().is_none());
+        assert!(db.get_live_backup(&AppType::Codex).await.unwrap().is_none());
         assert!(!service.detect_takeover_in_live_config_for_app(&AppType::Codex));
         let restored = service.read_codex_live().unwrap();
         assert_eq!(restored["auth"]["tokens"]["access_token"], "old-access");
@@ -3440,7 +3453,7 @@ base_url = \"https://old.example/v1\"
             db.set_current_provider("codex", &current.id).unwrap();
             crate::settings::set_current_provider(&AppType::Codex, Some(&current.id)).unwrap();
             service
-                .update_live_backup_from_provider("codex", &current)
+                .update_live_backup_from_provider(&AppType::Codex, &current)
                 .await
                 .unwrap();
             {
@@ -3748,7 +3761,7 @@ base_url = \"https://old.example/v1\"
         crate::settings::set_current_provider(&AppType::Claude, Some("a"))
             .expect("set local current provider");
         db.save_live_backup(
-            "claude",
+            &AppType::Claude,
             &serde_json::to_string(&provider_a.settings_config).expect("serialize provider a"),
         )
         .await
@@ -3822,7 +3835,7 @@ base_url = \"https://old.example/v1\"
         );
 
         let backup = db
-            .get_live_backup("claude")
+            .get_live_backup(&AppType::Claude)
             .await
             .expect("get live backup")
             .expect("backup exists");
@@ -4200,7 +4213,7 @@ model = "gpt-5.1-codex"
             .expect("set current provider");
 
         // 模拟"已接管"状态：存在 Live 备份（内容不重要，会被热切换更新）
-        db.save_live_backup("claude", "{\"env\":{}}")
+        db.save_live_backup(&AppType::Claude, "{\"env\":{}}")
             .await
             .expect("seed live backup");
 
@@ -4217,7 +4230,7 @@ model = "gpt-5.1-codex"
 
         // 断言：Live 备份已更新为目标供应商配置（用于 stop_with_restore 恢复）
         let backup = db
-            .get_live_backup("claude")
+            .get_live_backup(&AppType::Claude)
             .await
             .expect("get live backup")
             .expect("backup exists");
@@ -4233,7 +4246,7 @@ model = "gpt-5.1-codex"
 
         let db = Arc::new(Database::memory().expect("init db"));
         db.set_config_snippet(
-            "claude",
+            &AppType::Claude,
             Some(
                 serde_json::json!({
                     "includeCoAuthoredBy": false
@@ -4262,12 +4275,12 @@ model = "gpt-5.1-codex"
         });
 
         service
-            .update_live_backup_from_provider("claude", &provider)
+            .update_live_backup_from_provider(&AppType::Claude, &provider)
             .await
             .expect("update live backup");
 
         let backup = db
-            .get_live_backup("claude")
+            .get_live_backup(&AppType::Claude)
             .await
             .expect("get live backup")
             .expect("backup exists");
@@ -4289,7 +4302,7 @@ model = "gpt-5.1-codex"
 
         let db = Arc::new(Database::memory().expect("init db"));
         db.set_config_snippet(
-            "codex",
+            &AppType::Codex,
             Some("disable_response_storage = true\n".to_string()),
         )
         .expect("set common config snippet");
@@ -4318,12 +4331,12 @@ base_url = "https://codex.example/v1"
         });
 
         service
-            .update_live_backup_from_provider("codex", &provider)
+            .update_live_backup_from_provider(&AppType::Codex, &provider)
             .await
             .expect("update live backup");
 
         let backup = db
-            .get_live_backup("codex")
+            .get_live_backup(&AppType::Codex)
             .await
             .expect("get live backup")
             .expect("backup exists");
@@ -4350,7 +4363,7 @@ base_url = "https://codex.example/v1"
         let service = ProxyService::new(db.clone());
 
         db.save_live_backup(
-            "codex",
+            &AppType::Codex,
             &serde_json::to_string(&json!({
                 "auth": {
                     "OPENAI_API_KEY": "old-token"
@@ -4389,12 +4402,12 @@ base_url = "https://new.example/v1"
         );
 
         service
-            .update_live_backup_from_provider("codex", &provider)
+            .update_live_backup_from_provider(&AppType::Codex, &provider)
             .await
             .expect("update live backup");
 
         let backup = db
-            .get_live_backup("codex")
+            .get_live_backup(&AppType::Codex)
             .await
             .expect("get live backup")
             .expect("backup exists");
@@ -4425,7 +4438,7 @@ base_url = "https://new.example/v1"
         let service = ProxyService::new(db.clone());
 
         db.save_live_backup(
-            "codex",
+            &AppType::Codex,
             &serde_json::to_string(&json!({
                 "auth": {
                     "OPENAI_API_KEY": "old-token"
@@ -4460,12 +4473,12 @@ command = "latest-command"
         );
 
         service
-            .update_live_backup_from_provider("codex", &provider)
+            .update_live_backup_from_provider(&AppType::Codex, &provider)
             .await
             .expect("update live backup");
 
         let backup = db
-            .get_live_backup("codex")
+            .get_live_backup(&AppType::Codex)
             .await
             .expect("get live backup")
             .expect("backup exists");
@@ -4532,7 +4545,7 @@ command = "latest-command"
         assert!(error.contains("官方登录态"));
         assert!(!service.is_running().await);
         assert!(db
-            .get_live_backup("grokbuild")
+            .get_live_backup(&AppType::GrokBuild)
             .await
             .expect("read backup")
             .is_none());
@@ -4563,7 +4576,7 @@ command = "latest-command"
             None,
         );
         service
-            .update_live_backup_from_provider("grokbuild", &provider_b)
+            .update_live_backup_from_provider(&AppType::GrokBuild, &provider_b)
             .await
             .expect("update restore backup");
         service

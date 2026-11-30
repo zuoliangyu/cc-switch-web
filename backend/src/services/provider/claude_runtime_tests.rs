@@ -279,7 +279,7 @@ fn editing_taken_over_provider_commits_globals_and_proxy_keys_together() {
     futures::executor::block_on(
         state
             .db
-            .save_live_backup("claude", &row.settings_config.to_string()),
+            .save_live_backup(&AppType::Claude, &row.settings_config.to_string()),
     )
     .unwrap();
     write_live(
@@ -304,7 +304,7 @@ fn editing_taken_over_provider_commits_globals_and_proxy_keys_together() {
     )
     .is_err());
     assert_eq!(read_live(), external);
-    let backup = futures::executor::block_on(state.db.get_live_backup("claude"))
+    let backup = futures::executor::block_on(state.db.get_live_backup(&AppType::Claude))
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -314,7 +314,7 @@ fn editing_taken_over_provider_commits_globals_and_proxy_keys_together() {
     save(state, edited, base, ConflictPolicy::KeepMine, false).unwrap();
     assert_eq!(read_live()["theme"], "light");
     assert_eq!(read_live()["env"]["ANTHROPIC_AUTH_TOKEN"], "PROXY_MANAGED");
-    let backup = futures::executor::block_on(state.db.get_live_backup("claude"))
+    let backup = futures::executor::block_on(state.db.get_live_backup(&AppType::Claude))
         .unwrap()
         .unwrap();
     assert_eq!(

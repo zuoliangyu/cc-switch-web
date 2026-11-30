@@ -423,7 +423,11 @@ impl ProxyServer {
     }
 
     /// 重置指定 Provider 的熔断器
-    pub async fn reset_provider_circuit_breaker(&self, provider_id: &str, app_type: &str) {
+    pub async fn reset_provider_circuit_breaker(
+        &self,
+        provider_id: &str,
+        app_type: &crate::app_config::AppType,
+    ) {
         self.state
             .provider_router
             .reset_provider_breaker(provider_id, app_type)

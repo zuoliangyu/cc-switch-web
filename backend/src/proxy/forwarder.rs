@@ -348,7 +348,7 @@ impl RequestForwarder {
             } else {
                 let permit = self
                     .router
-                    .allow_provider_request(&provider.id, app_type_str)
+                    .allow_provider_request(&provider.id, app_type)
                     .await;
                 (permit.allowed, Some(permit))
             };
@@ -522,7 +522,7 @@ impl RequestForwarder {
                             .router
                             .record_result(
                                 &provider.id,
-                                app_type_str,
+                                app_type,
                                 false, // 名额由这次尝试的 HalfOpenPermitGuard 归还，这里只记结果
                                 true,
                                 None,
@@ -607,7 +607,7 @@ impl RequestForwarder {
                                         .router
                                         .record_result(
                                             &provider.id,
-                                            app_type_str,
+                                            app_type,
                                             false, // 名额由这次尝试的 HalfOpenPermitGuard 归还，这里只记结果
                                             true,
                                             None,
@@ -719,7 +719,7 @@ impl RequestForwarder {
                                                 .router
                                                 .record_result(
                                                     &provider.id,
-                                                    app_type_str,
+                                                    app_type,
                                                     false, // 名额由这次尝试的 HalfOpenPermitGuard 归还，这里只记结果
                                                     true,
                                                     None,
@@ -798,7 +798,7 @@ impl RequestForwarder {
                                                     .router
                                                     .record_result(
                                                         &provider.id,
-                                                        app_type_str,
+                                                        app_type,
                                                         false, // 名额由这次尝试的 HalfOpenPermitGuard 归还，这里只记结果
                                                         false,
                                                         Some(retry_err.to_string()),
@@ -914,7 +914,7 @@ impl RequestForwarder {
                                             .router
                                             .record_result(
                                                 &provider.id,
-                                                app_type_str,
+                                                app_type,
                                                 false, // 名额由这次尝试的 HalfOpenPermitGuard 归还，这里只记结果
                                                 true,
                                                 None,
@@ -982,7 +982,7 @@ impl RequestForwarder {
                                                 .router
                                                 .record_result(
                                                     &provider.id,
-                                                    app_type_str,
+                                                    app_type,
                                                     false, // 名额由这次尝试的 HalfOpenPermitGuard 归还，这里只记结果
                                                     false,
                                                     Some(retry_err.to_string()),
@@ -1038,7 +1038,7 @@ impl RequestForwarder {
                             .router
                             .record_result(
                                 &provider.id,
-                                app_type_str,
+                                app_type,
                                 false, // 名额由这次尝试的 HalfOpenPermitGuard 归还，这里只记结果
                                 false,
                                 Some(e.to_string()),

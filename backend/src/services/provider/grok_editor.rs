@@ -85,7 +85,7 @@ impl ProviderService {
             (!mode.is_proxy() || mode.attached) && current.as_deref() == Some(provider.id.as_str());
         let (taken_over, has_backup) = super::proxy_owns_live_config(state, &AppType::GrokBuild);
         let old_backup = if mode.mode.is_none() && taken_over && active {
-            futures::executor::block_on(state.db.get_live_backup("grokbuild"))?
+            futures::executor::block_on(state.db.get_live_backup(&AppType::GrokBuild))?
         } else {
             None
         };
@@ -107,7 +107,7 @@ impl ProviderService {
                 futures::executor::block_on(
                     crate::services::proxy::ProxyService::update_live_backup_from_provider_for_db(
                         &state.db,
-                        "grokbuild",
+                        &AppType::GrokBuild,
                         &provider,
                     ),
                 )
@@ -137,11 +137,11 @@ impl ProviderService {
                         Some(backup) => futures::executor::block_on(
                             state
                                 .db
-                                .save_live_backup("grokbuild", &backup.original_config),
+                                .save_live_backup(&AppType::GrokBuild, &backup.original_config),
                         )?,
-                        None => {
-                            futures::executor::block_on(state.db.delete_live_backup("grokbuild"))?
-                        }
+                        None => futures::executor::block_on(
+                            state.db.delete_live_backup(&AppType::GrokBuild),
+                        )?,
                     }
                 }
                 match existing {

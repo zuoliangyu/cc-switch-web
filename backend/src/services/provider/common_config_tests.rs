@@ -64,7 +64,7 @@ fn claude_switch_freezes_legacy_snippet_and_does_not_backfill() {
     }, "model": "old-shared-model", "theme": "dark"});
     state
         .db
-        .set_config_snippet("claude", Some(old.to_string()))
+        .set_config_snippet(&AppType::Claude, Some(old.to_string()))
         .unwrap();
     let a = provider("a", json!({"env": {"ANTHROPIC_AUTH_TOKEN": "a-key"}}));
     let b = provider("b", json!({"env": {"ANTHROPIC_AUTH_TOKEN": "b-key"}}));
@@ -89,8 +89,14 @@ fn claude_switch_freezes_legacy_snippet_and_does_not_backfill() {
         json!({"env": {"ANTHROPIC_AUTH_TOKEN": "b-key"},
         "hooks": {"Stop": []}, "theme": "dark"})
     );
-    let snippet: Value =
-        serde_json::from_str(&state.db.get_config_snippet("claude").unwrap().unwrap()).unwrap();
+    let snippet: Value = serde_json::from_str(
+        &state
+            .db
+            .get_config_snippet(&AppType::Claude)
+            .unwrap()
+            .unwrap(),
+    )
+    .unwrap();
     assert_eq!(snippet, old);
 }
 
@@ -120,7 +126,7 @@ fn codex_retired_model_fields_are_removed_before_backfill() {
     let old = "model_reasoning_effort = \"high\"\napproval_policy = \"on-request\"\n[agents]\ndefault_subagent_model = \"shared-model\"\nmax_threads = 4\n";
     state
         .db
-        .set_config_snippet("codex", Some(old.into()))
+        .set_config_snippet(&AppType::Codex, Some(old.into()))
         .unwrap();
     let current = provider(
         "a",
@@ -165,7 +171,7 @@ fn disabled_or_cleared_common_config_is_not_reextracted() {
     let old = "{\"env\":{\"CLAUDE_CODE_USE_BEDROCK\":\"1\"}}";
     state
         .db
-        .set_config_snippet("claude", Some(old.into()))
+        .set_config_snippet(&AppType::Claude, Some(old.into()))
         .unwrap();
     let mut current = provider("a", json!({"env": {"ANTHROPIC_AUTH_TOKEN": "a-key"}}));
     current.meta.as_mut().unwrap().common_config_enabled = Some(false);
@@ -179,14 +185,21 @@ fn disabled_or_cleared_common_config_is_not_reextracted() {
     )
     .is_none());
     assert_eq!(
-        state.db.get_config_snippet("claude").unwrap().as_deref(),
+        state
+            .db
+            .get_config_snippet(&AppType::Claude)
+            .unwrap()
+            .as_deref(),
         Some(old)
     );
     state
         .db
-        .set_config_snippet("claude", Some(String::new()))
+        .set_config_snippet(&AppType::Claude, Some(String::new()))
         .unwrap();
-    state.db.set_config_snippet_cleared("claude", true).unwrap();
+    state
+        .db
+        .set_config_snippet_cleared(&AppType::Claude, true)
+        .unwrap();
     current.meta.as_mut().unwrap().common_config_enabled = Some(true);
     assert!(ProviderService::sync_common_config_snippet_from_live(
         state,
@@ -196,6 +209,9 @@ fn disabled_or_cleared_common_config_is_not_reextracted() {
         &mut result
     )
     .is_none());
-    assert!(state.db.is_config_snippet_cleared("claude").unwrap());
+    assert!(state
+        .db
+        .is_config_snippet_cleared(&AppType::Claude)
+        .unwrap());
     assert!(result.warnings.is_empty());
 }

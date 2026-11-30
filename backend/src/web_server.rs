@@ -4509,9 +4509,11 @@ async fn get_proxy_config_for_app(
     State(state): State<WebApiState>,
     Path(app): Path<String>,
 ) -> Result<Json<AppProxyConfig>, ApiError> {
-    let config = crate::commands::get_proxy_config_for_app_internal(state.app_state.as_ref(), app)
-        .await
-        .map_err(|e| ApiError::internal(format!("failed to load app proxy config: {e}")))?;
+    let app_type = AppType::from_str(&app).map_err(|e| ApiError::bad_request(e.to_string()))?;
+    let config =
+        crate::commands::get_proxy_config_for_app_internal(state.app_state.as_ref(), &app_type)
+            .await
+            .map_err(|e| ApiError::internal(format!("failed to load app proxy config: {e}")))?;
     Ok(Json(config))
 }
 
@@ -4628,12 +4630,10 @@ async fn get_pricing_model_source(
     Path(app): Path<String>,
 ) -> Result<Json<String>, ApiError> {
     let app_type = AppType::from_str(&app).map_err(|e| ApiError::bad_request(e.to_string()))?;
-    let value = crate::commands::get_pricing_model_source_internal(
-        state.app_state.as_ref(),
-        app_type.as_str(),
-    )
-    .await
-    .map_err(|e| ApiError::internal(format!("failed to load pricing model source: {e}")))?;
+    let value =
+        crate::commands::get_pricing_model_source_internal(state.app_state.as_ref(), &app_type)
+            .await
+            .map_err(|e| ApiError::internal(format!("failed to load pricing model source: {e}")))?;
     Ok(Json(value))
 }
 
@@ -4645,7 +4645,7 @@ async fn set_pricing_model_source(
     let app_type = AppType::from_str(&app).map_err(|e| ApiError::bad_request(e.to_string()))?;
     crate::commands::set_pricing_model_source_internal(
         state.app_state.as_ref(),
-        app_type.as_str(),
+        &app_type,
         &payload.value,
     )
     .await
@@ -4661,7 +4661,7 @@ async fn get_provider_health(
     let value = crate::commands::get_provider_health_internal(
         state.app_state.as_ref(),
         provider_id,
-        app_type.as_str().to_string(),
+        &app_type,
     )
     .await
     .map_err(|e| ApiError::internal(format!("failed to load provider health: {e}")))?;
@@ -4672,9 +4672,14 @@ async fn reset_circuit_breaker(
     State(state): State<WebApiState>,
     Path((app, provider_id)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
-    crate::commands::reset_circuit_breaker_internal(state.app_state.as_ref(), provider_id, app)
-        .await
-        .map_err(|e| ApiError::internal(format!("failed to reset circuit breaker: {e}")))?;
+    let app_type = AppType::from_str(&app).map_err(|e| ApiError::bad_request(e.to_string()))?;
+    crate::commands::reset_circuit_breaker_internal(
+        state.app_state.as_ref(),
+        provider_id,
+        &app_type,
+    )
+    .await
+    .map_err(|e| ApiError::internal(format!("failed to reset circuit breaker: {e}")))?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -4686,7 +4691,7 @@ async fn get_failover_queue(
     let queue = state
         .app_state
         .db
-        .get_failover_queue(app_type.as_str())
+        .get_failover_queue(&app_type)
         .map_err(|e| ApiError::internal(format!("failed to load failover queue: {e}")))?;
     Ok(Json(queue))
 }
@@ -4700,7 +4705,7 @@ async fn add_to_failover_queue(
     state
         .app_state
         .db
-        .add_to_failover_queue(app_type.as_str(), &payload.provider_id)
+        .add_to_failover_queue(&app_type, &payload.provider_id)
         .map_err(|e| {
             ApiError::internal(format!("failed to add provider to failover queue: {e}"))
         })?;
@@ -4716,7 +4721,7 @@ async fn remove_from_failover_queue(
     state
         .app_state
         .db
-        .remove_from_failover_queue(app_type.as_str(), &provider_id)
+        .remove_from_failover_queue(&app_type, &provider_id)
         .map_err(|e| {
             ApiError::internal(format!(
                 "failed to remove provider from failover queue: {e}"
@@ -4734,7 +4739,7 @@ async fn get_auto_failover_enabled(
     let enabled = state
         .app_state
         .db
-        .get_proxy_config_for_app(app_type.as_str())
+        .get_proxy_config_for_app(&app_type)
         .await
         .map(|config| config.auto_failover_enabled)
         .map_err(|e| ApiError::internal(format!("failed to load auto failover status: {e}")))?;
@@ -4753,7 +4758,7 @@ async fn set_auto_failover_enabled(
         let mut queue = state
             .app_state
             .db
-            .get_failover_queue(app_type_str)
+            .get_failover_queue(&app_type)
             .map_err(|e| ApiError::internal(format!("failed to load failover queue: {e}")))?;
 
         if queue.is_empty() {
@@ -4774,7 +4779,7 @@ async fn set_auto_failover_enabled(
             state
                 .app_state
                 .db
-                .add_to_failover_queue(app_type_str, &current_id)
+                .add_to_failover_queue(&app_type, &current_id)
                 .map_err(|e| {
                     ApiError::internal(format!(
                         "failed to add current provider into failover queue: {e}"
@@ -4784,7 +4789,7 @@ async fn set_auto_failover_enabled(
             queue = state
                 .app_state
                 .db
-                .get_failover_queue(app_type_str)
+                .get_failover_queue(&app_type)
                 .map_err(|e| ApiError::internal(format!("failed to reload failover queue: {e}")))?;
         }
 
@@ -4801,7 +4806,7 @@ async fn set_auto_failover_enabled(
     let mut config = state
         .app_state
         .db
-        .get_proxy_config_for_app(app_type_str)
+        .get_proxy_config_for_app(&app_type)
         .await
         .map_err(|e| ApiError::internal(format!("failed to load app proxy config: {e}")))?;
     config.auto_failover_enabled = payload.enabled;

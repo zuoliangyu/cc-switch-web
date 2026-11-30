@@ -580,7 +580,7 @@ pub(crate) fn build_effective_settings_with_common_config(
     ) {
         return Ok(provider.settings_config.clone());
     }
-    let snippet = db.get_config_snippet(app_type.as_str())?;
+    let snippet = db.get_config_snippet(app_type)?;
     let mut effective_settings = provider.settings_config.clone();
 
     if provider_uses_common_config(app_type, provider, snippet.as_deref()) {
@@ -663,7 +663,7 @@ pub(crate) fn strip_common_config_from_live_settings(
     provider: &Provider,
     live_settings: Value,
 ) -> Value {
-    let snippet = match db.get_config_snippet(app_type.as_str()) {
+    let snippet = match db.get_config_snippet(app_type) {
         Ok(snippet) => snippet,
         Err(err) => {
             log::warn!(
@@ -801,7 +801,7 @@ pub(crate) fn normalize_provider_common_config_for_storage(
         return Ok(());
     }
 
-    let Some(snippet) = db.get_config_snippet(app_type.as_str())? else {
+    let Some(snippet) = db.get_config_snippet(app_type)? else {
         return Ok(());
     };
 

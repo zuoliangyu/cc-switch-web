@@ -1312,7 +1312,7 @@ pub async fn startup(state: &AppState) -> Vec<(String, String)> {
 async fn startup_app(state: &AppState, app: &AppType) -> Result<(), AppError> {
     operation::settle(&state.db, app.as_str())?;
     let store = DeviceStore::for_device();
-    let backup = state.db.get_live_backup(app.as_str()).await?;
+    let backup = state.db.get_live_backup(app).await?;
     let mut mode = stored_mode(app)?;
     let placeholder = !mode.attached
         && crate::services::provider::ProviderService::read_live_settings(app.clone()).is_ok_and(
@@ -1378,7 +1378,7 @@ async fn startup_app(state: &AppState, app: &AppType) -> Result<(), AppError> {
                 "originalConfig": serde_json::from_str::<serde_json::Value>(&backup.original_config).unwrap_or(serde_json::Value::String(backup.original_config)),
             }),
         )?;
-        state.db.delete_live_backup(app.as_str()).await?;
+        state.db.delete_live_backup(app).await?;
     }
     Ok(())
 }

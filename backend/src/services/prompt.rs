@@ -30,9 +30,9 @@ impl PromptService {
         // A restore replaces the DB before projecting it to live files. Keep
         // backfill outside that window, including calls outside the UI command.
         let Ok(_sync_guard) = super::webdav_sync::sync_mutex().try_lock() else {
-            return state.db.get_prompts(app.as_str());
+            return state.db.get_prompts(&app);
         };
-        let mut prompts = state.db.get_prompts(app.as_str())?;
+        let mut prompts = state.db.get_prompts(&app)?;
         // External editors change the live file without updating the saved
         // selection. Refresh only that selection; inactive templates are separate.
         if let Some(prompt) = prompts.values_mut().find(|prompt| prompt.enabled) {
@@ -40,7 +40,7 @@ impl PromptService {
                 Ok(Some(content)) if !content.trim().is_empty() && prompt.content != content => {
                     prompt.content = content;
                     prompt.updated_at = Some(get_unix_timestamp()?);
-                    state.db.save_prompt(app.as_str(), prompt)?;
+                    state.db.save_prompt(&app, prompt)?;
                 }
                 Ok(_) => {}
                 Err(error) => log::warn!(
@@ -65,7 +65,7 @@ impl PromptService {
             return upsert_mcode_prompt(state, id, prompt, &prompt_file_path(&app)?);
         }
         validate_prompt_content(&app, &prompt.content)?;
-        let prompts = state.db.get_prompts(app.as_str())?;
+        let prompts = state.db.get_prompts(&app)?;
         // 只有停用最后一条启用中的提示词时才清空文件；新建、导入或重存
         // 停用条目时，文件可能是用户自己写的，必须原样保留
         let clear_live = !prompt.enabled
@@ -73,7 +73,7 @@ impl PromptService {
             && !prompts
                 .iter()
                 .any(|(key, prompt)| key != id && prompt.enabled);
-        state.db.save_prompt(app.as_str(), &prompt)?;
+        state.db.save_prompt(&app, &prompt)?;
 
         if prompt.enabled {
             let target_path = prompt_file_path(&app)?;
@@ -101,7 +101,7 @@ impl PromptService {
         } else {
             None
         };
-        let prompts = state.db.get_prompts(app.as_str())?;
+        let prompts = state.db.get_prompts(&app)?;
 
         if let Some(prompt) = prompts.get(id) {
             if prompt.enabled {
@@ -109,7 +109,7 @@ impl PromptService {
             }
         }
 
-        state.db.delete_prompt(app.as_str(), id)?;
+        state.db.delete_prompt(&app, id)?;
         Ok(())
     }
 
@@ -125,7 +125,7 @@ impl PromptService {
         if target_path.exists() {
             if let Ok(live_content) = std::fs::read_to_string(&target_path) {
                 if !live_content.trim().is_empty() {
-                    let mut prompts = state.db.get_prompts(app.as_str())?;
+                    let mut prompts = state.db.get_prompts(&app)?;
 
                     // 尝试回填到当前已启用的提示词
                     if let Some((enabled_id, enabled_prompt)) = prompts
@@ -137,7 +137,7 @@ impl PromptService {
                         enabled_prompt.content = live_content.clone();
                         enabled_prompt.updated_at = Some(timestamp);
                         log::info!("回填 live 提示词内容到已启用项: {enabled_id}");
-                        state.db.save_prompt(app.as_str(), enabled_prompt)?;
+                        state.db.save_prompt(&app, enabled_prompt)?;
                     } else {
                         // 没有已启用的提示词，则创建一次备份（避免重复备份）
                         let content_exists = prompts
@@ -162,7 +162,7 @@ impl PromptService {
                                 updated_at: Some(timestamp),
                             };
                             log::info!("回填 live 提示词内容，创建备份: {backup_id}");
-                            state.db.save_prompt(app.as_str(), &backup_prompt)?;
+                            state.db.save_prompt(&app, &backup_prompt)?;
                         }
                     }
                 }
@@ -170,7 +170,7 @@ impl PromptService {
         }
 
         // 启用目标提示词并写入文件
-        let mut prompts = state.db.get_prompts(app.as_str())?;
+        let mut prompts = state.db.get_prompts(&app)?;
 
         for prompt in prompts.values_mut() {
             prompt.enabled = false;
@@ -180,14 +180,14 @@ impl PromptService {
             validate_prompt_content(&app, &prompt.content)?;
             prompt.enabled = true;
             write_text_file(&target_path, &prompt.content)?; // 原子写入
-            state.db.save_prompt(app.as_str(), prompt)?;
+            state.db.save_prompt(&app, prompt)?;
         } else {
             return Err(AppError::InvalidInput(format!("提示词 {id} 不存在")));
         }
 
         // Save all prompts to disable others
         for (_, prompt) in prompts.iter() {
-            state.db.save_prompt(app.as_str(), prompt)?;
+            state.db.save_prompt(&app, prompt)?;
         }
 
         Ok(())
@@ -253,7 +253,7 @@ fn upsert_mcode_prompt(
         .lock()
         .map_err(|error| AppError::Message(error.to_string()))?;
     validate_prompt_content(&AppType::Mcode, &prompt.content)?;
-    let prompts = state.db.get_prompts("mcode")?;
+    let prompts = state.db.get_prompts(&AppType::Mcode)?;
     let clear_live = !prompt.enabled
         && prompts.get(id).is_some_and(|previous| previous.enabled)
         && !prompts
@@ -261,12 +261,12 @@ fn upsert_mcode_prompt(
             .any(|(key, prompt)| key != id && prompt.enabled)
         && target_path.exists();
     if !prompt.enabled && !clear_live {
-        return state.db.save_prompt("mcode", &prompt);
+        return state.db.save_prompt(&AppType::Mcode, &prompt);
     }
     crate::mcode_config::write_and_commit(
         target_path,
         || write_text_file(target_path, if clear_live { "" } else { &prompt.content }),
-        || state.db.save_prompt("mcode", &prompt),
+        || state.db.save_prompt(&AppType::Mcode, &prompt),
     )
 }
 
@@ -274,7 +274,7 @@ fn enable_mcode_prompt(state: &AppState, id: &str, target_path: &Path) -> Result
     let _guard = MCODE_PROMPT_LOCK
         .lock()
         .map_err(|error| AppError::Message(error.to_string()))?;
-    let mut prompts = state.db.get_prompts("mcode")?;
+    let mut prompts = state.db.get_prompts(&AppType::Mcode)?;
     let target = prompts
         .get(id)
         .ok_or_else(|| AppError::InvalidInput(format!("提示词 {id} 不存在")))?;
@@ -337,7 +337,7 @@ fn pi_active_prompt_id(
 
 fn get_pi_prompts(state: &AppState) -> Result<IndexMap<String, Prompt>, AppError> {
     let guard = PiAgentsFileGuard::acquire()?;
-    let mut prompts = state.db.get_prompts(AppType::Pi.as_str())?;
+    let mut prompts = state.db.get_prompts(&AppType::Pi)?;
     let active_id = pi_active_prompt_id(&prompts, guard.read()?.content.as_deref());
     for (id, prompt) in &mut prompts {
         prompt.enabled = active_id.as_ref() == Some(id);
@@ -352,7 +352,7 @@ fn upsert_pi_prompt(state: &AppState, id: &str, mut prompt: Prompt) -> Result<()
         ));
     }
     let guard = PiAgentsFileGuard::acquire()?;
-    let prompts = state.db.get_prompts(AppType::Pi.as_str())?;
+    let prompts = state.db.get_prompts(&AppType::Pi)?;
     let snapshot = guard.read()?;
     let was_active =
         pi_active_prompt_id(&prompts, snapshot.content.as_deref()).as_deref() == Some(id);
@@ -365,7 +365,7 @@ fn upsert_pi_prompt(state: &AppState, id: &str, mut prompt: Prompt) -> Result<()
             "Pi AGENTS.md changed outside CC Switch; reload before editing it".to_string(),
         ));
     }
-    state.db.save_prompt(AppType::Pi.as_str(), &prompt)?;
+    state.db.save_prompt(&AppType::Pi, &prompt)?;
     let native_result = if requested_active {
         guard.replace(&snapshot.revision, &prompt.content)
     } else if was_active {
@@ -375,8 +375,8 @@ fn upsert_pi_prompt(state: &AppState, id: &str, mut prompt: Prompt) -> Result<()
     };
     if let Err(error) = native_result {
         match previous {
-            Some(previous) => state.db.save_prompt(AppType::Pi.as_str(), &previous)?,
-            None => state.db.delete_prompt(AppType::Pi.as_str(), id)?,
+            Some(previous) => state.db.save_prompt(&AppType::Pi, &previous)?,
+            None => state.db.delete_prompt(&AppType::Pi, id)?,
         }
         return Err(error);
     }
@@ -385,7 +385,7 @@ fn upsert_pi_prompt(state: &AppState, id: &str, mut prompt: Prompt) -> Result<()
 
 fn enable_pi_prompt(state: &AppState, id: &str) -> Result<(), AppError> {
     let guard = PiAgentsFileGuard::acquire()?;
-    let prompts = state.db.get_prompts(AppType::Pi.as_str())?;
+    let prompts = state.db.get_prompts(&AppType::Pi)?;
     let target = prompts
         .get(id)
         .ok_or_else(|| AppError::InvalidInput(format!("提示词 {id} 不存在")))?;
@@ -402,7 +402,7 @@ fn enable_pi_prompt(state: &AppState, id: &str) -> Result<(), AppError> {
                 suffix += 1;
             }
             state.db.save_prompt(
-                AppType::Pi.as_str(),
+                &AppType::Pi,
                 &Prompt {
                     id: backup_id,
                     name: format!(
@@ -423,12 +423,12 @@ fn enable_pi_prompt(state: &AppState, id: &str) -> Result<(), AppError> {
 
 fn delete_pi_prompt(state: &AppState, id: &str) -> Result<(), AppError> {
     let guard = PiAgentsFileGuard::acquire()?;
-    let prompts = state.db.get_prompts(AppType::Pi.as_str())?;
+    let prompts = state.db.get_prompts(&AppType::Pi)?;
     let snapshot = guard.read()?;
     if pi_active_prompt_id(&prompts, snapshot.content.as_deref()).as_deref() == Some(id) {
         return Err(AppError::InvalidInput("无法删除已启用的提示词".to_string()));
     }
-    state.db.delete_prompt(AppType::Pi.as_str(), id)
+    state.db.delete_prompt(&AppType::Pi, id)
 }
 
 #[cfg(test)]
@@ -584,7 +584,7 @@ mod tests {
         );
         assert!(state
             .db
-            .get_prompts(AppType::Pi.as_str())
+            .get_prompts(&AppType::Pi)
             .unwrap()
             .values()
             .any(|entry| entry.content == "external instructions"));
@@ -614,7 +614,7 @@ mod tests {
 
         let mut stale = state
             .db
-            .get_prompts(AppType::Pi.as_str())
+            .get_prompts(&AppType::Pi)
             .unwrap()
             .get("managed")
             .unwrap()
@@ -644,7 +644,7 @@ mod tests {
             "id":"active", "name":"Active", "content":"original", "enabled":true
         }))
         .unwrap();
-        state.db.save_prompt("mcode", &active).unwrap();
+        state.db.save_prompt(&AppType::Mcode, &active).unwrap();
         // A directory at the file path deterministically rejects the atomic rename.
         std::fs::create_dir_all(&path).unwrap();
         let mut edited = active.clone();
@@ -659,17 +659,17 @@ mod tests {
             PromptService::upsert_prompt(&state, AppType::Mcode, &active.id, disabled.clone())
                 .is_err()
         );
-        let stored = &state.db.get_prompts("mcode").unwrap()[&active.id];
+        let stored = &state.db.get_prompts(&AppType::Mcode).unwrap()[&active.id];
         assert!(stored.enabled);
         assert_eq!(stored.content, "original");
         std::fs::remove_dir(&path).unwrap();
         std::fs::write(&path, "original").unwrap();
         PromptService::upsert_prompt(&state, AppType::Mcode, &active.id, disabled).unwrap();
-        assert!(!state.db.get_prompts("mcode").unwrap()[&active.id].enabled);
+        assert!(!state.db.get_prompts(&AppType::Mcode).unwrap()[&active.id].enabled);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "");
         PromptService::upsert_prompt(&state, AppType::Mcode, &active.id, edited).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "updated");
-        assert!(state.db.get_prompts("mcode").unwrap()[&active.id].enabled);
+        assert!(state.db.get_prompts(&AppType::Mcode).unwrap()[&active.id].enabled);
 
         match previous {
             Some(value) => std::env::set_var("CC_SWITCH_TEST_HOME", value),

@@ -191,7 +191,7 @@ impl ProfileService {
                 *slot = Some(
                     state
                         .db
-                        .get_prompts(app.as_str())?
+                        .get_prompts(app)?
                         .values()
                         .find(|prompt| prompt.enabled)
                         .map_or_else(|| NO_ACTIVE_PROMPT.to_string(), |prompt| prompt.id.clone()),
@@ -389,7 +389,7 @@ impl ProfileService {
 
             // Prompt：None = 不动；NO_ACTIVE_PROMPT = 停用当前启用项；已激活则幂等跳过
             if let Some(Some(target_prompt)) = payload.prompts.get(app) {
-                let prompts = state.db.get_prompts(app_str)?;
+                let prompts = state.db.get_prompts(app)?;
                 match prompts.get(target_prompt) {
                     None if target_prompt == NO_ACTIVE_PROMPT => {
                         if prompts.values().any(|p| p.enabled) {

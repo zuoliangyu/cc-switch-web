@@ -92,10 +92,10 @@ pub(crate) async fn update_global_proxy_config_internal(
 /// 返回应用级配置（enabled、auto_failover、超时、熔断器等）
 pub(crate) async fn get_proxy_config_for_app_internal(
     state: &AppState,
-    app_type: String,
+    app_type: &AppType,
 ) -> Result<AppProxyConfig, String> {
     let db = &state.db;
-    db.get_proxy_config_for_app(&app_type)
+    db.get_proxy_config_for_app(app_type)
         .await
         .map_err(|e| e.to_string())
 }
@@ -115,7 +115,7 @@ pub(crate) async fn update_proxy_config_for_app_internal(
 
 pub(crate) async fn get_pricing_model_source_internal(
     state: &AppState,
-    app_type: &str,
+    app_type: &AppType,
 ) -> Result<String, AppError> {
     let db = &state.db;
     db.get_pricing_model_source(app_type).await
@@ -123,7 +123,7 @@ pub(crate) async fn get_pricing_model_source_internal(
 
 pub(crate) async fn set_pricing_model_source_internal(
     state: &AppState,
-    app_type: &str,
+    app_type: &AppType,
     value: &str,
 ) -> Result<(), AppError> {
     let db = &state.db;
@@ -149,10 +149,10 @@ pub(crate) async fn switch_proxy_provider_internal(
 pub(crate) async fn get_provider_health_internal(
     state: &AppState,
     provider_id: String,
-    app_type: String,
+    app_type: &AppType,
 ) -> Result<ProviderHealth, String> {
     let db = &state.db;
-    db.get_provider_health(&provider_id, &app_type)
+    db.get_provider_health(&provider_id, app_type)
         .await
         .map_err(|e| e.to_string())
 }
@@ -165,42 +165,39 @@ pub(crate) async fn get_provider_health_internal(
 pub(crate) async fn reset_circuit_breaker_internal(
     state: &AppState,
     provider_id: String,
-    app_type: String,
+    app: &AppType,
 ) -> Result<(), String> {
     // 1. 重置数据库健康状态
     let db = &state.db;
-    db.update_provider_health(&provider_id, &app_type, true, None)
+    db.update_provider_health(&provider_id, app, true, None)
         .await
         .map_err(|e| e.to_string())?;
 
     // 2. 如果代理正在运行，重置内存中的熔断器状态
     state
         .proxy_service
-        .reset_provider_circuit_breaker(&provider_id, &app_type)
+        .reset_provider_circuit_breaker(&provider_id, app)
         .await?;
 
     // 3. 检查是否应该切回优先级更高的供应商（从 proxy_config 表读取）
     // 只有当该应用已被代理接管（enabled=true）且开启了自动故障转移时才执行
-    let (app_enabled, auto_failover_enabled) = match db.get_proxy_config_for_app(&app_type).await {
+    let (app_enabled, auto_failover_enabled) = match db.get_proxy_config_for_app(app).await {
         Ok(config) => (config.enabled, config.auto_failover_enabled),
         Err(e) => {
-            log::error!("[{app_type}] Failed to read proxy_config: {e}, defaulting to disabled");
+            log::error!("[{app}] Failed to read proxy_config: {e}, defaulting to disabled");
             (false, false)
         }
     };
 
     if app_enabled && auto_failover_enabled && state.proxy_service.is_running().await {
         // 获取当前供应商 ID
-        let app = AppType::from_str(&app_type).map_err(|e| e.to_string())?;
         let current_id =
-            crate::mode::current::provider_for(db, &app, crate::mode::current::Purpose::InUse)
+            crate::mode::current::provider_for(db, app, crate::mode::current::Purpose::InUse)
                 .map_err(|e| e.to_string())?;
 
         if let Some(current_id) = current_id {
             // 获取故障转移队列
-            let queue = db
-                .get_failover_queue(&app_type)
-                .map_err(|e| e.to_string())?;
+            let queue = db.get_failover_queue(app).map_err(|e| e.to_string())?;
 
             // 找到恢复的供应商和当前供应商在队列中的位置（使用 sort_index）
             let restored_order = queue
@@ -222,7 +219,7 @@ pub(crate) async fn reset_circuit_breaker_internal(
 
                     // 获取供应商名称用于日志和事件
                     let provider_name = db
-                        .get_all_providers(&app_type)
+                        .get_all_providers(app.as_str())
                         .ok()
                         .and_then(|providers| providers.get(&provider_id).map(|p| p.name.clone()))
                         .unwrap_or_else(|| provider_id.clone());
@@ -231,7 +228,7 @@ pub(crate) async fn reset_circuit_breaker_internal(
                     let switch_manager =
                         crate::proxy::failover_switch::FailoverSwitchManager::new(db.clone());
                     if let Err(e) = switch_manager
-                        .try_switch(&app_type, &provider_id, &provider_name)
+                        .try_switch(app.as_str(), &provider_id, &provider_name)
                         .await
                     {
                         log::error!("[Recovery] 自动切换失败: {e}");

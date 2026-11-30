@@ -173,17 +173,16 @@ pub(crate) fn proxy_owns_live_config(state: &AppState, app_type: &AppType) -> (b
     if mode.mode.is_some() {
         return (mode.is_proxy(), false);
     }
-    let has_live_backup =
-        match futures::executor::block_on(state.db.get_live_backup(app_type.as_str())) {
-            Ok(backup) => backup.is_some(),
-            Err(err) => {
-                log::warn!(
-                    "读取 {} Live 备份失败，按无备份处理并继续写入 live 配置: {err}",
-                    app_type.as_str()
-                );
-                false
-            }
-        };
+    let has_live_backup = match futures::executor::block_on(state.db.get_live_backup(app_type)) {
+        Ok(backup) => backup.is_some(),
+        Err(err) => {
+            log::warn!(
+                "读取 {} Live 备份失败，按无备份处理并继续写入 live 配置: {err}",
+                app_type.as_str()
+            );
+            false
+        }
+    };
     if state
         .proxy_service
         .detect_takeover_in_live_config_for_app(app_type)
@@ -194,7 +193,7 @@ pub(crate) fn proxy_owns_live_config(state: &AppState, app_type: &AppType) -> (b
         return (false, false);
     }
     let takeover_enabled =
-        match futures::executor::block_on(state.db.get_proxy_config_for_app(app_type.as_str())) {
+        match futures::executor::block_on(state.db.get_proxy_config_for_app(app_type)) {
             Ok(config) => config.enabled,
             Err(err) => {
                 log::warn!(
@@ -212,7 +211,7 @@ fn refresh_stale_live_backup(state: &AppState, app_type: &AppType, provider: &Pr
     if let Err(err) = futures::executor::block_on(
         crate::services::proxy::ProxyService::update_live_backup_from_provider_for_db(
             state.db.as_ref(),
-            app_type.as_str(),
+            app_type,
             provider,
         ),
     ) {
@@ -247,7 +246,7 @@ pub(crate) fn sync_live_for_provider_respecting_takeover(
         futures::executor::block_on(
             crate::services::proxy::ProxyService::update_live_backup_from_provider_for_db(
                 state.db.as_ref(),
-                app_type.as_str(),
+                app_type,
                 provider,
             ),
         )
@@ -458,7 +457,7 @@ mod tests {
         write_live_with_common_config(state.db.as_ref(), &AppType::Claude, &original)
             .expect("seed live file");
         db.save_live_backup(
-            "claude",
+            &AppType::Claude,
             &serde_json::to_string(&original.settings_config).expect("serialize backup"),
         )
         .await
@@ -479,7 +478,7 @@ mod tests {
             Some("https://api.new.example")
         );
         let backup = db
-            .get_live_backup("claude")
+            .get_live_backup(&AppType::Claude)
             .await
             .expect("read backup")
             .expect("backup remains");
@@ -516,7 +515,7 @@ mod tests {
         write_live_with_common_config(state.db.as_ref(), &AppType::Claude, &original)
             .expect("seed live file");
         let mut config = db
-            .get_proxy_config_for_app("claude")
+            .get_proxy_config_for_app(&AppType::Claude)
             .await
             .expect("read proxy config");
         config.enabled = true;
@@ -709,7 +708,7 @@ base_url = "http://localhost:8080"
             crate::database::Database::memory().expect("create in-memory database"),
         );
         db.set_config_snippet(
-            AppType::Codex.as_str(),
+            &AppType::Codex,
             Some("approval_policy = \"on-request\"".to_string()),
         )
         .expect("seed snippet");
@@ -738,7 +737,7 @@ base_url = "http://localhost:8080"
         );
 
         let snippet = db
-            .get_config_snippet(AppType::Codex.as_str())
+            .get_config_snippet(&AppType::Codex)
             .expect("read snippet")
             .expect("snippet");
         assert!(snippet.contains("approval_policy = \"never\""));
@@ -774,7 +773,7 @@ base_url = "http://localhost:8080"
         db.set_current_provider("claude", "a").unwrap();
         crate::settings::set_current_provider(&AppType::Claude, Some("a")).unwrap();
         futures::executor::block_on(db.save_live_backup(
-            "claude",
+            &AppType::Claude,
             &serde_json::to_string(&provider_a.settings_config).unwrap(),
         ))
         .unwrap();
@@ -788,7 +787,7 @@ base_url = "http://localhost:8080"
             crate::settings::get_current_provider(&AppType::Claude).as_deref(),
             Some("b")
         );
-        let backup = futures::executor::block_on(db.get_live_backup("claude"))
+        let backup = futures::executor::block_on(db.get_live_backup(&AppType::Claude))
             .unwrap()
             .unwrap();
         let restored: Value = serde_json::from_str(&backup.original_config).unwrap();
@@ -1598,7 +1597,7 @@ command = "legacy-cmd"
         let db = std::sync::Arc::new(crate::database::Database::memory().expect("database"));
         let state = AppState::new(db.clone());
         db.set_config_snippet(
-            "gemini",
+            &AppType::Gemini,
             Some(
                 json!({
                     "GOOGLE_API_KEY": "leaked-secret",
@@ -1626,7 +1625,7 @@ command = "legacy-cmd"
             .expect("scrub");
 
         let snippet = db
-            .get_config_snippet("gemini")
+            .get_config_snippet(&AppType::Gemini)
             .expect("read snippet")
             .expect("snippet remains");
         assert_eq!(
@@ -3287,11 +3286,10 @@ impl ProviderService {
         };
 
         // 备份或 live 占位符存在即表示 Routing 持有 live；代理进程暂时停止也不能普通覆写。
-        let is_app_taken_over =
-            futures::executor::block_on(state.db.get_live_backup(app_type.as_str()))
-                .ok()
-                .flatten()
-                .is_some();
+        let is_app_taken_over = futures::executor::block_on(state.db.get_live_backup(&app_type))
+            .ok()
+            .flatten()
+            .is_some();
         let live_taken_over = state
             .proxy_service
             .detect_takeover_in_live_config_for_app(&app_type);
@@ -3331,7 +3329,7 @@ impl ProviderService {
             futures::executor::block_on(
                 crate::services::proxy::ProxyService::update_live_backup_from_provider_for_db(
                     state.db.as_ref(),
-                    app_type.as_str(),
+                    &app_type,
                     provider,
                 ),
             )
@@ -3688,7 +3686,7 @@ impl ProviderService {
             futures::executor::block_on(
                 crate::services::proxy::ProxyService::update_live_backup_from_provider_for_db(
                     state.db.as_ref(),
-                    app_type.as_str(),
+                    &app_type,
                     provider,
                 ),
             )
@@ -3767,7 +3765,7 @@ impl ProviderService {
             return Ok(());
         }
 
-        let Some(snippet) = state.db.get_config_snippet(app_type.as_str())? else {
+        let Some(snippet) = state.db.get_config_snippet(&app_type)? else {
             return Ok(());
         };
 
@@ -3796,7 +3794,7 @@ impl ProviderService {
             return None;
         }
 
-        match state.db.is_config_snippet_cleared(app_type.as_str()) {
+        match state.db.is_config_snippet_cleared(app_type) {
             Ok(true) => return None,
             Ok(false) => {}
             Err(error) => {
@@ -3820,7 +3818,7 @@ impl ProviderService {
             }
         };
         // 重提取前保留旧片段，回填须剥除本次不再共享的键值。
-        let current = match state.db.get_config_snippet(app_type.as_str()) {
+        let current = match state.db.get_config_snippet(app_type) {
             Ok(current) => current,
             Err(error) => {
                 log::warn!("读取旧通用配置失败，跳过重提取: {error}");
@@ -3834,10 +3832,7 @@ impl ProviderService {
             return None;
         }
 
-        if let Err(error) = state
-            .db
-            .set_config_snippet(app_type.as_str(), Some(new_snippet))
-        {
+        if let Err(error) = state.db.set_config_snippet(app_type, Some(new_snippet)) {
             log::warn!(
                 "保存 {} Provider '{}' 自动同步的通用配置失败: {error}",
                 app_type.as_str(),
@@ -4202,7 +4197,7 @@ impl ProviderService {
             return Ok(());
         }
 
-        let Some(snippet_text) = state.db.get_config_snippet(app.as_str())? else {
+        let Some(snippet_text) = state.db.get_config_snippet(&app)? else {
             state.db.set_setting(FLAG, "true")?;
             return Ok(());
         };
@@ -4281,7 +4276,7 @@ impl ProviderService {
             log::info!("已从 Gemini 供应商 '{id}' 中清除泄漏的共享凭据");
         }
 
-        if let Some(backup) = state.db.get_live_backup(app.as_str()).await? {
+        if let Some(backup) = state.db.get_live_backup(&app).await? {
             let original: Value = serde_json::from_str(&backup.original_config)
                 .map_err(|e| AppError::Message(format!("解析 Gemini 代理接管备份失败: {e}")))?;
             let cleaned = live::remove_common_config_from_settings(&app, &original, &leaked_text)?;
@@ -4289,7 +4284,7 @@ impl ProviderService {
                 state
                     .db
                     .save_live_backup(
-                        app.as_str(),
+                        &app,
                         &serde_json::to_string(&cleaned)
                             .map_err(|e| AppError::Message(format!("Serialization failed: {e}")))?,
                     )
@@ -4310,10 +4305,10 @@ impl ProviderService {
         crate::gemini_config::remove_gemini_env_entries(&leaked_env)?;
 
         if clean.is_empty() {
-            state.db.set_config_snippet(app.as_str(), None)?;
+            state.db.set_config_snippet(&app, None)?;
         } else {
             state.db.set_config_snippet(
-                app.as_str(),
+                &app,
                 Some(
                     serde_json::to_string_pretty(&Value::Object(clean))
                         .map_err(|e| AppError::Message(format!("Serialization failed: {e}")))?,

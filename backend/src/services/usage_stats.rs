@@ -2679,6 +2679,11 @@ fn model_pricing_candidates(model_id: &str) -> Vec<String> {
         if let Some(stripped) = strip_reasoning_effort_suffix(&candidate) {
             queue.push(stripped);
         }
+        // AGY's "Gemini 4 Hydrogen (Orchestrator)" is the same Hydrogen worker.
+        // Keep the raw ID and any exact custom price; otherwise use the base API estimate.
+        if candidate == "gemini-4-hydrogen-orchestrator" {
+            queue.push("gemini-4-hydrogen".to_string());
+        }
         if candidate.starts_with("claude-") && candidate.contains('.') {
             queue.push(candidate.replace('.', "-"));
         }

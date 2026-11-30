@@ -3,6 +3,160 @@ use crate::services::session_usage::get_sync_state;
 use crate::services::sql_helpers::INPUT_TOKEN_SEMANTICS_LEGACY;
 use tempfile::tempdir;
 
+#[test]
+fn test_usage_line_filter_preserves_existing_predicate() {
+    let tags = [
+        "\"event_msg\"",
+        "\"turn_context\"",
+        "\"session_meta\"",
+        "\"token_usage_record\"",
+        "\"token_count\"",
+        "\"thread_settings_applied\"",
+    ];
+    for mask in 0..(1 << tags.len()) {
+        let line = tags
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| mask & (1 << index) != 0)
+            .map(|(_, tag)| *tag)
+            .collect::<Vec<_>>()
+            .join(" ");
+        let event = line.contains(tags[0]);
+        let expected =
+            (event || line.contains(tags[1]) || line.contains(tags[2]) || line.contains(tags[3]))
+                && (!event || line.contains(tags[4]) || line.contains(tags[5]));
+        assert_eq!(is_usage_line(&line), expected, "tag mask {mask}");
+    }
+}
+
+#[test]
+fn test_parent_record_preserves_value_projection() {
+    let records = [
+        r#"{"timestamp":"2026-07-10T03:00:01Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":100}}}}"#,
+        r#"{"payload":{"info":{"last_token_usage":{"output_tokens":10}},"type":"token_count"},"type":"event_msg","timestamp":"2026-07-10T03:00:01Z"}"#,
+        r#"{"timestamp":1,"type":false,"payload":{"type":[],"info":{}}}"#,
+        r#"{"timestamp":"2026-07-10T03:00:01Z","payload":"legacy payload"}"#,
+        r#"{"timestamp":"2026-07-10T03:00:01Z","payload":[]}"#,
+        r#"{"timestamp":"2026-07-10T03:00:01Z","payload":[{"type":"token_count","info":{}},true,1.5,"text",null]}"#,
+        r#"{"payload":false,"payload":{"type":"token_count","info":{}}}"#,
+        r#"{"payload":[1,2,3],"payload":{"type":"token_count","info":{}}}"#,
+        r#"{"payload":{"type":"token_count","info":{}},"payload":42}"#,
+        r#"{"payload":{"type":"token_count","info":{}},"payload":[{"type":"token_count","info":{}}]}"#,
+        r#"{"type":"response_item","type":"event_msg","timestamp":null,"timestamp":"2026-07-10T03:00:01Z","payload":{"type":"token_count","info":{}}}"#,
+        r#"{"payload":{"type":"message","type":"token_count","info":{"old":1},"info":{"last_token_usage":{}}},"type":"event_msg"}"#,
+        r#"{"payload":{"type":"token_count","info":{}},"payload":null}"#,
+        r#"{"payload":null,"payload":{"type":"token_count","info":{}}}"#,
+        r#"{"timestamp":null,"type":null,"payload":{"type":null,"info":null}}"#,
+        r#"{"unknown":{"nested":[1,true,null,"text"]}}"#,
+        "[]",
+        r#"[{"timestamp":"2026-07-10T03:00:01Z","payload":{"type":"token_count","info":{}}}]"#,
+        r#""legacy record""#,
+        "true",
+        "-1",
+        "18446744073709551615",
+        "1.5",
+        "null",
+    ];
+    for line in records {
+        let value: serde_json::Value = serde_json::from_str(line).unwrap();
+        let record = parse_parent_record(line).unwrap();
+        assert_eq!(
+            parse_timestamp(record.timestamp.as_ref()),
+            parse_timestamp(value.get("timestamp"))
+        );
+        assert_eq!(
+            record
+                .event_type
+                .as_ref()
+                .and_then(serde_json::Value::as_str),
+            value.get("type").and_then(serde_json::Value::as_str)
+        );
+        assert_eq!(
+            record
+                .payload
+                .as_ref()
+                .and_then(|payload| payload.event_type.as_ref())
+                .and_then(serde_json::Value::as_str),
+            value
+                .get("payload")
+                .and_then(|payload| payload.get("type"))
+                .and_then(serde_json::Value::as_str)
+        );
+        assert_eq!(
+            record
+                .payload
+                .as_ref()
+                .and_then(|payload| payload.info.as_ref())
+                .filter(|info| !info.is_null()),
+            value
+                .get("payload")
+                .and_then(|payload| payload.get("info"))
+                .filter(|info| !info.is_null())
+        );
+    }
+    for line in [
+        r#"{"timestamp":"2026-07-10T03:00:01Z","payload":{ "#,
+        r#"{"timestamp":"2026-07-10T03:00:01Z","ignored":{"text":"\ud800"}}"#,
+        r#"{"timestamp":"2026-07-10T03:00:01Z","payload":{"text":"\udc00"}}"#,
+        r#"{"timestamp":"2026-07-10T03:00:01Z","ignored":[1e999]}"#,
+        r#"{"payload":["\ud800"],"payload":{"type":"token_count","info":{}}}"#,
+        r#"{"payload":[1e999],"payload":null}"#,
+        r#"{"payload":[{"\udc00":null}]}"#,
+        r#"["\ud800"]"#,
+        "{} {}",
+    ] {
+        assert!(serde_json::from_str::<serde_json::Value>(line).is_err());
+        assert!(parse_parent_record(line).is_err());
+    }
+}
+
+#[test]
+fn test_projected_json_preserves_value_validation() {
+    // Exercise all three validation paths: a top-level non-object, a legacy
+    // payload, and an ignored field. Even overwritten values must be valid.
+    let values = [
+        "null",
+        "true",
+        "false",
+        "0",
+        "-1",
+        "1.5",
+        "1e300",
+        "1e999",
+        "18446744073709551616",
+        "\"\\ud83d\\ude00\"",
+        r#""\ud800""#,
+        r#""\udc00""#,
+        r#"{"\ud800":0}"#,
+        "[1,]",
+        "{\"a\":}",
+        "01",
+        "",
+    ];
+    let nested = (125..=130).map(|depth| format!("{}0{}", "[".repeat(depth), "]".repeat(depth)));
+    for value in values.iter().map(|value| value.to_string()).chain(nested) {
+        for line in [
+            value.clone(),
+            format!(r#"{{"payload":{value},"payload":null}}"#),
+            format!(r#"{{"ignored":{value}}}"#),
+            format!(r#"{{"payload":{{"ignored":{value}}}}}"#),
+        ] {
+            let expected = serde_json::from_str::<serde_json::Value>(&line).is_ok();
+            assert_eq!(parse_parent_record(&line).is_ok(), expected, "{line}");
+            assert_eq!(
+                serde_json::from_slice::<IgnoredJsonValue>(line.as_bytes()).is_ok(),
+                expected,
+                "{line}"
+            );
+        }
+    }
+    // from_slice must reject invalid UTF-8 too, including object keys.
+    for line in [b"\"\xff\"".as_slice(), b"{\"\xff\":0}", b"[\"\xff\"]"] {
+        assert!(serde_json::from_slice::<serde_json::Value>(line).is_err());
+        assert!(serde_json::from_slice::<IgnoredJsonValue>(line).is_err());
+    }
+}
+
 const PARENT_ID: &str = "00000000-0000-4000-8000-000000000001";
 const CHILD_A_ID: &str = "00000000-0000-4000-8000-000000000002";
 const CHILD_B_ID: &str = "00000000-0000-4000-8000-000000000003";
@@ -576,6 +730,87 @@ fn test_bounded_idle_fork_recovery_and_append() -> Result<(), AppError> {
     Ok(())
 }
 
+// Codex 0.167 resume/fork of a finished thread: single-UUID child rollout
+// whose records are numbered from the parent cutoff. The parent never
+// reaches the child's session_meta time, so the timestamp-aligned path
+// defers it forever. See #9420.
+#[test]
+#[serial_test::serial]
+fn test_ordinal_fork_after_finished_parent_is_imported() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let dir = tempdir().unwrap();
+    let parent = rollout_path(dir.path(), PARENT_ID);
+    let child = rollout_path(dir.path(), CHILD_A_ID);
+    write_jsonl(
+        &parent,
+        &[
+            session_meta(PARENT_ID),
+            token_count_at(1000, 800, 100, "2026-07-10T03:00:01Z"),
+        ],
+    );
+    // The child numbers its own records from the parent cutoff and copies
+    // no parent history, so there is nothing to replay.
+    let mut meta = session_meta_at(CHILD_A_ID, Some(PARENT_ID), None, "2026-07-10T03:00:20Z");
+    meta["ordinal"] = serde_json::json!(5);
+    meta["payload"]["forked_from_ordinal_exclusive"] = serde_json::json!(5);
+    let event = token_count_with_last_at(
+        1200,
+        1000,
+        120,
+        200,
+        200,
+        20,
+        "default",
+        "2026-07-10T03:00:25Z",
+    );
+    write_jsonl(&child, &[meta.clone(), turn_context(), event.clone()]);
+    let files = [&parent as &Path, &child as &Path];
+    let result = sync_test_file(&db, &child, &files)?;
+    assert!(!result.deferred);
+    assert_eq!(result.imported, 1);
+    assert_eq!(
+        codex_usage_rows(&db)?,
+        vec![(
+            format!("{}:{}:{}", CODEX_THREAD_REQUEST_ID_PREFIX, CHILD_A_ID, 1),
+            200,
+            20
+        )]
+    );
+    assert_eq!(sync_test_file(&db, &child, &files)?.imported, 0);
+    clear_codex_replay_caches();
+    {
+        let conn = lock_conn!(db.conn);
+        conn.execute("DELETE FROM session_log_sync", [])?;
+    }
+    // A full replay must not bill the inherited total again.
+    assert_eq!(sync_test_file(&db, &child, &files)?.imported, 0);
+    // The parent must not be needed at all: an idle parent that never
+    // reaches the fork time no longer blocks the child.
+    assert_eq!(sync_test_file(&db, &child, &[&child as &Path])?.imported, 0);
+
+    // Any other shape keeps the timestamp-aligned path: no ordinal boundary.
+    let mut no_boundary = meta.clone();
+    no_boundary["payload"]
+        .as_object_mut()
+        .unwrap()
+        .remove("forked_from_ordinal_exclusive");
+    let mut copied = meta.clone();
+    copied["ordinal"] = serde_json::json!(0);
+    for (variant, records) in [
+        (no_boundary, vec![turn_context(), event.clone()]),
+        (copied, vec![turn_context(), event.clone()]),
+    ] {
+        let path = rollout_path(dir.path(), "00000000-0000-4000-8000-000000000009");
+        write_jsonl(
+            &path,
+            &std::iter::once(variant).chain(records).collect::<Vec<_>>(),
+        );
+        let result = sync_test_file(&db, &path, &[&parent as &Path, &path])?;
+        assert!(result.deferred, "unexpected import for {}", path.display());
+    }
+    Ok(())
+}
+
 #[test]
 fn test_unchanged_incomplete_tail_is_skipped_after_cursor_reload() -> Result<(), AppError> {
     use std::io::Write;
@@ -693,6 +928,52 @@ fn test_complete_final_record_without_newline_is_imported_once() -> Result<(), A
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
     assert_eq!(totals, (2, 250, 30));
+    Ok(())
+}
+
+#[test]
+fn test_final_record_validation_preserves_cursor() -> Result<(), AppError> {
+    let large_body = format!(
+        r#"{{"type":"response_item","payload":{{"content":[{}]}}}}"#,
+        vec![r#"{"text":"tool output","nested":[1,true,null]}"#; 2048].join(",")
+    );
+    let cases: &[(&[u8], bool)] = &[
+        (large_body.as_bytes(), true),
+        (b"{\"ignored\":\"\\ud83d\\ude00\"} ", true),
+        (br#"{"ignored":"\ud800"}"#, false),
+        (br#"{"ignored":[1e999]}"#, false),
+        (b"{\"ignored\":\"\xff\"}", false),
+        (br#"{"ignored":[1,"#, false),
+    ];
+    for compressed in [false, true] {
+        for &(tail, complete) in cases {
+            let dir = tempdir().unwrap();
+            let file = rollout_path(dir.path(), PARENT_ID);
+            write_jsonl(
+                &file,
+                &[
+                    session_meta(PARENT_ID),
+                    turn_context(),
+                    token_count(100, 50, 10),
+                ],
+            );
+            let mut contents = fs::read(&file).unwrap();
+            contents.extend_from_slice(tail);
+            fs::write(&file, contents).unwrap();
+            let file = if compressed {
+                compress_rollout(&file)
+            } else {
+                file
+            };
+            let parsed = parse_codex_file(&file, Some(PARENT_ID.into()))?;
+            assert_eq!(parsed.line_offset, 3 + i64::from(complete));
+            assert_eq!(
+                parsed.observed_bytes as u64,
+                fs::metadata(&file).unwrap().len()
+            );
+            assert_eq!(parsed.token_events.len(), 1);
+        }
+    }
     Ok(())
 }
 
@@ -3664,9 +3945,10 @@ fn test_cached_clamped_to_input() {
 
 /// 真实语料回放验收 harness（仅手动运行，勿在 CI 跑）。
 ///
-/// 把真实 `~/.codex/sessions` 语料在内存库上做一次全量重导，输出计时与
+/// 把真实 `~/.codex/sessions` 和 `archived_sessions` 在内存库上全量重导，输出计时与
 /// 结果快照。用于性能改动的行为等价验证：改动前后各跑一次，两侧
 /// `CODEX_REPLAY_OUT` 文件必须逐字节相同。
+/// `CODEX_REPLAY_ROOT` 可指定包含这两个目录的固定语料快照。
 ///
 /// ```bash
 /// CODEX_REPLAY_OUT=/tmp/replay.tsv \
@@ -3679,7 +3961,10 @@ fn replay_real_codex_corpus() -> Result<(), AppError> {
         eprintln!("[REPLAY] no home dir, skipping");
         return Ok(());
     };
-    let real_sessions = real_home.join(".codex").join("sessions");
+    let real_codex = std::env::var_os("CODEX_REPLAY_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| real_home.join(".codex"));
+    let real_sessions = real_codex.join("sessions");
     if !real_sessions.is_dir() {
         eprintln!("[REPLAY] {} not found, skipping", real_sessions.display());
         return Ok(());
@@ -3690,8 +3975,13 @@ fn replay_real_codex_corpus() -> Result<(), AppError> {
     let temp = tempfile::tempdir().expect("create temp home");
     fs::create_dir_all(temp.path().join(".codex")).expect("mkdir .codex");
     #[cfg(unix)]
-    std::os::unix::fs::symlink(&real_sessions, temp.path().join(".codex").join("sessions"))
-        .expect("symlink sessions");
+    for directory in ["sessions", "archived_sessions"] {
+        let source = real_codex.join(directory);
+        if source.is_dir() {
+            std::os::unix::fs::symlink(&source, temp.path().join(".codex").join(directory))
+                .expect("symlink rollout directory");
+        }
+    }
     let env = crate::test_support::EnvVars::new().set("CC_SWITCH_TEST_HOME", temp.path());
 
     clear_codex_replay_caches();

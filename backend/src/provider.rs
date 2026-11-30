@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 
+use crate::provider_kind::ProviderKind;
+
 // SSOT 模式：不再写供应商副本文件
 
 /// 供应商结构体
@@ -86,10 +88,6 @@ impl Provider {
     // 同时让出站 forwarder 能识别这类上游做 PROXY_MANAGED 兜底防护。
     // ------------------------------------------------------------------
 
-    fn provider_type(&self) -> Option<&str> {
-        self.meta.as_ref().and_then(|m| m.provider_type.as_deref())
-    }
-
     /// The stored OpenCode source format; only native declarations record one.
     pub fn opencode_config_format(&self) -> Option<OpenCodeConfigFormat> {
         self.meta.as_ref().and_then(|m| m.opencode_config_format)
@@ -104,16 +102,15 @@ impl Provider {
     }
 
     pub fn is_codex_oauth(&self) -> bool {
-        self.provider_type() == Some("codex_oauth")
+        ProviderKind::declared(self) == Some(ProviderKind::CodexOAuth)
     }
 
     pub fn is_xai_oauth(&self) -> bool {
-        self.provider_type() == Some("xai_oauth")
+        ProviderKind::declared(self) == Some(ProviderKind::XaiOAuth)
     }
 
     pub fn is_github_copilot(&self) -> bool {
-        self.provider_type() == Some("github_copilot")
-            || self.claude_base_url_contains("githubcopilot.com")
+        ProviderKind::of(self) == Some(ProviderKind::GitHubCopilot)
     }
 
     /// 是否使用"托管账号"鉴权（GitHub Copilot / Codex OAuth），

@@ -72,7 +72,7 @@ fn setup() -> Fixture {
     claude_direct::switch_to(&f.state.db, None, &row("a")).unwrap();
     f.state
         .db
-        .set_proxy_flags_sync("claude", false, false)
+        .set_proxy_flags_sync(&AppType::Claude, false, false)
         .unwrap();
     f
 }

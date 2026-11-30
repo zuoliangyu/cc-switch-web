@@ -2,13 +2,14 @@
 //!
 //! 处理代理配置、Provider健康状态和使用统计的数据库操作
 
+use crate::app_config::AppType;
 use crate::error::AppError;
 use crate::proxy::types::*;
 
 use super::super::{lock_conn, Database};
 
 impl Database {
-    pub fn get_proxy_flags_sync(&self, app_type: &str) -> (bool, bool) {
+    pub fn get_proxy_flags_sync(&self, app_type: &AppType) -> (bool, bool) {
         let conn = match self.conn.lock() {
             Ok(c) => c,
             Err(_) => return (false, false),
@@ -27,7 +28,7 @@ impl Database {
     /// 用于托盘菜单点击等同步场景
     pub fn set_proxy_flags_sync(
         &self,
-        app_type: &str,
+        app_type: &AppType,
         enabled: bool,
         auto_failover_enabled: bool,
     ) -> Result<(), AppError> {

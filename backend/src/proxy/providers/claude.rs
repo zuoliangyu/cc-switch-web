@@ -16,6 +16,7 @@
 
 use super::{AuthInfo, AuthStrategy, ProviderAdapter, ProviderType};
 use crate::provider::Provider;
+use crate::provider_kind::is_copilot_url;
 use crate::proxy::error::ProxyError;
 
 /// 获取 Claude 供应商的 API 格式
@@ -140,7 +141,7 @@ fn is_github_copilot_upstream(provider: &Provider) -> bool {
             .settings_config
             .get("baseUrl")
             .and_then(|v| v.as_str())
-            .is_some_and(|u| u.contains("githubcopilot.com"))
+            .is_some_and(is_copilot_url)
 }
 
 /// 发往 xAI Responses 的请求。OAuth 卡的地址可被改写，不能只看 base URL。
@@ -184,11 +185,7 @@ pub fn transform_claude_request_for_api_format(
     };
     match api_format {
         "openai_responses" => {
-            let is_codex_oauth = provider
-                .meta
-                .as_ref()
-                .and_then(|m| m.provider_type.as_deref())
-                == Some("codex_oauth");
+            let is_codex_oauth = provider.is_codex_oauth();
             let mut result = super::transform_responses::anthropic_to_responses(
                 body,
                 Some(cache_key),
@@ -272,7 +269,7 @@ impl ClaudeAdapter {
             };
         }
 
-        if self.is_codex_oauth(provider) {
+        if provider.is_codex_oauth() {
             return ProviderType::CodexOAuth;
         }
 
@@ -280,7 +277,6 @@ impl ClaudeAdapter {
             return ProviderType::XaiOAuth;
         }
 
-        // 检测 GitHub Copilot
         if self.is_github_copilot(provider) {
             return ProviderType::GitHubCopilot;
         }
@@ -298,31 +294,13 @@ impl ClaudeAdapter {
         ProviderType::Claude
     }
 
-    fn is_codex_oauth(&self, provider: &Provider) -> bool {
-        if let Some(meta) = provider.meta.as_ref() {
-            if meta.provider_type.as_deref() == Some("codex_oauth") {
-                return true;
-            }
-        }
-        false
-    }
-
-    /// 检测是否为 GitHub Copilot 供应商
+    /// `Provider::is_github_copilot`, plus old data whose Copilot URL sits in
+    /// `base_url` / `baseURL` / `apiEndpoint` instead of `env.ANTHROPIC_BASE_URL`.
     fn is_github_copilot(&self, provider: &Provider) -> bool {
-        if let Some(meta) = provider.meta.as_ref() {
-            if meta.provider_type.as_deref() == Some("github_copilot") {
-                return true;
-            }
-        }
-
-        // 兼容旧数据的 fallback，后续应优先依赖 providerType
-        if let Ok(base_url) = self.extract_base_url(provider) {
-            if base_url.contains("githubcopilot.com") {
-                return true;
-            }
-        }
-
-        false
+        provider.is_github_copilot()
+            || self
+                .extract_base_url(provider)
+                .is_ok_and(|base_url| is_copilot_url(&base_url))
     }
 
     /// 检测是否使用 OpenRouter
@@ -473,7 +451,7 @@ impl ProviderAdapter for ClaudeAdapter {
     }
 
     fn extract_base_url(&self, provider: &Provider) -> Result<String, ProxyError> {
-        if self.is_codex_oauth(provider) {
+        if provider.is_codex_oauth() {
             return Ok("https://chatgpt.com/backend-api/codex".to_string());
         }
 
@@ -716,7 +694,7 @@ impl ProviderAdapter for ClaudeAdapter {
     }
 
     fn needs_transform(&self, provider: &Provider) -> bool {
-        if self.is_codex_oauth(provider) {
+        if provider.is_codex_oauth() {
             return true;
         }
 

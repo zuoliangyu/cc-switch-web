@@ -18,8 +18,8 @@ use super::{
     log_codes::fwd as log_fwd,
     provider_router::ProviderRouter,
     providers::{
-        gemini_shadow::GeminiShadowStore, get_adapter, AuthInfo, AuthStrategy, ProviderAdapter,
-        ProviderType,
+        gemini_shadow::GeminiShadowStore, get_adapter, AuthInfo, AuthStrategy, ClaudeAdapter,
+        ProviderAdapter, ProviderType,
     },
     thinking_budget_rectifier::{rectify_thinking_budget, should_rectify_thinking_budget},
     thinking_rectifier::{
@@ -644,7 +644,8 @@ impl RequestForwarder {
 
                     // 检测是否需要触发整流器（上游为 Anthropic Messages 的供应商）
                     let is_anthropic_provider = uses_anthropic_rectifiers(
-                        ProviderType::from_app_type_and_config(app_type, provider),
+                        matches!(app_type, AppType::Claude | AppType::ClaudeDesktop)
+                            .then(|| ClaudeAdapter::new().provider_type(provider)),
                     );
                     let mut signature_rectifier_non_retryable_client_error = false;
 
@@ -2370,10 +2371,10 @@ fn strip_one_m_suffix(model: &str) -> String {
 /// models through to its native `/v1/messages`, where history replayed from another
 /// provider or from the Responses bridge fails signature validation; errors from its
 /// Chat / Responses bridges never match the rectifier keywords.
-fn uses_anthropic_rectifiers(provider_type: ProviderType) -> bool {
+fn uses_anthropic_rectifiers(provider_type: Option<ProviderType>) -> bool {
     matches!(
         provider_type,
-        ProviderType::Claude | ProviderType::ClaudeAuth | ProviderType::GitHubCopilot
+        Some(ProviderType::Claude | ProviderType::ClaudeAuth | ProviderType::GitHubCopilot)
     )
 }
 

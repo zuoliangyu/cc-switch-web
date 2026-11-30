@@ -1335,7 +1335,7 @@ async fn startup_app(state: &AppState, app: &AppType) -> Result<(), AppError> {
         }
         card.is_some()
     } else {
-        state.db.get_proxy_flags_sync(app.as_str()).0
+        state.db.get_proxy_flags_sync(&app).0
     };
     let want_proxy = if backup.is_some() || placeholder {
         legacy_enabled

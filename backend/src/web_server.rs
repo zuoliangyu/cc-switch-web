@@ -876,7 +876,7 @@ async fn apply_profile(
 fn emit_profile_apply_events(state: &AppState, profile_id: &str, scope: ProfileScope) {
     for app_type in scope.apps() {
         let app_str = app_type.as_str();
-        let (_, auto_failover_enabled) = state.db.get_proxy_flags_sync(app_str);
+        let (_, auto_failover_enabled) = state.db.get_proxy_flags_sync(&app_type);
         let proxy_enabled = crate::mode::current::is_proxy(app_type);
         let provider_id = crate::mode::current::provider_for(
             &state.db,

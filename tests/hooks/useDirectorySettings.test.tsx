@@ -63,14 +63,9 @@ describe("useDirectorySettings", () => {
       if (app === "dsh") return "/remote/dsh";
       return "/remote/opencode";
     });
-    getDefaultConfigDirMock.mockImplementation(async (app: string) => {
-      if (app === "claude") return "/default/claude";
-      if (app === "codex") return "/default/codex";
-      if (app === "gemini") return "/default/gemini";
-      if (app === "grokbuild") return "/default/grokbuild";
-      if (app === "dsh") return "/default/dsh";
-      return "/default/opencode";
-    });
+    getDefaultConfigDirMock.mockImplementation(
+      async (app: string) => `/default/${app}`,
+    );
   });
 
   it("initializes directories using overrides and remote defaults", async () => {
@@ -165,7 +160,9 @@ describe("useDirectorySettings", () => {
       rerender({ settings: initialSettings });
 
       if (action === "resetAll") {
-        act(() => result.current.resetAllDirectories("/reset/claude"));
+        act(() =>
+          result.current.resetAllDirectories({ claude: "/reset/claude" }),
+        );
       } else {
         act(() => result.current.updateDirectory("claude", "/newer/draft"));
         rerender({
@@ -248,32 +245,47 @@ describe("useDirectorySettings", () => {
     expect(toastInfoMock).toHaveBeenCalled();
   });
 
-  it("resets directories to computed defaults", async () => {
-    const { result } = renderHook(() =>
-      useDirectorySettings({
-        settings: createSettings({
-          claudeConfigDir: "/custom/claude",
-          codexConfigDir: "/custom/codex",
+  it.each([
+    ["claude", "claudeConfigDir"],
+    ["codex", "codexConfigDir"],
+    ["gemini", "geminiConfigDir"],
+    ["grokbuild", "grokConfigDir"],
+    ["opencode", "opencodeConfigDir"],
+    ["openclaw", "openclawConfigDir"],
+    ["hermes", "hermesConfigDir"],
+    ["pi", "piConfigDir"],
+    ["omp", "ompConfigDir"],
+    ["dsh", "dshConfigDir"],
+  ] as const)(
+    "resets the %s directory to the backend default",
+    async (app, field) => {
+      const { result } = renderHook(() =>
+        useDirectorySettings({
+          settings: createSettings({ [field]: "/custom/dir" }),
+          onUpdateSettings,
         }),
-        onUpdateSettings,
-      }),
+      );
+      await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+      await act(async () => {
+        await result.current.resetDirectory(app);
+      });
+
+      expect(onUpdateSettings).toHaveBeenCalledWith({ [field]: undefined });
+      expect(result.current.resolvedDirs[app]).toBe(`/default/${app}`);
+    },
+  );
+
+  it("resets the app config directory to the backend default", async () => {
+    const { result } = renderHook(() =>
+      useDirectorySettings({ settings: createSettings(), onUpdateSettings }),
     );
     await waitFor(() => expect(result.current.isLoading).toBe(false));
 
     await act(async () => {
-      await result.current.resetDirectory("claude");
-      await result.current.resetDirectory("codex");
       await result.current.resetAppConfigDir();
     });
 
-    expect(onUpdateSettings).toHaveBeenCalledWith({
-      claudeConfigDir: undefined,
-    });
-    expect(onUpdateSettings).toHaveBeenCalledWith({
-      codexConfigDir: undefined,
-    });
-    expect(result.current.resolvedDirs.claude).toBe("/default/claude");
-    expect(result.current.resolvedDirs.codex).toBe("/default/codex");
     expect(result.current.resolvedDirs.appConfig).toBe("/default/app");
   });
 
@@ -284,16 +296,14 @@ describe("useDirectorySettings", () => {
     await waitFor(() => expect(result.current.isLoading).toBe(false));
 
     act(() => {
-      result.current.resetAllDirectories(
-        "/server/claude",
-        "/server/codex",
-        "/server/gemini",
-        "/server/grokbuild",
-        "/server/opencode",
-        undefined,
-        undefined,
-        "/server/pi",
-      );
+      result.current.resetAllDirectories({
+        claude: "/server/claude",
+        codex: "/server/codex",
+        gemini: "/server/gemini",
+        grokbuild: "/server/grokbuild",
+        opencode: "/server/opencode",
+        pi: "/server/pi",
+      });
     });
 
     expect(result.current.resolvedDirs.claude).toBe("/server/claude");
@@ -302,6 +312,7 @@ describe("useDirectorySettings", () => {
     expect(result.current.resolvedDirs.grokbuild).toBe("/server/grokbuild");
     expect(result.current.resolvedDirs.opencode).toBe("/server/opencode");
     expect(result.current.resolvedDirs.pi).toBe("/server/pi");
+    expect(result.current.resolvedDirs.openclaw).toBe("/default/openclaw");
   });
   it("reset uses the baseline moved after a successful save", async () => {
     const { result } = renderHook(() =>
@@ -312,9 +323,7 @@ describe("useDirectorySettings", () => {
       result.current.markAppConfigDirSaved("/saved/new-dir");
       result.current.updateAppConfigDir("/unsaved/draft");
     });
-    act(() =>
-      result.current.resetAllDirectories(undefined, undefined, undefined),
-    );
+    act(() => result.current.resetAllDirectories());
     expect(result.current.appConfigDir).toBe("/saved/new-dir");
   });
 });

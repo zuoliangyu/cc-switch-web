@@ -1,4 +1,5 @@
 use super::*;
+use crate::provider_kind::{is_copilot_url, ProviderKind};
 
 /// Codex → Copilot 请求的身份头：按请求分类改 `x-initiator`（工具续写算 agent，不计为用户请求），
 /// 客户端带了会话时补上稳定的 `x-interaction-id`。
@@ -59,17 +60,16 @@ impl CopilotRequestContext {
     }
 }
 
+/// Only the declared type counts for Codex: a Codex provider may point a custom
+/// `base_url` at Copilot without being a managed Copilot account. Other apps also
+/// accept the resolved request URL, which `Provider::is_github_copilot` never reads.
 pub(super) fn is_managed_copilot_request(
     app_type: &AppType,
     provider: &Provider,
     base_url: &str,
 ) -> bool {
-    provider
-        .meta
-        .as_ref()
-        .and_then(|meta| meta.provider_type.as_deref())
-        == Some("github_copilot")
-        || (!matches!(app_type, AppType::Codex) && base_url.contains("githubcopilot.com"))
+    ProviderKind::declared(provider) == Some(ProviderKind::GitHubCopilot)
+        || (!matches!(app_type, AppType::Codex) && is_copilot_url(base_url))
 }
 
 pub(super) fn codex_copilot_lookup_error(model_id: &str, error: CopilotAuthError) -> ProxyError {

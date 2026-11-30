@@ -460,17 +460,18 @@ pub fn mirror_proxy_flag(
     proxy: bool,
 ) -> Result<(), AppError> {
     // Claude Desktop 没有 `proxy_config` 行（表的 CHECK 也不允许），旧版不认它的模式。
-    if !app
+    let Some(app) = app
         .parse::<crate::app_config::AppType>()
-        .is_ok_and(|app| app.spec().local_proxy)
-    {
+        .ok()
+        .filter(|app| app.spec().local_proxy)
+    else {
         return Ok(());
-    }
-    let (enabled, auto_failover) = db.get_proxy_flags_sync(app);
+    };
+    let (enabled, auto_failover) = db.get_proxy_flags_sync(&app);
     if enabled == proxy {
         return Ok(());
     }
-    db.set_proxy_flags_sync(app, proxy, auto_failover)
+    db.set_proxy_flags_sync(&app, proxy, auto_failover)
 }
 
 /// 启动时调用：补完上次崩溃留下的客户端文件写入。要在任何写客户端文件的启动步骤之前。

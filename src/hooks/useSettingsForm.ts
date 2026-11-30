@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSettingsQuery } from "@/lib/query";
 import type { Settings } from "@/types";
+import { sanitizeDirectoryFields } from "@/config/directoryApps";
 
 type Language = "zh" | "en" | "ja";
 
@@ -13,12 +14,6 @@ const normalizeLanguage = (lang?: string | null): Language => {
   if (!lang) return "zh";
   const normalized = lang.toLowerCase();
   return normalized === "en" || normalized === "ja" ? normalized : "zh";
-};
-
-const sanitizeDir = (value?: string | null): string | undefined => {
-  if (!value) return undefined;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
 };
 
 export interface UseSettingsFormResult {
@@ -85,16 +80,7 @@ export function useSettingsForm(): UseSettingsFormResult {
       skipClaudeOnboarding: data.skipClaudeOnboarding ?? false,
       unifyCodexSessionHistory: data.unifyCodexSessionHistory ?? false,
       unifyCodexMigrateExisting: data.unifyCodexMigrateExisting ?? false,
-      claudeConfigDir: sanitizeDir(data.claudeConfigDir),
-      codexConfigDir: sanitizeDir(data.codexConfigDir),
-      geminiConfigDir: sanitizeDir(data.geminiConfigDir),
-      grokConfigDir: sanitizeDir(data.grokConfigDir),
-      opencodeConfigDir: sanitizeDir(data.opencodeConfigDir),
-      openclawConfigDir: sanitizeDir(data.openclawConfigDir),
-      hermesConfigDir: sanitizeDir(data.hermesConfigDir),
-      piConfigDir: sanitizeDir(data.piConfigDir),
-      ompConfigDir: sanitizeDir(data.ompConfigDir),
-      dshConfigDir: sanitizeDir(data.dshConfigDir),
+      ...sanitizeDirectoryFields(data),
       language: normalizedLanguage,
     };
 
@@ -151,16 +137,7 @@ export function useSettingsForm(): UseSettingsFormResult {
         unifyCodexSessionHistory: serverData.unifyCodexSessionHistory ?? false,
         unifyCodexMigrateExisting:
           serverData.unifyCodexMigrateExisting ?? false,
-        claudeConfigDir: sanitizeDir(serverData.claudeConfigDir),
-        codexConfigDir: sanitizeDir(serverData.codexConfigDir),
-        geminiConfigDir: sanitizeDir(serverData.geminiConfigDir),
-        grokConfigDir: sanitizeDir(serverData.grokConfigDir),
-        opencodeConfigDir: sanitizeDir(serverData.opencodeConfigDir),
-        openclawConfigDir: sanitizeDir(serverData.openclawConfigDir),
-        hermesConfigDir: sanitizeDir(serverData.hermesConfigDir),
-        piConfigDir: sanitizeDir(serverData.piConfigDir),
-        ompConfigDir: sanitizeDir(serverData.ompConfigDir),
-        dshConfigDir: sanitizeDir(serverData.dshConfigDir),
+        ...sanitizeDirectoryFields(serverData),
         language: normalizedLanguage,
       };
 

@@ -2,11 +2,18 @@ import { useCallback, useMemo } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { settingsApi, type AppId } from "@/lib/api";
+import { settingsApi } from "@/lib/api";
 import { syncCurrentProvidersLiveSafe } from "@/utils/postChangeSync";
 import { invalidatePiDirectoryCaches } from "@/lib/query/pi";
 import { useSettingsQuery, useSaveSettingsMutation } from "@/lib/query";
 import type { Settings } from "@/types";
+import {
+  DIRECTORY_APPS,
+  type DirectoryAppId,
+  type DirectoryField,
+  sanitizeDir,
+  sanitizeDirectoryFields,
+} from "@/config/directoryApps";
 import { useSettingsForm, type SettingsFormState } from "./useSettingsForm";
 import {
   useDirectorySettings,
@@ -28,11 +35,11 @@ export interface UseSettingsResult {
   resolvedDirs: ResolvedDirectories;
   requiresRestart: boolean;
   updateSettings: (updates: Partial<SettingsFormState>) => void;
-  updateDirectory: (app: AppId, value?: string) => void;
+  updateDirectory: (app: DirectoryAppId, value?: string) => void;
   updateAppConfigDir: (value?: string) => void;
-  browseDirectory: (app: AppId) => Promise<void>;
+  browseDirectory: (app: DirectoryAppId) => Promise<void>;
   browseAppConfigDir: () => Promise<void>;
-  resetDirectory: (app: AppId) => Promise<void>;
+  resetDirectory: (app: DirectoryAppId) => Promise<void>;
   resetAppConfigDir: () => Promise<void>;
   saveSettings: (
     overrides?: Partial<SettingsFormState>,
@@ -46,25 +53,6 @@ export interface UseSettingsResult {
 }
 
 export type { SettingsFormState, ResolvedDirectories };
-
-const DIRECTORY_SETTINGS_KEYS = [
-  "claudeConfigDir",
-  "codexConfigDir",
-  "geminiConfigDir",
-  "grokConfigDir",
-  "opencodeConfigDir",
-  "openclawConfigDir",
-  "hermesConfigDir",
-  "piConfigDir",
-  "ompConfigDir",
-  "dshConfigDir",
-] as const;
-
-const sanitizeDir = (value?: string | null): string | undefined => {
-  if (!value) return undefined;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
-};
 
 /**
  * useSettings - 组合层
@@ -122,16 +110,12 @@ export function useSettings(): UseSettingsResult {
     resetForm(data ?? null);
     syncLanguage(initialLanguage);
     resetAllDirectories(
-      sanitizeDir(data?.claudeConfigDir),
-      sanitizeDir(data?.codexConfigDir),
-      sanitizeDir(data?.geminiConfigDir),
-      sanitizeDir(data?.grokConfigDir),
-      sanitizeDir(data?.opencodeConfigDir),
-      sanitizeDir(data?.openclawConfigDir),
-      sanitizeDir(data?.hermesConfigDir),
-      sanitizeDir(data?.piConfigDir),
-      sanitizeDir(data?.ompConfigDir),
-      sanitizeDir(data?.dshConfigDir),
+      Object.fromEntries(
+        DIRECTORY_APPS.map(({ app, field }) => [
+          app,
+          sanitizeDir(data?.[field]),
+        ]),
+      ),
     );
     setRequiresRestart(false);
   }, [
@@ -151,40 +135,17 @@ export function useSettings(): UseSettingsResult {
       if (!mergedSettings) return null;
 
       // 目录草稿只由显式「保存」写入，自动保存沿用已确认的值（上游 99277921）
-      for (const key of DIRECTORY_SETTINGS_KEYS) {
-        if (!(key in updates)) mergedSettings[key] = data?.[key];
+      for (const { field } of DIRECTORY_APPS) {
+        if (!(field in updates)) mergedSettings[field] = data?.[field];
       }
 
       try {
-        const sanitizedClaudeDir = sanitizeDir(mergedSettings.claudeConfigDir);
-        const sanitizedCodexDir = sanitizeDir(mergedSettings.codexConfigDir);
-        const sanitizedGeminiDir = sanitizeDir(mergedSettings.geminiConfigDir);
-        const sanitizedGrokDir = sanitizeDir(mergedSettings.grokConfigDir);
-        const sanitizedOpencodeDir = sanitizeDir(
-          mergedSettings.opencodeConfigDir,
-        );
-        const sanitizedOpenclawDir = sanitizeDir(
-          mergedSettings.openclawConfigDir,
-        );
-        const sanitizedHermesDir = sanitizeDir(mergedSettings.hermesConfigDir);
-        const sanitizedPiDir = sanitizeDir(mergedSettings.piConfigDir);
-        const sanitizedOmpDir = sanitizeDir(mergedSettings.ompConfigDir);
-        const sanitizedDshDir = sanitizeDir(mergedSettings.dshConfigDir);
         const { webdavSync: _ignoredWebdavSync, ...restSettings } =
           mergedSettings;
 
         const payload: Settings = {
           ...restSettings,
-          claudeConfigDir: sanitizedClaudeDir,
-          codexConfigDir: sanitizedCodexDir,
-          geminiConfigDir: sanitizedGeminiDir,
-          grokConfigDir: sanitizedGrokDir,
-          opencodeConfigDir: sanitizedOpencodeDir,
-          openclawConfigDir: sanitizedOpenclawDir,
-          hermesConfigDir: sanitizedHermesDir,
-          piConfigDir: sanitizedPiDir,
-          ompConfigDir: sanitizedOmpDir,
-          dshConfigDir: sanitizedDshDir,
+          ...sanitizeDirectoryFields(mergedSettings),
           language: mergedSettings.language,
         };
 
@@ -298,41 +259,13 @@ export function useSettings(): UseSettingsResult {
       if (!mergedSettings) return null;
       try {
         const sanitizedAppDir = sanitizeDir(appConfigDir);
-        const sanitizedClaudeDir = sanitizeDir(mergedSettings.claudeConfigDir);
-        const sanitizedCodexDir = sanitizeDir(mergedSettings.codexConfigDir);
-        const sanitizedGeminiDir = sanitizeDir(mergedSettings.geminiConfigDir);
-        const sanitizedGrokDir = sanitizeDir(mergedSettings.grokConfigDir);
-        const sanitizedOpencodeDir = sanitizeDir(
-          mergedSettings.opencodeConfigDir,
-        );
-        const sanitizedOpenclawDir = sanitizeDir(
-          mergedSettings.openclawConfigDir,
-        );
-        const sanitizedHermesDir = sanitizeDir(mergedSettings.hermesConfigDir);
-        const sanitizedOmpDir = sanitizeDir(mergedSettings.ompConfigDir);
-        const sanitizedDshDir = sanitizeDir(mergedSettings.dshConfigDir);
         const previousAppDir = initialAppConfigDir;
-        const previousOmpDir = sanitizeDir(data?.ompConfigDir);
-        const previousDshDir = sanitizeDir(data?.dshConfigDir);
-        const previousClaudeDir = sanitizeDir(data?.claudeConfigDir);
-        const previousCodexDir = sanitizeDir(data?.codexConfigDir);
-        const previousGeminiDir = sanitizeDir(data?.geminiConfigDir);
-        const previousGrokDir = sanitizeDir(data?.grokConfigDir);
-        const previousOpencodeDir = sanitizeDir(data?.opencodeConfigDir);
         const { webdavSync: _ignoredWebdavSync, ...restSettings } =
           mergedSettings;
 
         const payload: Settings = {
           ...restSettings,
-          claudeConfigDir: sanitizedClaudeDir,
-          codexConfigDir: sanitizedCodexDir,
-          geminiConfigDir: sanitizedGeminiDir,
-          grokConfigDir: sanitizedGrokDir,
-          opencodeConfigDir: sanitizedOpencodeDir,
-          openclawConfigDir: sanitizedOpenclawDir,
-          hermesConfigDir: sanitizedHermesDir,
-          ompConfigDir: sanitizedOmpDir,
-          dshConfigDir: sanitizedDshDir,
+          ...sanitizeDirectoryFields(mergedSettings),
           language: mergedSettings.language,
         };
 
@@ -419,18 +352,14 @@ export function useSettings(): UseSettingsResult {
           );
         }
 
-        // 如果 Claude/Codex/Gemini/OpenCode 的目录覆盖发生变化，则立即将"当前使用的供应商"写回对应应用的 live 配置
-        const claudeDirChanged = sanitizedClaudeDir !== previousClaudeDir;
-        const codexDirChanged = sanitizedCodexDir !== previousCodexDir;
-        const geminiDirChanged = sanitizedGeminiDir !== previousGeminiDir;
-        const grokDirChanged = sanitizedGrokDir !== previousGrokDir;
-        const opencodeDirChanged = sanitizedOpencodeDir !== previousOpencodeDir;
+        // 任一会写 live 配置的应用目录覆盖变了，立即把当前供应商写进新目录（syncsLive）
+        const previousDirs = sanitizeDirectoryFields(data);
+        const dirChanged = (field: DirectoryField) =>
+          payload[field] !== previousDirs[field];
         if (
-          claudeDirChanged ||
-          codexDirChanged ||
-          geminiDirChanged ||
-          grokDirChanged ||
-          opencodeDirChanged
+          DIRECTORY_APPS.some(
+            ({ field, syncsLive }) => syncsLive && dirChanged(field),
+          )
         ) {
           const syncResult = await syncCurrentProvidersLiveSafe();
           if (!syncResult.ok) {
@@ -441,13 +370,16 @@ export function useSettings(): UseSettingsResult {
           }
         }
 
-        // Oh My Pi 换了目录：供应商状态、技能和会话都换了来源
-        if (sanitizedOmpDir !== previousOmpDir) {
+        // Pi / Oh My Pi 换了目录：供应商状态、技能和会话都换了来源
+        if (dirChanged("piConfigDir")) {
+          await invalidatePiDirectoryCaches(queryClient);
+        }
+        if (dirChanged("ompConfigDir")) {
           await invalidatePiDirectoryCaches(queryClient, "omp");
         }
 
         // DeepSeek Harness 换了主目录：配置档、技能、会话与官方登录都跟着换了来源
-        if (sanitizedDshDir !== previousDshDir) {
+        if (dirChanged("dshConfigDir")) {
           await Promise.all([
             queryClient.invalidateQueries({ queryKey: ["providers", "dsh"] }),
             queryClient.invalidateQueries({

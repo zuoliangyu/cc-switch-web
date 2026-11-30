@@ -1039,15 +1039,12 @@ fn anthropic_rectifiers_cover_copilot_native_messages() {
         ProviderType::ClaudeAuth,
         ProviderType::GitHubCopilot,
     ] {
-        assert!(uses_anthropic_rectifiers(provider_type));
+        assert!(uses_anthropic_rectifiers(Some(provider_type)));
     }
-    for provider_type in [
-        ProviderType::Codex,
-        ProviderType::OpenRouter,
-        ProviderType::CodexOAuth,
-    ] {
-        assert!(!uses_anthropic_rectifiers(provider_type));
+    for provider_type in [ProviderType::OpenRouter, ProviderType::CodexOAuth] {
+        assert!(!uses_anthropic_rectifiers(Some(provider_type)));
     }
+    assert!(!uses_anthropic_rectifiers(None));
 }
 
 #[test]
@@ -1644,4 +1641,21 @@ fn copilot_detection_via_base_url() {
         &ordinary,
         "https://api.anthropic.com"
     ));
+}
+
+/// 请求路径只看 providerType 和解析后的请求 URL：旧数据的 env.ANTHROPIC_BASE_URL
+/// 让 `Provider::is_github_copilot` 为真，但这里不算。
+#[test]
+fn copilot_request_detection_ignores_legacy_env_url() {
+    let mut legacy = copilot_test_provider(None);
+    legacy.settings_config =
+        json!({ "env": { "ANTHROPIC_BASE_URL": "https://api.githubcopilot.com" } });
+    assert!(legacy.is_github_copilot());
+    for app_type in [AppType::Claude, AppType::Codex] {
+        assert!(!is_managed_copilot_request(
+            &app_type,
+            &legacy,
+            "https://relay.example.com"
+        ));
+    }
 }

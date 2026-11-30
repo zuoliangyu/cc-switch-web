@@ -44,7 +44,7 @@ import {
   FolderCog,
 } from "lucide-react";
 import type { AppId } from "@/lib/api";
-import { isDirectoryApp } from "@/components/settings/sections/AppConfigSection";
+import { isDirectoryApp } from "@/config/directoryApps";
 import { claudeDesktopApi } from "@/lib/api/claudeDesktop";
 import type { ToolInstallationReport } from "@/lib/api/settings";
 import type { VisibleApps } from "@/types";

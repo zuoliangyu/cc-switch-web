@@ -158,7 +158,7 @@ async fn resolve_copilot_auth_override(
     provider: &crate::provider::Provider,
     copilot_state: &Arc<RwLock<crate::proxy::providers::copilot_auth::CopilotAuthManager>>,
 ) -> Result<Option<crate::proxy::providers::AuthInfo>, AppError> {
-    let is_copilot = is_copilot_provider(provider);
+    let is_copilot = provider.is_github_copilot();
 
     if !is_copilot {
         return Ok(None);
@@ -185,20 +185,6 @@ async fn resolve_copilot_auth_override(
         token,
         crate::proxy::providers::AuthStrategy::GitHubCopilot,
     )))
-}
-
-fn is_copilot_provider(provider: &crate::provider::Provider) -> bool {
-    provider
-        .meta
-        .as_ref()
-        .and_then(|meta| meta.provider_type.as_deref())
-        == Some("github_copilot")
-        || provider
-            .settings_config
-            .pointer("/env/ANTHROPIC_BASE_URL")
-            .and_then(|value| value.as_str())
-            .map(|url| url.contains("githubcopilot.com"))
-            .unwrap_or(false)
 }
 
 async fn resolve_claude_api_format_override(

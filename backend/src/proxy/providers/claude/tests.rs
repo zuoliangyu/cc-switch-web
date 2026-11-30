@@ -697,6 +697,36 @@ fn test_github_copilot_detection_by_meta() {
 }
 
 #[test]
+fn copilot_legacy_url_in_any_base_url_field() {
+    let adapter = ClaudeAdapter::new();
+    for field in ["base_url", "baseURL", "apiEndpoint"] {
+        let legacy = create_provider(json!({ field: "https://api.githubcopilot.com" }));
+        assert!(!legacy.is_github_copilot(), "{field}");
+        assert_eq!(
+            adapter.provider_type(&legacy),
+            ProviderType::GitHubCopilot,
+            "{field}"
+        );
+    }
+}
+
+/// A declared OAuth kind beats a Copilot URL here, while
+/// `Provider::is_github_copilot` lets the URL win. Kept as is.
+#[test]
+fn declared_oauth_kind_beats_copilot_url() {
+    let adapter = ClaudeAdapter::new();
+    let codex = create_provider_with_meta(
+        json!({ "env": { "ANTHROPIC_BASE_URL": "https://api.githubcopilot.com" } }),
+        ProviderMeta {
+            provider_type: Some("codex_oauth".to_string()),
+            ..Default::default()
+        },
+    );
+    assert_eq!(adapter.provider_type(&codex), ProviderType::CodexOAuth);
+    assert!(codex.is_github_copilot());
+}
+
+#[test]
 fn test_github_copilot_auth() {
     let adapter = ClaudeAdapter::new();
 

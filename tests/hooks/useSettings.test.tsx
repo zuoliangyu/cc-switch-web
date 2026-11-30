@@ -288,19 +288,66 @@ describe("useSettings hook", () => {
     expect(settingsFormMock.syncLanguage).toHaveBeenCalledWith(
       settingsFormMock.initialLanguage,
     );
-    expect(directorySettingsMock.resetAllDirectories).toHaveBeenCalledWith(
-      "/server/claude",
-      undefined, // codexConfigDir
-      undefined, // geminiConfigDir
-      undefined, // grokConfigDir
-      undefined, // opencodeConfigDir
-      undefined, // openclawConfigDir
-      undefined, // hermesConfigDir
-      undefined, // piConfigDir
-      undefined, // ompConfigDir
-      undefined, // dshConfigDir
-    );
+    expect(directorySettingsMock.resetAllDirectories).toHaveBeenCalledWith({
+      claude: "/server/claude",
+      codex: undefined,
+      gemini: undefined,
+      grokbuild: undefined,
+      opencode: undefined,
+      openclaw: undefined,
+      hermes: undefined,
+      pi: undefined,
+      omp: undefined,
+      dsh: undefined,
+    });
     expect(metadataMock.setRequiresRestart).toHaveBeenCalledWith(false);
+  });
+
+  it.each([
+    ["claudeConfigDir", 1],
+    ["codexConfigDir", 1],
+    ["geminiConfigDir", 1],
+    ["grokConfigDir", 1],
+    ["opencodeConfigDir", 1],
+    ["openclawConfigDir", 1],
+    ["hermesConfigDir", 1],
+    ["piConfigDir", 0],
+    ["ompConfigDir", 0],
+    ["dshConfigDir", 0],
+  ] as const)(
+    "saves a changed %s and projects providers %i time(s)",
+    async (field, syncCalls) => {
+      settingsFormMock = createSettingsFormMock({
+        settings: { ...serverSettings, [field]: "  /custom/dir  " },
+      });
+
+      const { result } = renderHook(() => useSettings());
+
+      await act(async () => {
+        await result.current.saveSettings(undefined, { silent: true });
+      });
+
+      const payload = mutateAsyncMock.mock.calls[0][0] as Settings;
+      expect(payload[field]).toBe("/custom/dir");
+      expect(syncCurrentProvidersLiveMock).toHaveBeenCalledTimes(syncCalls);
+    },
+  );
+
+  it("refreshes Pi data when its directory changes", async () => {
+    settingsFormMock = createSettingsFormMock({
+      settings: { ...serverSettings, piConfigDir: "/custom/pi" },
+    });
+    invalidateQueriesMock.mockReset();
+
+    const { result } = renderHook(() => useSettings());
+    await act(async () => {
+      await result.current.saveSettings(undefined, { silent: true });
+    });
+
+    const keys = invalidateQueriesMock.mock.calls.map(
+      ([filters]) => (filters as { queryKey: unknown[] }).queryKey,
+    );
+    expect(keys).toEqual(expect.arrayContaining([["pi"], ["providers", "pi"]]));
   });
 
   it("returns null immediately when settings state is missing", async () => {

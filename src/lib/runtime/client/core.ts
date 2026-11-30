@@ -56,16 +56,12 @@ import {
   getWebAutoFailoverEnabled,
   getWebAppConfigDir,
   getWebAppConfigDirOverride,
-  getWebAvailableProvidersForFailover,
-  getWebCircuitBreakerConfig,
   getWebDefaultAppConfigDir,
   getWebDefaultConfigDir,
   getWebFailoverQueue,
   getWebGlobalProxyConfig,
   getWebProxyClientHost,
   getWebGlobalProxyUrl,
-  getWebIsLiveTakeoverActive,
-  getWebIsProxyRunning,
   getWebLogConfig,
   getWebConfigDir,
   getWebToolVersions,
@@ -107,7 +103,6 @@ import {
   fetchWebProviderModels,
   getWebOpenCodeModels,
   fetchWebWindowsEnvPaths,
-  getWebProxyConfig,
   getWebProxyConfigForApp,
   getWebProxyStatus,
   getWebProxyTakeoverStatus,
@@ -130,7 +125,6 @@ import {
   getWebUnmanagedSkills,
   getWebOptimizerConfig,
   getWebPrivacyFilterConfig,
-  getWebUpstreamProxyStatus,
   listWebManagedAuthAccounts,
   listWebDbBackups,
   listWebBackupLocations,
@@ -189,7 +183,6 @@ import {
   restoreWebSkillBackup,
   searchWebSkillsSh,
   uninstallWebSkillUnified,
-  updateWebCircuitBreakerConfig,
   updateWebGlobalProxyConfig,
   setWebProxyClientHost,
   deleteWebMcpServer,
@@ -269,7 +262,6 @@ import {
   updateWebProfile,
   updateWebProvider,
   updateWebProvidersSortOrder,
-  updateWebProxyConfig,
   updateWebProxyConfigForApp,
   updateWebEndpointLastUsed,
   enableWebPrompt,
@@ -1204,10 +1196,6 @@ export async function invoke<T>(
         args?.appType as AppId,
         Boolean(args?.enabled),
       )) as T;
-    case "get_proxy_config":
-      return (await getWebProxyConfig()) as T;
-    case "update_proxy_config":
-      return (await updateWebProxyConfig(args?.config as any)) as T;
     case "get_global_proxy_url":
       return (await getWebGlobalProxyUrl()) as T;
     case "set_global_proxy_url":
@@ -1218,8 +1206,6 @@ export async function invoke<T>(
       return (await testWebProxyUrl(
         (args?.url as string | undefined) ?? "",
       )) as T;
-    case "get_upstream_proxy_status":
-      return (await getWebUpstreamProxyStatus()) as T;
     case "scan_local_proxies":
       return (await scanWebLocalProxies()) as T;
     case "get_global_proxy_config":
@@ -1247,10 +1233,6 @@ export async function invoke<T>(
         args?.appType as AppId,
         args?.value as string,
       )) as T;
-    case "is_proxy_running":
-      return (await getWebIsProxyRunning()) as T;
-    case "is_live_takeover_active":
-      return (await getWebIsLiveTakeoverActive()) as T;
     case "switch_proxy_provider":
       return (await switchWebProxyProvider(
         args?.appType as AppId,
@@ -1266,16 +1248,8 @@ export async function invoke<T>(
         args?.appType as AppId,
         args?.providerId as string,
       )) as T;
-    case "get_circuit_breaker_config":
-      return (await getWebCircuitBreakerConfig()) as T;
-    case "update_circuit_breaker_config":
-      return (await updateWebCircuitBreakerConfig(args?.config as any)) as T;
     case "get_failover_queue":
       return (await getWebFailoverQueue(args?.appType as AppId)) as T;
-    case "get_available_providers_for_failover":
-      return (await getWebAvailableProvidersForFailover(
-        args?.appType as AppId,
-      )) as T;
     case "add_to_failover_queue":
       return (await addWebProviderToFailoverQueue(
         args?.appType as AppId,

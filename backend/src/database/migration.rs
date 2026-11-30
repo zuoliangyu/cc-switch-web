@@ -5,32 +5,29 @@
 use super::Database;
 
 #[cfg(test)]
-use super::to_json_string;
+use super::{lock_conn, to_json_string};
 #[cfg(test)]
 use crate::app_config::MultiAppConfig;
 #[cfg(test)]
 use crate::error::AppError;
 #[cfg(test)]
-use rusqlite::{params, Connection};
+use rusqlite::params;
 
 impl Database {
-    /// 运行迁移的 dry-run 模式（在内存数据库中验证，不写入磁盘）
+    /// 从 MultiAppConfig 迁移数据到数据库
     ///
-    /// 用于部署前验证迁移逻辑是否正确。
+    /// Web 没有旧版 config.json 的启动迁移入口，这条路径只留给测试核对表结构。
     #[cfg(test)]
-    pub fn migrate_from_json_dry_run(config: &MultiAppConfig) -> Result<(), AppError> {
-        let mut conn =
-            Connection::open_in_memory().map_err(|e| AppError::Database(e.to_string()))?;
-        Self::create_tables_on_conn(&conn)?;
-        Self::apply_schema_migrations_on_conn(&conn)?;
-
+    pub fn migrate_from_json(&self, config: &MultiAppConfig) -> Result<(), AppError> {
+        let mut conn = lock_conn!(self.conn);
         let tx = conn
             .transaction()
             .map_err(|e| AppError::Database(e.to_string()))?;
+
         Self::migrate_from_json_tx(&tx, config)?;
 
-        // 显式 drop transaction 而不提交（内存数据库会被丢弃）
-        drop(tx);
+        tx.commit()
+            .map_err(|e| AppError::Database(format!("Commit migration failed: {e}")))?;
         Ok(())
     }
 

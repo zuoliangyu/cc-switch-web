@@ -1,8 +1,7 @@
-import { FileText, FolderOpen } from "lucide-react";
+import { FileText } from "lucide-react";
 import { memo, useCallback, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
-import { HoverTip } from "@/components/ui/hover-tip";
 import { copyText } from "@/lib/clipboard";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -50,11 +49,6 @@ export const shortenPath = (path: string, projectDir?: string) => {
   return segments.length > 3 ? `…/${segments.slice(-3).join("/")}` : display;
 };
 
-/** 默认的「在 Finder 中显示」：调用后端 `reveal_session_path` 命令 */
-export const revealSessionPath = async (path: string) => {
-  await copyText(path);
-};
-
 export interface PathChipProps {
   /** 本地绝对路径（`file://` URL 也可，会自动转换） */
   path: string;
@@ -63,21 +57,18 @@ export interface PathChipProps {
   /** 自定义显示内容；不传时显示缩短后的路径 */
   label?: ReactNode;
   searchQuery?: string;
-  /** 自定义「在 Finder 中显示」；不传时调用 `reveal_session_path` */
-  onReveal?: (path: string) => void;
   className?: string;
 }
 
 /**
- * 本地路径胶囊：显示缩短后的路径，悬停看全路径，点击复制，旁边的按钮在
- * Finder 中显示。不做任何文件读取。
+ * 本地路径胶囊：显示缩短后的路径，悬停看全路径，点击复制。
+ * Web 没有「在 Finder 中显示」，不做任何文件读取。
  */
 export const PathChip = memo(function PathChip({
   path,
   projectDir,
   label,
   searchQuery,
-  onReveal,
   className,
 }: PathChipProps) {
   const { t } = useTranslation();
@@ -98,27 +89,8 @@ export const PathChip = memo(function PathChip({
     }
   }, [localPath, t]);
 
-  const handleReveal = useCallback(async () => {
-    if (onReveal) {
-      onReveal(localPath);
-      return;
-    }
-    try {
-      await revealSessionPath(localPath);
-    } catch (error) {
-      toast.error(
-        error instanceof Error && error.message
-          ? error.message
-          : t("common.error", { defaultValue: "操作失败" }),
-      );
-    }
-  }, [localPath, onReveal, t]);
-
   const copyLabel = t("sessionManager.reader.path.copy", {
     defaultValue: "复制路径",
-  });
-  const revealLabel = t("sessionManager.reader.path.reveal", {
-    defaultValue: "在 Finder 中显示",
   });
 
   return (
@@ -134,7 +106,7 @@ export const PathChip = memo(function PathChip({
         title={localPath}
         aria-label={`${copyLabel}: ${localPath}`}
         onClick={() => void handleCopy()}
-        className="inline-flex min-w-0 items-center gap-1 rounded-s-md py-px pe-1 ps-1.5 font-mono transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="inline-flex min-w-0 items-center gap-1 rounded-md py-px pe-1 ps-1.5 font-mono transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <FileText
           aria-hidden
@@ -145,18 +117,6 @@ export const PathChip = memo(function PathChip({
             (searchQuery ? highlightText(display, searchQuery) : display)}
         </span>
       </button>
-      {onReveal && (
-        <HoverTip content={revealLabel}>
-          <button
-            type="button"
-            aria-label={revealLabel}
-            onClick={() => void handleReveal()}
-            className="inline-flex h-full shrink-0 items-center rounded-e-md border-s border-border px-1 py-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <FolderOpen aria-hidden className="size-3" />
-          </button>
-        </HoverTip>
-      )}
     </span>
   );
 });

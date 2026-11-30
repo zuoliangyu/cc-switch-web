@@ -85,11 +85,9 @@ import type {
 import type { SwitchResult } from "@/lib/api/providers";
 import type {
   AppProxyConfig,
-  CircuitBreakerConfig,
   FailoverQueueItem,
   GlobalProxyConfig,
   ProviderHealth,
-  ProxyConfig,
   ProxyServerInfo,
   ProxyStatus,
   ProxyTakeoverStatus,
@@ -117,7 +115,6 @@ import type {
 import {
   getDefaultAppProxyConfig,
   getDefaultGlobalProxyConfig,
-  getDefaultProxyConfig,
   getDefaultProxyStatus,
   getDefaultProxyTakeoverStatus,
   getDefaultSettings,
@@ -1230,18 +1227,6 @@ export async function getWebClaudeDesktopDefaultRoutes(): Promise<
   }
 }
 
-export async function getWebProxyConfig(): Promise<ProxyConfig> {
-  try {
-    return await requestJson<ProxyConfig>("/api/proxy/config");
-  } catch (error) {
-    console.warn(
-      "[runtime:web] failed to load proxy config from local service",
-      error,
-    );
-    return getDefaultProxyConfig();
-  }
-}
-
 export async function getWebGlobalProxyConfig(): Promise<GlobalProxyConfig> {
   try {
     return await requestJson<GlobalProxyConfig>("/api/proxy/global-config");
@@ -1272,14 +1257,6 @@ export async function testWebProxyUrl(
   );
 }
 
-export async function getWebUpstreamProxyStatus(): Promise<
-  import("@/lib/api/globalProxy").UpstreamProxyStatus
-> {
-  return requestJson<import("@/lib/api/globalProxy").UpstreamProxyStatus>(
-    "/api/proxy/upstream-status",
-  );
-}
-
 export async function scanWebLocalProxies(): Promise<
   import("@/lib/api/globalProxy").DetectedProxy[]
 > {
@@ -1299,24 +1276,6 @@ export async function getWebProxyConfigForApp(
       error,
     );
     return getDefaultAppProxyConfig(appId);
-  }
-}
-
-export async function getWebIsProxyRunning(): Promise<boolean> {
-  try {
-    return await requestJson<boolean>("/api/proxy/running");
-  } catch (error) {
-    console.warn("[runtime:web] failed to load proxy running state", error);
-    return false;
-  }
-}
-
-export async function getWebIsLiveTakeoverActive(): Promise<boolean> {
-  try {
-    return await requestJson<boolean>("/api/proxy/live-takeover-active");
-  } catch (error) {
-    console.warn("[runtime:web] failed to load live takeover state", error);
-    return false;
   }
 }
 
@@ -1345,10 +1304,6 @@ export async function switchWebProxyProvider(
     `/api/proxy/apps/${appId}/providers/${providerId}/switch`,
     "POST",
   );
-}
-
-export async function updateWebProxyConfig(config: ProxyConfig): Promise<void> {
-  return requestWithBody<void>("/api/proxy/config", "PUT", config);
 }
 
 export async function updateWebGlobalProxyConfig(
@@ -1428,36 +1383,6 @@ export async function resetWebCircuitBreaker(
   );
 }
 
-export async function getWebCircuitBreakerConfig(): Promise<CircuitBreakerConfig> {
-  try {
-    return await requestJson<CircuitBreakerConfig>(
-      "/api/failover/circuit-breaker-config",
-    );
-  } catch (error) {
-    console.warn(
-      "[runtime:web] failed to load circuit breaker config from local service",
-      error,
-    );
-    return {
-      failureThreshold: 4,
-      successThreshold: 2,
-      timeoutSeconds: 60,
-      errorRateThreshold: 0.6,
-      minRequests: 10,
-    };
-  }
-}
-
-export async function updateWebCircuitBreakerConfig(
-  config: CircuitBreakerConfig,
-): Promise<void> {
-  return requestWithBody<void>(
-    "/api/failover/circuit-breaker-config",
-    "PUT",
-    config,
-  );
-}
-
 export async function getWebFailoverQueue(
   appId: AppId,
 ): Promise<FailoverQueueItem[]> {
@@ -1468,22 +1393,6 @@ export async function getWebFailoverQueue(
   } catch (error) {
     console.warn(
       `[runtime:web] failed to load failover queue for ${appId} from local service`,
-      error,
-    );
-    return [];
-  }
-}
-
-export async function getWebAvailableProvidersForFailover(
-  appId: AppId,
-): Promise<Provider[]> {
-  try {
-    return await requestJson<Provider[]>(
-      `/api/failover/apps/${appId}/available-providers`,
-    );
-  } catch (error) {
-    console.warn(
-      `[runtime:web] failed to load available failover providers for ${appId}`,
       error,
     );
     return [];

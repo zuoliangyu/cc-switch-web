@@ -6,7 +6,6 @@ use crate::app_config::AppType;
 use crate::config::{get_claude_settings_path, read_json_file};
 use crate::database::Database;
 use crate::provider::Provider;
-use crate::proxy::circuit_breaker::CircuitBreakerConfig;
 use crate::proxy::providers::codex_oauth_auth::CodexOAuthManager;
 use crate::proxy::providers::copilot_auth::CopilotAuthManager;
 use crate::proxy::providers::xai_oauth_auth::XaiOAuthManager;
@@ -2344,11 +2343,6 @@ impl ProxyService {
         }
     }
 
-    /// 获取代理配置
-    pub async fn get_config(&self) -> Result<ProxyConfig, String> {
-        self.load_proxy_config_view().await
-    }
-
     /// 更新代理配置
     pub(crate) async fn refresh_runtime_config(&self) -> Result<(), String> {
         let config = self.load_proxy_config_view().await?;
@@ -2361,22 +2355,6 @@ impl ProxyService {
     /// 检查服务器是否正在运行
     pub async fn is_running(&self) -> bool {
         self.server.read().await.is_some()
-    }
-
-    /// 热更新熔断器配置
-    ///
-    /// 如果代理服务器正在运行，将新配置应用到所有已创建的熔断器实例
-    pub async fn update_circuit_breaker_configs(
-        &self,
-        config: CircuitBreakerConfig,
-    ) -> Result<(), String> {
-        if let Some(server) = self.server.read().await.as_ref() {
-            server.update_circuit_breaker_configs(config).await;
-            log::info!("已热更新运行中的熔断器配置");
-        } else {
-            log::debug!("代理服务器未运行，熔断器配置将在下次启动时生效");
-        }
-        Ok(())
     }
 
     /// 重置指定 Provider 的熔断器

@@ -140,11 +140,6 @@ impl CircuitBreaker {
         self
     }
 
-    /// 更新熔断器配置（热更新，不重置状态）
-    pub async fn update_config(&self, new_config: CircuitBreakerConfig) {
-        *self.config.write().await = new_config;
-    }
-
     /// 判断当前 Provider 是否“可被纳入候选链路”
     ///
     /// 这个方法不会占用 HalfOpen 探测名额，仅用于路由选择阶段的“可用性判断”：

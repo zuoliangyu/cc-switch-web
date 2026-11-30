@@ -93,62 +93,6 @@ pub enum AuthStrategy {
 mod tests {
     use super::*;
 
-    fn mask_secret(secret: &str) -> String {
-        if secret.chars().count() > 8 {
-            let prefix: String = secret.chars().take(4).collect();
-            let suffix: String = secret
-                .chars()
-                .rev()
-                .take(4)
-                .collect::<Vec<_>>()
-                .into_iter()
-                .rev()
-                .collect();
-            format!("{prefix}...{suffix}")
-        } else {
-            "***".to_string()
-        }
-    }
-
-    fn masked_key(auth: &AuthInfo) -> String {
-        mask_secret(&auth.api_key)
-    }
-
-    fn masked_access_token(auth: &AuthInfo) -> Option<String> {
-        auth.access_token.as_deref().map(mask_secret)
-    }
-
-    #[test]
-    fn test_masked_key_long() {
-        let auth = AuthInfo::new("sk-1234567890abcdef".to_string(), AuthStrategy::Bearer);
-        assert_eq!(masked_key(&auth), "sk-1...cdef");
-    }
-
-    #[test]
-    fn test_masked_key_short() {
-        let auth = AuthInfo::new("short".to_string(), AuthStrategy::Bearer);
-        assert_eq!(masked_key(&auth), "***");
-    }
-
-    #[test]
-    fn test_masked_key_exactly_8() {
-        let auth = AuthInfo::new("12345678".to_string(), AuthStrategy::Bearer);
-        assert_eq!(masked_key(&auth), "***");
-    }
-
-    #[test]
-    fn test_masked_key_9_chars() {
-        let auth = AuthInfo::new("123456789".to_string(), AuthStrategy::Bearer);
-        assert_eq!(masked_key(&auth), "1234...6789");
-    }
-
-    #[test]
-    fn test_masked_key_utf8_safe() {
-        let auth = AuthInfo::new("测试⚠️1234567890".to_string(), AuthStrategy::Bearer);
-        let masked = masked_key(&auth);
-        assert!(!masked.is_empty());
-    }
-
     #[test]
     fn test_auth_strategy_equality() {
         assert_eq!(AuthStrategy::Anthropic, AuthStrategy::Anthropic);
@@ -175,33 +119,6 @@ mod tests {
             auth.access_token,
             Some("ya29.access-token-12345".to_string())
         );
-    }
-
-    #[test]
-    fn test_masked_access_token_long() {
-        let auth =
-            AuthInfo::with_access_token("refresh".to_string(), "ya29.1234567890abcdef".to_string());
-        assert_eq!(masked_access_token(&auth), Some("ya29...cdef".to_string()));
-    }
-
-    #[test]
-    fn test_masked_access_token_utf8_safe() {
-        let auth =
-            AuthInfo::with_access_token("refresh".to_string(), "令牌⚠️1234567890".to_string());
-        let masked = masked_access_token(&auth).unwrap();
-        assert!(!masked.is_empty());
-    }
-
-    #[test]
-    fn test_masked_access_token_short() {
-        let auth = AuthInfo::with_access_token("refresh".to_string(), "short".to_string());
-        assert_eq!(masked_access_token(&auth), Some("***".to_string()));
-    }
-
-    #[test]
-    fn test_masked_access_token_none() {
-        let auth = AuthInfo::new("api-key".to_string(), AuthStrategy::Bearer);
-        assert!(masked_access_token(&auth).is_none());
     }
 
     #[test]

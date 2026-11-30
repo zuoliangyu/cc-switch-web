@@ -22,14 +22,12 @@ use crate::app_config::{AppType, McpServer};
 use crate::database::{Database, FailoverQueueItem, Profile};
 use crate::prompt::Prompt;
 use crate::provider::Provider;
-use crate::proxy::circuit_breaker::CircuitBreakerConfig;
 use crate::proxy::providers::codex_oauth_auth::{CodexOAuthError, CodexOAuthManager};
 use crate::proxy::providers::copilot_auth::CopilotAuthManager;
 use crate::proxy::providers::xai_oauth_auth::XaiOAuthManager;
 use crate::proxy::types::{
     AppProxyConfig, GlobalProxyConfig, LogConfig, OptimizerConfig, PrivacyFilterConfig,
-    ProviderHealth, ProxyConfig, ProxyServerInfo, ProxyStatus, ProxyTakeoverStatus,
-    RectifierConfig,
+    ProviderHealth, ProxyServerInfo, ProxyStatus, ProxyTakeoverStatus, RectifierConfig,
 };
 use crate::services::omo::OmoLocalFileData;
 use crate::services::profile::{ProfilePayload, ProfileScope, ProfileService};
@@ -4477,13 +4475,6 @@ async fn get_proxy_takeover_status(
     Ok(Json(status))
 }
 
-async fn get_proxy_config(State(state): State<WebApiState>) -> Result<Json<ProxyConfig>, ApiError> {
-    let config = crate::commands::get_proxy_config_internal(state.app_state.as_ref())
-        .await
-        .map_err(|e| ApiError::internal(format!("failed to load proxy config: {e}")))?;
-    Ok(Json(config))
-}
-
 async fn get_global_proxy_config(
     State(state): State<WebApiState>,
 ) -> Result<Json<GlobalProxyConfig>, ApiError> {
@@ -4524,14 +4515,6 @@ async fn get_proxy_config_for_app(
     Ok(Json(config))
 }
 
-async fn is_proxy_running(State(state): State<WebApiState>) -> Json<bool> {
-    Json(
-        crate::commands::is_proxy_running_internal(state.app_state.as_ref())
-            .await
-            .unwrap_or(false),
-    )
-}
-
 async fn get_claude_desktop_status(
     State(state): State<WebApiState>,
 ) -> Result<Json<crate::claude_desktop_config::ClaudeDesktopStatus>, ApiError> {
@@ -4544,13 +4527,6 @@ async fn get_claude_desktop_status(
 async fn get_claude_desktop_default_routes(
 ) -> Json<Vec<crate::claude_desktop_config::ClaudeDesktopDefaultRoute>> {
     Json(crate::commands::get_claude_desktop_default_routes_internal())
-}
-
-async fn is_live_takeover_active(State(state): State<WebApiState>) -> Result<Json<bool>, ApiError> {
-    let active = crate::commands::is_live_takeover_active_internal(state.app_state.as_ref())
-        .await
-        .map_err(|e| ApiError::internal(format!("failed to load proxy takeover state: {e}")))?;
-    Ok(Json(active))
 }
 
 async fn start_proxy_server(
@@ -4566,16 +4542,6 @@ async fn stop_proxy_with_restore(State(state): State<WebApiState>) -> Result<Sta
     crate::commands::stop_proxy_with_restore_internal(state.app_state.as_ref())
         .await
         .map_err(|e| ApiError::internal(format!("failed to stop proxy server: {e}")))?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-async fn update_proxy_config(
-    State(state): State<WebApiState>,
-    Json(config): Json<ProxyConfig>,
-) -> Result<StatusCode, ApiError> {
-    crate::commands::update_proxy_config_internal(state.app_state.as_ref(), config)
-        .await
-        .map_err(|e| ApiError::internal(format!("failed to update proxy config: {e}")))?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -4613,10 +4579,6 @@ async fn test_proxy_url(
         .await
         .map_err(ApiError::bad_request)?;
     Ok(Json(result))
-}
-
-async fn get_upstream_proxy_status() -> Json<crate::commands::UpstreamProxyStatus> {
-    Json(crate::commands::get_upstream_proxy_status_internal())
 }
 
 async fn scan_local_proxies() -> Json<Vec<crate::commands::DetectedProxy>> {
@@ -4716,28 +4678,6 @@ async fn reset_circuit_breaker(
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn get_circuit_breaker_config(
-    State(state): State<WebApiState>,
-) -> Result<Json<CircuitBreakerConfig>, ApiError> {
-    let value = crate::commands::get_circuit_breaker_config_internal(state.app_state.as_ref())
-        .await
-        .map_err(|e| ApiError::internal(format!("failed to load circuit breaker config: {e}")))?;
-    Ok(Json(value))
-}
-
-async fn update_circuit_breaker_config(
-    State(state): State<WebApiState>,
-    Json(config): Json<CircuitBreakerConfig>,
-) -> Result<StatusCode, ApiError> {
-    crate::commands::update_circuit_breaker_config_internal(state.app_state.as_ref(), config)
-        .await
-        .map_err(|e| {
-            ApiError::internal(format!("failed to hot reload circuit breaker config: {e}"))
-        })?;
-
-    Ok(StatusCode::NO_CONTENT)
-}
-
 async fn get_failover_queue(
     State(state): State<WebApiState>,
     Path(app): Path<String>,
@@ -4749,23 +4689,6 @@ async fn get_failover_queue(
         .get_failover_queue(app_type.as_str())
         .map_err(|e| ApiError::internal(format!("failed to load failover queue: {e}")))?;
     Ok(Json(queue))
-}
-
-async fn get_available_providers_for_failover(
-    State(state): State<WebApiState>,
-    Path(app): Path<String>,
-) -> Result<Json<Vec<Provider>>, ApiError> {
-    let app_type = AppType::from_str(&app).map_err(|e| ApiError::bad_request(e.to_string()))?;
-    let providers = state
-        .app_state
-        .db
-        .get_available_providers_for_failover(app_type.as_str())
-        .map_err(|e| {
-            ApiError::internal(format!(
-                "failed to load available providers for failover: {e}"
-            ))
-        })?;
-    Ok(Json(providers))
 }
 
 async fn add_to_failover_queue(
@@ -5825,10 +5748,6 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
             post(acknowledge_codex_stale_clients),
         )
         .route(
-            "/api/proxy/config",
-            get(get_proxy_config).put(update_proxy_config),
-        )
-        .route(
             "/api/proxy/global-config",
             get(get_global_proxy_config).put(update_global_proxy_config),
         )
@@ -5841,21 +5760,15 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
             get(get_global_proxy_url).put(set_global_proxy_url),
         )
         .route("/api/proxy/test", post(test_proxy_url))
-        .route("/api/proxy/upstream-status", get(get_upstream_proxy_status))
         .route("/api/proxy/scan-local", get(scan_local_proxies))
         .route(
             "/api/proxy/apps/:app/config",
             get(get_proxy_config_for_app).put(update_proxy_config_for_app),
         )
-        .route("/api/proxy/running", get(is_proxy_running))
         .route("/api/claude-desktop/status", get(get_claude_desktop_status))
         .route(
             "/api/claude-desktop/default-routes",
             get(get_claude_desktop_default_routes),
-        )
-        .route(
-            "/api/proxy/live-takeover-active",
-            get(is_live_takeover_active),
         )
         .route("/api/proxy/start", post(start_proxy_server))
         .route(
@@ -5883,10 +5796,6 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
             axum::routing::delete(remove_from_failover_queue),
         )
         .route(
-            "/api/failover/apps/:app/available-providers",
-            get(get_available_providers_for_failover),
-        )
-        .route(
             "/api/failover/apps/:app/auto-enabled",
             get(get_auto_failover_enabled).put(set_auto_failover_enabled),
         )
@@ -5897,10 +5806,6 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
         .route(
             "/api/failover/apps/:app/providers/:provider_id/reset-circuit-breaker",
             post(reset_circuit_breaker),
-        )
-        .route(
-            "/api/failover/circuit-breaker-config",
-            get(get_circuit_breaker_config).put(update_circuit_breaker_config),
         )
         .layer(middleware::from_fn(api_request_logger))
         .layer(middleware::from_fn_with_state(

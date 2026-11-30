@@ -1306,8 +1306,7 @@
         "openExternal": "在浏览器中打开 {{url}}"
       },
       "path": {
-        "copy": "复制路径",
-        "reveal": "在 Finder 中显示"
+        "copy": "复制路径"
       },
       "merged": {
         "explored": "查看了 {{files}} 个文件、搜索 {{searches}} 次",
@@ -1343,7 +1342,6 @@
       "filterChanges": "改动",
       "filterLabel": "视图",
       "exportMarkdown": "导出为 Markdown 文件",
-      "exportShort": "导出",
       "exported": "已导出到 {{path}}",
       "exportFailed": "导出失败：{{error}}",
       "conversationRegion": "对话内容",

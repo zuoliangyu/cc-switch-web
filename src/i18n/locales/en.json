@@ -1306,8 +1306,7 @@
         "openExternal": "Open {{url}} in browser"
       },
       "path": {
-        "copy": "Copy path",
-        "reveal": "Show in Finder"
+        "copy": "Copy path"
       },
       "merged": {
         "explored": "Read {{files}} files, searched {{searches}} times",
@@ -1343,7 +1342,6 @@
       "filterChanges": "Changes",
       "filterLabel": "View",
       "exportMarkdown": "Export as Markdown file",
-      "exportShort": "Export",
       "exported": "Exported to {{path}}",
       "exportFailed": "Export failed: {{error}}",
       "conversationRegion": "Conversation content",

@@ -15,12 +15,8 @@ pub struct GeminiAdapter;
 
 /// OAuth 凭证结构
 #[derive(Debug, Clone)]
-#[allow(dead_code)]
 pub struct OAuthCredentials {
     pub access_token: String,
-    pub refresh_token: Option<String>,
-    pub client_id: Option<String>,
-    pub client_secret: Option<String>,
 }
 
 impl GeminiAdapter {
@@ -62,9 +58,6 @@ impl GeminiAdapter {
         if key.starts_with("ya29.") {
             return Some(OAuthCredentials {
                 access_token: key.to_string(),
-                refresh_token: None,
-                client_id: None,
-                client_secret: None,
             });
         }
 
@@ -75,26 +68,11 @@ impl GeminiAdapter {
                     .and_then(|v| v.as_str())
                     .map(|s| s.to_string())
                     .unwrap_or_default();
-                let refresh_token = json
-                    .get("refresh_token")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string());
-                let client_id = json
-                    .get("client_id")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string());
-                let client_secret = json
-                    .get("client_secret")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string());
+                let has_refresh_token =
+                    json.get("refresh_token").and_then(|v| v.as_str()).is_some();
 
-                if !access_token.is_empty() || refresh_token.is_some() {
-                    return Some(OAuthCredentials {
-                        access_token,
-                        refresh_token,
-                        client_id,
-                        client_secret,
-                    });
+                if !access_token.is_empty() || has_refresh_token {
+                    return Some(OAuthCredentials { access_token });
                 }
             }
         }
@@ -102,8 +80,8 @@ impl GeminiAdapter {
         None
     }
 
-    /// 解析 OAuth access token（仅供测试/旧代码引用）
-    #[allow(dead_code)]
+    /// 解析 OAuth access token（仅供测试）
+    #[cfg(test)]
     pub fn parse_oauth_access_token(&self, key: &str) -> Option<String> {
         self.parse_oauth_credentials(key)
             .map(|creds| creds.access_token)

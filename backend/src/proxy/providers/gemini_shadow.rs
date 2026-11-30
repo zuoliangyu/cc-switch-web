@@ -121,11 +121,6 @@ impl Default for GeminiShadowStore {
 }
 
 impl GeminiShadowStore {
-    #[allow(dead_code)]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     pub fn with_limits(max_sessions: usize, max_turns_per_session: usize) -> Self {
         Self {
             max_sessions: max_sessions.max(1),
@@ -164,7 +159,7 @@ impl GeminiShadowStore {
     }
 
     /// Get the latest assistant content for a provider/session pair.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn latest_assistant_content(&self, provider_id: &str, session_id: &str) -> Option<Value> {
         self.get_session(provider_id, session_id)
             .and_then(|snapshot| {
@@ -176,7 +171,7 @@ impl GeminiShadowStore {
     }
 
     /// Get the latest tool calls for a provider/session pair.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn latest_tool_calls(
         &self,
         provider_id: &str,
@@ -204,37 +199,8 @@ impl GeminiShadowStore {
         snapshot
     }
 
-    /// Remove a single session from the store.
-    #[allow(dead_code)]
-    pub fn clear_session(&self, provider_id: &str, session_id: &str) -> bool {
-        let key = GeminiShadowKey::new(provider_id, session_id);
-        let mut inner = self.inner.write().expect("gemini shadow lock poisoned");
-        let removed = inner.sessions.remove(&key).is_some();
-        if removed {
-            Self::remove_key_from_order(&mut inner.session_order, &key);
-        }
-        removed
-    }
-
-    /// Remove all sessions for a provider.
-    #[allow(dead_code)]
-    pub fn clear_provider(&self, provider_id: &str) -> usize {
-        let mut inner = self.inner.write().expect("gemini shadow lock poisoned");
-        let keys: Vec<_> = inner
-            .sessions
-            .keys()
-            .filter(|key| key.provider_id == provider_id)
-            .cloned()
-            .collect();
-        for key in &keys {
-            inner.sessions.remove(key);
-            Self::remove_key_from_order(&mut inner.session_order, key);
-        }
-        keys.len()
-    }
-
     /// Number of tracked sessions.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn session_count(&self) -> usize {
         self.inner
             .read()
@@ -259,13 +225,6 @@ impl GeminiShadowStore {
             order.remove(pos);
         }
         order.push_back(key.clone());
-    }
-
-    #[allow(dead_code)]
-    fn remove_key_from_order(order: &mut VecDeque<GeminiShadowKey>, key: &GeminiShadowKey) {
-        if let Some(pos) = order.iter().position(|existing| existing == key) {
-            order.remove(pos);
-        }
     }
 
     fn prune_sessions(inner: &mut GeminiShadowInner, max_sessions: usize) {
@@ -368,22 +327,5 @@ mod tests {
         assert!(store.get_session("provider-a", "session-1").is_none());
         assert!(store.get_session("provider-a", "session-2").is_some());
         assert!(store.get_session("provider-a", "session-3").is_some());
-    }
-
-    #[test]
-    fn clear_session_and_provider_work() {
-        let store = GeminiShadowStore::with_limits(8, 4);
-
-        store.record_assistant_turn("provider-a", "session-1", json!({"idx": 1}), vec![]);
-        store.record_assistant_turn("provider-a", "session-2", json!({"idx": 2}), vec![]);
-        store.record_assistant_turn("provider-b", "session-3", json!({"idx": 3}), vec![]);
-
-        assert!(store.clear_session("provider-a", "session-1"));
-        assert!(store.get_session("provider-a", "session-1").is_none());
-
-        let removed = store.clear_provider("provider-a");
-        assert_eq!(removed, 1);
-        assert!(store.get_session("provider-a", "session-2").is_none());
-        assert!(store.get_session("provider-b", "session-3").is_some());
     }
 }

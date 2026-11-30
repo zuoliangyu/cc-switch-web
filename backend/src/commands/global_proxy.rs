@@ -154,27 +154,6 @@ pub(crate) async fn test_proxy_url_internal(url: String) -> Result<ProxyTestResu
     })
 }
 
-/// 获取当前出站代理状态
-///
-/// 返回当前是否启用了出站代理以及代理 URL。
-pub(crate) fn get_upstream_proxy_status_internal() -> UpstreamProxyStatus {
-    let url = http_client::get_current_proxy_url();
-    UpstreamProxyStatus {
-        enabled: url.is_some(),
-        proxy_url: url,
-    }
-}
-
-/// 出站代理状态信息
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UpstreamProxyStatus {
-    /// 是否启用代理
-    pub enabled: bool,
-    /// 代理 URL
-    pub proxy_url: Option<String>,
-}
-
 /// 检测到的代理信息
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]

@@ -3,32 +3,10 @@
 //! 提供本地 Web API 复用的命令入口。
 
 use crate::error::AppError;
-use crate::proxy::circuit_breaker::CircuitBreakerConfig;
 use crate::proxy::types::*;
 use crate::store::AppState;
 use crate::{app_config::AppType, mode::controller};
 use std::str::FromStr;
-
-fn circuit_breaker_config_from_app(config: &AppProxyConfig) -> CircuitBreakerConfig {
-    CircuitBreakerConfig {
-        failure_threshold: config.circuit_failure_threshold,
-        success_threshold: config.circuit_success_threshold,
-        timeout_seconds: config.circuit_timeout_seconds as u64,
-        error_rate_threshold: config.circuit_error_rate_threshold,
-        min_requests: config.circuit_min_requests,
-    }
-}
-
-fn apply_circuit_breaker_config_to_app(
-    app_config: &mut AppProxyConfig,
-    config: &CircuitBreakerConfig,
-) {
-    app_config.circuit_failure_threshold = config.failure_threshold;
-    app_config.circuit_success_threshold = config.success_threshold;
-    app_config.circuit_timeout_seconds = config.timeout_seconds.min(u32::MAX as u64) as u32;
-    app_config.circuit_error_rate_threshold = config.error_rate_threshold;
-    app_config.circuit_min_requests = config.min_requests;
-}
 
 /// 启动代理服务器（仅启动服务，不接管 Live 配置）
 pub(crate) async fn start_proxy_server_internal(
@@ -81,29 +59,6 @@ pub(crate) async fn set_proxy_takeover_for_app_internal(
 /// 获取代理服务器状态
 pub(crate) async fn get_proxy_status_internal(state: &AppState) -> Result<ProxyStatus, String> {
     state.proxy_service.get_status().await
-}
-
-/// 获取代理配置
-pub(crate) async fn get_proxy_config_internal(state: &AppState) -> Result<ProxyConfig, String> {
-    state.proxy_service.get_config().await
-}
-
-/// 更新代理配置
-pub(crate) async fn update_proxy_config_internal(
-    state: &AppState,
-    config: ProxyConfig,
-) -> Result<(), String> {
-    let mut global = state
-        .db
-        .get_global_proxy_config()
-        .await
-        .map_err(|e| e.to_string())?;
-    global.listen_address = config.listen_address;
-    global.listen_port = config.listen_port;
-    global.enable_logging = config.enable_logging;
-    controller::configure_service(state, global, false)
-        .await
-        .map_err(|e| e.to_string())
 }
 
 // ==================== Global & Per-App Config ====================
@@ -173,17 +128,6 @@ pub(crate) async fn set_pricing_model_source_internal(
 ) -> Result<(), AppError> {
     let db = &state.db;
     db.set_pricing_model_source(app_type, value).await
-}
-
-/// 检查代理服务器是否正在运行
-pub(crate) async fn is_proxy_running_internal(state: &AppState) -> Result<bool, String> {
-    Ok(state.proxy_service.is_running().await)
-}
-
-/// 检查是否处于 Live 接管模式
-pub(crate) async fn is_live_takeover_active_internal(state: &AppState) -> Result<bool, String> {
-    let status = get_proxy_takeover_status_internal(state).await?;
-    Ok(status.claude || status.codex || status.gemini || status.grokbuild)
 }
 
 /// 指定路由目标（聚合模式下是默认那家）：已经接上路由时当场生效，否则只记下来。返回这次
@@ -296,43 +240,6 @@ pub(crate) async fn reset_circuit_breaker_internal(
             }
         }
     }
-
-    Ok(())
-}
-
-/// 获取熔断器配置
-pub(crate) async fn get_circuit_breaker_config_internal(
-    state: &AppState,
-) -> Result<CircuitBreakerConfig, String> {
-    let db = &state.db;
-    db.get_proxy_config_for_app("claude")
-        .await
-        .map(|config| circuit_breaker_config_from_app(&config))
-        .map_err(|e| e.to_string())
-}
-
-/// 更新熔断器配置
-pub(crate) async fn update_circuit_breaker_config_internal(
-    state: &AppState,
-    config: CircuitBreakerConfig,
-) -> Result<(), String> {
-    let db = &state.db;
-
-    // 1. 更新数据库配置
-    let mut app_config = db
-        .get_proxy_config_for_app("claude")
-        .await
-        .map_err(|e| e.to_string())?;
-    apply_circuit_breaker_config_to_app(&mut app_config, &config);
-    db.update_proxy_config_for_app(app_config)
-        .await
-        .map_err(|e| e.to_string())?;
-
-    // 2. 如果代理正在运行，热更新内存中的熔断器配置
-    state
-        .proxy_service
-        .update_circuit_breaker_configs(config)
-        .await?;
 
     Ok(())
 }

@@ -82,7 +82,8 @@ fn check_system_env(keywords: &[&str]) -> Result<Vec<EnvConflict>, String> {
 
 #[cfg(not(target_os = "windows"))]
 fn check_shell_configs(keywords: &[&str]) -> Result<Vec<EnvConflict>, String> {
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
+    let home = crate::config::get_home_dir();
+    let home = home.display();
     let config_files = vec![
         format!("{home}/.bashrc"),
         format!("{home}/.bash_profile"),

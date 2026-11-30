@@ -151,7 +151,7 @@ pub(crate) fn prepare(
 }
 pub(crate) fn current_provider(db: &Database) -> Result<Option<Provider>, AppError> {
     crate::settings::get_effective_current_provider(db, &AppType::Codex)?
-        .map(|id| db.get_provider_by_id(&id, app()))
+        .map(|id| db.get_provider_by_id(&id, &AppType::Codex))
         .transpose()
         .map(Option::flatten)
 }
@@ -265,7 +265,7 @@ fn row_facts(db: &Database) -> Result<RowFacts, AppError> {
         third_party_keys: Vec::new(),
         official_logins: Vec::new(),
     };
-    for provider in db.get_all_providers(app())?.values() {
+    for provider in db.get_all_providers(&AppType::Codex)?.values() {
         let auth = provider.settings_config.get("auth");
         if is_official(provider) {
             if managed_account(provider).is_none() {

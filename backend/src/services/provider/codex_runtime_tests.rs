@@ -74,7 +74,10 @@ fn live_text() -> String {
 fn add_editor_keeps_live_exclusive_fields_changed_after_opening() {
     let f = Fixture::new();
     seed("model_context_window = 12345\napproval_policy = 'on-request'\n");
-    f.state.db.save_provider("codex", &row("a")).unwrap();
+    f.state
+        .db
+        .save_provider(&AppType::Codex, &row("a"))
+        .unwrap();
     ProviderService::switch(&f.state, AppType::Codex, "a").unwrap();
     let base = ProviderService::codex_editor_view(
         &f.state,
@@ -102,7 +105,7 @@ fn add_editor_keeps_live_exclusive_fields_changed_after_opening() {
     let saved = f
         .state
         .db
-        .get_provider_by_id("b", "codex")
+        .get_provider_by_id("b", &AppType::Codex)
         .unwrap()
         .unwrap();
     assert!(!saved.settings_config["config"]
@@ -131,11 +134,14 @@ fn keyless_editor_drafts_save_but_cannot_replace_live_credentials() {
     assert!(f
         .state
         .db
-        .get_provider_by_id("draft", "codex")
+        .get_provider_by_id("draft", &AppType::Codex)
         .unwrap()
         .is_none());
     assert_eq!(live_text(), before);
-    f.state.db.save_provider("codex", &row("a")).unwrap();
+    f.state
+        .db
+        .save_provider(&AppType::Codex, &row("a"))
+        .unwrap();
     ProviderService::switch(&f.state, AppType::Codex, "a").unwrap();
     ProviderService::save_codex(&f.state, draft.clone(), None, true).unwrap();
     let before = live_text();
@@ -147,7 +153,7 @@ fn keyless_editor_drafts_save_but_cannot_replace_live_credentials() {
     assert_eq!(
         f.state
             .db
-            .get_provider_by_id("a", "codex")
+            .get_provider_by_id("a", &AppType::Codex)
             .unwrap()
             .unwrap()
             .settings_config,
@@ -161,7 +167,7 @@ fn switches_keep_global_comments_and_user_tables_without_backfill() {
     let state = &f.state;
     seed("# user\napproval_policy = 'on-request' # keep\n[mcp_servers.local]\ncommand = 'local'\n[model_providers.mine]\nbase_url = 'https://mine.example'\n");
     for id in ["a", "b"] {
-        state.db.save_provider("codex", &row(id)).unwrap();
+        state.db.save_provider(&AppType::Codex, &row(id)).unwrap();
     }
     ProviderService::switch(state, AppType::Codex, "a").unwrap();
     ProviderService::switch(state, AppType::Codex, "b").unwrap();
@@ -174,7 +180,7 @@ fn switches_keep_global_comments_and_user_tables_without_backfill() {
     assert_eq!(
         state
             .db
-            .get_provider_by_id("a", "codex")
+            .get_provider_by_id("a", &AppType::Codex)
             .unwrap()
             .unwrap()
             .settings_config,
@@ -199,7 +205,7 @@ fn direct_responses_switch_writes_catalog_and_keeps_upstream_url() {
             }]}
         }),
     );
-    f.state.db.save_provider("codex", &direct).unwrap();
+    f.state.db.save_provider(&AppType::Codex, &direct).unwrap();
     ProviderService::switch(&f.state, AppType::Codex, "direct").unwrap();
 
     let config: toml::Value = toml::from_str(&live_text()).unwrap();
@@ -232,7 +238,7 @@ fn corrupt_login_stash_refuses_without_changing_files_or_pointer() {
     let f = Fixture::new();
     let state = &f.state;
     seed("model = 'original'\n");
-    state.db.save_provider("codex", &row("a")).unwrap();
+    state.db.save_provider(&AppType::Codex, &row("a")).unwrap();
     let path =
         crate::live::engine::DeviceStore::for_device().file(super::codex_login::STASH_FILENAME);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -243,7 +249,11 @@ fn corrupt_login_stash_refuses_without_changing_files_or_pointer() {
         .contains("登录暂存"));
     assert_eq!(live_text(), "model = 'original'\n");
     assert_eq!(std::fs::read_to_string(path).unwrap(), "{broken");
-    assert!(state.db.get_current_provider("codex").unwrap().is_none());
+    assert!(state
+        .db
+        .get_current_provider(&AppType::Codex)
+        .unwrap()
+        .is_none());
 }
 #[test]
 #[serial]
@@ -257,10 +267,10 @@ fn native_login_stashes_and_restores_in_same_operation() {
     let login = json!({"auth_mode":"chatgpt","tokens":{"id_token":crate::codex_config::test_codex_id_token("native"),"access_token":"native-access","refresh_token":"native-refresh","account_id":"workspace"}});
     crate::config::write_json_file_private(&crate::codex_config::get_codex_auth_path(), &login)
         .unwrap();
-    state.db.save_provider("codex", &row("a")).unwrap();
+    state.db.save_provider(&AppType::Codex, &row("a")).unwrap();
     let mut official = provider("official", json!({"auth":{},"config":""}));
     official.category = Some("official".into());
-    state.db.save_provider("codex", &official).unwrap();
+    state.db.save_provider(&AppType::Codex, &official).unwrap();
     ProviderService::switch(state, AppType::Codex, "a").unwrap();
     assert!(!crate::codex_config::get_codex_auth_path().exists());
     ProviderService::switch(state, AppType::Codex, "official").unwrap();
@@ -276,7 +286,7 @@ fn interrupted_publish_recovers_all_files_and_pointer() {
     let f = Fixture::new();
     let state = &f.state;
     seed("approval_policy = 'on-request'\n");
-    state.db.save_provider("codex", &row("a")).unwrap();
+    state.db.save_provider(&AppType::Codex, &row("a")).unwrap();
     crate::mode::operation::failpoint::crash_at(Some("published:0"));
     assert!(ProviderService::switch(state, AppType::Codex, "a").is_err());
     assert!(crate::mode::operation::has_pending("codex"));
@@ -295,7 +305,7 @@ fn inactive_editor_global_changes_detect_conflict_and_restore_row() {
     let state = &f.state;
     seed("approval_policy = 'on-request'\n");
     for id in ["a", "b"] {
-        state.db.save_provider("codex", &row(id)).unwrap();
+        state.db.save_provider(&AppType::Codex, &row(id)).unwrap();
     }
     ProviderService::switch(state, AppType::Codex, "a").unwrap();
     let view = ProviderService::codex_editor_view(state, &row("b").settings_config, None).unwrap();
@@ -322,7 +332,7 @@ fn inactive_editor_global_changes_detect_conflict_and_restore_row() {
     assert_eq!(
         state
             .db
-            .get_provider_by_id("b", "codex")
+            .get_provider_by_id("b", &AppType::Codex)
             .unwrap()
             .unwrap()
             .settings_config,
@@ -427,7 +437,10 @@ fn codex_editor_official_auth_shows_disk_login_and_keeps_row_auth() {
             None,
         );
         official.category = Some("official".into());
-        f.state.db.save_provider("codex", &official).unwrap();
+        f.state
+            .db
+            .save_provider(&AppType::Codex, &official)
+            .unwrap();
 
         let view = ProviderService::codex_editor_view(
             &f.state,
@@ -454,7 +467,12 @@ fn codex_editor_official_auth_shows_disk_login_and_keeps_row_auth() {
         )
         .unwrap();
 
-        let saved = f.state.db.get_provider_by_id(id, "codex").unwrap().unwrap();
+        let saved = f
+            .state
+            .db
+            .get_provider_by_id(id, &AppType::Codex)
+            .unwrap()
+            .unwrap();
         assert_eq!(
             saved.settings_config.get("auth"),
             Some(&stored_auth),

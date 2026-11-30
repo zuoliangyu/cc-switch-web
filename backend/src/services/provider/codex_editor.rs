@@ -68,7 +68,7 @@ impl ProviderService {
         let _service = futures::executor::block_on(crate::mode::controller::lock_service());
         let _guard = futures::executor::block_on(state.proxy_service.lock_switch_for_app("codex"));
         crate::mode::operation::settle(&state.db, "codex")?;
-        let existing = state.db.get_provider_by_id(&provider.id, "codex")?;
+        let existing = state.db.get_provider_by_id(&provider.id, &AppType::Codex)?;
         if !add && existing.is_none() {
             return Err(AppError::Message(format!("供应商 {} 不存在", provider.id)));
         }
@@ -117,7 +117,7 @@ impl ProviderService {
             .meta
             .get_or_insert_with(Default::default)
             .common_config_enabled = Some(true);
-        state.db.save_provider("codex", &provider)?;
+        state.db.save_provider(&AppType::Codex, &provider)?;
         let written = (|| {
             if futures::executor::block_on(crate::mode::controller::reapply_after_save_locked(
                 state,
@@ -176,8 +176,8 @@ impl ProviderService {
                     }
                 }
                 match existing {
-                    Some(row) => state.db.save_provider("codex", &row)?,
-                    None => state.db.delete_provider("codex", &provider.id)?,
+                    Some(row) => state.db.save_provider(&AppType::Codex, &row)?,
+                    None => state.db.delete_provider(&AppType::Codex, &provider.id)?,
                 }
             }
             return Err(error);
@@ -430,7 +430,7 @@ impl LiveOwner {
         let row = if mode.attached {
             mode.proxy_route
                 .as_deref()
-                .map(|id| state.db.get_provider_by_id(id, "codex"))
+                .map(|id| state.db.get_provider_by_id(id, &AppType::Codex))
                 .transpose()?
                 .flatten()
         } else {

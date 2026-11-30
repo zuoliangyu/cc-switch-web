@@ -36,7 +36,7 @@ impl Fixture {
             state
                 .db
                 .save_provider(
-                    "claude-desktop",
+                    &AppType::ClaudeDesktop,
                     &Provider::with_id(
                         id.into(),
                         id.into(),
@@ -56,7 +56,10 @@ impl Fixture {
             None,
         );
         official.category = Some("official".into());
-        state.db.save_provider("claude-desktop", &official).unwrap();
+        state
+            .db
+            .save_provider(&AppType::ClaudeDesktop, &official)
+            .unwrap();
         Self {
             previous_env,
             previous_settings,
@@ -238,7 +241,7 @@ async fn desktop_route_mode_writes_the_gateway_and_exit_restores_direct() {
     state
         .db
         .save_provider(
-            "claude-desktop",
+            &AppType::ClaudeDesktop,
             &mapping_card("map", "Map", "claude-sonnet-5", "kimi-k3"),
         )
         .unwrap();
@@ -314,7 +317,7 @@ async fn desktop_direct_mode_refuses_cards_that_need_routing() {
         state
             .db
             .save_provider(
-                "claude-desktop",
+                &AppType::ClaudeDesktop,
                 &mapping_card("map", "Map", "claude-sonnet-5", "kimi-k3"),
             )
             .unwrap();
@@ -326,7 +329,7 @@ async fn desktop_direct_mode_refuses_cards_that_need_routing() {
         let mut edited = mapping_card("desktop-a", "desktop-a", "claude-sonnet-5", "kimi-k3");
         edited.settings_config = state
             .db
-            .get_provider_by_id("desktop-a", "claude-desktop")
+            .get_provider_by_id("desktop-a", &AppType::ClaudeDesktop)
             .unwrap()
             .unwrap()
             .settings_config;
@@ -339,7 +342,7 @@ async fn desktop_direct_mode_refuses_cards_that_need_routing() {
         assert_eq!(profile(&state), before);
         assert!(state
             .db
-            .get_provider_by_id("desktop-a", "claude-desktop")
+            .get_provider_by_id("desktop-a", &AppType::ClaudeDesktop)
             .unwrap()
             .unwrap()
             .meta
@@ -363,7 +366,7 @@ async fn desktop_on_a_mapping_card_starts_in_route_mode_after_upgrade() {
     state
         .db
         .save_provider(
-            "claude-desktop",
+            &AppType::ClaudeDesktop,
             &mapping_card("map", "Map", "claude-sonnet-5", "kimi-k3"),
         )
         .unwrap();
@@ -403,12 +406,12 @@ async fn desktop_upgrade_adds_the_official_card_when_missing() {
     let desktop = AppType::ClaudeDesktop;
     state
         .db
-        .delete_provider("claude-desktop", CLAUDE_DESKTOP_OFFICIAL_PROVIDER_ID)
+        .delete_provider(&AppType::ClaudeDesktop, CLAUDE_DESKTOP_OFFICIAL_PROVIDER_ID)
         .unwrap();
     state
         .db
         .save_provider(
-            "claude-desktop",
+            &AppType::ClaudeDesktop,
             &mapping_card("map", "Map", "claude-sonnet-5", "kimi-k3"),
         )
         .unwrap();
@@ -418,7 +421,7 @@ async fn desktop_upgrade_adds_the_official_card_when_missing() {
 
     let official = state
         .db
-        .get_provider_by_id(CLAUDE_DESKTOP_OFFICIAL_PROVIDER_ID, "claude-desktop")
+        .get_provider_by_id(CLAUDE_DESKTOP_OFFICIAL_PROVIDER_ID, &AppType::ClaudeDesktop)
         .unwrap()
         .expect("official card added");
     assert_eq!(official.category.as_deref(), Some("official"));
@@ -451,7 +454,10 @@ async fn desktop_stack_mode_lists_the_members_after_the_default() {
         mapping_card("map", "Map", "claude-sonnet-5", "kimi-k3"),
         mapping_card("other", "Other", "claude-sonnet-5", "glm-5.2"),
     ] {
-        state.db.save_provider("claude-desktop", &row).unwrap();
+        state
+            .db
+            .save_provider(&AppType::ClaudeDesktop, &row)
+            .unwrap();
     }
 
     crate::mode::controller::enter_mode(state, &desktop, Some("map"), true)
@@ -533,7 +539,7 @@ async fn desktop_native_direct_card_can_enter_routing_before_becoming_a_mapping_
     let desktop = AppType::ClaudeDesktop;
     let native = state
         .db
-        .get_provider_by_id("desktop-a", "claude-desktop")
+        .get_provider_by_id("desktop-a", &AppType::ClaudeDesktop)
         .unwrap()
         .unwrap();
 
@@ -552,7 +558,7 @@ async fn desktop_native_direct_card_can_enter_routing_before_becoming_a_mapping_
     );
     let stored = state
         .db
-        .get_provider_by_id("desktop-a", "claude-desktop")
+        .get_provider_by_id("desktop-a", &AppType::ClaudeDesktop)
         .unwrap()
         .unwrap();
     assert_eq!(

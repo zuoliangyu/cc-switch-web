@@ -219,7 +219,7 @@ pub(crate) async fn reset_circuit_breaker_internal(
 
                     // 获取供应商名称用于日志和事件
                     let provider_name = db
-                        .get_all_providers(app.as_str())
+                        .get_all_providers(app)
                         .ok()
                         .and_then(|providers| providers.get(&provider_id).map(|p| p.name.clone()))
                         .unwrap_or_else(|| provider_id.clone());

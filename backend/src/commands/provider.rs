@@ -126,10 +126,9 @@ fn import_default_config_internal(state: &AppState, app_type: AppType) -> Result
                 .unwrap_or_default();
             if crate::grok_config::is_official_live_config(config) {
                 ensure_grokbuild_official_provider(state)?;
-                state.db.set_current_provider(
-                    app_type.as_str(),
-                    crate::grok_config::OFFICIAL_PROVIDER_ID,
-                )?;
+                state
+                    .db
+                    .set_current_provider(&app_type, crate::grok_config::OFFICIAL_PROVIDER_ID)?;
                 crate::settings::set_current_provider(
                     &app_type,
                     Some(crate::grok_config::OFFICIAL_PROVIDER_ID),
@@ -170,7 +169,7 @@ fn ensure_grokbuild_official_provider(state: &AppState) -> Result<bool, AppError
         .db
         .get_provider_by_id(
             crate::grok_config::OFFICIAL_PROVIDER_ID,
-            AppType::GrokBuild.as_str(),
+            &AppType::GrokBuild,
         )?
         .is_some()
     {
@@ -185,9 +184,7 @@ fn ensure_grokbuild_official_provider(state: &AppState) -> Result<bool, AppError
     );
     provider.category = Some("official".to_string());
     provider.icon = Some("grok".to_string());
-    state
-        .db
-        .save_provider(AppType::GrokBuild.as_str(), &provider)?;
+    state.db.save_provider(&AppType::GrokBuild, &provider)?;
     Ok(true)
 }
 
@@ -211,7 +208,7 @@ pub(crate) async fn query_provider_usage_internal(
         settings_config,
         usage_credentials,
     ) = {
-        let providers = state.db.get_all_providers(app_type.as_str())?;
+        let providers = state.db.get_all_providers(&app_type)?;
 
         let provider = providers.get(provider_id);
         let is_copilot = provider
@@ -551,7 +548,7 @@ mod tests {
         let provider = db
             .get_provider_by_id(
                 crate::grok_config::OFFICIAL_PROVIDER_ID,
-                AppType::GrokBuild.as_str(),
+                &AppType::GrokBuild,
             )
             .unwrap()
             .expect("official provider");

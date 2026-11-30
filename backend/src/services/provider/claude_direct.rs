@@ -111,7 +111,7 @@ pub(crate) fn previous_projection(
     }
     let current = crate::settings::get_effective_current_provider(db, &AppType::Claude)?;
     Ok(current
-        .map(|id| db.get_provider_by_id(&id, app()))
+        .map(|id| db.get_provider_by_id(&id, &AppType::Claude))
         .transpose()?
         .flatten()
         .map(|row| ClaudeProjection::of(&row.settings_config)))

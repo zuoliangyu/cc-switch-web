@@ -7,7 +7,7 @@ use indexmap::IndexMap;
 use serde_json::Value;
 use std::sync::{LazyLock, Mutex, MutexGuard};
 
-const PI_APP: &str = "pi";
+const PI_APP: &AppType = &AppType::Pi;
 static PI_PROVIDER_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 
 fn lock() -> Result<MutexGuard<'static, ()>, AppError> {
@@ -91,12 +91,9 @@ pub(super) fn update_usage_script(
     });
     super::validate_usage_script(&script)?;
 
-    let mut provider = state
-        .db
-        .get_provider_by_id(id, app_type.as_str())?
-        .ok_or_else(|| {
-            AppError::InvalidInput(format!("{} provider '{id}' not found", app_type.as_str()))
-        })?;
+    let mut provider = state.db.get_provider_by_id(id, &app_type)?.ok_or_else(|| {
+        AppError::InvalidInput(format!("{} provider '{id}' not found", app_type.as_str()))
+    })?;
     provider
         .meta
         .get_or_insert_with(ProviderMeta::default)
@@ -104,7 +101,7 @@ pub(super) fn update_usage_script(
     if app_type == AppType::Pi {
         strip_unsupported_metadata(&mut provider);
     }
-    state.db.save_provider(app_type.as_str(), &provider)?;
+    state.db.save_provider(&app_type, &provider)?;
     Ok(true)
 }
 

@@ -42,7 +42,9 @@ pub(crate) async fn kimi_oauth_remove_internal(
     let _guard = app_state.proxy_service.lock_switch_for_app("kimi").await;
     manager
         .remove(account_id, || {
-            app_state.db.delete_provider("kimi", account_id)?;
+            app_state
+                .db
+                .delete_provider(&crate::app_config::AppType::Kimi, account_id)?;
             Ok(())
         })
         .await

@@ -1033,7 +1033,7 @@ fn sync_all_providers_to_live(state: &AppState, app_type: &AppType) -> Result<()
     if *app_type == AppType::Pi {
         return Ok(());
     }
-    let providers = state.db.get_all_providers(app_type.as_str())?;
+    let providers = state.db.get_all_providers(app_type)?;
     let mut synced_count = 0usize;
 
     for provider in providers.values() {
@@ -1078,7 +1078,7 @@ pub(crate) fn sync_current_provider_for_app_to_live(
             None => return Ok(()),
         };
 
-        let providers = state.db.get_all_providers(app_type.as_str())?;
+        let providers = state.db.get_all_providers(app_type)?;
         if let Some(provider) = providers.get(&current_id) {
             super::sync_live_for_provider_respecting_takeover(state, app_type, provider)?;
         }
@@ -1101,7 +1101,7 @@ pub(crate) fn sync_current_provider_for_app_to_live(
 pub(crate) fn initialize_dsh_profiles(state: &AppState) -> Result<(), AppError> {
     let providers = state
         .db
-        .get_all_providers("dsh")?
+        .get_all_providers(&AppType::Dsh)?
         .into_iter()
         .filter(|(_, provider)| {
             provider
@@ -1155,7 +1155,7 @@ pub fn sync_current_to_live(state: &AppState) -> Result<(), AppError> {
                     None => continue,
                 };
 
-            let providers = state.db.get_all_providers(app_type.as_str())?;
+            let providers = state.db.get_all_providers(&app_type)?;
             if let Some(provider) = providers.get(&current_id) {
                 super::sync_live_for_provider_respecting_takeover(state, &app_type, provider)?;
             }
@@ -1311,7 +1311,7 @@ pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool
     }
 
     {
-        let providers = state.db.get_all_providers(app_type.as_str())?;
+        let providers = state.db.get_all_providers(&app_type)?;
         let has_user_provider = providers.values().any(|provider| {
             !(matches!(app_type, AppType::GrokBuild)
                 && provider.id == crate::grok_config::OFFICIAL_PROVIDER_ID
@@ -1449,12 +1449,10 @@ pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool
         provider.website_url = Some("https://github.com/features/copilot/cli".to_string());
     }
 
-    state.db.save_provider(app_type.as_str(), &provider)?;
+    state.db.save_provider(&app_type, &provider)?;
     // Copilot 是累加式，没有直连指针：「默认」看 Copilot 自己的 settings.json。
     if !app_type.spec().additive {
-        state
-            .db
-            .set_current_provider(app_type.as_str(), &provider.id)?;
+        state.db.set_current_provider(&app_type, &provider.id)?;
     }
 
     Ok(true) // 真正导入了
@@ -1501,7 +1499,7 @@ pub fn import_opencode_providers_from_live(state: &AppState) -> Result<usize, Ap
     }
 
     let mut imported = 0;
-    let existing = state.db.get_all_providers("opencode")?;
+    let existing = state.db.get_all_providers(&AppType::OpenCode)?;
 
     for (id, (settings_config, format)) in providers {
         // Skip if already exists in database
@@ -1543,7 +1541,7 @@ pub fn import_opencode_providers_from_live(state: &AppState) -> Result<usize, Ap
         }
 
         // Save to database
-        if let Err(e) = state.db.save_provider("opencode", &provider) {
+        if let Err(e) = state.db.save_provider(&AppType::OpenCode, &provider) {
             log::warn!("Failed to import OpenCode provider '{id}': {e}");
             continue;
         }
@@ -1569,7 +1567,7 @@ pub fn import_openclaw_providers_from_live(state: &AppState) -> Result<usize, Ap
     }
 
     let mut imported = 0;
-    let existing = state.db.get_all_providers("openclaw")?;
+    let existing = state.db.get_all_providers(&AppType::OpenClaw)?;
 
     for (id, config) in providers {
         // Validate: skip entries with empty id or no models
@@ -1608,7 +1606,7 @@ pub fn import_openclaw_providers_from_live(state: &AppState) -> Result<usize, Ap
         let provider = Provider::with_id(id.clone(), display_name, settings_config, None);
 
         // Save to database
-        if let Err(e) = state.db.save_provider("openclaw", &provider) {
+        if let Err(e) = state.db.save_provider(&AppType::OpenClaw, &provider) {
             log::warn!("Failed to import OpenClaw provider '{id}': {e}");
             continue;
         }
@@ -1626,7 +1624,7 @@ pub fn import_hermes_providers_from_live(state: &AppState) -> Result<usize, AppE
         return Ok(0);
     }
 
-    let existing = state.db.get_all_providers("hermes")?;
+    let existing = state.db.get_all_providers(&AppType::Hermes)?;
     let mut imported = 0;
     for (id, settings_config) in providers {
         if existing.contains_key(&id) {
@@ -1637,7 +1635,7 @@ pub fn import_hermes_providers_from_live(state: &AppState) -> Result<usize, AppE
             .meta
             .get_or_insert_with(Default::default)
             .live_config_managed = Some(true);
-        state.db.save_provider("hermes", &provider)?;
+        state.db.save_provider(&AppType::Hermes, &provider)?;
         imported += 1;
     }
     Ok(imported)

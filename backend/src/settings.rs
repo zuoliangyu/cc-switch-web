@@ -1261,7 +1261,7 @@ pub fn get_effective_current_provider(
     // 1. 从本地 settings 读取
     if let Some(local_id) = get_current_provider(app_type) {
         // 2. 验证该 ID 在数据库中存在
-        let providers = db.get_all_providers(app_type.as_str())?;
+        let providers = db.get_all_providers(app_type)?;
         if providers.contains_key(&local_id) {
             // 存在，直接返回
             return Ok(Some(local_id));
@@ -1277,7 +1277,7 @@ pub fn get_effective_current_provider(
     }
 
     // Fallback 到数据库的 is_current
-    db.get_current_provider(app_type.as_str())
+    db.get_current_provider(app_type)
 }
 
 // ===== Skill 同步方式管理函数 =====

@@ -77,7 +77,10 @@ fn written_table_is_removed_even_after_cli_default_changes_and_other_tables_surv
     let globals = "# user settings\n[ui]\ntheme = 'dark' # keep\n[model.mine]\nmodel = 'mine'\n[mcp_servers.local]\ncommand = 'local'\n";
     seed(globals);
     for id in ["a", "b"] {
-        state.db.save_provider("grokbuild", &row(id)).unwrap();
+        state
+            .db
+            .save_provider(&AppType::GrokBuild, &row(id))
+            .unwrap();
     }
     ProviderService::switch(state, AppType::GrokBuild, "a").unwrap();
     seed(&live_text().replace("default = \"a\"", "default = \"builtin\""));
@@ -89,7 +92,10 @@ fn written_table_is_removed_even_after_cli_default_changes_and_other_tables_surv
     assert!(live_text().contains("[model.mine]"));
     let mut official = provider("official", json!({"config":""}));
     official.category = Some("official".into());
-    state.db.save_provider("grokbuild", &official).unwrap();
+    state
+        .db
+        .save_provider(&AppType::GrokBuild, &official)
+        .unwrap();
     ProviderService::switch(state, AppType::GrokBuild, "official").unwrap();
     assert!(!live_text().contains("b-key"));
     assert!(live_text().contains("[model.mine]"));
@@ -117,7 +123,7 @@ fn interrupted_write_recovers_pointer_and_table_record() {
     seed("[broken");
     let before_row = state
         .db
-        .get_provider_by_id("a", "grokbuild")
+        .get_provider_by_id("a", &AppType::GrokBuild)
         .unwrap()
         .unwrap();
     let mut updated = before_row.clone();
@@ -126,7 +132,7 @@ fn interrupted_write_recovers_pointer_and_table_record() {
     assert_eq!(
         state
             .db
-            .get_provider_by_id("a", "grokbuild")
+            .get_provider_by_id("a", &AppType::GrokBuild)
             .unwrap()
             .unwrap()
             .name,
@@ -166,7 +172,7 @@ fn new_editor_baseline_does_not_claim_a_users_unselected_model_table() {
     assert!(live_text().contains("user-edit"));
     let stored = state
         .db
-        .get_provider_by_id("a", "grokbuild")
+        .get_provider_by_id("a", &AppType::GrokBuild)
         .unwrap()
         .unwrap();
     assert!(!stored.settings_config["config"]

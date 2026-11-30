@@ -82,15 +82,10 @@ impl ProviderRouter {
             )
             .ok()
             .flatten()
-            .or_else(|| {
-                self.db
-                    .get_current_provider(app_type.as_str())
-                    .ok()
-                    .flatten()
-            });
+            .or_else(|| self.db.get_current_provider(app_type).ok().flatten());
 
             if let Some(current_id) = current_id {
-                if let Some(current) = self.db.get_provider_by_id(&current_id, app_type.as_str())? {
+                if let Some(current) = self.db.get_provider_by_id(&current_id, app_type)? {
                     total_providers = 1;
                     result.push(current);
                 }
@@ -272,9 +267,9 @@ mod tests {
         let provider_b =
             Provider::with_id("b".to_string(), "Provider B".to_string(), json!({}), None);
 
-        db.save_provider("claude", &provider_a).unwrap();
-        db.save_provider("claude", &provider_b).unwrap();
-        db.set_current_provider("claude", "a").unwrap();
+        db.save_provider(&AppType::Claude, &provider_a).unwrap();
+        db.save_provider(&AppType::Claude, &provider_b).unwrap();
+        db.set_current_provider(&AppType::Claude, "a").unwrap();
         db.add_to_failover_queue(&AppType::Claude, "b").unwrap();
 
         let router = ProviderRouter::new(db.clone());
@@ -298,9 +293,9 @@ mod tests {
             Provider::with_id("b".to_string(), "Provider B".to_string(), json!({}), None);
         provider_b.sort_index = Some(1);
 
-        db.save_provider("claude", &provider_a).unwrap();
-        db.save_provider("claude", &provider_b).unwrap();
-        db.set_current_provider("claude", "a").unwrap();
+        db.save_provider(&AppType::Claude, &provider_a).unwrap();
+        db.save_provider(&AppType::Claude, &provider_b).unwrap();
+        db.set_current_provider(&AppType::Claude, "a").unwrap();
 
         db.add_to_failover_queue(&AppType::Claude, "b").unwrap();
         db.add_to_failover_queue(&AppType::Claude, "a").unwrap();
@@ -331,9 +326,9 @@ mod tests {
             Provider::with_id("b".to_string(), "Provider B".to_string(), json!({}), None);
         provider_b.sort_index = Some(1);
 
-        db.save_provider("claude", &provider_a).unwrap();
-        db.save_provider("claude", &provider_b).unwrap();
-        db.set_current_provider("claude", "a").unwrap();
+        db.save_provider(&AppType::Claude, &provider_a).unwrap();
+        db.save_provider(&AppType::Claude, &provider_b).unwrap();
+        db.set_current_provider(&AppType::Claude, "a").unwrap();
 
         // 只把 b 加入故障转移队列（模拟“当前供应商不在队列里”的常见配置）
         db.add_to_failover_queue(&AppType::Claude, "b").unwrap();
@@ -367,8 +362,8 @@ mod tests {
         let provider_b =
             Provider::with_id("b".to_string(), "Provider B".to_string(), json!({}), None);
 
-        db.save_provider("claude", &provider_a).unwrap();
-        db.save_provider("claude", &provider_b).unwrap();
+        db.save_provider(&AppType::Claude, &provider_a).unwrap();
+        db.save_provider(&AppType::Claude, &provider_b).unwrap();
 
         db.add_to_failover_queue(&AppType::Claude, "a").unwrap();
         db.add_to_failover_queue(&AppType::Claude, "b").unwrap();
@@ -418,7 +413,7 @@ mod tests {
 
         let provider_a =
             Provider::with_id("a".to_string(), "Provider A".to_string(), json!({}), None);
-        db.save_provider("claude", &provider_a).unwrap();
+        db.save_provider(&AppType::Claude, &provider_a).unwrap();
         db.add_to_failover_queue(&AppType::Claude, "a").unwrap();
 
         // 启用自动故障转移
@@ -474,7 +469,7 @@ mod tests {
             .unwrap();
         let provider_a =
             Provider::with_id("a".to_string(), "Provider A".to_string(), json!({}), None);
-        db.save_provider("claude", &provider_a).unwrap();
+        db.save_provider(&AppType::Claude, &provider_a).unwrap();
         db.add_to_failover_queue(&AppType::Claude, "a").unwrap();
         let mut config = db.get_proxy_config_for_app(&AppType::Claude).await.unwrap();
         config.auto_failover_enabled = true;
@@ -535,7 +530,7 @@ mod tests {
             .unwrap();
         let provider_a =
             Provider::with_id("a".to_string(), "Provider A".to_string(), json!({}), None);
-        db.save_provider("claude", &provider_a).unwrap();
+        db.save_provider(&AppType::Claude, &provider_a).unwrap();
         db.add_to_failover_queue(&AppType::Claude, "a").unwrap();
         let mut config = db.get_proxy_config_for_app(&AppType::Claude).await.unwrap();
         config.auto_failover_enabled = true;

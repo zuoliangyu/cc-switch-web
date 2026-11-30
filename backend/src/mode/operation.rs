@@ -430,7 +430,7 @@ pub fn commit_target(
             app.parse()?
         };
         crate::settings::set_current_provider(&app_type, Some(id))?;
-        db.set_current_provider(app, id)?;
+        db.set_current_provider(&app_type, id)?;
     }
     // 模式、写入记录和 Stack 模型在同一次状态文件写入里落定。
     if target.state.is_some() || target.written.is_some() || target.stack.is_some() {

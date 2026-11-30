@@ -3,7 +3,7 @@
 //! 包含 Schema 迁移和基本功能的测试。
 
 use super::*;
-use crate::app_config::MultiAppConfig;
+use crate::app_config::{AppType, MultiAppConfig};
 use crate::provider::{Provider, ProviderManager};
 use indexmap::IndexMap;
 use rusqlite::{params, Connection};
@@ -802,7 +802,9 @@ fn json_migration_imports_provider_data() {
         result.is_ok(),
         "Migration should succeed with provider data: {result:?}"
     );
-    let migrated = db.get_all_providers("claude").expect("read providers");
+    let migrated = db
+        .get_all_providers(&AppType::Claude)
+        .expect("read providers");
     assert_eq!(migrated["test-provider"].name, "Test Provider");
 }
 
@@ -1959,7 +1961,7 @@ fn copilot_clean_database_persists_mcp_and_skill_flags_independently() {
     }))
     .unwrap();
     db.save_mcp_server(&server).unwrap();
-    db.update_mcp_server_app_enabled("m", &crate::app_config::AppType::Copilot, false)
+    db.update_mcp_server_app_enabled("m", &AppType::Copilot, false)
         .unwrap();
     let saved = db.get_all_mcp_servers().unwrap();
     assert!(!saved["m"].apps.copilot);
@@ -2000,19 +2002,28 @@ fn sort_index_updates_touch_only_existing_rows_and_the_index() {
     let db = Database::memory().unwrap();
     for id in ["a", "b"] {
         let provider = Provider::with_id(id.into(), id.into(), json!({ "env": {} }), None);
-        db.save_provider("claude", &provider).unwrap();
+        db.save_provider(&AppType::Claude, &provider).unwrap();
     }
     // 拖动开始后 b 被删、a 被改名：排序写入只动 a 的 sort_index。
-    db.delete_provider("claude", "b").unwrap();
-    let mut renamed = db.get_provider_by_id("a", "claude").unwrap().unwrap();
+    db.delete_provider(&AppType::Claude, "b").unwrap();
+    let mut renamed = db
+        .get_provider_by_id("a", &AppType::Claude)
+        .unwrap()
+        .unwrap();
     renamed.name = "renamed".into();
-    db.save_provider("claude", &renamed).unwrap();
+    db.save_provider(&AppType::Claude, &renamed).unwrap();
 
-    db.update_provider_sort_indexes("claude", &[("b".into(), 0), ("a".into(), 1)])
+    db.update_provider_sort_indexes(&AppType::Claude, &[("b".into(), 0), ("a".into(), 1)])
         .unwrap();
 
-    assert!(db.get_provider_by_id("b", "claude").unwrap().is_none());
-    let a = db.get_provider_by_id("a", "claude").unwrap().unwrap();
+    assert!(db
+        .get_provider_by_id("b", &AppType::Claude)
+        .unwrap()
+        .is_none());
+    let a = db
+        .get_provider_by_id("a", &AppType::Claude)
+        .unwrap()
+        .unwrap();
     assert_eq!(a.sort_index, Some(1));
     assert_eq!(a.name, "renamed");
 }
@@ -2043,7 +2054,7 @@ fn unbind_codex_managed_accounts_detaches_only_the_removed_accounts() {
         );
         provider.category = category.map(str::to_string);
         provider.meta = Some(serde_json::from_value(bound(account)).unwrap());
-        db.save_provider("codex", &provider).unwrap();
+        db.save_provider(&AppType::Codex, &provider).unwrap();
     }
 
     let affected = db
@@ -2051,7 +2062,7 @@ fn unbind_codex_managed_accounts_detaches_only_the_removed_accounts() {
         .unwrap();
     assert_eq!(affected, vec!["gone".to_string(), "legacy".to_string()]);
 
-    let providers = db.get_all_providers("codex").unwrap();
+    let providers = db.get_all_providers(&AppType::Codex).unwrap();
     for id in ["gone", "legacy"] {
         let row = &providers[id];
         let meta = serde_json::to_value(row.meta.as_ref().unwrap()).unwrap();

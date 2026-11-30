@@ -51,10 +51,7 @@ impl Database {
 
     /// 获取故障转移队列中的供应商（完整 Provider 信息，与队列的排序一致）
     pub fn get_failover_providers(&self, app_type: &AppType) -> Result<Vec<Provider>, AppError> {
-        Ok(self
-            .load_providers(app_type.as_str(), true)?
-            .into_values()
-            .collect())
+        Ok(self.load_providers(app_type, true)?.into_values().collect())
     }
 
     /// 添加供应商到故障转移队列
@@ -116,16 +113,16 @@ mod tests {
             provider.sort_index = Some(1);
             provider.created_at = Some(created_at);
             provider.in_failover_queue = queued;
-            db.save_provider("claude", &provider).unwrap();
-            db.add_custom_endpoint("claude", id, &format!("https://{id}.example.com"))
+            db.save_provider(&AppType::Claude, &provider).unwrap();
+            db.add_custom_endpoint(&AppType::Claude, id, &format!("https://{id}.example.com"))
                 .unwrap();
         }
         let other_app = Provider::with_id("a".into(), "other app".into(), json!({}), None);
-        db.save_provider("codex", &other_app).unwrap();
-        db.add_custom_endpoint("codex", "a", "https://codex.example.com")
+        db.save_provider(&AppType::Codex, &other_app).unwrap();
+        db.add_custom_endpoint(&AppType::Codex, "a", "https://codex.example.com")
             .unwrap();
 
-        let all = db.get_all_providers("claude").unwrap();
+        let all = db.get_all_providers(&AppType::Claude).unwrap();
         assert_eq!(
             all.keys().map(String::as_str).collect::<Vec<_>>(),
             ["outside", "b", "a"]

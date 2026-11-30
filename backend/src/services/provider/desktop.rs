@@ -24,7 +24,9 @@ impl ProviderService {
         let _app = futures::executor::block_on(state.proxy_service.lock_switch_for_app(APP));
         crate::mode::operation::settle(&state.db, APP)?;
         Self::validate_provider_settings(&AppType::ClaudeDesktop, &provider)?;
-        let previous = state.db.get_provider_by_id(&provider.id, APP)?;
+        let previous = state
+            .db
+            .get_provider_by_id(&provider.id, &AppType::ClaudeDesktop)?;
         if !add && previous.is_none() {
             return Err(AppError::Message(format!("供应商 {} 不存在", provider.id)));
         }
@@ -38,7 +40,7 @@ impl ProviderService {
         if !add && is_direct_current && !mode.is_proxy() && needs_routing(&provider) {
             return Err(desktop_needs_routing_error());
         }
-        state.db.save_provider(APP, &provider)?;
+        state.db.save_provider(&AppType::ClaudeDesktop, &provider)?;
         let written = if mode.is_proxy() {
             futures::executor::block_on(crate::mode::controller::reapply_after_save_locked(
                 state,
@@ -70,8 +72,10 @@ impl ProviderService {
         if let Err(error) = written {
             if !crate::mode::operation::has_pending(APP) {
                 match previous {
-                    Some(row) => state.db.save_provider(APP, &row)?,
-                    None => state.db.delete_provider(APP, &provider.id)?,
+                    Some(row) => state.db.save_provider(&AppType::ClaudeDesktop, &row)?,
+                    None => state
+                        .db
+                        .delete_provider(&AppType::ClaudeDesktop, &provider.id)?,
                 }
             }
             return Err(error);

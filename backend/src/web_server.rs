@@ -4102,7 +4102,7 @@ async fn gemini_editor_view(
         let row = state
             .app_state
             .db
-            .get_provider_by_id(id, "gemini")
+            .get_provider_by_id(id, &AppType::Gemini)
             .map_err(|e| ApiError::internal(e.to_string()))?;
         if row
             .as_ref()
@@ -4148,7 +4148,7 @@ async fn codex_editor_view(
         Some(id) => state
             .app_state
             .db
-            .get_provider_by_id(id, "codex")
+            .get_provider_by_id(id, &AppType::Codex)
             .map_err(|e| ApiError::internal(e.to_string()))?,
         None => None,
     };
@@ -4196,7 +4196,7 @@ async fn grok_editor_view(
         let row = state
             .app_state
             .db
-            .get_provider_by_id(id, "grokbuild")
+            .get_provider_by_id(id, &AppType::GrokBuild)
             .map_err(|e| ApiError::internal(e.to_string()))?;
         if row
             .as_ref()

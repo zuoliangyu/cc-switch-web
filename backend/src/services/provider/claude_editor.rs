@@ -46,7 +46,9 @@ impl ProviderService {
         let _service = futures::executor::block_on(crate::mode::controller::lock_service());
         let _guard = futures::executor::block_on(state.proxy_service.lock_switch_for_app("claude"));
         crate::mode::operation::settle(state.db.as_ref(), "claude")?;
-        let existing = state.db.get_provider_by_id(&provider.id, "claude")?;
+        let existing = state
+            .db
+            .get_provider_by_id(&provider.id, &AppType::Claude)?;
         if !add && existing.is_none() {
             return Err(AppError::Message(format!("供应商 {} 不存在", provider.id)));
         }
@@ -94,7 +96,7 @@ impl ProviderService {
             )
             .map_err(AppError::Message)?;
         }
-        state.db.save_provider("claude", &provider)?;
+        state.db.save_provider(&AppType::Claude, &provider)?;
         let written = (|| {
             if futures::executor::block_on(crate::mode::controller::reapply_after_save_locked(
                 state,
@@ -151,8 +153,8 @@ impl ProviderService {
                     }
                 }
                 match existing {
-                    Some(existing) => state.db.save_provider("claude", &existing)?,
-                    None => state.db.delete_provider("claude", &provider.id)?,
+                    Some(existing) => state.db.save_provider(&AppType::Claude, &existing)?,
+                    None => state.db.delete_provider(&AppType::Claude, &provider.id)?,
                 }
             }
             return Err(error);

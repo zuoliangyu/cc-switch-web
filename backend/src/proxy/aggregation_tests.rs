@@ -62,7 +62,7 @@ async fn aggregation_preserves_model_and_routing_state_on_success_failure_and_re
             }}),
             None,
         );
-        state.db.save_provider("claude", &provider).unwrap();
+        state.db.save_provider(&AppType::Claude, &provider).unwrap();
         let before = serde_json::to_value(state.status.read().await.clone()).unwrap();
         let body = json!({"model":"chosen-model", "max_tokens":32,"messages":[
             {"role":"user","content":"hello"},
@@ -107,7 +107,10 @@ async fn aggregation_preserves_model_and_routing_state_on_success_failure_and_re
             before
         );
         assert!(state.current_providers.read().await.is_empty());
-        assert_eq!(state.db.get_current_provider("claude").unwrap(), None);
+        assert_eq!(
+            state.db.get_current_provider(&AppType::Claude).unwrap(),
+            None
+        );
         task.abort();
     }
 }

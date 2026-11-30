@@ -521,7 +521,7 @@ impl ProxyService {
 
                 if let Some(provider_id) = provider_id {
                     if let Ok(Some(mut provider)) =
-                        self.db.get_provider_by_id(&provider_id, "claude")
+                        self.db.get_provider_by_id(&provider_id, &AppType::Claude)
                     {
                         if let Some(env) = live_config.get("env").and_then(|v| v.as_object()) {
                             let token_pair = [
@@ -594,7 +594,7 @@ impl ProxyService {
                                 }
 
                                 if let Err(e) = self.db.update_provider_settings_config(
-                                    "claude",
+                                    &AppType::Claude,
                                     &provider_id,
                                     &provider.settings_config,
                                 ) {
@@ -616,7 +616,7 @@ impl ProxyService {
 
                 if let Some(provider_id) = provider_id {
                     if let Ok(Some(mut provider)) =
-                        self.db.get_provider_by_id(&provider_id, "codex")
+                        self.db.get_provider_by_id(&provider_id, &AppType::Codex)
                     {
                         if let Some(token) = live_config
                             .get("auth")
@@ -649,7 +649,7 @@ impl ProxyService {
                             }
 
                             if let Err(e) = self.db.update_provider_settings_config(
-                                "codex",
+                                &AppType::Codex,
                                 &provider_id,
                                 &provider.settings_config,
                             ) {
@@ -668,7 +668,7 @@ impl ProxyService {
 
                 if let Some(provider_id) = provider_id {
                     if let Ok(Some(mut provider)) =
-                        self.db.get_provider_by_id(&provider_id, "gemini")
+                        self.db.get_provider_by_id(&provider_id, &AppType::Gemini)
                     {
                         if let Some(token) = live_config
                             .get("env")
@@ -701,7 +701,7 @@ impl ProxyService {
                             }
 
                             if let Err(e) = self.db.update_provider_settings_config(
-                                "gemini",
+                                &AppType::Gemini,
                                 &provider_id,
                                 &provider.settings_config,
                             ) {
@@ -721,8 +721,9 @@ impl ProxyService {
                         .map_err(|e| format!("获取 Grok Build 当前供应商失败: {e}"))?;
 
                 if let Some(provider_id) = provider_id {
-                    if let Ok(Some(mut provider)) =
-                        self.db.get_provider_by_id(&provider_id, "grokbuild")
+                    if let Ok(Some(mut provider)) = self
+                        .db
+                        .get_provider_by_id(&provider_id, &AppType::GrokBuild)
                     {
                         let live_toml = live_config
                             .get("config")
@@ -743,7 +744,7 @@ impl ProxyService {
                             provider.settings_config["config"] = json!(updated);
                             self.db
                                 .update_provider_settings_config(
-                                    "grokbuild",
+                                    &AppType::GrokBuild,
                                     &provider_id,
                                     &provider.settings_config,
                                 )
@@ -1154,7 +1155,7 @@ impl ProxyService {
         };
 
         self.db
-            .get_provider_by_id(&current_id, app_type.as_str())
+            .get_provider_by_id(&current_id, app_type)
             .map_err(|e| format!("读取 {app_type:?} 当前供应商失败: {e}"))
     }
 
@@ -1506,7 +1507,7 @@ impl ProxyService {
 
         let providers = self
             .db
-            .get_all_providers(app_type.as_str())
+            .get_all_providers(app_type)
             .map_err(|e| format!("读取 {app_type:?} 供应商列表失败: {e}"))?;
 
         let Some(provider) = providers.get(&current_id) else {
@@ -2005,7 +2006,7 @@ impl ProxyService {
         };
         let Some(account_id) = self
             .db
-            .get_provider_by_id(&provider_id, AppType::Codex.as_str())
+            .get_provider_by_id(&provider_id, &AppType::Codex)
             .map_err(|error| error.to_string())?
             .filter(crate::proxy::providers::is_codex_official_provider)
             .and_then(|provider| provider.meta)
@@ -2034,7 +2035,7 @@ impl ProxyService {
         };
         let Some(provider) = self
             .db
-            .get_provider_by_id(&current_id, AppType::Codex.as_str())
+            .get_provider_by_id(&current_id, &AppType::Codex)
             .map_err(|error| format!("读取当前 Codex provider 失败: {error}"))?
         else {
             return Ok(None);
@@ -2101,7 +2102,7 @@ impl ProxyService {
 
         let provider = self
             .db
-            .get_provider_by_id(provider_id, app_type)
+            .get_provider_by_id(provider_id, &app_type_enum)
             .map_err(|e| format!("读取供应商失败: {e}"))?
             .ok_or_else(|| format!("供应商不存在: {provider_id}"))?;
         if provider.has_official_category()
@@ -2114,7 +2115,7 @@ impl ProxyService {
         }
 
         self.db
-            .set_current_provider(app_type_enum.as_str(), provider_id)
+            .set_current_provider(&app_type_enum, provider_id)
             .map_err(|e| format!("更新当前供应商失败: {e}"))?;
 
         // 同步本地 settings（设备级优先）
@@ -3170,8 +3171,9 @@ base_url = \"https://old.example/v1\"
             }),
             ..Default::default()
         });
-        db.save_provider("codex", &provider).unwrap();
-        db.set_current_provider("codex", &provider.id).unwrap();
+        db.save_provider(&AppType::Codex, &provider).unwrap();
+        db.set_current_provider(&AppType::Codex, &provider.id)
+            .unwrap();
         crate::settings::set_current_provider(&AppType::Codex, Some(&provider.id)).unwrap();
 
         service
@@ -3250,8 +3252,9 @@ base_url = \"https://old.example/v1\"
             .await
             .unwrap();
         let current = managed_codex_provider_for_test("current", "old-local-id");
-        db.save_provider("codex", &current).unwrap();
-        db.set_current_provider("codex", &current.id).unwrap();
+        db.save_provider(&AppType::Codex, &current).unwrap();
+        db.set_current_provider(&AppType::Codex, &current.id)
+            .unwrap();
         crate::settings::set_current_provider(&AppType::Codex, Some(&current.id)).unwrap();
         let old_auth = crate::codex_config::codex_managed_oauth_auth_value(
             "workspace",
@@ -3294,7 +3297,7 @@ base_url = \"https://old.example/v1\"
 
         // 改绑到重新登录得到的新本地 ID 后，接管与恢复均正常，恢复写入新账号。
         let rebound = managed_codex_provider_for_test("current", "new-local-id");
-        db.save_provider("codex", &rebound).unwrap();
+        db.save_provider(&AppType::Codex, &rebound).unwrap();
         service.set_takeover_for_app("codex", true).await.unwrap();
         service.set_takeover_for_app("codex", false).await.unwrap();
         let restored = service.read_codex_live().unwrap();
@@ -3449,8 +3452,9 @@ base_url = \"https://old.example/v1\"
                     .unwrap();
             }
             let current = managed_codex_provider_for_test("current", "old-local-id");
-            db.save_provider("codex", &current).unwrap();
-            db.set_current_provider("codex", &current.id).unwrap();
+            db.save_provider(&AppType::Codex, &current).unwrap();
+            db.set_current_provider(&AppType::Codex, &current.id)
+                .unwrap();
             crate::settings::set_current_provider(&AppType::Codex, Some(&current.id)).unwrap();
             service
                 .update_live_backup_from_provider(&AppType::Codex, &current)
@@ -3752,11 +3756,11 @@ base_url = \"https://old.example/v1\"
             None,
         );
 
-        db.save_provider("claude", &provider_a)
+        db.save_provider(&AppType::Claude, &provider_a)
             .expect("save provider a");
-        db.save_provider("claude", &provider_b)
+        db.save_provider(&AppType::Claude, &provider_b)
             .expect("save provider b");
-        db.set_current_provider("claude", "a")
+        db.set_current_provider(&AppType::Claude, "a")
             .expect("set current provider");
         crate::settings::set_current_provider(&AppType::Claude, Some("a"))
             .expect("set local current provider");
@@ -4084,9 +4088,9 @@ model = "gpt-5.1-codex"
             }),
             None,
         );
-        db.save_provider("claude", &provider)
+        db.save_provider(&AppType::Claude, &provider)
             .expect("save provider");
-        db.set_current_provider("claude", "p1")
+        db.set_current_provider(&AppType::Claude, "p1")
             .expect("set current provider");
 
         let live_config = json!({
@@ -4101,7 +4105,7 @@ model = "gpt-5.1-codex"
             .expect("sync");
 
         let updated = db
-            .get_provider_by_id("p1", "claude")
+            .get_provider_by_id("p1", &AppType::Claude)
             .expect("get provider")
             .expect("provider exists");
         let env = updated
@@ -4140,9 +4144,9 @@ model = "gpt-5.1-codex"
             }),
             None,
         );
-        db.save_provider("claude", &provider)
+        db.save_provider(&AppType::Claude, &provider)
             .expect("save provider");
-        db.set_current_provider("claude", "p1")
+        db.set_current_provider(&AppType::Claude, "p1")
             .expect("set current provider");
 
         let live_config = json!({
@@ -4157,7 +4161,7 @@ model = "gpt-5.1-codex"
             .expect("sync");
 
         let updated = db
-            .get_provider_by_id("p1", "claude")
+            .get_provider_by_id("p1", &AppType::Claude)
             .expect("get provider")
             .expect("provider exists");
         let env = updated
@@ -4205,11 +4209,11 @@ model = "gpt-5.1-codex"
             }),
             None,
         );
-        db.save_provider("claude", &provider_a)
+        db.save_provider(&AppType::Claude, &provider_a)
             .expect("save provider a");
-        db.save_provider("claude", &provider_b)
+        db.save_provider(&AppType::Claude, &provider_b)
             .expect("save provider b");
-        db.set_current_provider("claude", "a")
+        db.set_current_provider(&AppType::Claude, "a")
             .expect("set current provider");
 
         // 模拟"已接管"状态：存在 Live 备份（内容不重要，会被热切换更新）

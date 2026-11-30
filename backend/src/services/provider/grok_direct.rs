@@ -169,7 +169,7 @@ pub(crate) fn run_with_edits(
 /// Web 的旧代理尚未使用 mode::current；按设备有效指针取得旧行。
 pub(crate) fn current_provider(db: &Database) -> Result<Option<Provider>, AppError> {
     crate::settings::get_effective_current_provider(db, &AppType::GrokBuild)?
-        .map(|id| db.get_provider_by_id(&id, app()))
+        .map(|id| db.get_provider_by_id(&id, &AppType::GrokBuild))
         .transpose()
         .map(Option::flatten)
 }

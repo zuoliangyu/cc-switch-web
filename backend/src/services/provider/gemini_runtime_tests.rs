@@ -79,7 +79,7 @@ fn switch_and_oauth_keep_global_settings_env_comments_and_credentials_store() {
         "a",
         json!({"env":{"GEMINI_API_KEY":"a-key","GOOGLE_GEMINI_BASE_URL":"https://a.example","DEBUG":"row-ignored"},"config":{"model":{"name":"gemini-test"},"ui":{"theme":"row-ignored"}}}),
     );
-    state.db.save_provider("gemini", &row).unwrap();
+    state.db.save_provider(&AppType::Gemini, &row).unwrap();
     state
         .db
         .set_config_snippet(
@@ -99,7 +99,7 @@ fn switch_and_oauth_keep_global_settings_env_comments_and_credentials_store() {
     );
     let mut official = provider("official", json!({"env":{}}));
     official.category = Some("official".into());
-    state.db.save_provider("gemini", &official).unwrap();
+    state.db.save_provider(&AppType::Gemini, &official).unwrap();
     ProviderService::switch(state, AppType::Gemini, "official").unwrap();
     assert!(!env().contains("GEMINI_API_KEY"));
     assert!(env().contains("DEBUG=1"));
@@ -113,7 +113,7 @@ fn switch_and_oauth_keep_global_settings_env_comments_and_credentials_store() {
     assert_eq!(
         state
             .db
-            .get_provider_by_id("a", "gemini")
+            .get_provider_by_id("a", &AppType::Gemini)
             .unwrap()
             .unwrap()
             .settings_config,
@@ -137,7 +137,7 @@ fn corrupt_second_file_blocks_both_files_and_first_file_interruption_recovers() 
     assert_eq!(env(), before_env);
     assert!(state
         .db
-        .get_provider_by_id("a", "gemini")
+        .get_provider_by_id("a", &AppType::Gemini)
         .unwrap()
         .is_none());
     seed_live();
@@ -159,7 +159,7 @@ fn inactive_editor_changes_globals_but_conflicting_second_file_blocks_env_change
     let state = &fixture.state;
     seed_live();
     let row = provider("b", json!({"env":{"GEMINI_API_KEY":"b-key"}}));
-    state.db.save_provider("gemini", &row).unwrap();
+    state.db.save_provider(&AppType::Gemini, &row).unwrap();
     let base = ProviderService::gemini_editor_view(state, &row.settings_config, None)
         .unwrap()
         .settings;
@@ -190,7 +190,7 @@ fn inactive_editor_changes_globals_but_conflicting_second_file_blocks_env_change
     assert_eq!(
         state
             .db
-            .get_provider_by_id("b", "gemini")
+            .get_provider_by_id("b", &AppType::Gemini)
             .unwrap()
             .unwrap()
             .settings_config,

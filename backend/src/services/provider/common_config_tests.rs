@@ -68,9 +68,12 @@ fn claude_switch_freezes_legacy_snippet_and_does_not_backfill() {
         .unwrap();
     let a = provider("a", json!({"env": {"ANTHROPIC_AUTH_TOKEN": "a-key"}}));
     let b = provider("b", json!({"env": {"ANTHROPIC_AUTH_TOKEN": "b-key"}}));
-    state.db.save_provider("claude", &a).unwrap();
-    state.db.save_provider("claude", &b).unwrap();
-    state.db.set_current_provider("claude", "a").unwrap();
+    state.db.save_provider(&AppType::Claude, &a).unwrap();
+    state.db.save_provider(&AppType::Claude, &b).unwrap();
+    state
+        .db
+        .set_current_provider(&AppType::Claude, "a")
+        .unwrap();
     crate::settings::set_current_provider(&AppType::Claude, Some("a")).unwrap();
     let mut live = old.clone();
     live["env"]["ANTHROPIC_AUTH_TOKEN"] = json!("a-key");
@@ -80,7 +83,11 @@ fn claude_switch_freezes_legacy_snippet_and_does_not_backfill() {
     crate::config::write_json_file(&crate::config::get_claude_settings_path(), &live).unwrap();
 
     ProviderService::switch(state, AppType::Claude, "b").unwrap();
-    let saved = state.db.get_provider_by_id("a", "claude").unwrap().unwrap();
+    let saved = state
+        .db
+        .get_provider_by_id("a", &AppType::Claude)
+        .unwrap()
+        .unwrap();
     assert_eq!(saved.settings_config, a.settings_config);
     let next: Value =
         crate::config::read_json_file(&crate::config::get_claude_settings_path()).unwrap();

@@ -93,10 +93,14 @@ fn add_without_switching_keeps_the_first_provider_inactive() {
 
     assert!(state
         .db
-        .get_provider_by_id("link", "claude")
+        .get_provider_by_id("link", &AppType::Claude)
         .unwrap()
         .is_some());
-    assert!(state.db.get_current_provider("claude").unwrap().is_none());
+    assert!(state
+        .db
+        .get_current_provider(&AppType::Claude)
+        .unwrap()
+        .is_none());
     assert_eq!(read_live(), json!({"env":{"DEBUG":"1"}}));
     // 同一个 ID 不能被覆盖
     assert!(ProviderService::add_without_switching(state, AppType::Claude, row).is_err());
@@ -118,8 +122,8 @@ fn switching_preserves_globals_and_removes_only_owned_exclusive_values() {
         json!({"env":{"ANTHROPIC_AUTH_TOKEN":"a-key","ENABLE_TOOL_SEARCH":"false","CLAUDE_CODE_DISABLE_ARTIFACT":"1"},"hooks":{"Stop":["ignored"]}}),
     );
     let b = provider("b", json!({"env":{"ANTHROPIC_AUTH_TOKEN":"b-key"}}));
-    state.db.save_provider("claude", &a).unwrap();
-    state.db.save_provider("claude", &b).unwrap();
+    state.db.save_provider(&AppType::Claude, &a).unwrap();
+    state.db.save_provider(&AppType::Claude, &b).unwrap();
     ProviderService::switch(state, AppType::Claude, "a").unwrap();
     let mut live = read_live();
     live["env"]["ENABLE_TOOL_SEARCH"] = json!("user-custom");
@@ -133,7 +137,7 @@ fn switching_preserves_globals_and_removes_only_owned_exclusive_values() {
     assert_eq!(
         state
             .db
-            .get_provider_by_id("a", "claude")
+            .get_provider_by_id("a", &AppType::Claude)
             .unwrap()
             .unwrap()
             .settings_config,
@@ -141,7 +145,7 @@ fn switching_preserves_globals_and_removes_only_owned_exclusive_values() {
     );
     let mut official = provider("official", json!({"env":{}}));
     official.category = Some("official".into());
-    state.db.save_provider("claude", &official).unwrap();
+    state.db.save_provider(&AppType::Claude, &official).unwrap();
     ProviderService::switch(state, AppType::Claude, "official").unwrap();
     assert!(read_live()["env"].get("ANTHROPIC_AUTH_TOKEN").is_none());
     assert_eq!(read_live()["env"]["DEBUG"], "1");
@@ -156,7 +160,7 @@ fn editor_saves_inactive_globals_without_switching_and_refuses_concurrent_change
     let a = provider("a", json!({"env":{"ANTHROPIC_AUTH_TOKEN":"a-key"}}));
     ProviderService::add(state, AppType::Claude, a, true).unwrap();
     let b = provider("b", json!({"env":{"ANTHROPIC_AUTH_TOKEN":"b-key"}}));
-    state.db.save_provider("claude", &b).unwrap();
+    state.db.save_provider(&AppType::Claude, &b).unwrap();
     let base = ProviderService::claude_editor_view(state, &b.settings_config)
         .unwrap()
         .settings;
@@ -181,7 +185,7 @@ fn editor_saves_inactive_globals_without_switching_and_refuses_concurrent_change
     assert_eq!(
         state
             .db
-            .get_provider_by_id("b", "claude")
+            .get_provider_by_id("b", &AppType::Claude)
             .unwrap()
             .unwrap()
             .settings_config,
@@ -217,7 +221,7 @@ fn corrupt_live_rolls_back_new_row_and_interrupted_first_save_recovers() {
     assert!(ProviderService::add(state, AppType::Claude, row.clone(), true).is_err());
     assert!(state
         .db
-        .get_provider_by_id("a", "claude")
+        .get_provider_by_id("a", &AppType::Claude)
         .unwrap()
         .is_none());
     assert_eq!(
@@ -234,7 +238,7 @@ fn corrupt_live_rolls_back_new_row_and_interrupted_first_save_recovers() {
     );
     assert!(state
         .db
-        .get_provider_by_id("a", "claude")
+        .get_provider_by_id("a", &AppType::Claude)
         .unwrap()
         .is_some());
     assert_eq!(read_live()["hooks"], json!({"Stop":[]}));
@@ -273,8 +277,11 @@ fn editing_taken_over_provider_commits_globals_and_proxy_keys_together() {
     let fixture = Fixture::new();
     let state = &fixture.state;
     let row = provider("a", json!({"env":{"ANTHROPIC_AUTH_TOKEN":"real-key"}}));
-    state.db.save_provider("claude", &row).unwrap();
-    state.db.set_current_provider("claude", "a").unwrap();
+    state.db.save_provider(&AppType::Claude, &row).unwrap();
+    state
+        .db
+        .set_current_provider(&AppType::Claude, "a")
+        .unwrap();
     crate::settings::set_current_provider(&AppType::Claude, Some("a")).unwrap();
     futures::executor::block_on(
         state
@@ -355,7 +362,11 @@ fn claude_editor_global_settings_reach_account_dirs() {
     )
     .expect("write account store");
 
-    let row = state.db.get_provider_by_id("a", "claude").unwrap().unwrap();
+    let row = state
+        .db
+        .get_provider_by_id("a", &AppType::Claude)
+        .unwrap()
+        .unwrap();
     let base = ProviderService::claude_editor_view(state, &row.settings_config)
         .unwrap()
         .settings;

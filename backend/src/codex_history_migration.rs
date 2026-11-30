@@ -1,5 +1,6 @@
 //! Codex 历史会话归桶迁移，以及官方会话的可选统一与账本恢复。
 
+use crate::app_config::AppType;
 use crate::codex_config::{
     get_codex_config_dir, read_codex_config_text, CC_SWITCH_CODEX_MODEL_PROVIDER_ID,
     CC_SWITCH_CODEX_OFFICIAL_PROXY_PROVIDER_ID,
@@ -638,7 +639,7 @@ fn migrate_provider_templates_to_custom(
     db: &Database,
     backup_root: &Path,
 ) -> Result<ProviderTemplateMigrationOutcome, AppError> {
-    let providers = db.get_all_providers("codex")?;
+    let providers = db.get_all_providers(&AppType::Codex)?;
     let mut migrated_provider_ids = Vec::new();
 
     for (_, provider) in providers {
@@ -666,7 +667,7 @@ fn migrate_provider_templates_to_custom(
         };
         backup_provider_settings_config(&provider.id, &provider.settings_config, backup_root)?;
         settings_object.insert("config".to_string(), Value::String(migrated_config));
-        db.update_provider_settings_config("codex", &provider.id, &settings)?;
+        db.update_provider_settings_config(&AppType::Codex, &provider.id, &settings)?;
         migrated_provider_ids.push(provider.id);
     }
 

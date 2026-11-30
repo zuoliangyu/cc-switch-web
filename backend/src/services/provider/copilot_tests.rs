@@ -170,7 +170,7 @@ fn copilot_legacy_env_cards_are_converted_on_list() {
         },"reasoningEffort":"low"}),
         None,
     );
-    state.db.save_provider("copilot", &legacy).unwrap();
+    state.db.save_provider(&AppType::Copilot, &legacy).unwrap();
     let listed = ProviderService::list(state, AppType::Copilot).unwrap();
     let card = &listed["old"].settings_config;
     assert_eq!(card["provider"]["baseUrl"], "https://example.com/v1");
@@ -185,7 +185,7 @@ fn copilot_legacy_env_cards_are_converted_on_list() {
     // 转换结果写回库里，之后「添加」就写进 providers.json。
     let saved = state
         .db
-        .get_provider_by_id("old", "copilot")
+        .get_provider_by_id("old", &AppType::Copilot)
         .unwrap()
         .unwrap();
     assert_eq!(saved.settings_config, *card);
@@ -209,7 +209,7 @@ fn copilot_import_uses_the_signed_in_model_only_when_present() {
     )
     .unwrap();
     assert!(ProviderService::import_default_config(state, AppType::Copilot).unwrap());
-    let providers = state.db.get_all_providers("copilot").unwrap();
+    let providers = state.db.get_all_providers(&AppType::Copilot).unwrap();
     let imported = &providers["default"];
     assert_eq!(imported.category.as_deref(), Some("official"));
     assert_eq!(imported.name, "GitHub Copilot");

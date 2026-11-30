@@ -51,7 +51,9 @@ impl ProviderService {
         let _guard =
             futures::executor::block_on(state.proxy_service.lock_switch_for_app("grokbuild"));
         crate::mode::operation::settle(&state.db, "grokbuild")?;
-        let existing = state.db.get_provider_by_id(&provider.id, "grokbuild")?;
+        let existing = state
+            .db
+            .get_provider_by_id(&provider.id, &AppType::GrokBuild)?;
         if !add && existing.is_none() {
             return Err(AppError::Message(format!("供应商 {} 不存在", provider.id)));
         }
@@ -93,7 +95,7 @@ impl ProviderService {
             .meta
             .get_or_insert_with(Default::default)
             .common_config_enabled = Some(true);
-        state.db.save_provider("grokbuild", &provider)?;
+        state.db.save_provider(&AppType::GrokBuild, &provider)?;
         let written = (|| {
             if futures::executor::block_on(crate::mode::controller::reapply_after_save_locked(
                 state,
@@ -145,8 +147,10 @@ impl ProviderService {
                     }
                 }
                 match existing {
-                    Some(row) => state.db.save_provider("grokbuild", &row)?,
-                    None => state.db.delete_provider("grokbuild", &provider.id)?,
+                    Some(row) => state.db.save_provider(&AppType::GrokBuild, &row)?,
+                    None => state
+                        .db
+                        .delete_provider(&AppType::GrokBuild, &provider.id)?,
                 }
             }
             return Err(error);

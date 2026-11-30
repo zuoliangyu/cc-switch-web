@@ -67,7 +67,10 @@ fn row(id: &str) -> Provider {
 fn setup() -> Fixture {
     let f = Fixture::new();
     for id in ["a", "b"] {
-        f.state.db.save_provider("claude", &row(id)).unwrap();
+        f.state
+            .db
+            .save_provider(&AppType::Claude, &row(id))
+            .unwrap();
     }
     claude_direct::switch_to(&f.state.db, None, &row("a")).unwrap();
     f.state
@@ -292,7 +295,7 @@ async fn codex_aggregation_publishes_each_model_and_sinks_window_per_provider() 
             json!({"auth":{"OPENAI_API_KEY":"test-key"},"config":format!("model_provider = \"{id}\"\nmodel = \"{id}-model\"\nmodel_context_window = {window}\n[model_providers.{id}]\nbase_url = \"https://{id}.example/v1\"\nwire_api = \"responses\"\n")}),
             None,
         );
-        state.db.save_provider("codex", &row).unwrap();
+        state.db.save_provider(&AppType::Codex, &row).unwrap();
     }
     let a = provider(state, &AppType::Codex, "a").unwrap();
     codex_direct::write_direct(state, None, &a, true, None).unwrap();
@@ -334,7 +337,7 @@ async fn unchanged_route_contract_does_not_read_or_rewrite_client_file() {
     // 名字也一样：`/model` 的说明带供应商名，名字不同契约就不同（上游 2e2a59cc）。
     let mut b = row("b");
     b.name = "a".into();
-    state.db.save_provider("claude", &b).unwrap();
+    state.db.save_provider(&AppType::Claude, &b).unwrap();
     let mut global = state.db.get_global_proxy_config().await.unwrap();
     global.listen_port = 0;
     state.db.update_global_proxy_config(global).await.unwrap();
@@ -433,7 +436,11 @@ async fn failover_updates_route_only_and_late_results_cannot_replace_aggregation
     let manager = crate::proxy::failover_switch::FailoverSwitchManager::new(state.db.clone());
     assert!(manager.try_switch("claude", "b", "b").await.unwrap());
     assert_eq!(
-        state.db.get_current_provider("claude").unwrap().as_deref(),
+        state
+            .db
+            .get_current_provider(&AppType::Claude)
+            .unwrap()
+            .as_deref(),
         Some("a")
     );
     assert_eq!(
@@ -533,7 +540,11 @@ async fn editing_aggregation_route_commits_global_edits_and_contract_together() 
         "ccs-claude-b--new-model"
     );
     assert_eq!(
-        state.db.get_current_provider("claude").unwrap().as_deref(),
+        state
+            .db
+            .get_current_provider(&AppType::Claude)
+            .unwrap()
+            .as_deref(),
         Some("a")
     );
     assert!(state
@@ -563,7 +574,11 @@ async fn provider_switch_in_proxy_mode_changes_route_without_replacing_direct() 
         Some("b")
     );
     assert_eq!(
-        state.db.get_current_provider("claude").unwrap().as_deref(),
+        state
+            .db
+            .get_current_provider(&AppType::Claude)
+            .unwrap()
+            .as_deref(),
         Some("a")
     );
     exit(state, &AppType::Claude).await.unwrap();
@@ -585,7 +600,7 @@ async fn codex_member_editor_conflict_keeps_catalog_and_success_republishes_memb
             json!({"auth":{"OPENAI_API_KEY":"test-key"}, "config":format!("model_provider = '{id}'\nmodel = '{id}-model'\n[model_providers.{id}]\nbase_url = 'https://{id}.example/v1'\nwire_api = 'responses'\n")}),
             None,
         );
-        state.db.save_provider("codex", &row).unwrap();
+        state.db.save_provider(&AppType::Codex, &row).unwrap();
     }
     let a = provider(state, &AppType::Codex, "a").unwrap();
     codex_direct::write_direct(state, None, &a, true, None).unwrap();
@@ -663,7 +678,11 @@ async fn codex_member_editor_conflict_keeps_catalog_and_success_republishes_memb
         .unwrap()
         .is_none());
     assert_eq!(
-        state.db.get_current_provider("codex").unwrap().as_deref(),
+        state
+            .db
+            .get_current_provider(&AppType::Codex)
+            .unwrap()
+            .as_deref(),
         Some("a")
     );
     exit(state, &AppType::Codex).await.unwrap();
@@ -691,7 +710,7 @@ async fn gemini_and_grok_editors_keep_proxy_contract_while_updating_globals() {
             state
                 .db
                 .save_provider(
-                    app.as_str(),
+                    &app,
                     &Provider::with_id(id.into(), id.into(), settings, None),
                 )
                 .unwrap();
@@ -758,11 +777,7 @@ async fn gemini_and_grok_editors_keep_proxy_contract_while_updating_globals() {
         ProviderService::sync_current_provider_for_app(state, app.clone()).unwrap();
         assert_eq!(ProviderService::current(state, app.clone()).unwrap(), "b");
         assert_eq!(
-            state
-                .db
-                .get_current_provider(app.as_str())
-                .unwrap()
-                .as_deref(),
+            state.db.get_current_provider(&app).unwrap().as_deref(),
             Some("a")
         );
         assert!(state.db.get_live_backup(&app).await.unwrap().is_none());
@@ -870,7 +885,7 @@ async fn official_codex_routing_keeps_history_bucket_and_detects_only_our_proxy(
             None,
         );
         official.category = Some("official".into());
-        state.db.save_provider("codex", &official).unwrap();
+        state.db.save_provider(&AppType::Codex, &official).unwrap();
         ProviderService::switch(state, AppType::Codex, "official").unwrap();
         let path = crate::codex_config::get_codex_config_path();
         let selector = || {
@@ -954,7 +969,7 @@ async fn codex_detaching_and_attaching_keep_the_login_next_to_a_third_party_rout
         json!({"auth":{"OPENAI_API_KEY":"test-key"},"config":"model_provider = \"a\"\nmodel = \"a-model\"\n[model_providers.a]\nbase_url = \"https://a.example/v1\"\nwire_api = \"responses\"\n"}),
         None,
     );
-    state.db.save_provider("codex", &row).unwrap();
+    state.db.save_provider(&AppType::Codex, &row).unwrap();
     // 直连到第三方前 auth.json 里的登录被暂存走（保留开关关着）。
     let path = crate::codex_config::get_codex_auth_path();
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -1012,8 +1027,8 @@ async fn codex_third_party_route_uses_the_built_in_openai_bucket_while_logged_in
     state.db.update_global_proxy_config(global).await.unwrap();
     let a = codex_native_row("a", "", "");
     let b = codex_native_row("b", "", "");
-    state.db.save_provider("codex", &a).unwrap();
-    state.db.save_provider("codex", &b).unwrap();
+    state.db.save_provider(&AppType::Codex, &a).unwrap();
+    state.db.save_provider(&AppType::Codex, &b).unwrap();
     let auth_path = crate::codex_config::get_codex_auth_path();
     std::fs::create_dir_all(auth_path.parent().unwrap()).unwrap();
     std::fs::write(&auth_path, chatgpt_login("acct").to_string()).unwrap();
@@ -1067,7 +1082,7 @@ async fn codex_third_party_route_keeps_the_custom_table_when_openai_cannot_carry
         global.listen_port = 0;
         state.db.update_global_proxy_config(global).await.unwrap();
         let row = codex_native_row("a", "", table_extra);
-        state.db.save_provider("codex", &row).unwrap();
+        state.db.save_provider(&AppType::Codex, &row).unwrap();
         let auth_path = crate::codex_config::get_codex_auth_path();
         std::fs::create_dir_all(auth_path.parent().unwrap()).unwrap();
         std::fs::write(&auth_path, chatgpt_login("acct").to_string()).unwrap();
@@ -1119,10 +1134,10 @@ async fn codex_paused_official_login_writes_a_login_free_custom_table() {
         None,
     );
     official.category = Some("official".into());
-    state.db.save_provider("codex", &official).unwrap();
+    state.db.save_provider(&AppType::Codex, &official).unwrap();
     state
         .db
-        .save_provider("codex", &codex_native_row("a", "", ""))
+        .save_provider(&AppType::Codex, &codex_native_row("a", "", ""))
         .unwrap();
     let auth_path = crate::codex_config::get_codex_auth_path();
     std::fs::create_dir_all(auth_path.parent().unwrap()).unwrap();
@@ -1187,10 +1202,10 @@ fn codex_native_row(id: &str, extra: &str, table_extra: &str) -> Provider {
 async fn codex_stack_fixture(route: Provider) -> Fixture {
     let f = Fixture::new();
     let state = &f.state;
-    state.db.save_provider("codex", &route).unwrap();
+    state.db.save_provider(&AppType::Codex, &route).unwrap();
     state
         .db
-        .save_provider("codex", &codex_native_row("b", "", ""))
+        .save_provider(&AppType::Codex, &codex_native_row("b", "", ""))
         .unwrap();
     codex_direct::write_direct(state, None, &route, true, None).unwrap();
     let mut global = state.db.get_global_proxy_config().await.unwrap();
@@ -1433,7 +1448,7 @@ async fn claude_route_keeps_api_key_rows_off_the_local_hop() {
         json!({"env":{"ANTHROPIC_BASE_URL":"https://opencode.ai/zen/go","ANTHROPIC_API_KEY":"sk-go"}}),
         None,
     );
-    state.db.save_provider("claude", &go).unwrap();
+    state.db.save_provider(&AppType::Claude, &go).unwrap();
     enter(state, &AppType::Claude, Some("go")).await.unwrap();
     let live: Value =
         serde_json::from_slice(&std::fs::read(crate::config::get_claude_settings_path()).unwrap())
@@ -1478,7 +1493,7 @@ async fn route_switch_results_follow_the_applied_mode() {
     // c 和 a 同名：`/model` 的说明带供应商名，其余字段走本地路由，契约和 a 一样。
     let mut c = row("c");
     c.name = "a".into();
-    state.db.save_provider("claude", &c).unwrap();
+    state.db.save_provider(&AppType::Claude, &c).unwrap();
     let path = crate::config::get_claude_settings_path();
     let unchanged = std::fs::read(&path).unwrap();
     for _ in 0..2 {

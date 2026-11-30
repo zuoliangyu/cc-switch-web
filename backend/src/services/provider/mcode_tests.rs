@@ -67,7 +67,11 @@ fn adding_an_mcode_provider_rejects_a_key_already_in_use() {
         assert!(ProviderService::add(state, AppType::Mcode, provider(id), true).is_err());
     }
     assert_eq!(fs::read_to_string(&path).unwrap(), native);
-    assert!(state.db.get_all_providers("mcode").unwrap().is_empty());
+    assert!(state
+        .db
+        .get_all_providers(&AppType::Mcode)
+        .unwrap()
+        .is_empty());
 
     // Neither is a row that only lives in the database.
     ProviderService::add(state, AppType::Mcode, provider("fresh"), false).unwrap();
@@ -77,7 +81,7 @@ fn adding_an_mcode_provider_rejects_a_key_already_in_use() {
     assert_eq!(
         state
             .db
-            .get_provider_by_id("fresh", "mcode")
+            .get_provider_by_id("fresh", &AppType::Mcode)
             .unwrap()
             .unwrap()
             .name,
@@ -120,7 +124,7 @@ fn concurrent_mcode_adds_with_one_key_leave_exactly_one_winner() {
     assert_eq!(
         state
             .db
-            .get_provider_by_id("same", "mcode")
+            .get_provider_by_id("same", &AppType::Mcode)
             .unwrap()
             .unwrap()
             .name,

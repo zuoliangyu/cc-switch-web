@@ -19,7 +19,7 @@ pub async fn stream_check_provider_internal(
 ) -> Result<StreamCheckResult, AppError> {
     let config = state.db.get_stream_check_config()?;
 
-    let providers = state.db.get_all_providers(app_type.as_str())?;
+    let providers = state.db.get_all_providers(&app_type)?;
     let provider = providers
         .get(provider_id)
         .ok_or_else(|| AppError::Message(format!("供应商 {provider_id} 不存在")))?;
@@ -58,12 +58,12 @@ pub async fn stream_check_all_providers_internal(
     proxy_targets_only: bool,
 ) -> Result<Vec<(String, StreamCheckResult)>, AppError> {
     let config = state.db.get_stream_check_config()?;
-    let providers = state.db.get_all_providers(app_type.as_str())?;
+    let providers = state.db.get_all_providers(&app_type)?;
 
     let mut results = Vec::new();
     let allowed_ids: Option<HashSet<String>> = if proxy_targets_only {
         let mut ids = HashSet::new();
-        if let Ok(Some(current_id)) = state.db.get_current_provider(app_type.as_str()) {
+        if let Ok(Some(current_id)) = state.db.get_current_provider(&app_type) {
             ids.insert(current_id);
         }
         if let Ok(queue) = state.db.get_failover_queue(&app_type) {

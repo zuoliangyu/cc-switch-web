@@ -313,7 +313,7 @@ impl ProfileService {
             }
 
             if let Some(Some(target_id)) = payload.providers.get(app) {
-                let providers = state.db.get_all_providers(app_str)?;
+                let providers = state.db.get_all_providers(app)?;
                 if !providers.contains_key(target_id) {
                     warnings.push(format!(
                         "[{app_str}] provider '{target_id}' no longer exists, skipped"

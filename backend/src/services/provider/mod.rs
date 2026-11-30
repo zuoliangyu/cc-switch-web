@@ -145,10 +145,7 @@ pub fn reapply_current_codex_official_live(state: &AppState) -> Result<bool, App
     else {
         return Ok(false);
     };
-    let Some(provider) = state
-        .db
-        .get_provider_by_id(&current_id, AppType::Codex.as_str())?
-    else {
+    let Some(provider) = state.db.get_provider_by_id(&current_id, &AppType::Codex)? else {
         return Ok(false);
     };
     if !crate::proxy::providers::is_codex_official_provider(&provider) {
@@ -299,7 +296,7 @@ mod tests {
         assert!(ProviderService::sync_universal_to_apps(&state, "icon").is_err());
         assert!(state
             .db
-            .get_provider_by_id("universal-claude-icon", "claude")
+            .get_provider_by_id("universal-claude-icon", &AppType::Claude)
             .unwrap()
             .is_none());
     }
@@ -331,7 +328,10 @@ mod tests {
         ProviderService::sync_universal_to_apps(&state, &universal.id).unwrap();
 
         let mut expected = Vec::new();
-        for (index, app) in ["claude", "codex", "gemini"].iter().enumerate() {
+        for (index, app) in [AppType::Claude, AppType::Codex, AppType::Gemini]
+            .iter()
+            .enumerate()
+        {
             let id = format!("universal-{app}-metadata");
             let mut child = state.db.get_provider_by_id(&id, app).unwrap().unwrap();
             assert_eq!(
@@ -340,7 +340,7 @@ mod tests {
             );
             child.meta = Some(
                 serde_json::from_value(json!({
-                    "usage_script": {"enabled": true, "language": "javascript", "code": app,
+                    "usage_script": {"enabled": true, "language": "javascript", "code": app.as_str(),
                         "apiKey": "usage-only-key", "autoQueryInterval": 15},
                     "commonConfigEnabled": false,
                     "endpointAutoSelect": true
@@ -349,7 +349,7 @@ mod tests {
             );
             child.created_at = Some(123 + index as i64);
             child.sort_index = Some(10 + index);
-            child.settings_config["local_setting"] = json!(app);
+            child.settings_config["local_setting"] = json!(app.as_str());
             state.db.save_provider(app, &child).unwrap();
             expected.push(child);
         }
@@ -362,7 +362,10 @@ mod tests {
             universal.meta = parent_meta;
             state.db.save_universal_provider(&universal).unwrap();
             ProviderService::sync_universal_to_apps(&state, &universal.id).unwrap();
-            for (app, before) in ["claude", "codex", "gemini"].iter().zip(&expected) {
+            for (app, before) in [AppType::Claude, AppType::Codex, AppType::Gemini]
+                .iter()
+                .zip(&expected)
+            {
                 let after = state
                     .db
                     .get_provider_by_id(&before.id, app)
@@ -376,7 +379,7 @@ mod tests {
                 assert_eq!(after.created_at, before.created_at, "{app}");
                 assert_eq!(after.sort_index, before.sort_index, "{app}");
                 assert_eq!(after.name, "Updated");
-                assert_eq!(after.settings_config["local_setting"], json!(app));
+                assert_eq!(after.settings_config["local_setting"], json!(app.as_str()));
             }
         }
     }
@@ -404,9 +407,9 @@ mod tests {
             }),
             None,
         );
-        db.save_provider("claude", &original)
+        db.save_provider(&AppType::Claude, &original)
             .expect("save provider");
-        db.set_current_provider("claude", "p1")
+        db.set_current_provider(&AppType::Claude, "p1")
             .expect("set current provider");
         crate::settings::set_current_provider(&AppType::Claude, Some("p1"))
             .expect("set local current provider");
@@ -448,9 +451,9 @@ mod tests {
             }),
             None,
         );
-        db.save_provider("claude", &original)
+        db.save_provider(&AppType::Claude, &original)
             .expect("save provider");
-        db.set_current_provider("claude", "p1")
+        db.set_current_provider(&AppType::Claude, "p1")
             .expect("set current provider");
         crate::settings::set_current_provider(&AppType::Claude, Some("p1"))
             .expect("set local current provider");
@@ -506,9 +509,9 @@ mod tests {
             }),
             None,
         );
-        db.save_provider("claude", &original)
+        db.save_provider(&AppType::Claude, &original)
             .expect("save provider");
-        db.set_current_provider("claude", "p1")
+        db.set_current_provider(&AppType::Claude, "p1")
             .expect("set current provider");
         crate::settings::set_current_provider(&AppType::Claude, Some("p1"))
             .expect("set local current provider");
@@ -570,11 +573,11 @@ mod tests {
                 .expect("claude child provider");
             state
                 .db
-                .save_provider("claude", &child)
+                .save_provider(&AppType::Claude, &child)
                 .expect("seed child provider");
             state
                 .db
-                .set_current_provider("claude", &child.id)
+                .set_current_provider(&AppType::Claude, &child.id)
                 .expect("set current child");
             crate::settings::set_current_provider(&AppType::Claude, Some(&child.id))
                 .expect("set local current child");
@@ -768,9 +771,9 @@ base_url = "http://localhost:8080"
             json!({ "env": { "ANTHROPIC_AUTH_TOKEN": "token-b" } }),
             None,
         );
-        db.save_provider("claude", &provider_a).unwrap();
-        db.save_provider("claude", &provider_b).unwrap();
-        db.set_current_provider("claude", "a").unwrap();
+        db.save_provider(&AppType::Claude, &provider_a).unwrap();
+        db.save_provider(&AppType::Claude, &provider_b).unwrap();
+        db.set_current_provider(&AppType::Claude, "a").unwrap();
         crate::settings::set_current_provider(&AppType::Claude, Some("a")).unwrap();
         futures::executor::block_on(db.save_live_backup(
             &AppType::Claude,
@@ -850,7 +853,7 @@ base_url = "http://localhost:8080"
         assert_eq!(updated_live["tokens"]["access_token"], "access-two");
         assert_eq!(updated_live["tokens"]["refresh_token"], "refresh-two");
         let stored = db
-            .get_provider_by_id("team-follow-login", "codex")
+            .get_provider_by_id("team-follow-login", &AppType::Codex)
             .unwrap()
             .unwrap();
         assert_eq!(stored.settings_config["auth"], json!({}));
@@ -900,7 +903,7 @@ base_url = "http://localhost:8080"
                     .unwrap();
             });
             let current = managed_codex_provider("current", "old-local-id");
-            state.db.save_provider("codex", &current).unwrap();
+            state.db.save_provider(&AppType::Codex, &current).unwrap();
             ProviderService::switch(&state, AppType::Codex, &current.id).unwrap();
             let live: Value =
                 crate::config::read_json_file(&crate::codex_config::get_codex_auth_path()).unwrap();
@@ -922,7 +925,7 @@ base_url = "http://localhost:8080"
             });
 
             let stale = managed_codex_provider("stale", "old-local-id");
-            state.db.save_provider("codex", &stale).unwrap();
+            state.db.save_provider(&AppType::Codex, &stale).unwrap();
             let error = ProviderService::switch(&state, AppType::Codex, &stale.id)
                 .unwrap_err()
                 .to_string();
@@ -939,7 +942,7 @@ base_url = "http://localhost:8080"
             if rebind {
                 ProviderService::update(&state, AppType::Codex, None, target.clone()).unwrap();
             } else {
-                state.db.save_provider("codex", &target).unwrap();
+                state.db.save_provider(&AppType::Codex, &target).unwrap();
                 ProviderService::switch(&state, AppType::Codex, &target.id).unwrap();
             }
             let auth: Value =
@@ -991,7 +994,7 @@ base_url = "http://localhost:8080"
                     .unwrap();
             });
             let current = managed_codex_provider("current", "old");
-            state.db.save_provider("codex", &current).unwrap();
+            state.db.save_provider(&AppType::Codex, &current).unwrap();
             ProviderService::switch(&state, AppType::Codex, "current").unwrap();
             let mut auth: Value =
                 crate::config::read_json_file(&crate::codex_config::get_codex_auth_path()).unwrap();
@@ -1026,7 +1029,7 @@ base_url = "http://localhost:8080"
                 }),
                 None,
             );
-            state.db.save_provider("codex", &target).unwrap();
+            state.db.save_provider(&AppType::Codex, &target).unwrap();
             let before = crate::codex_config::CodexLiveStateSnapshot::capture().unwrap();
             let result = ProviderService::switch(&restarted, AppType::Codex, "target");
             if corrupt {
@@ -1036,7 +1039,11 @@ base_url = "http://localhost:8080"
                     before
                 );
                 assert_eq!(
-                    state.db.get_current_provider("codex").unwrap().as_deref(),
+                    state
+                        .db
+                        .get_current_provider(&AppType::Codex)
+                        .unwrap()
+                        .as_deref(),
                     Some("current")
                 );
             } else {
@@ -1618,7 +1625,8 @@ command = "legacy-cmd"
             }),
             None,
         );
-        db.save_provider("gemini", &provider).expect("provider");
+        db.save_provider(&AppType::Gemini, &provider)
+            .expect("provider");
 
         ProviderService::scrub_leaked_gemini_common_config(&state)
             .await
@@ -1633,7 +1641,7 @@ command = "legacy-cmd"
             json!({ "GEMINI_TIMEOUT_MS": "30000" })
         );
         let cleaned = db
-            .get_provider_by_id("victim", "gemini")
+            .get_provider_by_id("victim", &AppType::Gemini)
             .expect("read provider")
             .expect("provider exists");
         assert!(cleaned.settings_config["env"]
@@ -1892,7 +1900,7 @@ impl ProviderService {
             } else {
                 crate::mcode_config::get_providers()?
             };
-            let mut saved = state.db.get_all_providers(app_type.as_str())?;
+            let mut saved = state.db.get_all_providers(&app_type)?;
             let nicknames = if app_type == AppType::Kimi {
                 crate::services::kimi_oauth::account_nicknames()
             } else {
@@ -1921,20 +1929,21 @@ impl ProviderService {
                         nicknames.get(id).map(String::as_str),
                     );
                 }
-                state.db.save_provider(app_type.as_str(), provider)?;
+                state.db.save_provider(&app_type, provider)?;
             }
             return Ok(saved);
         }
-        state.db.get_all_providers(app_type.as_str())
+        state.db.get_all_providers(&app_type)
     }
 
     /// GitHub Copilot CLI 的列表：自带模型卡和 `providers.json` 合并（文件里有、库里没有的
     /// 显示成卡片；库里有的用文件里的 provider / models 覆盖，保留卡片自己的推理强度）。
     /// 官方卡不参与合并，永远不是「已添加」。旧版环境变量形状的自带模型卡就地转成新形状。
     fn list_copilot(state: &AppState) -> Result<IndexMap<String, Provider>, AppError> {
-        let app = AppType::Copilot.as_str();
-        let _guard = futures::executor::block_on(state.proxy_service.lock_switch_for_app(app));
-        let mut saved = state.db.get_all_providers(app)?;
+        let app = AppType::Copilot;
+        let _guard =
+            futures::executor::block_on(state.proxy_service.lock_switch_for_app(app.as_str()));
+        let mut saved = state.db.get_all_providers(&app)?;
         let native = match crate::copilot_config::get_providers() {
             Ok(native) => native,
             Err(error) => {
@@ -1977,7 +1986,7 @@ impl ProviderService {
                     Self::provider_live_config_managed(provider),
                 )
             {
-                state.db.save_provider(app, provider)?;
+                state.db.save_provider(&app, provider)?;
             }
         }
         Ok(saved)
@@ -1997,12 +2006,12 @@ impl ProviderService {
                 Some(&provider.settings_config),
                 create,
                 || {
-                    state.db.save_provider("copilot", provider)?;
+                    state.db.save_provider(&AppType::Copilot, provider)?;
                     Ok(true)
                 },
             )
         } else {
-            state.db.save_provider("copilot", provider)?;
+            state.db.save_provider(&AppType::Copilot, provider)?;
             Ok(true)
         }
     }
@@ -2022,7 +2031,7 @@ impl ProviderService {
         Self::set_provider_live_config_managed(&mut provider, add_to_live);
         if state
             .db
-            .get_provider_by_id(&provider.id, "copilot")?
+            .get_provider_by_id(&provider.id, &AppType::Copilot)?
             .is_some()
             || crate::copilot_config::provider_key_exists(&provider.id)?
         {
@@ -2050,7 +2059,7 @@ impl ProviderService {
         if original_id != provider.id {
             let existing = state
                 .db
-                .get_provider_by_id(&original_id, "copilot")?
+                .get_provider_by_id(&original_id, &AppType::Copilot)?
                 .ok_or_else(|| {
                     AppError::Message(format!(
                         "Original provider '{original_id}' does not exist in app 'copilot'"
@@ -2066,7 +2075,7 @@ impl ProviderService {
             }
             if state
                 .db
-                .get_provider_by_id(&provider.id, "copilot")?
+                .get_provider_by_id(&provider.id, &AppType::Copilot)?
                 .is_some()
                 || crate::copilot_config::provider_key_exists(&provider.id)?
             {
@@ -2076,8 +2085,8 @@ impl ProviderService {
                 )));
             }
             Self::set_provider_live_config_managed(&mut provider, false);
-            state.db.save_provider("copilot", &provider)?;
-            state.db.delete_provider("copilot", &original_id)?;
+            state.db.save_provider(&AppType::Copilot, &provider)?;
+            state.db.delete_provider(&AppType::Copilot, &original_id)?;
             return Ok(true);
         }
         // 官方卡不在 providers.json 里（同名条目属于别人）。
@@ -2091,7 +2100,7 @@ impl ProviderService {
     fn add_copilot_to_live(state: &AppState, id: &str) -> Result<(), AppError> {
         let mut provider = state
             .db
-            .get_provider_by_id(id, "copilot")?
+            .get_provider_by_id(id, &AppType::Copilot)?
             .ok_or_else(|| AppError::Message(format!("供应商 {id} 不存在")))?;
         if copilot_direct::is_official(&provider) {
             return Err(copilot_official_not_added());
@@ -2099,7 +2108,7 @@ impl ProviderService {
         Self::validate_provider_settings(&AppType::Copilot, &provider)?;
         Self::set_provider_live_config_managed(&mut provider, true);
         crate::copilot_config::add_and_commit(id, &provider.settings_config, || {
-            state.db.save_provider("copilot", &provider)
+            state.db.save_provider(&AppType::Copilot, &provider)
         })
     }
 
@@ -2152,8 +2161,8 @@ impl ProviderService {
         write_live: bool,
         create: bool,
     ) -> Result<bool, AppError> {
-        let previous = state.db.get_provider_by_id(&provider.id, "mcode")?;
-        state.db.save_provider("mcode", provider)?;
+        let previous = state.db.get_provider_by_id(&provider.id, &AppType::Mcode)?;
+        state.db.save_provider(&AppType::Mcode, provider)?;
         if write_live {
             let config = provider.settings_config.clone();
             let written = if create {
@@ -2163,8 +2172,8 @@ impl ProviderService {
             };
             if let Err(error) = written {
                 match previous {
-                    Some(previous) => state.db.save_provider("mcode", &previous)?,
-                    None => state.db.delete_provider("mcode", &provider.id)?,
+                    Some(previous) => state.db.save_provider(&AppType::Mcode, &previous)?,
+                    None => state.db.delete_provider(&AppType::Mcode, &provider.id)?,
                 }
                 return Err(error);
             }
@@ -2184,12 +2193,12 @@ impl ProviderService {
                 Some(provider.settings_config.clone()),
                 create,
                 || {
-                    state.db.save_provider("dsh", provider)?;
+                    state.db.save_provider(&AppType::Dsh, provider)?;
                     Ok(true)
                 },
             )
         } else {
-            state.db.save_provider("dsh", provider)?;
+            state.db.save_provider(&AppType::Dsh, provider)?;
             Ok(true)
         }
     }
@@ -2206,12 +2215,12 @@ impl ProviderService {
                 Some(provider.settings_config.clone()),
                 create,
                 || {
-                    state.db.save_provider("kimi", provider)?;
+                    state.db.save_provider(&AppType::Kimi, provider)?;
                     Ok(true)
                 },
             )
         } else {
-            state.db.save_provider("kimi", provider)?;
+            state.db.save_provider(&AppType::Kimi, provider)?;
             Ok(true)
         }
     }
@@ -2226,7 +2235,7 @@ impl ProviderService {
         }
         Ok(state
             .db
-            .get_provider_by_id(id, "kimi")?
+            .get_provider_by_id(id, &AppType::Kimi)?
             .filter(|saved| crate::kimi_config::is_official_provider(&saved.settings_config))
             .map(|saved| saved.settings_config["provider"].clone()))
     }
@@ -2272,7 +2281,7 @@ impl ProviderService {
         crate::mode::operation::settle(state.db.as_ref(), app_type.as_str())?;
         if state
             .db
-            .get_provider_by_id(&provider.id, app_type.as_str())?
+            .get_provider_by_id(&provider.id, &app_type)?
             .is_some()
         {
             return Err(AppError::Message(format!("供应商 {} 已存在", provider.id)));
@@ -2285,7 +2294,7 @@ impl ProviderService {
             .meta
             .get_or_insert_with(Default::default)
             .common_config_enabled = Some(true);
-        state.db.save_provider(app_type.as_str(), &provider)?;
+        state.db.save_provider(&app_type, &provider)?;
         Ok(true)
     }
 
@@ -2320,7 +2329,7 @@ impl ProviderService {
         // Antigravity 的卡只用来打开终端：添加只存行，不写任何文件、不设当前。
         if app_type == AppType::Agy {
             Self::validate_provider_settings(&app_type, &provider)?;
-            state.db.save_provider(app_type.as_str(), &provider)?;
+            state.db.save_provider(&app_type, &provider)?;
             return Ok(true);
         }
         // Copilot CLI：官方卡只存行；自带模型卡写进 providers.json（累加式）。
@@ -2346,7 +2355,7 @@ impl ProviderService {
             Self::set_provider_live_config_managed(&mut provider, add_to_live);
         }
 
-        let current = state.db.get_current_provider(app_type.as_str())?;
+        let current = state.db.get_current_provider(&app_type)?;
         if matches!(app_type, AppType::Codex)
             && current.is_none()
             && Self::managed_codex_oauth_account_id(&provider).is_some()
@@ -2372,7 +2381,7 @@ impl ProviderService {
                     None,
                 ));
             }
-            if let Err(error) = state.db.save_provider(app_type.as_str(), &provider) {
+            if let Err(error) = state.db.save_provider(&app_type, &provider) {
                 return Err(Self::managed_codex_transaction_error(
                     "保存首个托管 Codex Provider",
                     error,
@@ -2380,11 +2389,8 @@ impl ProviderService {
                     None,
                 ));
             }
-            if let Err(error) = state
-                .db
-                .set_current_provider(app_type.as_str(), &provider.id)
-            {
-                let _ = state.db.delete_provider(app_type.as_str(), &provider.id);
+            if let Err(error) = state.db.set_current_provider(&app_type, &provider.id) {
+                let _ = state.db.delete_provider(&app_type, &provider.id);
                 return Err(Self::managed_codex_transaction_error(
                     "设置首个托管 Codex Provider",
                     error,
@@ -2402,7 +2408,7 @@ impl ProviderService {
             );
             if state
                 .db
-                .get_provider_by_id(&provider.id, "mcode")?
+                .get_provider_by_id(&provider.id, &AppType::Mcode)?
                 .is_some()
                 || crate::mcode_config::provider_key_exists(&provider.id)?
             {
@@ -2419,7 +2425,10 @@ impl ProviderService {
             let _guard = futures::executor::block_on(
                 state.proxy_service.lock_switch_for_app(app_type.as_str()),
             );
-            if state.db.get_provider_by_id(&provider.id, "dsh")?.is_some()
+            if state
+                .db
+                .get_provider_by_id(&provider.id, &AppType::Dsh)?
+                .is_some()
                 || crate::dsh_config::provider_key_exists(&provider.id)?
             {
                 return Err(AppError::InvalidInput(format!(
@@ -2440,7 +2449,10 @@ impl ProviderService {
             let _guard = futures::executor::block_on(
                 state.proxy_service.lock_switch_for_app(app_type.as_str()),
             );
-            if state.db.get_provider_by_id(&provider.id, "kimi")?.is_some()
+            if state
+                .db
+                .get_provider_by_id(&provider.id, &AppType::Kimi)?
+                .is_some()
                 || crate::kimi_config::provider_key_exists(&provider.id)?
             {
                 return Err(AppError::InvalidInput(format!(
@@ -2453,15 +2465,13 @@ impl ProviderService {
 
         // 累加式写 live 失败（如配置文件解析不了）时要撤回这一行，先记下原来的
         let existing_row = if app_type.spec().additive {
-            state
-                .db
-                .get_provider_by_id(&provider.id, app_type.as_str())?
+            state.db.get_provider_by_id(&provider.id, &app_type)?
         } else {
             None
         };
 
         // Save to database
-        state.db.save_provider(app_type.as_str(), &provider)?;
+        state.db.save_provider(&app_type, &provider)?;
 
         if matches!(app_type, AppType::ClaudeDesktop) {
             // 要经路由的卡直连写不进去，路由模式下配置文件归路由那家：只存行。
@@ -2497,8 +2507,8 @@ impl ProviderService {
             {
                 // live 没写进去就不留这一行，免得界面显示已添加、配置文件里却没有
                 let rollback = match existing_row.as_ref() {
-                    Some(existing) => state.db.save_provider(app_type.as_str(), existing),
-                    None => state.db.delete_provider(app_type.as_str(), &provider.id),
+                    Some(existing) => state.db.save_provider(&app_type, existing),
+                    None => state.db.delete_provider(&app_type, &provider.id),
                 };
                 if let Err(rollback) = rollback {
                     log::warn!(
@@ -2515,9 +2525,7 @@ impl ProviderService {
         // For other apps: Check if sync is needed (if this is current provider, or no current provider)
         if current.is_none() {
             // No current provider, set as current and sync
-            state
-                .db
-                .set_current_provider(app_type.as_str(), &provider.id)?;
+            state.db.set_current_provider(&app_type, &provider.id)?;
             write_live_with_common_config(state.db.as_ref(), &app_type, &provider)?;
         }
 
@@ -2595,7 +2603,7 @@ impl ProviderService {
                 ));
             }
             Self::validate_provider_settings(&app_type, &provider)?;
-            state.db.save_provider(app_type.as_str(), &provider)?;
+            state.db.save_provider(&app_type, &provider)?;
             return Ok(true);
         }
         if app_type == AppType::Copilot {
@@ -2628,9 +2636,7 @@ impl ProviderService {
         let mut provider = provider;
         let original_id = original_id.unwrap_or(provider.id.as_str()).to_string();
         let provider_id_changed = original_id != provider.id;
-        let existing_provider = state
-            .db
-            .get_provider_by_id(&original_id, app_type.as_str())?;
+        let existing_provider = state.db.get_provider_by_id(&original_id, &app_type)?;
         if matches!(app_type, AppType::Hermes)
             && existing_provider
                 .as_ref()
@@ -2703,7 +2709,7 @@ impl ProviderService {
                     None,
                 ));
             }
-            if let Err(error) = state.db.save_provider(app_type.as_str(), &provider) {
+            if let Err(error) = state.db.save_provider(&app_type, &provider) {
                 return Err(Self::managed_codex_transaction_error(
                     "保存托管 Codex Provider",
                     error,
@@ -2764,7 +2770,7 @@ impl ProviderService {
             )?;
             if state
                 .db
-                .get_provider_by_id(&provider.id, app_type.as_str())?
+                .get_provider_by_id(&provider.id, &app_type)?
                 .is_some()
                 || next_id_in_live
             {
@@ -2776,8 +2782,8 @@ impl ProviderService {
             }
 
             Self::set_provider_live_config_managed(&mut provider, false);
-            state.db.save_provider(app_type.as_str(), &provider)?;
-            state.db.delete_provider(app_type.as_str(), &original_id)?;
+            state.db.save_provider(&app_type, &provider)?;
+            state.db.delete_provider(&app_type, &original_id)?;
 
             if crate::settings::get_current_provider(&app_type).as_deref() == Some(&original_id) {
                 crate::settings::set_current_provider(&app_type, Some(provider.id.as_str()))?;
@@ -2789,11 +2795,11 @@ impl ProviderService {
         if app_type.spec().additive {
             if matches!(app_type, AppType::OpenCode) && provider.category.as_deref() == Some("omo")
             {
-                state.db.save_provider(app_type.as_str(), &provider)?;
+                state.db.save_provider(&app_type, &provider)?;
                 let is_omo_current =
                     state
                         .db
-                        .is_omo_provider_current(app_type.as_str(), &provider.id, "omo")?;
+                        .is_omo_provider_current(&app_type, &provider.id, "omo")?;
                 if is_omo_current {
                     OmoService::write_config_to_file(state, &crate::services::omo::STANDARD)?;
                 }
@@ -2802,12 +2808,11 @@ impl ProviderService {
             if matches!(app_type, AppType::OpenCode)
                 && provider.category.as_deref() == Some("omo-slim")
             {
-                state.db.save_provider(app_type.as_str(), &provider)?;
-                let is_current = state.db.is_omo_provider_current(
-                    app_type.as_str(),
-                    &provider.id,
-                    "omo-slim",
-                )?;
+                state.db.save_provider(&app_type, &provider)?;
+                let is_current =
+                    state
+                        .db
+                        .is_omo_provider_current(&app_type, &provider.id, "omo-slim")?;
                 if is_current {
                     OmoService::write_config_to_file(state, &crate::services::omo::SLIM)?;
                 }
@@ -2832,7 +2837,7 @@ impl ProviderService {
             if app_type == AppType::Dsh {
                 return Self::save_dsh_provider(state, &provider, live_config_managed, false);
             }
-            state.db.save_provider(app_type.as_str(), &provider)?;
+            state.db.save_provider(&app_type, &provider)?;
             if !live_config_managed {
                 return Ok(true);
             }
@@ -2841,7 +2846,7 @@ impl ProviderService {
         }
 
         // Save to database
-        state.db.save_provider(app_type.as_str(), &provider)?;
+        state.db.save_provider(&app_type, &provider)?;
 
         // For other apps: Check if this is current provider (use effective current, not just DB)
         let is_current = effective_current.as_deref() == Some(provider.id.as_str());
@@ -2887,7 +2892,7 @@ impl ProviderService {
                 state.proxy_service.lock_switch_for_app(app_type.as_str()),
             );
             return crate::dsh_config::save_and_commit(id, None, false, || {
-                state.db.delete_provider(app_type.as_str(), id)
+                state.db.delete_provider(&app_type, id)
             });
         }
         if app_type == AppType::Copilot {
@@ -2896,13 +2901,13 @@ impl ProviderService {
             // 官方卡不在文件里；自带模型卡连同 providers.json 里的条目一起删（默认那家拒绝）。
             let official = state
                 .db
-                .get_provider_by_id(id, "copilot")?
+                .get_provider_by_id(id, &AppType::Copilot)?
                 .is_some_and(|row| copilot_direct::is_official(&row));
             if official {
-                return state.db.delete_provider("copilot", id);
+                return state.db.delete_provider(&AppType::Copilot, id);
             }
             return crate::copilot_config::save_and_commit(id, None, false, || {
-                state.db.delete_provider("copilot", id)
+                state.db.delete_provider(&AppType::Copilot, id)
             });
         }
         if app_type == AppType::Kimi {
@@ -2910,9 +2915,9 @@ impl ProviderService {
                 state.proxy_service.lock_switch_for_app(app_type.as_str()),
             );
             Self::ensure_kimi_provider_editable(id)?;
-            let saved = state.db.get_provider_by_id(id, "kimi")?;
+            let saved = state.db.get_provider_by_id(id, &AppType::Kimi)?;
             crate::kimi_config::save_and_commit(id, None, false, || {
-                state.db.delete_provider("kimi", id)
+                state.db.delete_provider(&AppType::Kimi, id)
             })?;
             // The official node is already gone from Kimi (otherwise editing is
             // refused above); its CC Switch-owned credential goes with the card.
@@ -2927,18 +2932,15 @@ impl ProviderService {
         }
         // Additive mode apps - no current provider concept
         if app_type.spec().additive {
-            let existing = state.db.get_provider_by_id(id, app_type.as_str())?;
+            let existing = state.db.get_provider_by_id(id, &app_type)?;
 
             if matches!(app_type, AppType::OpenCode) {
                 let provider_category = existing.as_ref().and_then(|p| p.category.clone());
 
                 if provider_category.as_deref() == Some("omo") {
-                    let was_current =
-                        state
-                            .db
-                            .is_omo_provider_current(app_type.as_str(), id, "omo")?;
+                    let was_current = state.db.is_omo_provider_current(&app_type, id, "omo")?;
 
-                    state.db.delete_provider(app_type.as_str(), id)?;
+                    state.db.delete_provider(&app_type, id)?;
                     if was_current {
                         OmoService::delete_config_file(&crate::services::omo::STANDARD)?;
                     }
@@ -2946,12 +2948,11 @@ impl ProviderService {
                 }
 
                 if provider_category.as_deref() == Some("omo-slim") {
-                    let was_current =
-                        state
-                            .db
-                            .is_omo_provider_current(app_type.as_str(), id, "omo-slim")?;
+                    let was_current = state
+                        .db
+                        .is_omo_provider_current(&app_type, id, "omo-slim")?;
 
-                    state.db.delete_provider(app_type.as_str(), id)?;
+                    state.db.delete_provider(&app_type, id)?;
                     if was_current {
                         OmoService::delete_config_file(&crate::services::omo::SLIM)?;
                     }
@@ -2964,18 +2965,18 @@ impl ProviderService {
             if Self::check_live_config_exists(&app_type, id, live_managed)? {
                 remove_provider_from_live(&app_type, id)?;
             }
-            state.db.delete_provider(app_type.as_str(), id)?;
+            state.db.delete_provider(&app_type, id)?;
             return Ok(());
         }
 
         // Antigravity 的卡没有「启用」（只用来打开终端），旧版留下的当前指针不拦删除。
         if app_type == AppType::Agy {
-            return state.db.delete_provider(app_type.as_str(), id);
+            return state.db.delete_provider(&app_type, id);
         }
 
         // For other apps: Check both local settings and database
         let local_current = crate::settings::get_current_provider(&app_type);
-        let db_current = state.db.get_current_provider(app_type.as_str())?;
+        let db_current = state.db.get_current_provider(&app_type)?;
 
         if local_current.as_deref() == Some(id)
             || db_current.as_deref() == Some(id)
@@ -2986,7 +2987,7 @@ impl ProviderService {
             ));
         }
 
-        state.db.delete_provider(app_type.as_str(), id)
+        state.db.delete_provider(&app_type, id)
     }
 
     /// Kimi「添加」：把卡片写进 config.toml，但不改 default_model（「切换」才改）。
@@ -3012,12 +3013,12 @@ impl ProviderService {
             futures::executor::block_on(state.proxy_service.lock_switch_for_app(app_type.as_str()));
         let mut provider = state
             .db
-            .get_provider_by_id(id, "kimi")?
+            .get_provider_by_id(id, &AppType::Kimi)?
             .ok_or_else(|| AppError::Message(format!("供应商 {id} 不存在")))?;
         crate::services::kimi_oauth::ensure_profile_signed_in(&provider.settings_config)?;
         Self::set_provider_live_config_managed(&mut provider, true);
         crate::kimi_config::add_and_commit(id, provider.settings_config.clone(), || {
-            state.db.save_provider("kimi", &provider)
+            state.db.save_provider(&AppType::Kimi, &provider)
         })
     }
 
@@ -3042,15 +3043,15 @@ impl ProviderService {
                 futures::executor::block_on(state.proxy_service.lock_switch_for_app("copilot"));
             if state
                 .db
-                .get_provider_by_id(id, "copilot")?
+                .get_provider_by_id(id, &AppType::Copilot)?
                 .is_some_and(|row| copilot_direct::is_official(&row))
             {
                 return Err(copilot_official_not_added());
             }
             return crate::copilot_config::save_and_commit(id, None, false, || {
-                if let Some(mut provider) = state.db.get_provider_by_id(id, "copilot")? {
+                if let Some(mut provider) = state.db.get_provider_by_id(id, &AppType::Copilot)? {
                     Self::set_provider_live_config_managed(&mut provider, false);
-                    state.db.save_provider("copilot", &provider)?;
+                    state.db.save_provider(&AppType::Copilot, &provider)?;
                 }
                 Ok(())
             });
@@ -3060,9 +3061,9 @@ impl ProviderService {
                 state.proxy_service.lock_switch_for_app(app_type.as_str()),
             );
             return crate::dsh_config::save_and_commit(id, None, false, || {
-                if let Some(mut provider) = state.db.get_provider_by_id(id, app_type.as_str())? {
+                if let Some(mut provider) = state.db.get_provider_by_id(id, &app_type)? {
                     Self::set_provider_live_config_managed(&mut provider, false);
-                    state.db.save_provider(app_type.as_str(), &provider)?;
+                    state.db.save_provider(&app_type, &provider)?;
                 }
                 Ok(())
             });
@@ -3074,9 +3075,9 @@ impl ProviderService {
             // An official account leaves Kimi's config but keeps its login and card,
             // so「添加」can put it back.
             return crate::kimi_config::save_and_commit(id, None, false, || {
-                if let Some(mut provider) = state.db.get_provider_by_id(id, "kimi")? {
+                if let Some(mut provider) = state.db.get_provider_by_id(id, &AppType::Kimi)? {
                     Self::set_provider_live_config_managed(&mut provider, false);
-                    state.db.save_provider("kimi", &provider)?;
+                    state.db.save_provider(&AppType::Kimi, &provider)?;
                 }
                 Ok(())
             });
@@ -3084,7 +3085,7 @@ impl ProviderService {
         let omo_variant = if app_type == AppType::OpenCode {
             let provider_category = state
                 .db
-                .get_provider_by_id(id, app_type.as_str())?
+                .get_provider_by_id(id, &app_type)?
                 .and_then(|p| p.category);
             match provider_category.as_deref() {
                 Some("omo") => Some(&crate::services::omo::STANDARD),
@@ -3097,10 +3098,10 @@ impl ProviderService {
         if let Some(variant) = omo_variant {
             state
                 .db
-                .clear_omo_provider_current(app_type.as_str(), id, variant.category)?;
+                .clear_omo_provider_current(&app_type, id, variant.category)?;
             let still_has_current = state
                 .db
-                .get_current_omo_provider("opencode", variant.category)?
+                .get_current_omo_provider(&AppType::OpenCode, variant.category)?
                 .is_some();
             if still_has_current {
                 OmoService::write_config_to_file(state, variant)?;
@@ -3111,9 +3112,9 @@ impl ProviderService {
             remove_provider_from_live(&app_type, id)?;
         }
 
-        if let Some(mut provider) = state.db.get_provider_by_id(id, app_type.as_str())? {
+        if let Some(mut provider) = state.db.get_provider_by_id(id, &app_type)? {
             Self::set_provider_live_config_managed(&mut provider, false);
-            state.db.save_provider(app_type.as_str(), &provider)?;
+            state.db.save_provider(&app_type, &provider)?;
         }
         Ok(())
     }
@@ -3201,7 +3202,7 @@ impl ProviderService {
             crate::mode::operation::settle(state.db.as_ref(), app_type.as_str())?;
         }
         // Check if provider exists
-        let providers = state.db.get_all_providers(app_type.as_str())?;
+        let providers = state.db.get_all_providers(&app_type)?;
         let _provider = providers
             .get(id)
             .ok_or_else(|| AppError::Message(format!("供应商 {id} 不存在")))?;
@@ -3216,7 +3217,7 @@ impl ProviderService {
                 id,
                 Some(provider.settings_config.clone()),
                 false,
-                || state.db.save_provider(app_type.as_str(), &provider),
+                || state.db.save_provider(&app_type, &provider),
             )?;
             return Ok(SwitchResult::default());
         }
@@ -3237,7 +3238,7 @@ impl ProviderService {
                 provider.settings_config.clone(),
                 |config| {
                     provider.settings_config = config;
-                    state.db.save_provider("kimi", &provider)
+                    state.db.save_provider(&AppType::Kimi, &provider)
                 },
             )?;
             return Ok(SwitchResult::default());
@@ -3320,7 +3321,7 @@ impl ProviderService {
                 .ok_or_else(|| AppError::Message(format!("供应商 {id} 不存在")))?;
 
             // Update database is_current
-            state.db.set_current_provider(app_type.as_str(), id)?;
+            state.db.set_current_provider(&app_type, id)?;
 
             // Update local settings for consistency
             crate::settings::set_current_provider(&app_type, Some(id))?;
@@ -3371,9 +3372,7 @@ impl ProviderService {
             .ok_or_else(|| AppError::Message(format!("供应商 {id} 不存在")))?;
 
         if matches!(app_type, AppType::OpenCode) && provider.category.as_deref() == Some("omo") {
-            state
-                .db
-                .set_omo_provider_current(app_type.as_str(), id, "omo")?;
+            state.db.set_omo_provider_current(&app_type, id, "omo")?;
             OmoService::write_config_to_file(state, &crate::services::omo::STANDARD)?;
             // OMO ↔ OMO Slim mutually exclusive: remove Slim config
             let _ = OmoService::delete_config_file(&crate::services::omo::SLIM);
@@ -3384,7 +3383,7 @@ impl ProviderService {
         {
             state
                 .db
-                .set_omo_provider_current(app_type.as_str(), id, "omo-slim")?;
+                .set_omo_provider_current(&app_type, id, "omo-slim")?;
             OmoService::write_config_to_file(state, &crate::services::omo::SLIM)?;
             // OMO ↔ OMO Slim mutually exclusive: remove Standard config
             let _ = OmoService::delete_config_file(&crate::services::omo::STANDARD);
@@ -3468,9 +3467,7 @@ impl ProviderService {
                                     current_provider.settings_config["auth"] = stored_auth;
                                 }
                             }
-                            if let Err(e) =
-                                state.db.save_provider(app_type.as_str(), &current_provider)
-                            {
+                            if let Err(e) = state.db.save_provider(&app_type, &current_provider) {
                                 log::warn!("Backfill failed: {e}");
                                 result
                                     .warnings
@@ -3542,7 +3539,7 @@ impl ProviderService {
                     Some((&app_type, previous_local_current.as_deref())),
                 ));
             }
-            if let Err(error) = state.db.set_current_provider(app_type.as_str(), id) {
+            if let Err(error) = state.db.set_current_provider(&app_type, id) {
                 return Err(Self::managed_codex_transaction_error(
                     "更新数据库 current",
                     error,
@@ -3559,7 +3556,7 @@ impl ProviderService {
             // Additive mode apps skip setting is_current (no such concept)
             if !app_type.spec().additive {
                 crate::settings::set_current_provider(&app_type, Some(id))?;
-                state.db.set_current_provider(app_type.as_str(), id)?;
+                state.db.set_current_provider(&app_type, id)?;
             }
 
             // providers: map entries are owned by Hermes and must not be rewritten as custom providers.
@@ -3603,7 +3600,7 @@ impl ProviderService {
         if app_type.spec().additive && Self::provider_live_config_managed(provider) != Some(true) {
             let mut updated = provider.clone();
             Self::set_provider_live_config_managed(&mut updated, true);
-            if let Err(e) = state.db.save_provider(app_type.as_str(), &updated) {
+            if let Err(e) = state.db.save_provider(&app_type, &updated) {
                 match remove_provider_from_live(&app_type, &provider.id) {
                     Ok(()) => {
                         return Err(AppError::Message(format!(
@@ -3672,7 +3669,7 @@ impl ProviderService {
                 None => return Ok(()),
             };
 
-        let providers = state.db.get_all_providers(app_type.as_str())?;
+        let providers = state.db.get_all_providers(&app_type)?;
         let Some(provider) = providers.get(&current_id) else {
             return Ok(());
         };
@@ -3712,7 +3709,7 @@ impl ProviderService {
             return Ok(());
         }
 
-        let providers = state.db.get_all_providers(app_type.as_str())?;
+        let providers = state.db.get_all_providers(&app_type)?;
 
         for provider in providers.values() {
             if provider
@@ -3749,9 +3746,7 @@ impl ProviderService {
                 }
             }
 
-            state
-                .db
-                .save_provider(app_type.as_str(), &updated_provider)?;
+            state.db.save_provider(&app_type, &updated_provider)?;
         }
 
         Ok(())
@@ -3962,7 +3957,7 @@ impl ProviderService {
             return Err(AppError::Message("No current provider".to_string()));
         }
 
-        let providers = state.db.get_all_providers(app_type.as_str())?;
+        let providers = state.db.get_all_providers(&app_type)?;
         let provider = providers
             .get(&current_id)
             .ok_or_else(|| AppError::Message(format!("Provider {current_id} not found")))?;
@@ -4225,7 +4220,7 @@ impl ProviderService {
         let leaked_text = serde_json::to_string(&leaked_value)
             .map_err(|e| AppError::Message(format!("Serialization failed: {e}")))?;
 
-        let providers = state.db.get_all_providers(app.as_str())?;
+        let providers = state.db.get_all_providers(&app)?;
         let mut pending = Vec::new();
         for (id, provider) in providers {
             let cleaned = live::remove_common_config_from_settings(
@@ -4272,7 +4267,7 @@ impl ProviderService {
         for (id, provider, cleaned) in pending {
             let mut updated = provider;
             updated.settings_config = cleaned;
-            state.db.save_provider(app.as_str(), &updated)?;
+            state.db.save_provider(&app, &updated)?;
             log::info!("已从 Gemini 供应商 '{id}' 中清除泄漏的共享凭据");
         }
 
@@ -4428,9 +4423,7 @@ impl ProviderService {
             .into_iter()
             .map(|update| (update.id, update.sort_index))
             .collect();
-        state
-            .db
-            .update_provider_sort_indexes(app_type.as_str(), &updates)?;
+        state.db.update_provider_sort_indexes(&app_type, &updates)?;
         Ok(true)
     }
 
@@ -4758,15 +4751,15 @@ impl ProviderService {
         if let Some(p) = provider {
             if p.apps.claude {
                 let claude_id = format!("universal-claude-{id}");
-                let _ = state.db.delete_provider("claude", &claude_id);
+                let _ = state.db.delete_provider(&AppType::Claude, &claude_id);
             }
             if p.apps.codex {
                 let codex_id = format!("universal-codex-{id}");
-                let _ = state.db.delete_provider("codex", &codex_id);
+                let _ = state.db.delete_provider(&AppType::Codex, &codex_id);
             }
             if p.apps.gemini {
                 let gemini_id = format!("universal-gemini-{id}");
-                let _ = state.db.delete_provider("gemini", &gemini_id);
+                let _ = state.db.delete_provider(&AppType::Gemini, &gemini_id);
             }
         }
 
@@ -4789,7 +4782,10 @@ impl ProviderService {
         // 同步到 Claude
         if let Some(mut claude_provider) = provider.to_claude_provider() {
             // 合并已有配置
-            if let Some(existing) = state.db.get_provider_by_id(&claude_provider.id, "claude")? {
+            if let Some(existing) = state
+                .db
+                .get_provider_by_id(&claude_provider.id, &AppType::Claude)?
+            {
                 let mut merged = existing.settings_config.clone();
                 Self::merge_json(&mut merged, &claude_provider.settings_config);
                 claude_provider.settings_config = merged;
@@ -4798,7 +4794,7 @@ impl ProviderService {
                 claude_provider.created_at = existing.created_at;
                 claude_provider.sort_index = existing.sort_index;
             }
-            state.db.save_provider("claude", &claude_provider)?;
+            state.db.save_provider(&AppType::Claude, &claude_provider)?;
             Self::project_universal_child_to_live(
                 state,
                 AppType::Claude,
@@ -4808,13 +4804,16 @@ impl ProviderService {
         } else {
             // 如果禁用了 Claude，删除对应的子供应商
             let claude_id = format!("universal-claude-{id}");
-            let _ = state.db.delete_provider("claude", &claude_id);
+            let _ = state.db.delete_provider(&AppType::Claude, &claude_id);
         }
 
         // 同步到 Codex
         if let Some(mut codex_provider) = provider.to_codex_provider() {
             // 合并已有配置
-            if let Some(existing) = state.db.get_provider_by_id(&codex_provider.id, "codex")? {
+            if let Some(existing) = state
+                .db
+                .get_provider_by_id(&codex_provider.id, &AppType::Codex)?
+            {
                 let mut merged = existing.settings_config.clone();
                 Self::merge_json(&mut merged, &codex_provider.settings_config);
                 codex_provider.settings_config = merged;
@@ -4823,7 +4822,7 @@ impl ProviderService {
                 codex_provider.created_at = existing.created_at;
                 codex_provider.sort_index = existing.sort_index;
             }
-            state.db.save_provider("codex", &codex_provider)?;
+            state.db.save_provider(&AppType::Codex, &codex_provider)?;
             Self::project_universal_child_to_live(
                 state,
                 AppType::Codex,
@@ -4832,13 +4831,16 @@ impl ProviderService {
             );
         } else {
             let codex_id = format!("universal-codex-{id}");
-            let _ = state.db.delete_provider("codex", &codex_id);
+            let _ = state.db.delete_provider(&AppType::Codex, &codex_id);
         }
 
         // 同步到 Gemini
         if let Some(mut gemini_provider) = provider.to_gemini_provider() {
             // 合并已有配置
-            if let Some(existing) = state.db.get_provider_by_id(&gemini_provider.id, "gemini")? {
+            if let Some(existing) = state
+                .db
+                .get_provider_by_id(&gemini_provider.id, &AppType::Gemini)?
+            {
                 let mut merged = existing.settings_config.clone();
                 Self::merge_json(&mut merged, &gemini_provider.settings_config);
                 gemini_provider.settings_config = merged;
@@ -4847,7 +4849,7 @@ impl ProviderService {
                 gemini_provider.created_at = existing.created_at;
                 gemini_provider.sort_index = existing.sort_index;
             }
-            state.db.save_provider("gemini", &gemini_provider)?;
+            state.db.save_provider(&AppType::Gemini, &gemini_provider)?;
             Self::project_universal_child_to_live(
                 state,
                 AppType::Gemini,
@@ -4856,7 +4858,7 @@ impl ProviderService {
             );
         } else {
             let gemini_id = format!("universal-gemini-{id}");
-            let _ = state.db.delete_provider("gemini", &gemini_id);
+            let _ = state.db.delete_provider(&AppType::Gemini, &gemini_id);
         }
 
         if live_failures.is_empty() {

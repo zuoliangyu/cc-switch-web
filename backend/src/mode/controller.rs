@@ -54,7 +54,7 @@ fn require_app(app: &AppType) -> Result<(), AppError> {
 fn provider(state: &AppState, app: &AppType, id: &str) -> Result<Provider, AppError> {
     state
         .db
-        .get_provider_by_id(id, app.as_str())?
+        .get_provider_by_id(id, app)?
         .ok_or_else(|| AppError::Message(format!("供应商 {id} 不存在")))
 }
 fn stored_mode(app: &AppType) -> Result<ModeState, AppError> {
@@ -81,7 +81,7 @@ fn live_owner(
     if mode.attached {
         mode.proxy_route
             .as_deref()
-            .map(|id| state.db.get_provider_by_id(id, app.as_str()))
+            .map(|id| state.db.get_provider_by_id(id, app))
             .transpose()
             .map(Option::flatten)
     } else {
@@ -1094,7 +1094,7 @@ fn codex_stack_notice(
     let Some(route) = mode
         .proxy_route
         .as_deref()
-        .map(|id| state.db.get_provider_by_id(id, AppType::Codex.as_str()))
+        .map(|id| state.db.get_provider_by_id(id, &AppType::Codex))
         .transpose()?
         .flatten()
     else {
@@ -1142,7 +1142,7 @@ pub async fn adopt_codex_stack_catalog(state: &AppState) -> Result<Option<&'stat
     if let Some(settings) = codex_direct::settings_without_row_catalog(&route) {
         state
             .db
-            .update_provider_settings_config(app.as_str(), &route.id, &settings)?;
+            .update_provider_settings_config(&app, &route.id, &settings)?;
         route.settings_config = settings;
     }
     let status = state
@@ -1420,7 +1420,7 @@ fn adopt_legacy_desktop_card(
 /// 不动，尊重用户改过的名字和图标）。
 fn ensure_desktop_official_row(state: &AppState) -> Result<(), AppError> {
     let id = crate::database::CLAUDE_DESKTOP_OFFICIAL_PROVIDER_ID;
-    let app = AppType::ClaudeDesktop.as_str();
+    let app = &AppType::ClaudeDesktop;
     if state.db.get_provider_by_id(id, app)?.is_some() {
         return Ok(());
     }
@@ -1457,7 +1457,7 @@ pub async fn record_failover(
     {
         return Ok(Some(false));
     }
-    if db.get_provider_by_id(id, app.as_str())?.is_none() {
+    if db.get_provider_by_id(id, app)?.is_none() {
         return Err(AppError::Message(format!("供应商 {id} 不存在")));
     }
     mode.proxy_route = Some(id.to_string());
@@ -1649,7 +1649,7 @@ pub async fn view(state: &AppState, app: &AppType) -> Result<ModeView, AppError>
         aggregation,
         eligible_provider_ids: state
             .db
-            .get_all_providers(app.as_str())?
+            .get_all_providers(app)?
             .values()
             .filter(|row| reject_official(app, row).is_ok())
             .map(|row| row.id.clone())

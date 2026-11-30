@@ -12,7 +12,7 @@ async fn mode_http_round_trip_keeps_direct_pointer_and_validates_modes() {
             json!({"env":{"ANTHROPIC_AUTH_TOKEN":"test-key","ANTHROPIC_BASE_URL":"https://example.invalid","ANTHROPIC_MODEL":"claude-sonnet-4-6"}}),
             None,
         );
-        state.db.save_provider("claude", &row).unwrap();
+        state.db.save_provider(&AppType::Claude, &row).unwrap();
     }
     crate::services::provider::ProviderService::switch(&state, AppType::Claude, "a").unwrap();
     let mut config = state.db.get_global_proxy_config().await.unwrap();
@@ -69,7 +69,11 @@ async fn mode_http_round_trip_keeps_direct_pointer_and_validates_modes() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(
-        state.db.get_current_provider("claude").unwrap().as_deref(),
+        state
+            .db
+            .get_current_provider(&AppType::Claude)
+            .unwrap()
+            .as_deref(),
         Some("a")
     );
     let response = client

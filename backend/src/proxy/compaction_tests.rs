@@ -100,7 +100,7 @@ async fn opaque_retry_is_bounded_and_keeps_aggregation_state_neutral() {
         }
         let (up, provider, task) = upstream(replies, "openai_responses").await;
         let state = ProxyState::for_test(Arc::new(crate::database::Database::memory().unwrap()));
-        state.db.save_provider("codex", &provider).unwrap();
+        state.db.save_provider(&AppType::Codex, &provider).unwrap();
         let body = json!({"model":"test-model", "input":[
             {"type":"reasoning", "content":[{"type":"text","text":"thought"}],"encrypted_content":"foreign"},
             {"type":"function_call","id":"foreign_id","call_id":"keep-call-id","name":"tool","arguments":"{}"},
@@ -167,8 +167,8 @@ async fn compaction_is_returned_through_native_chat_and_anthropic_http_paths() {
     ] {
         let (up, provider, task) = upstream(vec![(StatusCode::OK, upstream_body, content_type)], format).await;
         let state = ProxyState::for_test(Arc::new(crate::database::Database::memory().unwrap()));
-        state.db.save_provider("codex", &provider).unwrap();
-        state.db.set_current_provider("codex", &provider.id).unwrap();
+        state.db.save_provider(&AppType::Codex, &provider).unwrap();
+        state.db.set_current_provider(&AppType::Codex, &provider.id).unwrap();
         let body = json!({"model":"test-model","stream":true,"tools":[{"type":"function","name":"tool","parameters":{}}],
             "input":[{"role":"user","content":"context"},{"type":"compaction_trigger"}]});
         let request = axum::http::Request::builder().uri("/responses").method("POST")
@@ -220,7 +220,7 @@ async fn repeated_classifier_errors_stop_claude_requests_before_any_upstream_cal
     provider.settings_config =
         json!({"env":{"ANTHROPIC_BASE_URL": base, "ANTHROPIC_AUTH_TOKEN":"test-key"}});
     let state = ProxyState::for_test(Arc::new(crate::database::Database::memory().unwrap()));
-    state.db.save_provider("claude", &provider).unwrap();
+    state.db.save_provider(&AppType::Claude, &provider).unwrap();
     let mut body = json!({"model":"claude-test","max_tokens":16,
         "tools":[{"name":"Bash","input_schema":{"type":"object"}}],
         "messages":[{"role":"user","content":"run it"}]});
@@ -317,7 +317,7 @@ async fn failed_request_reports_the_mapped_upstream_model() {
         "ANTHROPIC_DEFAULT_HAIKU_MODEL": "grok-4.7"
     }});
     let state = ProxyState::for_test(Arc::new(crate::database::Database::memory().unwrap()));
-    state.db.save_provider("claude", &provider).unwrap();
+    state.db.save_provider(&AppType::Claude, &provider).unwrap();
     let body = json!({"model":"claude-haiku-4-5-20251001","max_tokens":16,
         "messages":[{"role":"user","content":"hi"}]});
     let ctx = RequestContext::new_with_stack(
@@ -376,10 +376,10 @@ async fn compaction_rejected_for_tool_choice_none_retries_without_it() {
     )
     .await;
     let state = ProxyState::for_test(Arc::new(crate::database::Database::memory().unwrap()));
-    state.db.save_provider("codex", &provider).unwrap();
+    state.db.save_provider(&AppType::Codex, &provider).unwrap();
     state
         .db
-        .set_current_provider("codex", &provider.id)
+        .set_current_provider(&AppType::Codex, &provider.id)
         .unwrap();
     let body = json!({"model":"test-model","stream":true,
         "tools":[{"type":"function","name":"shell","parameters":{"type":"object"}}],

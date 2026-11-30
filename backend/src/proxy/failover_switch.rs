@@ -111,13 +111,13 @@ impl FailoverSwitchManager {
         log::info!("[FO-001] 切换: {app_type} → {provider_name}");
 
         // 1. 更新数据库 is_current
-        self.db.set_current_provider(app_type, provider_id)?;
+        self.db.set_current_provider(&app, provider_id)?;
 
         // 2. 更新本地 settings（设备级）
         crate::settings::set_current_provider(&app, Some(provider_id))?;
 
         // 3. 更新 Live 备份（确保代理停止时恢复正确配置）
-        if let Ok(Some(provider)) = self.db.get_provider_by_id(provider_id, app_type) {
+        if let Ok(Some(provider)) = self.db.get_provider_by_id(provider_id, &app) {
             if let Err(e) = ProxyService::update_live_backup_from_provider_for_db(
                 self.db.as_ref(),
                 &app,

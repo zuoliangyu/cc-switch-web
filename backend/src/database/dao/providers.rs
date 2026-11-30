@@ -1,3 +1,4 @@
+use crate::app_config::AppType;
 use crate::database::{lock_conn, Database};
 use crate::error::AppError;
 use crate::provider::{Provider, ProviderMeta};
@@ -108,7 +109,7 @@ impl Database {
 
     pub fn get_all_providers(
         &self,
-        app_type: &str,
+        app_type: &AppType,
     ) -> Result<IndexMap<String, Provider>, AppError> {
         self.load_providers(app_type, false)
     }
@@ -116,7 +117,7 @@ impl Database {
     /// 路由只加载故障转移队列；端点一次批量读取，避免每张卡再查一次。
     pub(super) fn load_providers(
         &self,
-        app_type: &str,
+        app_type: &AppType,
         failover_only: bool,
     ) -> Result<IndexMap<String, Provider>, AppError> {
         let conn = lock_conn!(self.conn);
@@ -227,7 +228,7 @@ impl Database {
         Ok(providers)
     }
 
-    pub fn get_current_provider(&self, app_type: &str) -> Result<Option<String>, AppError> {
+    pub fn get_current_provider(&self, app_type: &AppType) -> Result<Option<String>, AppError> {
         let conn = lock_conn!(self.conn);
         let mut stmt = conn
             .prepare("SELECT id FROM providers WHERE app_type = ?1 AND is_current = 1 LIMIT 1")
@@ -249,7 +250,7 @@ impl Database {
     pub fn get_provider_by_id(
         &self,
         id: &str,
-        app_type: &str,
+        app_type: &AppType,
     ) -> Result<Option<Provider>, AppError> {
         let conn = lock_conn!(self.conn);
         let result = conn.query_row(
@@ -300,7 +301,7 @@ impl Database {
     /// 和删除、编辑并发时既不会复活删掉的行，也不会盖掉别处刚存的字段。
     pub fn update_provider_sort_indexes(
         &self,
-        app_type: &str,
+        app_type: &AppType,
         updates: &[(String, usize)],
     ) -> Result<(), AppError> {
         let mut conn = lock_conn!(self.conn);
@@ -317,7 +318,7 @@ impl Database {
         tx.commit().map_err(|e| AppError::Database(e.to_string()))
     }
 
-    pub fn save_provider(&self, app_type: &str, provider: &Provider) -> Result<(), AppError> {
+    pub fn save_provider(&self, app_type: &AppType, provider: &Provider) -> Result<(), AppError> {
         let mut conn = lock_conn!(self.conn);
         let tx = conn
             .transaction()
@@ -440,7 +441,7 @@ impl Database {
         Ok(())
     }
 
-    pub fn delete_provider(&self, app_type: &str, id: &str) -> Result<(), AppError> {
+    pub fn delete_provider(&self, app_type: &AppType, id: &str) -> Result<(), AppError> {
         let conn = lock_conn!(self.conn);
         conn.execute(
             "DELETE FROM providers WHERE id = ?1 AND app_type = ?2",
@@ -450,7 +451,7 @@ impl Database {
         Ok(())
     }
 
-    pub fn set_current_provider(&self, app_type: &str, id: &str) -> Result<(), AppError> {
+    pub fn set_current_provider(&self, app_type: &AppType, id: &str) -> Result<(), AppError> {
         let mut conn = lock_conn!(self.conn);
         let tx = conn
             .transaction()
@@ -474,7 +475,7 @@ impl Database {
 
     pub fn update_provider_settings_config(
         &self,
-        app_type: &str,
+        app_type: &AppType,
         provider_id: &str,
         settings_config: &serde_json::Value,
     ) -> Result<(), AppError> {
@@ -495,7 +496,7 @@ impl Database {
 
     pub fn add_custom_endpoint(
         &self,
-        app_type: &str,
+        app_type: &AppType,
         provider_id: &str,
         url: &str,
     ) -> Result<(), AppError> {
@@ -510,7 +511,7 @@ impl Database {
 
     pub fn remove_custom_endpoint(
         &self,
-        app_type: &str,
+        app_type: &AppType,
         provider_id: &str,
         url: &str,
     ) -> Result<(), AppError> {
@@ -525,7 +526,7 @@ impl Database {
 
     pub fn set_omo_provider_current(
         &self,
-        app_type: &str,
+        app_type: &AppType,
         provider_id: &str,
         category: &str,
     ) -> Result<(), AppError> {
@@ -568,7 +569,7 @@ impl Database {
 
     pub fn is_omo_provider_current(
         &self,
-        app_type: &str,
+        app_type: &AppType,
         provider_id: &str,
         category: &str,
     ) -> Result<bool, AppError> {
@@ -587,7 +588,7 @@ impl Database {
 
     pub fn clear_omo_provider_current(
         &self,
-        app_type: &str,
+        app_type: &AppType,
         provider_id: &str,
         category: &str,
     ) -> Result<(), AppError> {
@@ -603,7 +604,7 @@ impl Database {
 
     pub fn get_current_omo_provider(
         &self,
-        app_type: &str,
+        app_type: &AppType,
         category: &str,
     ) -> Result<Option<Provider>, AppError> {
         let conn = lock_conn!(self.conn);

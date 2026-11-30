@@ -428,7 +428,11 @@ mod tests {
         let lock_path = config_path().with_extension("yaml.lock");
         fs::create_dir(&lock_path).unwrap();
         assert!(ProviderService::add(&state, AppType::Mcode, provider.clone(), true).is_err());
-        assert!(state.db.get_all_providers("mcode").unwrap().is_empty());
+        assert!(state
+            .db
+            .get_all_providers(&AppType::Mcode)
+            .unwrap()
+            .is_empty());
         fs::remove_dir(lock_path).unwrap();
         ProviderService::add(&state, AppType::Mcode, provider.clone(), false)
             .expect("Save catalog entry");
@@ -450,7 +454,7 @@ mod tests {
         fs::write(config_path(), serde_yaml::to_string(&document).unwrap()).unwrap();
         let previous = state
             .db
-            .get_provider_by_id(&provider.id, "mcode")
+            .get_provider_by_id(&provider.id, &AppType::Mcode)
             .unwrap()
             .unwrap();
         let mut rejected = provider.clone();
@@ -458,7 +462,7 @@ mod tests {
         assert!(ProviderService::update(&state, AppType::Mcode, None, rejected).is_err());
         let restored = state
             .db
-            .get_provider_by_id(&provider.id, "mcode")
+            .get_provider_by_id(&provider.id, &AppType::Mcode)
             .unwrap()
             .unwrap();
         assert!(restored.settings_config == previous.settings_config);

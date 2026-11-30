@@ -3032,6 +3032,9 @@ requires_openai_auth = true
     }
 
     #[test]
+    // 非官方卡分支会读当前 HOME 下的 Codex auth.json；其他用例用 TempUserHome 换 HOME，
+    // 并行时会读到别人的临时目录，必须串行。
+    #[serial]
     fn codex_takeover_without_provider_selects_a_local_authenticated_route() {
         // 上游 99f9dd2c：未选择 model_provider 时接管不能把代理地址写成 Codex 不读的
         // 顶层 base_url，而应落到带 PROXY_MANAGED bearer 的自定义 provider 表。

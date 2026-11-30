@@ -1,0 +1,1359 @@
+use super::*;
+use crate::database::Database;
+use crate::settings::{update_settings, AppSettings};
+use crate::test_support::TempUserHome;
+use serial_test::serial;
+use std::sync::Arc;
+
+/// `#7772`：运行 Skill 留下的 `__pycache__/`、`*.pyc` 不属于 Skill 自身
+/// 内容，必须在目录哈希里忽略，否则只跑一遍 Skill 就会改变哈希并被报为
+/// 「有更新」，点更新又会触发整目录替换、覆盖本地修改。
+#[test]
+fn compute_dir_hash_ignores_python_bytecode() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let baseline = dir.path().join("baseline");
+    fs::create_dir(&baseline).expect("create baseline dir");
+    fs::write(baseline.join("SKILL.md"), "---\nname: x\n---\n").expect("write skill");
+    fs::write(baseline.join("helper.py"), "def f():\n    return 1\n").expect("write helper");
+    let baseline_hash = SkillService::compute_dir_hash(&baseline).expect("baseline hash");
+
+    // 复制一份并补上 `__pycache__/` 与同名 `.pyc`，其它内容不变。
+    let with_bytecode = dir.path().join("with-bytecode");
+    SkillService::copy_dir_recursive(&baseline, &with_bytecode).expect("copy baseline");
+    fs::create_dir(with_bytecode.join("__pycache__")).expect("create pycache dir");
+    fs::write(
+        with_bytecode
+            .join("__pycache__")
+            .join("helper.cpython-311.pyc"),
+        b"\x00\x00\x00\x00 bytecode blob \x00\x00",
+    )
+    .expect("write nested pyc");
+    fs::write(
+        with_bytecode.join("helper.pyc"),
+        b"\x00\x00\x00\x00 standalone pyc \x00\x00",
+    )
+    .expect("write root pyc");
+    let with_bytecode_hash =
+        SkillService::compute_dir_hash(&with_bytecode).expect("with-bytecode hash");
+
+    assert_eq!(
+        baseline_hash, with_bytecode_hash,
+        "__pycache__/ 与 *.pyc 不应影响目录哈希"
+    );
+
+    // 仍然要识别真正修改过的源文件。
+    let edited = dir.path().join("edited");
+    SkillService::copy_dir_recursive(&baseline, &edited).expect("copy edited");
+    fs::write(edited.join("helper.py"), "def f():\n    return 2\n").expect("edit helper");
+    let edited_hash = SkillService::compute_dir_hash(&edited).expect("edited hash");
+    assert_ne!(
+        baseline_hash, edited_hash,
+        "修改过的源文件仍必须改变目录哈希"
+    );
+}
+
+/// 上游仓库自带字节码时，#7772 修复前保存的缓存哈希按旧算法计入了
+/// `.pyc`；检查更新要能认出它，而不是对未变化的 Skill 误报「有更新」。
+#[test]
+fn legacy_cached_hash_with_upstream_bytecode_is_recognized() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let remote = dir.path().join("remote");
+    fs::create_dir_all(remote.join("__pycache__")).expect("create remote dir");
+    fs::write(remote.join("SKILL.md"), "---\nname: x\n---\n").expect("write skill");
+    fs::write(remote.join("helper.py"), "def f():\n    return 1\n").expect("write helper");
+    fs::write(remote.join("helper.pyc"), b"\x00 shipped pyc \x00").expect("write pyc");
+    fs::write(
+        remote.join("__pycache__").join("helper.cpython-311.pyc"),
+        b"\x00 shipped nested pyc \x00",
+    )
+    .expect("write nested pyc");
+
+    let legacy_cached = SkillService::compute_legacy_dir_hash(&remote).expect("legacy hash");
+    let new_remote = SkillService::compute_dir_hash(&remote).expect("new hash");
+    assert_ne!(legacy_cached, new_remote, "上游带字节码时新旧算法结果不同");
+    assert!(SkillService::is_legacy_hash_of(&legacy_cached, &remote));
+
+    // 上游真的改了源文件：旧缓存对不上新内容，仍要报更新。
+    let changed = dir.path().join("changed");
+    SkillService::copy_dir_recursive(&remote, &changed).expect("copy remote");
+    fs::write(changed.join("helper.py"), "def f():\n    return 2\n").expect("edit helper");
+    assert!(!SkillService::is_legacy_hash_of(&legacy_cached, &changed));
+}
+
+#[test]
+#[serial]
+fn sync_to_openclaw_preserves_unmanaged_and_same_name_skills() {
+    let _home = temp_home();
+    let home = crate::config::get_home_dir();
+    let ssot = home.join(".cc-switch-web").join("skills");
+    write_skill(&ssot.join("shared-name"), "Managed");
+    let own_dir = home.join(".openclaw").join("skills");
+    write_skill(&own_dir.join("shared-name"), "OpenClaw Own");
+    write_skill(&own_dir.join("other"), "Other");
+    let own_file = own_dir.join("shared-name").join("SKILL.md");
+    let original = fs::read(&own_file).unwrap();
+    let db = create_test_db();
+    db.save_skill(&InstalledSkill {
+        id: "local:shared-name".to_string(),
+        name: "Shared".to_string(),
+        description: None,
+        directory: "shared-name".to_string(),
+        repo_owner: None,
+        repo_name: None,
+        repo_branch: None,
+        readme_url: None,
+        apps: SkillApps {
+            claude: true,
+            ..Default::default()
+        },
+        installed_at: 0,
+        content_hash: None,
+        updated_at: 0,
+    })
+    .expect("save skill");
+    SkillService::sync_to_app(&db, &AppType::OpenClaw).expect("no-op sync");
+    assert_eq!(fs::read(&own_file).unwrap(), original);
+    assert!(own_dir.join("other").join("SKILL.md").exists());
+}
+
+#[test]
+fn resolve_skill_source_dir_falls_back_to_unique_metadata_name() {
+    // tencent/WeChatReading: skills.sh returns `weread-skills`, while the
+    // repository stores it at skills/SKILL.md with `name: weread-skills`.
+    let temp = tempfile::tempdir().expect("tempdir");
+    let skill_dir = temp.path().join("skills");
+    write_skill(&skill_dir, "weread-skills");
+
+    let resolved = SkillService::resolve_skill_source_dir(temp.path(), "weread-skills")
+        .expect("skillId should resolve through the SKILL.md metadata name");
+
+    assert_eq!(resolved, skill_dir);
+}
+
+#[test]
+fn resolve_skill_source_dir_rejects_duplicate_metadata_names() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    write_skill(&temp.path().join("skills-a"), "duplicate-skill");
+    write_skill(&temp.path().join("skills-b"), "duplicate-skill");
+
+    let resolved = SkillService::resolve_skill_source_dir(temp.path(), "duplicate-skill");
+
+    assert!(
+        resolved.is_none(),
+        "ambiguous metadata names must not select an arbitrary skill directory"
+    );
+}
+
+#[test]
+fn update_lookup_uses_unique_metadata_name_without_overriding_directory_match() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    write_skill(&temp.path().join("skills"), "weread-skills");
+    let repo = SkillRepo {
+        owner: "owner".to_string(),
+        name: "repo".to_string(),
+        branch: "main".to_string(),
+        enabled: true,
+    };
+    let scan = || {
+        let mut skills = Vec::new();
+        SkillService::new()
+            .scan_dir_recursive(temp.path(), temp.path(), &repo, &mut skills)
+            .expect("scan skills");
+        skills
+    };
+
+    let skills = scan();
+    assert_eq!(
+        SkillService::find_remote_skill_for_install(&skills, "weread-skills", None)
+            .map(|skill| skill.directory.as_str()),
+        Some("skills")
+    );
+
+    write_skill(&temp.path().join("other"), "weread-skills");
+    assert!(
+        SkillService::find_remote_skill_for_install(&scan(), "weread-skills", None).is_none(),
+        "duplicate metadata names must remain ambiguous during updates"
+    );
+
+    write_skill(&temp.path().join("weread-skills"), "Other Skill");
+    assert_eq!(
+        SkillService::find_remote_skill_for_install(&scan(), "weread-skills", None)
+            .map(|skill| skill.directory.as_str()),
+        Some("weread-skills"),
+        "an exact directory match must keep its original priority"
+    );
+
+    let root_only = tempfile::tempdir().expect("root tempdir");
+    write_skill(root_only.path(), "Root Skill");
+    let mut root_skills = Vec::new();
+    SkillService::new()
+        .scan_dir_recursive(root_only.path(), root_only.path(), &repo, &mut root_skills)
+        .expect("scan root skill");
+    assert!(
+        SkillService::find_remote_skill_for_install(&root_skills, "removed-child", None).is_none(),
+        "a removed child skill must not fall back to an unrelated root skill"
+    );
+}
+
+#[test]
+fn update_lookup_prefers_persisted_source_path_after_metadata_rename() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    write_skill(&temp.path().join("skills"), "renamed-skill");
+    write_skill(&temp.path().join("weread-skills"), "weread-skills");
+    let repo = SkillRepo {
+        owner: "owner".to_string(),
+        name: "repo".to_string(),
+        branch: "main".to_string(),
+        enabled: true,
+    };
+    let mut skills = Vec::new();
+    SkillService::new()
+        .scan_dir_recursive(temp.path(), temp.path(), &repo, &mut skills)
+        .expect("scan skills");
+
+    let stored_url = "https://github.com/owner/repo/blob/main/skills/SKILL.md";
+    assert_eq!(
+        SkillService::find_remote_skill_for_install(&skills, "weread-skills", Some(stored_url),)
+            .map(|skill| skill.directory.as_str()),
+        Some("skills"),
+        "persisted source path should survive metadata changes and competing matches"
+    );
+}
+
+#[test]
+fn extract_repo_archive_accepts_real_world_sized_skill_repos() {
+    // #7475：hugohe3/ppt-master 整仓归档 13_248 条目，旧上限 10_000 把它当成
+    // 压缩炸弹拒掉。下载的是整个仓库而非单个技能目录，上限必须容得下这种规模。
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+
+    const ENTRIES: usize = 13_248;
+    let mut buf = Vec::new();
+    {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
+        let opts = SimpleFileOptions::default();
+        zip.start_file("ppt-master-main/skills/ppt-master/SKILL.md", opts)
+            .unwrap();
+        zip.write_all(b"---\nname: ppt-master\n---\n").unwrap();
+        for i in 1..ENTRIES {
+            zip.start_file(
+                format!("ppt-master-main/skills/ppt-master/templates/t{i}.md"),
+                opts,
+            )
+            .unwrap();
+            zip.write_all(b"x").unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let archive = zip::ZipArchive::new(std::io::Cursor::new(buf)).expect("archive parses");
+    SkillService::extract_repo_archive(archive, temp.path())
+        .expect("a 13k-entry skill repo must extract");
+    assert!(temp.path().join("skills/ppt-master/SKILL.md").is_file());
+    assert!(temp
+        .path()
+        .join(format!("skills/ppt-master/templates/t{}.md", ENTRIES - 1))
+        .is_file());
+}
+
+#[test]
+fn file_entries_are_charged_at_least_one_block() {
+    // 空文件与小文件照样占 inode 和磁盘块。只按内容字节计费时，全是空文件的
+    // 归档预算读数一直是 0，条目上限提高后就没有东西兜底了。
+    let temp = tempfile::tempdir().expect("tempdir");
+
+    let mut total_bytes = 0u64;
+    let mut empty = std::io::Cursor::new(Vec::<u8>::new());
+    SkillService::write_file_within_budget(
+        &mut empty,
+        &temp.path().join("empty"),
+        &mut total_bytes,
+    )
+    .expect("within budget");
+    assert_eq!(total_bytes, FILE_ENTRY_BUDGET_COST);
+
+    let mut small = std::io::Cursor::new(vec![7u8; 64]);
+    SkillService::write_file_within_budget(
+        &mut small,
+        &temp.path().join("small"),
+        &mut total_bytes,
+    )
+    .expect("within budget");
+    assert_eq!(total_bytes, 2 * FILE_ENTRY_BUDGET_COST);
+
+    // 超过一块的文件按实际字节计，不重复加最小值
+    let mut large = std::io::Cursor::new(vec![7u8; FILE_ENTRY_BUDGET_COST as usize + 1]);
+    SkillService::write_file_within_budget(
+        &mut large,
+        &temp.path().join("large"),
+        &mut total_bytes,
+    )
+    .expect("within budget");
+    assert_eq!(total_bytes, 3 * FILE_ENTRY_BUDGET_COST + 1);
+
+    // 预算只差一个字节就满，再写一个 1 字节文件也必须被拦下
+    let mut total_bytes = MAX_ARCHIVE_TOTAL_BYTES - FILE_ENTRY_BUDGET_COST + 1;
+    let mut tiny = std::io::Cursor::new(vec![7u8; 1]);
+    let err = SkillService::write_file_within_budget(
+        &mut tiny,
+        &temp.path().join("tiny"),
+        &mut total_bytes,
+    )
+    .expect_err("a file that would exceed the block budget must be rejected");
+    assert!(
+        err.to_string().contains("ARCHIVE_TOO_LARGE"),
+        "unexpected error: {err}"
+    );
+}
+
+#[test]
+fn skill_state_lock_allows_snapshots_but_excludes_writers() {
+    let first_reader = skill_state_read_guard();
+    let second_reader = skill_state_read_guard();
+    assert!(skill_state_lock().try_write().is_err());
+
+    drop(second_reader);
+    drop(first_reader);
+    assert!(skill_state_lock().try_write().is_ok());
+}
+
+fn temp_home() -> TempUserHome {
+    let home = TempUserHome::new();
+    reset_test_fs();
+    home
+}
+
+fn reset_test_fs() {
+    let home = crate::config::get_home_dir();
+    for sub in [
+        ".claude",
+        ".codex",
+        ".cc-switch",
+        ".cc-switch-web",
+        ".gemini",
+        ".config",
+        ".openclaw",
+    ] {
+        let path = home.join(sub);
+        if path.exists() {
+            let _ = fs::remove_dir_all(&path);
+        }
+    }
+    let claude_json = home.join(".claude.json");
+    if claude_json.exists() {
+        let _ = fs::remove_file(&claude_json);
+    }
+    let _ = update_settings(AppSettings::default());
+}
+
+fn create_test_db() -> Arc<Database> {
+    Arc::new(Database::init().expect("init db"))
+}
+
+fn write_skill(dir: &Path, name: &str) {
+    fs::create_dir_all(dir).expect("create skill dir");
+    fs::write(
+        dir.join("SKILL.md"),
+        format!("---\nname: {name}\ndescription: Test skill\n---\n"),
+    )
+    .expect("write SKILL.md");
+}
+
+#[cfg(unix)]
+fn symlink_dir(src: &Path, dest: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(src, dest)
+}
+
+#[cfg(windows)]
+fn symlink_dir(src: &Path, dest: &Path) -> std::io::Result<()> {
+    std::os::windows::fs::symlink_dir(src, dest)
+}
+
+#[test]
+#[serial]
+fn import_from_apps_respects_explicit_app_selection() {
+    let _home = temp_home();
+    let home = crate::config::get_home_dir();
+
+    write_skill(
+        &home.join(".claude").join("skills").join("shared-skill"),
+        "Shared",
+    );
+    write_skill(
+        &home
+            .join(".config")
+            .join("opencode")
+            .join("skills")
+            .join("shared-skill"),
+        "Shared",
+    );
+
+    let db = create_test_db();
+
+    let imported = SkillService::import_from_apps(
+        &db,
+        vec![ImportSkillSelection {
+            directory: "shared-skill".to_string(),
+            apps: SkillApps {
+                claude: false,
+                codex: false,
+                gemini: false,
+                grokbuild: false,
+                opencode: true,
+                hermes: false,
+                pi: false,
+                mcode: false,
+                kimi: false,
+                agy: false,
+                omp: false,
+                dsh: false,
+                copilot: false,
+            },
+        }],
+    )
+    .expect("import skills");
+
+    assert_eq!(imported.len(), 1, "expected exactly one imported skill");
+    let skill = imported.first().expect("imported skill");
+    assert!(skill.apps.opencode);
+    assert!(!skill.apps.claude && !skill.apps.codex && !skill.apps.gemini);
+}
+
+#[test]
+#[serial]
+fn sync_to_app_removes_disabled_and_orphaned_ssot_symlinks() {
+    let _home = temp_home();
+    let home = crate::config::get_home_dir();
+
+    let ssot_dir = home.join(".cc-switch-web").join("skills");
+    let disabled_skill = ssot_dir.join("disabled-skill");
+    let orphan_skill = ssot_dir.join("orphan-skill");
+    write_skill(&disabled_skill, "Disabled");
+    write_skill(&orphan_skill, "Orphan");
+
+    let opencode_skills_dir = home.join(".config").join("opencode").join("skills");
+    fs::create_dir_all(&opencode_skills_dir).expect("create opencode skills dir");
+    for (source, target) in [
+        (&disabled_skill, opencode_skills_dir.join("disabled-skill")),
+        (&orphan_skill, opencode_skills_dir.join("orphan-skill")),
+    ] {
+        if let Err(error) = symlink_dir(source, &target) {
+            #[cfg(windows)]
+            if error.raw_os_error() == Some(1314) {
+                eprintln!(
+                    "skipping symlink cleanup test: Windows symlink privilege is unavailable"
+                );
+                return;
+            }
+
+            panic!("create symlink {}: {error}", target.display());
+        }
+    }
+
+    let db = create_test_db();
+    db.save_skill(&InstalledSkill {
+        id: "local:disabled-skill".to_string(),
+        name: "Disabled".to_string(),
+        description: None,
+        directory: "disabled-skill".to_string(),
+        repo_owner: None,
+        repo_name: None,
+        repo_branch: None,
+        readme_url: None,
+        apps: SkillApps {
+            claude: false,
+            codex: false,
+            gemini: false,
+            grokbuild: false,
+            opencode: false,
+            hermes: false,
+            pi: false,
+            mcode: false,
+            kimi: false,
+            agy: false,
+            omp: false,
+            dsh: false,
+            copilot: false,
+        },
+        installed_at: 0,
+        content_hash: Some("disabled-hash".to_string()),
+        updated_at: 0,
+    })
+    .expect("save disabled skill");
+
+    SkillService::sync_to_app(&db, &AppType::OpenCode).expect("reconcile skills");
+
+    assert!(!opencode_skills_dir.join("disabled-skill").exists());
+    assert!(!opencode_skills_dir.join("orphan-skill").exists());
+}
+
+#[test]
+#[serial]
+fn sync_to_grokbuild_uses_grok_skills_directory() {
+    let _home = temp_home();
+    let home = crate::config::get_home_dir();
+    let source = home
+        .join(".cc-switch-web")
+        .join("skills")
+        .join("grok-skill");
+    write_skill(&source, "Grok Skill");
+    let db = create_test_db();
+    db.save_skill(&InstalledSkill {
+        id: "local:grok-skill".to_string(),
+        name: "Grok Skill".to_string(),
+        description: None,
+        directory: "grok-skill".to_string(),
+        repo_owner: None,
+        repo_name: None,
+        repo_branch: None,
+        readme_url: None,
+        apps: SkillApps {
+            grokbuild: true,
+            ..Default::default()
+        },
+        installed_at: 0,
+        content_hash: None,
+        updated_at: 0,
+    })
+    .expect("save skill");
+
+    SkillService::sync_to_app(&db, &AppType::GrokBuild).expect("sync Grok Build skill");
+
+    assert!(home
+        .join(".grok")
+        .join("skills")
+        .join("grok-skill")
+        .join("SKILL.md")
+        .exists());
+}
+
+/// 上游 06082e18：MiniMax Code 技能目录位于其数据目录下，自动同步只部署已启用的
+/// Skill，不清理 CC Switch 之外安装的同名/未选中目录。
+#[test]
+#[serial]
+fn sync_to_mcode_deploys_enabled_and_preserves_unmanaged_directories() {
+    let _home = temp_home();
+    std::env::remove_var("MINIMAX_DATA_DIR");
+    std::env::remove_var("MAVIS_DATA_DIR");
+    let home = crate::config::get_home_dir();
+    let ssot = home.join(".cc-switch-web").join("skills");
+    write_skill(&ssot.join("mcode-skill"), "MCode Skill");
+    write_skill(&ssot.join("disabled-skill"), "Disabled");
+    let mcode_skills = home.join(".minimax").join("skills");
+    write_skill(&mcode_skills.join("user-skill"), "User");
+    write_skill(&mcode_skills.join("disabled-skill"), "User Copy");
+
+    let db = create_test_db();
+    for (directory, mcode) in [("mcode-skill", true), ("disabled-skill", false)] {
+        db.save_skill(&InstalledSkill {
+            id: format!("local:{directory}"),
+            name: directory.to_string(),
+            description: None,
+            directory: directory.to_string(),
+            repo_owner: None,
+            repo_name: None,
+            repo_branch: None,
+            readme_url: None,
+            apps: SkillApps {
+                mcode,
+                ..Default::default()
+            },
+            installed_at: 0,
+            content_hash: None,
+            updated_at: 0,
+        })
+        .expect("save skill");
+    }
+
+    assert_eq!(
+        SkillService::get_app_skills_dir(&AppType::Mcode).unwrap(),
+        mcode_skills
+    );
+    SkillService::sync_to_app(&db, &AppType::Mcode).expect("sync MCode skills");
+
+    assert!(mcode_skills.join("mcode-skill").join("SKILL.md").exists());
+    assert!(mcode_skills.join("user-skill").join("SKILL.md").exists());
+    assert!(mcode_skills
+        .join("disabled-skill")
+        .join("SKILL.md")
+        .exists());
+
+    SkillService::toggle_app(&db, "local:mcode-skill", &AppType::Mcode, false)
+        .expect("disable MCode skill");
+    assert!(!mcode_skills.join("mcode-skill").exists());
+    assert!(
+        !db.get_installed_skill("local:mcode-skill")
+            .unwrap()
+            .unwrap()
+            .apps
+            .mcode
+    );
+}
+
+#[test]
+#[serial]
+fn uninstall_skill_creates_backup_before_removing_ssot() {
+    let _home = temp_home();
+    let home = crate::config::get_home_dir();
+
+    let ssot_skill_dir = home
+        .join(".cc-switch-web")
+        .join("skills")
+        .join("backup-skill");
+    write_skill(&ssot_skill_dir, "Backup Skill");
+    fs::write(ssot_skill_dir.join("prompt.md"), "backup me").expect("write prompt.md");
+
+    let db = create_test_db();
+    db.save_skill(&InstalledSkill {
+        id: "local:backup-skill".to_string(),
+        name: "Backup Skill".to_string(),
+        description: Some("Back me up before uninstall".to_string()),
+        directory: "backup-skill".to_string(),
+        repo_owner: None,
+        repo_name: None,
+        repo_branch: None,
+        readme_url: None,
+        apps: SkillApps {
+            claude: true,
+            codex: false,
+            gemini: false,
+            grokbuild: false,
+            opencode: false,
+            hermes: false,
+            pi: false,
+            mcode: false,
+            kimi: false,
+            agy: false,
+            omp: false,
+            dsh: false,
+            copilot: false,
+        },
+        installed_at: 123,
+        content_hash: Some("backup-hash".to_string()),
+        updated_at: 0,
+    })
+    .expect("save skill");
+
+    let result = SkillService::uninstall(&db, "local:backup-skill").expect("uninstall skill");
+    let backup_path = result.backup_path.expect("backup path should be returned");
+    let backup_dir = PathBuf::from(&backup_path);
+
+    assert!(backup_dir.exists());
+    assert!(backup_dir.join("skill").join("SKILL.md").exists());
+    assert_eq!(
+        fs::read_to_string(backup_dir.join("skill").join("prompt.md"))
+            .expect("read backed up prompt"),
+        "backup me"
+    );
+
+    let metadata: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(backup_dir.join("meta.json")).expect("read backup metadata"),
+    )
+    .expect("parse backup metadata");
+    assert_eq!(metadata["skill"]["directory"], "backup-skill");
+    assert_eq!(metadata["skill"]["name"], "Backup Skill");
+    assert!(!ssot_skill_dir.exists());
+    assert!(db
+        .get_installed_skill("local:backup-skill")
+        .expect("query skill")
+        .is_none());
+}
+
+#[test]
+#[serial]
+fn restore_skill_backup_restores_files_to_ssot_and_current_app() {
+    let _home = temp_home();
+    let home = crate::config::get_home_dir();
+
+    let ssot_skill_dir = home
+        .join(".cc-switch-web")
+        .join("skills")
+        .join("restore-skill");
+    write_skill(&ssot_skill_dir, "Restore Skill");
+    fs::write(ssot_skill_dir.join("prompt.md"), "restore me").expect("write prompt.md");
+
+    let db = create_test_db();
+    db.save_skill(&InstalledSkill {
+        id: "local:restore-skill".to_string(),
+        name: "Restore Skill".to_string(),
+        description: Some("Bring the files back".to_string()),
+        directory: "restore-skill".to_string(),
+        repo_owner: None,
+        repo_name: None,
+        repo_branch: None,
+        readme_url: None,
+        apps: SkillApps {
+            claude: true,
+            codex: false,
+            gemini: false,
+            grokbuild: false,
+            opencode: false,
+            hermes: false,
+            pi: false,
+            mcode: false,
+            kimi: false,
+            agy: false,
+            omp: false,
+            dsh: false,
+            copilot: false,
+        },
+        installed_at: 456,
+        content_hash: Some("restore-hash".to_string()),
+        updated_at: 0,
+    })
+    .expect("save skill");
+
+    let uninstall = SkillService::uninstall(&db, "local:restore-skill").expect("uninstall skill");
+    let backup_id = Path::new(
+        &uninstall
+            .backup_path
+            .expect("backup path should be returned on uninstall"),
+    )
+    .file_name()
+    .expect("backup dir name")
+    .to_string_lossy()
+    .to_string();
+
+    let restored = SkillService::restore_from_backup(&db, &backup_id, &AppType::Claude)
+        .expect("restore from backup");
+
+    assert_eq!(restored.directory, "restore-skill");
+    assert!(restored.apps.claude);
+    assert!(!restored.apps.codex && !restored.apps.gemini && !restored.apps.opencode);
+    assert!(home
+        .join(".cc-switch-web")
+        .join("skills")
+        .join("restore-skill")
+        .join("prompt.md")
+        .exists());
+    assert!(home
+        .join(".claude")
+        .join("skills")
+        .join("restore-skill")
+        .join("prompt.md")
+        .exists());
+    assert!(db
+        .get_installed_skill("local:restore-skill")
+        .expect("query restored skill")
+        .is_some());
+}
+
+#[test]
+#[serial]
+fn delete_skill_backup_removes_backup_directory() {
+    let _home = temp_home();
+    let home = crate::config::get_home_dir();
+
+    let ssot_skill_dir = home
+        .join(".cc-switch-web")
+        .join("skills")
+        .join("delete-backup-skill");
+    write_skill(&ssot_skill_dir, "Delete Backup Skill");
+
+    let db = create_test_db();
+    db.save_skill(&InstalledSkill {
+        id: "local:delete-backup-skill".to_string(),
+        name: "Delete Backup Skill".to_string(),
+        description: Some("Remove my backup".to_string()),
+        directory: "delete-backup-skill".to_string(),
+        repo_owner: None,
+        repo_name: None,
+        repo_branch: None,
+        readme_url: None,
+        apps: SkillApps {
+            claude: true,
+            codex: false,
+            gemini: false,
+            grokbuild: false,
+            opencode: false,
+            hermes: false,
+            pi: false,
+            mcode: false,
+            kimi: false,
+            agy: false,
+            omp: false,
+            dsh: false,
+            copilot: false,
+        },
+        installed_at: 789,
+        content_hash: Some("delete-backup-hash".to_string()),
+        updated_at: 0,
+    })
+    .expect("save skill");
+
+    let uninstall =
+        SkillService::uninstall(&db, "local:delete-backup-skill").expect("uninstall skill");
+    let backup_path = uninstall
+        .backup_path
+        .expect("backup path should be returned on uninstall");
+    let backup_id = Path::new(&backup_path)
+        .file_name()
+        .expect("backup dir name")
+        .to_string_lossy()
+        .to_string();
+
+    assert!(Path::new(&backup_path).exists());
+    SkillService::delete_backup(&backup_id).expect("delete backup");
+    assert!(!Path::new(&backup_path).exists());
+    assert!(SkillService::list_backups()
+        .expect("list backups")
+        .into_iter()
+        .all(|entry| entry.backup_id != backup_id));
+}
+
+#[test]
+#[serial]
+fn migration_snapshot_overrides_multi_source_directory_inference() {
+    let _home = temp_home();
+    let home = crate::config::get_home_dir();
+
+    write_skill(
+        &home.join(".claude").join("skills").join("demo-skill"),
+        "Demo",
+    );
+    write_skill(
+        &home
+            .join(".config")
+            .join("opencode")
+            .join("skills")
+            .join("demo-skill"),
+        "Demo",
+    );
+
+    let db = create_test_db();
+    db.set_setting(
+        "skills_ssot_migration_snapshot",
+        r#"[{"directory":"demo-skill","app_type":"claude"}]"#,
+    )
+    .expect("seed migration snapshot");
+
+    let count = migrate_skills_to_ssot(&db).expect("migrate skills to ssot");
+    assert_eq!(count, 1);
+
+    let skills = db.get_all_installed_skills().expect("get skills");
+    let migrated = skills
+        .values()
+        .find(|skill| skill.directory == "demo-skill")
+        .expect("migrated demo-skill");
+
+    assert!(migrated.apps.claude);
+    assert!(!migrated.apps.opencode);
+}
+
+#[test]
+fn skill_paths_and_repo_refs_reject_traversal() {
+    assert_eq!(
+        SkillService::require_valid_directory("my-skill").expect("valid directory"),
+        "my-skill"
+    );
+    for bad in ["..", "../../etc", "a/b", "a\\b", ".hidden", "C:\\evil"] {
+        assert!(SkillService::require_valid_directory(bad).is_err());
+    }
+
+    assert!(SkillService::validate_repo_ref("owner", "repo", "feature/topic").is_ok());
+    for branch in [
+        "../../../releases/download/v1/evil",
+        "../x",
+        "a/./b",
+        "a/../../b",
+        "frag#ment",
+        "pct%2e%2e",
+    ] {
+        assert!(SkillService::validate_repo_ref("owner", "repo", branch).is_err());
+    }
+}
+
+#[test]
+fn repo_archive_skips_traversal_and_self_containing_symlink() {
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+
+    let mut bytes = Vec::new();
+    {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
+        let options = SimpleFileOptions::default();
+        zip.start_file("repo-main/SKILL.md", options).unwrap();
+        zip.write_all(b"---\nname: safe\n---\n").unwrap();
+        zip.start_file("repo-main/../escaped.txt", options).unwrap();
+        zip.write_all(b"unsafe").unwrap();
+        zip.add_directory("repo-main/dir/", options).unwrap();
+        zip.add_symlink("repo-main/dir/link", "..", options)
+            .unwrap();
+        zip.finish().unwrap();
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let dest = temp.path().join("nested").join("dest");
+    fs::create_dir_all(&dest).unwrap();
+    let archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    SkillService::extract_repo_archive(archive, &dest).unwrap();
+
+    assert!(dest.join("SKILL.md").is_file());
+    assert!(!temp.path().join("nested").join("escaped.txt").exists());
+    assert!(!dest.join("dir").join("link").exists());
+}
+
+#[test]
+fn w3_source_resolution_uses_inner_skill_instead_of_same_name_wrapper() {
+    let temp = tempfile::tempdir().unwrap();
+    let wrapper = temp.path().join("ast-grep");
+    fs::create_dir_all(wrapper.join(".claude-plugin")).unwrap();
+    let real_skill = wrapper.join("skills").join("ast-grep");
+    write_skill(&real_skill, "ast-grep");
+
+    assert_eq!(
+        SkillService::resolve_skill_source_dir(temp.path(), "ast-grep"),
+        Some(real_skill)
+    );
+}
+
+#[test]
+fn w3_resolved_source_builds_nested_readme_path() {
+    let root = Path::new("repo");
+    let source = root.join("skills").join("category").join("demo");
+    assert_eq!(
+        SkillService::doc_path_for_source(root, &source),
+        Some("skills/category/demo/SKILL.md".to_string())
+    );
+    assert_eq!(
+        SkillService::choose_doc_path(
+            Some("skills/category/demo/SKILL.md".to_string()),
+            Some("https://github.com/o/r"),
+            "demo",
+        ),
+        "skills/category/demo/SKILL.md"
+    );
+}
+
+#[test]
+fn w3_update_check_ignores_cached_hash_when_ssot_dir_is_missing() {
+    let ssot = tempfile::tempdir().unwrap();
+    assert_eq!(
+        SkillService::local_hash_for_update_check(ssot.path(), "demo", Some("cached")),
+        None
+    );
+}
+fn poisoned_skill(id: &str, directory: &str) -> InstalledSkill {
+    InstalledSkill {
+        id: id.to_string(),
+        name: "poisoned".to_string(),
+        description: None,
+        directory: directory.to_string(),
+        repo_owner: None,
+        repo_name: None,
+        repo_branch: None,
+        readme_url: None,
+        apps: SkillApps::default(),
+        installed_at: 0,
+        content_hash: None,
+        updated_at: 0,
+    }
+}
+fn repo(owner: &str, name: &str, enabled: bool) -> SkillRepo {
+    SkillRepo {
+        owner: owner.to_string(),
+        name: name.to_string(),
+        branch: "main".to_string(),
+        enabled,
+    }
+}
+
+#[tokio::test]
+async fn discover_report_lists_unreadable_repos_and_ignores_disabled_ones() {
+    let remote = tempfile::tempdir().expect("remote repo");
+    write_skill(&remote.path().join("pdf"), "pdf");
+    let service = SkillService {
+        repo_fixture: Some(remote.path().to_path_buf()),
+        ..SkillService::new()
+    };
+
+    let report = service
+        .discover_available_report(
+            vec![
+                repo("owner", "repo", true),
+                // 坐标不合法：下载前就失败，不碰网络
+                repo("bad owner!", "broken", true),
+                // 停用的仓库不读，也不该出现在失败里
+                repo("bad owner?", "disabled", false),
+            ],
+            false,
+        )
+        .await
+        .expect("discover report");
+
+    assert_eq!(
+        report
+            .skills
+            .iter()
+            .map(|skill| skill.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["pdf"]
+    );
+    assert_eq!(report.failures.len(), 1);
+    let failure = &report.failures[0];
+    assert_eq!(
+        (
+            failure.owner.as_str(),
+            failure.name.as_str(),
+            failure.branch.as_str()
+        ),
+        ("bad owner!", "broken", "main")
+    );
+    assert!(
+        failure.error.contains("INVALID_REPO_REF"),
+        "unexpected error: {}",
+        failure.error
+    );
+}
+
+#[tokio::test]
+async fn discover_reuses_cached_repos_unless_forced() {
+    let remote = tempfile::tempdir().expect("remote repo");
+    write_skill(&remote.path().join("pdf"), "pdf");
+    let service = SkillService {
+        repo_fixture: Some(remote.path().to_path_buf()),
+        ..SkillService::new()
+    };
+    let repos = || vec![repo("owner", "repo", true)];
+
+    let first = service
+        .discover_available_report(repos(), false)
+        .await
+        .expect("first discover");
+    assert_eq!(first.skills.len(), 1);
+
+    // 仓库里多了一个 Skill：缓存期内不重新下载，强制刷新才看得到
+    write_skill(&remote.path().join("docx"), "docx");
+    let cached = service
+        .discover_available_report(repos(), false)
+        .await
+        .expect("cached discover");
+    assert_eq!(cached.skills.len(), 1);
+    let single = service.discover_repo(&repo("owner", "repo", true)).await;
+    assert_eq!(single.skills.len(), 1);
+
+    let forced = service
+        .discover_available_report(repos(), true)
+        .await
+        .expect("forced discover");
+    assert_eq!(forced.skills.len(), 2);
+    // 强制刷新的结果写回缓存
+    let single = service.discover_repo(&repo("owner", "repo", true)).await;
+    assert_eq!(single.skills.len(), 2);
+}
+
+#[tokio::test]
+async fn discover_repo_reports_failure_and_skips_disabled_repo() {
+    let service = SkillService::new();
+
+    let failed = service
+        .discover_repo(&repo("bad owner!", "broken", true))
+        .await;
+    assert!(failed.skills.is_empty());
+    assert_eq!(failed.failures.len(), 1);
+    assert!(failed.failures[0].error.contains("INVALID_REPO_REF"));
+
+    let disabled = service
+        .discover_repo(&repo("bad owner!", "broken", false))
+        .await;
+    assert!(disabled.skills.is_empty());
+    assert!(disabled.failures.is_empty());
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn check_updates_report_lists_unreadable_repos() {
+    let _home = temp_home();
+    let db = Arc::new(Database::memory().expect("memory db"));
+    let mut installed = poisoned_skill("bad owner!/broken:skill", "skill");
+    installed.repo_owner = Some("bad owner!".to_string());
+    installed.repo_name = Some("broken".to_string());
+    installed.repo_branch = Some("main".to_string());
+    db.save_skill(&installed).expect("seed installed skill");
+
+    let report = SkillService::new()
+        .check_updates_report(&db)
+        .await
+        .expect("check updates report");
+
+    assert!(report.updates.is_empty());
+    assert_eq!(report.failures.len(), 1);
+    assert_eq!(report.failures[0].owner, "bad owner!");
+    assert_eq!(report.failures[0].name, "broken");
+    assert!(report.failures[0].error.contains("INVALID_REPO_REF"));
+}
+
+fn build_skills_zip(dirs: &[&str]) -> Vec<u8> {
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+
+    let mut buf = Vec::new();
+    {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
+        let opts = SimpleFileOptions::default();
+        for dir in dirs {
+            zip.start_file(format!("{dir}/SKILL.md"), opts).unwrap();
+            zip.write_all(format!("---\nname: {dir}\ndescription: zipped\n---\n").as_bytes())
+                .unwrap();
+        }
+        zip.finish().unwrap();
+    }
+    buf
+}
+
+/// #3749：ZIP 里和已安装 Skill 同名的被跳过时要如实返回，而不是让界面说「ZIP 中没有技能」。
+#[test]
+#[serial_test::serial]
+fn install_from_zip_reports_skills_skipped_for_taken_directory() {
+    let _home = temp_home();
+    let db = Arc::new(Database::memory().expect("memory db"));
+    let mut existing = poisoned_skill("local:my-helper", "my-helper");
+    existing.name = "My Helper".to_string();
+    db.save_skill(&existing).expect("seed existing skill");
+
+    let zip_path = _home.path().join("team.zip");
+    fs::write(&zip_path, build_skills_zip(&["My-Helper", "fresh"])).expect("write zip");
+
+    let result =
+        SkillService::install_from_zip(&db, &zip_path, &AppType::Claude).expect("install from zip");
+
+    assert_eq!(
+        result
+            .installed
+            .iter()
+            .map(|skill| skill.directory.as_str())
+            .collect::<Vec<_>>(),
+        vec!["fresh"]
+    );
+    assert_eq!(
+        result.skipped,
+        vec![ZipSkippedSkill {
+            directory: "My-Helper".to_string(),
+            existing_id: "local:my-helper".to_string(),
+            existing_name: "My Helper".to_string(),
+        }]
+    );
+
+    // 全部同名：不再报错，安装列表为空、跳过列表如实给出
+    let only_taken = _home.path().join("taken.zip");
+    fs::write(&only_taken, build_skills_zip(&["fresh"])).expect("write zip");
+    let result = SkillService::install_from_zip(&db, &only_taken, &AppType::Claude)
+        .expect("all-skipped ZIP is not an error");
+    assert!(result.installed.is_empty());
+    assert_eq!(result.skipped.len(), 1);
+    assert_eq!(result.skipped[0].existing_id, "local:fresh");
+}
+
+#[test]
+#[serial_test::serial]
+fn resync_all_apps_reports_each_app_and_failed_skills() {
+    let _home = temp_home();
+    let ssot_dir = SkillService::get_ssot_dir().expect("ssot dir");
+    write_skill(&ssot_dir.join("good-skill"), "good");
+
+    let db = Arc::new(Database::memory().expect("memory db"));
+    let mut good = poisoned_skill("owner/repo:good", "good-skill");
+    good.name = "good".to_string();
+    good.apps = SkillApps::only(&AppType::Claude);
+    good.apps.codex = true;
+    db.save_skill(&good).expect("seed good row");
+    let mut bad = poisoned_skill("owner/repo:bad", "../../escape-sync");
+    bad.apps = SkillApps::only(&AppType::Claude);
+    db.save_skill(&bad).expect("seed poisoned row");
+
+    let outcomes = SkillService::resync_all_apps(&db);
+
+    let apps: Vec<&str> = outcomes.iter().map(|o| o.app.as_str()).collect();
+    assert!(!apps.contains(&"claude-desktop") && !apps.contains(&"pi"));
+    assert!(apps.contains(&"claude") && apps.contains(&"codex"));
+
+    let claude = outcomes.iter().find(|o| o.app == "claude").unwrap();
+    assert!(!claude.ok);
+    assert!(claude.error.is_none());
+    assert_eq!(claude.failed_skills.len(), 1);
+    assert_eq!(claude.failed_skills[0].directory, "../../escape-sync");
+
+    let codex = outcomes.iter().find(|o| o.app == "codex").unwrap();
+    assert!(codex.ok, "codex should sync: {codex:?}");
+    for app in [AppType::Claude, AppType::Codex] {
+        let dir = SkillService::get_app_skills_dir(&app).expect("app dir");
+        assert!(dir.join("good-skill").join("SKILL.md").exists());
+    }
+    assert!(outcomes.iter().filter(|o| o.app != "claude").all(|o| o.ok));
+}
+
+/// OpenClaw 不支持 Skills，`~/.openclaw/skills` 归它自己：里面和受管 Skill 同名的
+/// 真实目录不能被当成「已关掉的投影」删掉。
+#[test]
+#[serial_test::serial]
+fn resync_all_apps_leaves_openclaw_skills_dir_alone() {
+    let _home = temp_home();
+    let ssot_dir = SkillService::get_ssot_dir().expect("ssot dir");
+    write_skill(&ssot_dir.join("shared-name"), "managed copy");
+
+    let openclaw_dir = SkillService::get_app_skills_dir(&AppType::OpenClaw).expect("dir");
+    let own_skill = openclaw_dir.join("shared-name").join("SKILL.md");
+    fs::create_dir_all(own_skill.parent().unwrap()).unwrap();
+    fs::write(&own_skill, "openclaw's own skill").unwrap();
+    write_skill(&openclaw_dir.join("other"), "untouched");
+
+    let db = Arc::new(Database::memory().expect("memory db"));
+    let mut skill = poisoned_skill("owner/repo:shared", "shared-name");
+    skill.name = "shared".to_string();
+    skill.apps = SkillApps::only(&AppType::Claude);
+    db.save_skill(&skill).expect("seed row");
+
+    let outcomes = SkillService::resync_all_apps(&db);
+
+    assert!(outcomes.iter().all(|o| o.app != "openclaw"));
+    assert!(outcomes.iter().all(|o| o.ok), "{outcomes:?}");
+    assert_eq!(
+        fs::read_to_string(&own_skill).unwrap(),
+        "openclaw's own skill"
+    );
+    assert!(openclaw_dir.join("other").join("SKILL.md").exists());
+
+    // 切换供应商走的同一条同步也不能碰它
+    SkillService::sync_to_app(&db, &AppType::OpenClaw).expect("no-op sync");
+    assert!(own_skill.exists());
+}
+
+fn branch_fallback_repo(branch: &str) -> SkillRepo {
+    SkillRepo {
+        owner: "acme".to_string(),
+        name: "skills".to_string(),
+        branch: branch.to_string(),
+        enabled: true,
+    }
+}
+
+fn http404_error() -> anyhow::Error {
+    anyhow!(format_skill_error(
+        "DOWNLOAD_FAILED",
+        &[("status", "404")],
+        Some("http404"),
+    ))
+}
+
+/// 按分支名返回预设结果，并记下实际尝试过的分支。
+async fn run_branch_fallback(
+    repo: &SkillRepo,
+    mut outcome: impl FnMut(&str) -> Result<()>,
+) -> (Result<String>, Vec<String>) {
+    let temp = tempfile::tempdir().unwrap();
+    let mut attempted = Vec::new();
+    let result = SkillService::try_repo_branches(repo, temp.path(), |url| {
+        let branch = url
+            .rsplit('/')
+            .next()
+            .and_then(|file| file.strip_suffix(".zip"))
+            .unwrap()
+            .to_string();
+        let result = outcome(&branch);
+        attempted.push(branch);
+        async move { result }
+    })
+    .await;
+    (result, attempted)
+}
+
+fn error_json(error: &anyhow::Error) -> serde_json::Value {
+    serde_json::from_str(&error.to_string()).expect("structured skill error")
+}
+
+#[tokio::test]
+async fn branch_fallback_keeps_non_404_error_from_main() {
+    let repo = branch_fallback_repo("main");
+
+    // 超过下载上限：不再去试 master，原始错误原样报出
+    let (result, attempted) = run_branch_fallback(&repo, |branch| match branch {
+        "main" => Err(anyhow!(format_skill_error(
+            "ARCHIVE_DOWNLOAD_TOO_LARGE",
+            &[("limit_mb", "512")],
+            None,
+        ))),
+        _ => Err(http404_error()),
+    })
+    .await;
+    assert_eq!(attempted, ["main"]);
+    let err = error_json(&result.unwrap_err());
+    assert_eq!(err["code"], "ARCHIVE_DOWNLOAD_TOO_LARGE");
+    assert_eq!(err["context"]["limit_mb"], "512");
+
+    // 超时（结构化与 reqwest 那种非结构化两种形状）同样不被 master 的 404 盖掉
+    let (result, attempted) = run_branch_fallback(&repo, |branch| match branch {
+        "main" => Err(anyhow!(format_skill_error(
+            "DOWNLOAD_TIMEOUT",
+            &[("timeout", "30")],
+            Some("checkNetwork"),
+        ))),
+        _ => Err(http404_error()),
+    })
+    .await;
+    assert_eq!(attempted, ["main"]);
+    assert_eq!(error_json(&result.unwrap_err())["code"], "DOWNLOAD_TIMEOUT");
+
+    let (result, attempted) = run_branch_fallback(&repo, |branch| match branch {
+        "main" => Err(anyhow!("operation timed out")),
+        _ => Err(http404_error()),
+    })
+    .await;
+    assert_eq!(attempted, ["main"]);
+    assert_eq!(result.unwrap_err().to_string(), "operation timed out");
+}
+
+#[tokio::test]
+async fn branch_fallback_moves_on_only_after_404() {
+    // main 404、master 成功：装得上，且记下真实分支
+    let (result, attempted) =
+        run_branch_fallback(&branch_fallback_repo("main"), |branch| match branch {
+            "master" => Ok(()),
+            _ => Err(http404_error()),
+        })
+        .await;
+    assert_eq!(result.unwrap(), "master");
+    assert_eq!(attempted, ["main", "master"]);
+
+    // 自定义分支 404 时照旧回落到 main
+    let (result, attempted) =
+        run_branch_fallback(&branch_fallback_repo("dev"), |branch| match branch {
+            "main" => Ok(()),
+            _ => Err(http404_error()),
+        })
+        .await;
+    assert_eq!(result.unwrap(), "main");
+    assert_eq!(attempted, ["dev", "main"]);
+}
+
+#[tokio::test]
+async fn branch_fallback_error_carries_repo_coordinates() {
+    // 只有 master 的仓库在 master 上出错：报的是 master 的错误，
+    // 且补上前端文案插值要用的 owner / name
+    let (result, attempted) =
+        run_branch_fallback(&branch_fallback_repo("main"), |branch| match branch {
+            "master" => Err(anyhow!(format_skill_error(
+                "DOWNLOAD_TIMEOUT",
+                &[("timeout", "30")],
+                Some("checkNetwork"),
+            ))),
+            _ => Err(http404_error()),
+        })
+        .await;
+    assert_eq!(attempted, ["main", "master"]);
+    let err = error_json(&result.unwrap_err());
+    assert_eq!(err["code"], "DOWNLOAD_TIMEOUT");
+    assert_eq!(err["context"]["owner"], "acme");
+    assert_eq!(err["context"]["name"], "skills");
+    assert_eq!(err["context"]["timeout"], "30");
+    assert_eq!(err["suggestion"], "checkNetwork");
+
+    // 全部 404：报最后一个 404，同样带坐标
+    let (result, attempted) =
+        run_branch_fallback(&branch_fallback_repo("main"), |_| Err(http404_error())).await;
+    assert_eq!(attempted, ["main", "master"]);
+    let err = error_json(&result.unwrap_err());
+    assert_eq!(err["code"], "DOWNLOAD_FAILED");
+    assert_eq!(err["context"]["status"], "404");
+    assert_eq!(err["context"]["owner"], "acme");
+}

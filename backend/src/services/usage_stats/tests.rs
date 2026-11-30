@@ -1,0 +1,2878 @@
+use super::*;
+
+#[test]
+fn claude_session_matches_claude_desktop_proxy_usage() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let conn = lock_conn!(db.conn);
+    conn.execute(
+            "INSERT INTO proxy_request_logs (
+                request_id, provider_id, app_type, model, input_tokens, output_tokens,
+                cache_read_tokens, cache_creation_tokens, latency_ms, status_code, created_at, data_source
+             ) VALUES ('desktop-proxy', 'p1', 'claude-desktop', 'claude-sonnet-4-5',
+                100, 20, 10, 5, 0, 200, 1000, 'proxy')",
+            [],
+        )?;
+    let key = DedupKey {
+        app_type: "claude",
+        data_source: "session_log",
+        model: "claude-sonnet-4-5",
+        input_tokens: 100,
+        output_tokens: 20,
+        cache_read_tokens: 10,
+        cache_creation_tokens: 5,
+        created_at: 1060,
+    };
+    assert!(has_matching_proxy_usage_log(&conn, &key)?);
+    Ok(())
+}
+
+#[test]
+fn test_get_usage_summary() -> Result<(), AppError> {
+    let db = Database::memory()?;
+
+    // 插入测试数据
+    {
+        let conn = lock_conn!(db.conn);
+        conn.execute(
+            "INSERT INTO proxy_request_logs (
+                    request_id, provider_id, app_type, model,
+                    input_tokens, output_tokens, total_cost_usd,
+                    latency_ms, status_code, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            params!["req1", "p1", "claude", "claude-3", 100, 50, "0.01", 100, 200, 1000],
+        )?;
+        conn.execute(
+            "INSERT INTO proxy_request_logs (
+                    request_id, provider_id, app_type, model,
+                    input_tokens, output_tokens, total_cost_usd,
+                    latency_ms, status_code, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            params!["req2", "p1", "claude", "claude-3", 200, 100, "0.02", 150, 200, 2000],
+        )?;
+    }
+
+    let summary = db.get_usage_summary(None, None, None, None, None)?;
+    assert_eq!(summary.total_requests, 2);
+    assert_eq!(summary.success_rate, 100.0);
+
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
+fn insert_usage_log(
+    conn: &Connection,
+    request_id: &str,
+    app_type: &str,
+    provider_id: &str,
+    model: &str,
+    data_source: &str,
+    created_at: i64,
+    input_tokens: i64,
+    output_tokens: i64,
+    cache_read_tokens: i64,
+    cache_creation_tokens: i64,
+    status_code: i64,
+    total_cost_usd: &str,
+) -> Result<(), AppError> {
+    conn.execute(
+        "INSERT INTO proxy_request_logs (
+                request_id, provider_id, app_type, model, request_model,
+                input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                input_cost_usd, output_cost_usd, cache_read_cost_usd, cache_creation_cost_usd,
+                total_cost_usd, latency_ms, status_code, created_at, data_source
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '0', '0', '0', '0', ?, 100, ?, ?, ?)",
+        params![
+            request_id,
+            provider_id,
+            app_type,
+            model,
+            model,
+            input_tokens,
+            output_tokens,
+            cache_read_tokens,
+            cache_creation_tokens,
+            total_cost_usd,
+            status_code,
+            created_at,
+            data_source
+        ],
+    )?;
+    Ok(())
+}
+
+#[test]
+fn test_effective_usage_dedup_matches_legacy_codex_proxy_without_cache_writes(
+) -> Result<(), AppError> {
+    // v3.17.0 之前的代理不记录 Codex 缓存写入；新语义代理行仍要求写入量一致。
+    let db = Database::memory()?;
+    {
+        let conn = lock_conn!(db.conn);
+        for (request_id, provider_id, data_source, created_at, cache_creation) in [
+            ("legacy-proxy", "openai", "proxy", 10_000, 0),
+            (
+                "session-vs-legacy",
+                "_codex_session",
+                "codex_session",
+                10_060,
+                600,
+            ),
+            ("total-proxy", "openai", "proxy", 20_000, 0),
+            (
+                "session-vs-total",
+                "_codex_session",
+                "codex_session",
+                20_060,
+                600,
+            ),
+        ] {
+            insert_usage_log(
+                &conn,
+                request_id,
+                "codex",
+                provider_id,
+                "gpt-5.6",
+                data_source,
+                created_at,
+                1000,
+                50,
+                300,
+                cache_creation,
+                200,
+                "0.01",
+            )?;
+        }
+    }
+
+    // 逐行 EXISTS 和按窗口的 rowid NOT IN 两种写法都要去掉 session-vs-legacy。
+    let conn = lock_conn!(db.conn);
+    let ranged = effective_usage_log_filter_for_range(&conn, "l", None, None)?;
+    assert!(ranged.contains("NOT IN"));
+    for filter in [effective_usage_log_filter("l"), ranged] {
+        let mut stmt = conn.prepare(&format!(
+            "SELECT request_id FROM proxy_request_logs l WHERE {filter} ORDER BY request_id"
+        ))?;
+        let request_ids = stmt
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        assert_eq!(request_ids, ["legacy-proxy", "total-proxy"]);
+    }
+
+    Ok(())
+}
+
+#[test]
+fn test_get_model_stats() -> Result<(), AppError> {
+    let db = Database::memory()?;
+
+    // 插入测试数据
+    {
+        let conn = lock_conn!(db.conn);
+        conn.execute(
+            "INSERT INTO proxy_request_logs (
+                    request_id, provider_id, app_type, model,
+                    input_tokens, output_tokens, total_cost_usd,
+                    latency_ms, status_code, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            params![
+                "req1",
+                "p1",
+                "claude",
+                "claude-3-sonnet",
+                100,
+                50,
+                "0.01",
+                100,
+                200,
+                1000
+            ],
+        )?;
+    }
+
+    let stats = db.get_model_stats(None, None, None, None, None)?;
+    assert_eq!(stats.len(), 1);
+    assert_eq!(stats[0].model, "claude-3-sonnet");
+    assert_eq!(stats[0].request_count, 1);
+
+    Ok(())
+}
+
+#[test]
+fn test_model_pricing_matching() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let conn = lock_conn!(db.conn);
+
+    // 准备额外定价数据，覆盖前缀/后缀清洗场景
+    conn.execute(
+        "INSERT OR REPLACE INTO model_pricing (
+                model_id, display_name, input_cost_per_million, output_cost_per_million,
+                cache_read_cost_per_million, cache_creation_cost_per_million
+            ) VALUES (?, ?, ?, ?, ?, ?)",
+        params![
+            "claude-haiku-4.5",
+            "Claude Haiku 4.5",
+            "1.0",
+            "2.0",
+            "0.0",
+            "0.0"
+        ],
+    )?;
+
+    // 测试精确匹配（seed_model_pricing 已预置 claude-sonnet-4-5-20250929）
+    let result = find_model_pricing_row(&conn, "claude-sonnet-4-5-20250929")?;
+    assert!(
+        result.is_some(),
+        "应该能精确匹配 claude-sonnet-4-5-20250929"
+    );
+
+    // 清洗：去除前缀和冒号后缀
+    let result = find_model_pricing_row(&conn, "anthropic/claude-haiku-4.5")?;
+    assert!(
+        result.is_some(),
+        "带前缀的模型 anthropic/claude-haiku-4.5 应能匹配到 claude-haiku-4.5"
+    );
+    let result = find_model_pricing_row(&conn, "moonshotai/kimi-k2-0905:exa")?;
+    assert!(
+        result.is_some(),
+        "带前缀+冒号后缀的模型应清洗后匹配到 kimi-k2-0905"
+    );
+
+    // 清洗：@ 替换为 -（seed_model_pricing 已预置 gpt-5.2-codex-low）
+    let result = find_model_pricing_row(&conn, "gpt-5.2-codex@low")?;
+    assert!(
+        result.is_some(),
+        "带 @ 分隔符的模型 gpt-5.2-codex@low 应能匹配到 gpt-5.2-codex-low"
+    );
+
+    // 测试不存在的模型
+    let result = find_model_pricing_row(&conn, "unknown-model-123")?;
+    assert!(result.is_none(), "不应该匹配不存在的模型");
+
+    // 大小写不敏感（来自上游 zero-cost 修复）：
+    // OpenAI/GPT-5.2-Codex@LOW → 清洗后 gpt-5.2-codex-low，能命中 seed
+    let result = find_model_pricing_row(&conn, "OpenAI/GPT-5.2-Codex@LOW")?;
+    assert!(
+        result.is_some(),
+        "大小写不一致的模型 OpenAI/GPT-5.2-Codex@LOW 应能命中 gpt-5.2-codex-low"
+    );
+
+    Ok(())
+}
+
+#[test]
+fn scoped_backfill_uses_models_dev_normalization() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    {
+        let conn = lock_conn!(db.conn);
+        conn.execute(
+            "INSERT OR REPLACE INTO model_pricing (
+                    model_id, display_name, input_cost_per_million, output_cost_per_million,
+                    cache_read_cost_per_million, cache_creation_cost_per_million
+                ) VALUES ('custom-model', 'Custom Model', '1.25', '5', '0.1', '1.5')",
+            [],
+        )?;
+        insert_dedup_test_log(
+            &conn,
+            "models-dev-backfill",
+            "codex",
+            "provider-1",
+            "openrouter/vendor/CUSTOM-MODEL[1m]:free",
+            "proxy",
+            1,
+            1_000_000,
+            0,
+            0,
+            0,
+            200,
+            "0",
+        )?;
+    }
+
+    assert_eq!(
+        db.backfill_missing_usage_costs_for_model("custom-model")?,
+        1
+    );
+    let conn = lock_conn!(db.conn);
+    let total_cost: String = conn.query_row(
+        "SELECT total_cost_usd FROM proxy_request_logs WHERE request_id = ?1",
+        ["models-dev-backfill"],
+        |row| row.get(0),
+    )?;
+    assert_eq!(total_cost, "1.250000");
+    Ok(())
+}
+
+#[test]
+fn historical_backfill_uses_recorded_multiplier_not_provider_meta() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    {
+        let conn = lock_conn!(db.conn);
+        conn.execute(
+            "INSERT OR REPLACE INTO model_pricing (
+                    model_id, display_name, input_cost_per_million, output_cost_per_million,
+                    cache_read_cost_per_million, cache_creation_cost_per_million
+                ) VALUES ('custom-model', 'Custom Model', '1.25', '5', '0.1', '1.5')",
+            [],
+        )?;
+        insert_dedup_test_log(
+            &conn,
+            "models-dev-backfill",
+            "codex",
+            "provider-1",
+            "openrouter/vendor/CUSTOM-MODEL[1m]:free",
+            "proxy",
+            1,
+            1_000_000,
+            0,
+            0,
+            0,
+            200,
+            "0",
+        )?;
+    }
+
+    {
+        let conn = lock_conn!(db.conn);
+        conn.execute("UPDATE proxy_request_logs SET cost_multiplier = '2' WHERE request_id = 'models-dev-backfill'", [])?;
+        conn.execute("INSERT INTO providers (id, app_type, name, settings_config, meta) VALUES ('provider-1', 'codex', 'Old', '{}', '{\"costMultiplier\":\"9\"}')", [])?;
+    }
+    assert_eq!(
+        db.backfill_missing_usage_costs_for_model("custom-model")?,
+        1
+    );
+    let conn = lock_conn!(db.conn);
+    let total_cost: String = conn.query_row(
+        "SELECT total_cost_usd FROM proxy_request_logs WHERE request_id = ?1",
+        ["models-dev-backfill"],
+        |row| row.get(0),
+    )?;
+    assert_eq!(total_cost, "2.500000");
+    Ok(())
+}
+
+/// 插入测试用 proxy_request_logs 行，参数列表精简到本组测试需要的列。
+#[allow(clippy::too_many_arguments)]
+fn insert_dedup_test_log(
+    conn: &Connection,
+    request_id: &str,
+    app_type: &str,
+    provider_id: &str,
+    model: &str,
+    data_source: &str,
+    created_at: i64,
+    input_tokens: u32,
+    output_tokens: u32,
+    cache_read_tokens: u32,
+    cache_creation_tokens: u32,
+    status_code: i64,
+    total_cost_usd: &str,
+) -> Result<(), AppError> {
+    conn.execute(
+        "INSERT INTO proxy_request_logs (
+                request_id, provider_id, app_type, model,
+                input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                total_cost_usd, latency_ms, status_code, created_at, data_source
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+        params![
+            request_id,
+            provider_id,
+            app_type,
+            model,
+            input_tokens as i64,
+            output_tokens as i64,
+            cache_read_tokens as i64,
+            cache_creation_tokens as i64,
+            total_cost_usd,
+            100i64,
+            status_code,
+            created_at,
+            data_source,
+        ],
+    )
+    .map_err(|e| AppError::Database(e.to_string()))?;
+    Ok(())
+}
+
+#[test]
+fn dedup_filter_excludes_session_rows_already_covered_by_proxy() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    {
+        let conn = lock_conn!(db.conn);
+        // codex / gemini 各一条 proxy + 一条 session（session 应被 filter 排除）
+        insert_dedup_test_log(
+            &conn,
+            "codex-proxy",
+            "codex",
+            "openai",
+            "gpt-5.4",
+            "proxy",
+            10_000,
+            100,
+            20,
+            10,
+            0,
+            200,
+            "0.10",
+        )?;
+        insert_dedup_test_log(
+            &conn,
+            "codex-session-dup",
+            "codex",
+            "_codex_session",
+            "gpt-5.4",
+            "codex_session",
+            10_120, // 在 ±10min 窗口内
+            100,
+            20,
+            10,
+            0, // session 不带 cache_creation：filter 内部对 codex/gemini 放行 proxy 任意值
+            200,
+            "0.10",
+        )?;
+        insert_dedup_test_log(
+            &conn,
+            "gemini-proxy",
+            "gemini",
+            "google",
+            "gemini-2.5-flash",
+            "proxy",
+            10_500,
+            200,
+            50,
+            0,
+            0,
+            200,
+            "0.05",
+        )?;
+        insert_dedup_test_log(
+            &conn,
+            "gemini-session-dup",
+            "gemini",
+            "_gemini_session",
+            "gemini-2.5-flash",
+            "gemini_session",
+            10_400,
+            200,
+            50,
+            0,
+            0,
+            200,
+            "0.05",
+        )?;
+        // 仅 session、没有匹配 proxy 行，应该保留
+        insert_dedup_test_log(
+            &conn,
+            "codex-session-only",
+            "codex",
+            "_codex_session",
+            "gpt-5.4",
+            "codex_session",
+            20_000,
+            300,
+            30,
+            0,
+            0,
+            200,
+            "0.20",
+        )?;
+    }
+
+    let logs = db.get_request_logs(&LogFilters::default(), 0, 20)?;
+    let request_ids: Vec<&str> = logs
+        .data
+        .iter()
+        .map(|log| log.request_id.as_str())
+        .collect();
+    assert_eq!(logs.total, 3, "session-dup 行应被 filter 排除");
+    assert!(request_ids.contains(&"codex-proxy"));
+    assert!(request_ids.contains(&"gemini-proxy"));
+    assert!(request_ids.contains(&"codex-session-only"));
+    assert!(!request_ids.contains(&"codex-session-dup"));
+    assert!(!request_ids.contains(&"gemini-session-dup"));
+
+    // summary 计数也要排除被覆盖的 session 行
+    let summary = db.get_usage_summary(None, None, None, None, None)?;
+    assert_eq!(summary.total_requests, 3);
+
+    Ok(())
+}
+
+#[test]
+fn dedup_filter_keeps_session_rows_outside_window_or_with_mismatched_tokens() -> Result<(), AppError>
+{
+    let db = Database::memory()?;
+    {
+        let conn = lock_conn!(db.conn);
+        insert_dedup_test_log(
+            &conn,
+            "proxy-base",
+            "codex",
+            "openai",
+            "gpt-5.4",
+            "proxy",
+            10_000,
+            100,
+            20,
+            10,
+            0,
+            200,
+            "0.10",
+        )?;
+        // 时间窗口外（超过 10 分钟），不应被 dedup 命中
+        insert_dedup_test_log(
+            &conn,
+            "session-outside-window",
+            "codex",
+            "_codex_session",
+            "gpt-5.4",
+            "codex_session",
+            10_000 + 600 + 1,
+            100,
+            20,
+            10,
+            0,
+            200,
+            "0.10",
+        )?;
+        // token 不匹配，不应被 dedup 命中
+        insert_dedup_test_log(
+            &conn,
+            "session-token-mismatch",
+            "codex",
+            "_codex_session",
+            "gpt-5.4",
+            "codex_session",
+            10_120,
+            999,
+            20,
+            10,
+            0,
+            200,
+            "0.10",
+        )?;
+    }
+
+    let logs = db.get_request_logs(&LogFilters::default(), 0, 20)?;
+    let request_ids: Vec<&str> = logs
+        .data
+        .iter()
+        .map(|log| log.request_id.as_str())
+        .collect();
+    assert!(request_ids.contains(&"proxy-base"));
+    assert!(request_ids.contains(&"session-outside-window"));
+    assert!(request_ids.contains(&"session-token-mismatch"));
+
+    Ok(())
+}
+
+#[test]
+fn should_skip_session_insert_returns_true_for_matching_proxy_row() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    {
+        let conn = lock_conn!(db.conn);
+        insert_dedup_test_log(
+            &conn,
+            "proxy-id-1",
+            "codex",
+            "openai",
+            "gpt-5.4",
+            "proxy",
+            10_000,
+            100,
+            20,
+            10,
+            0,
+            200,
+            "0.10",
+        )?;
+    }
+
+    let conn = lock_conn!(db.conn);
+    let key = DedupKey {
+        app_type: "codex",
+        data_source: "codex_session",
+        model: "gpt-5.4",
+        input_tokens: 100,
+        output_tokens: 20,
+        cache_read_tokens: 10,
+        cache_creation_tokens: 0,
+        created_at: 10_120,
+    };
+    assert!(should_skip_session_insert(&conn, "fresh-id", &key)?);
+
+    let mismatched = DedupKey {
+        input_tokens: 999,
+        ..key
+    };
+    assert!(!should_skip_session_insert(&conn, "fresh-id", &mismatched)?);
+
+    Ok(())
+}
+#[test]
+fn test_get_provider_stats_speed_sums_only_eligible_requests() -> Result<(), AppError> {
+    let db = Database::memory()?;
+
+    {
+        let conn = lock_conn!(db.conn);
+        let insert = |id: &str, output: i64, latency: i64, first: Option<i64>| {
+            conn.execute(
+                "INSERT INTO proxy_request_logs (
+                        request_id, provider_id, app_type, model,
+                        input_tokens, output_tokens, total_cost_usd,
+                        latency_ms, first_token_ms, status_code, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                params![id, "p1", "claude", "m", 10, output, "0", latency, first, 200, 1000],
+            )
+        };
+        // 计入：1000 token / (11000 - 1000) ms
+        insert("ok-a", 1000, 11_000, Some(1_000))?;
+        // 计入：300 token / (4000 - 1000) ms
+        insert("ok-b", 300, 4_000, Some(1_000))?;
+        // 不计：输出不到 100
+        insert("short", 50, 2_000, Some(100))?;
+        // 不计：没有首字（会话日志 / 非流式）
+        insert("no-ttft", 5_000, 9_000, None)?;
+        // 不计：耗时不大于首字
+        insert("zero-gen", 500, 1_000, Some(1_000))?;
+        // 不计：生成窗口不到 100ms，是传输突发
+        insert("burst", 500, 1_050, Some(1_000))?;
+    }
+
+    let stats = db.get_provider_stats(None, None, None, None, None)?;
+    assert_eq!(stats.len(), 1);
+    assert_eq!(stats[0].request_count, 6);
+    assert_eq!(stats[0].speed_output_tokens, 1_300);
+    assert_eq!(stats[0].speed_generation_ms, 13_000);
+    // 路由服务的行没有首字（非流式）也不算估算速度
+    assert_eq!(stats[0].est_speed_output_tokens, 0);
+    assert_eq!(stats[0].est_speed_duration_ms, 0);
+
+    // providers 也有 created_at：真实 JOIN 的详情查询必须限定日志列。
+    {
+        let conn = lock_conn!(db.conn);
+        conn.execute("INSERT INTO providers (id, app_type, name, settings_config, created_at) VALUES ('p1','claude','Test','{}',1)", [])?;
+    }
+    let detail = db.get_request_detail("ok-a")?.expect("request detail");
+    assert_eq!(detail.provider_name.as_deref(), Some("Test"));
+    assert_eq!(detail.created_at, 1000);
+    assert!(db.get_request_detail("missing")?.is_none());
+
+    Ok(())
+}
+
+#[test]
+fn test_get_provider_stats_estimated_speed_sums_session_rows() -> Result<(), AppError> {
+    let db = Database::memory()?;
+
+    {
+        let conn = lock_conn!(db.conn);
+        let insert = |id: &str, output: i64, latency: i64, source: &str| {
+            conn.execute(
+                "INSERT INTO proxy_request_logs (
+                        request_id, provider_id, app_type, model,
+                        input_tokens, output_tokens, total_cost_usd,
+                        latency_ms, status_code, created_at, data_source
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                params![id, "_session", "claude", "m", 10, output, "0", latency, 200, 1000, source],
+            )
+        };
+        // 计入：2000 token / 20000 ms
+        insert("ok-a", 2_000, 20_000, "session_log")?;
+        // 计入：500 token / 5000 ms
+        insert("ok-b", 200, 5_000, "session_log")?;
+        // 不计：输出不到 200
+        insert("short", 199, 5_000, "session_log")?;
+        // 不计：没估出耗时
+        insert("no-timing", 3_000, 0, "session_log")?;
+        // 不计：耗时不到 1 秒
+        insert("too-fast", 800, 900, "session_log")?;
+    }
+
+    let stats = db.get_provider_stats(None, None, None, None, None)?;
+    assert_eq!(stats.len(), 1);
+    assert_eq!(stats[0].est_speed_output_tokens, 2_200);
+    assert_eq!(stats[0].est_speed_duration_ms, 25_000);
+    // 估算的不混进精确口径
+    assert_eq!(stats[0].speed_output_tokens, 0);
+    assert_eq!(stats[0].speed_generation_ms, 0);
+
+    Ok(())
+}
+#[test]
+fn ranged_dedup_matches_original_at_boundaries_and_with_skewed_sources() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let conn = lock_conn!(db.conn);
+    insert_dedup_test_log(
+        &conn,
+        "p",
+        "claude-desktop",
+        "a",
+        "unknown",
+        "proxy",
+        1000,
+        10,
+        20,
+        0,
+        0,
+        200,
+        "1",
+    )?;
+    insert_dedup_test_log(
+        &conn,
+        "s",
+        "claude",
+        "a",
+        "model",
+        "session_log",
+        1100,
+        10,
+        20,
+        0,
+        0,
+        200,
+        "1",
+    )?;
+    for n in 0..8 {
+        insert_dedup_test_log(
+            &conn,
+            &format!("extra-{n}"),
+            "codex",
+            "a",
+            "model",
+            "codex_session",
+            4000 + n,
+            1,
+            2,
+            0,
+            0,
+            200,
+            "1",
+        )?;
+    }
+    let ids = |filter: &str, lo: i64, hi: i64| -> Result<Vec<String>, AppError> {
+        let mut stmt = conn.prepare(&format!("SELECT request_id FROM proxy_request_logs l WHERE created_at BETWEEN ?1 AND ?2 AND {filter} ORDER BY request_id"))?;
+        let rows = stmt
+            .query_map(params![lo, hi], |row| row.get(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    };
+    for (lo, hi) in [(0, 5000), (1100, 1100), (4000, 5000), (0, 1000)] {
+        let fast = effective_usage_log_filter_for_range(&conn, "l", Some(lo), Some(hi))?;
+        assert_eq!(
+            ids(&fast, lo, hi)?,
+            ids(&effective_usage_log_filter("l"), lo, hi)?
+        );
+    }
+    assert!(effective_usage_log_filter_for_range(&conn, "l", None, None)?.contains("NOT IN"));
+    Ok(())
+}
+
+#[test]
+fn count_cache_invalidates_after_writes_and_live_window_growth() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let conn = lock_conn!(db.conn);
+    let mut filters = LogFilters::default();
+    filters.end_date = Some(100);
+    let cache = Some(LogCountCache {
+        key: log_count_cache_key(&filters),
+        end_date: filters.end_date,
+        changes: connection_total_changes(&conn)?,
+        computed_at: std::time::Instant::now(),
+        total: 7,
+    });
+    assert_eq!(cached_log_count(&cache, &conn, &filters)?, Some(7));
+    filters.end_date = Some(200);
+    assert_eq!(cached_log_count(&cache, &conn, &filters)?, Some(7));
+    insert_dedup_test_log(
+        &conn, "new", "codex", "a", "model", "proxy", 150, 10, 20, 0, 0, 200, "1",
+    )?;
+    assert_eq!(cached_log_count(&cache, &conn, &filters)?, None);
+    let cache = Some(LogCountCache {
+        changes: connection_total_changes(&conn)?,
+        ..cache.unwrap()
+    });
+    assert_eq!(cached_log_count(&cache, &conn, &filters)?, None);
+    filters.end_date = Some(100);
+    assert_eq!(cached_log_count(&cache, &conn, &filters)?, Some(7));
+    filters.model = Some("different".to_string());
+    assert_eq!(cached_log_count(&cache, &conn, &filters)?, None);
+    Ok(())
+}
+
+#[test]
+fn test_matching_proxy_log_matches_codex_request_model_alias() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let conn = lock_conn!(db.conn);
+    insert_usage_log(
+        &conn,
+        "codex-proxy-alias",
+        "codex",
+        "provider-1",
+        "gpt-5.6-sol",
+        "proxy",
+        1_000,
+        100,
+        20,
+        10,
+        0,
+        200,
+        "0.10",
+    )?;
+    conn.execute(
+        "UPDATE proxy_request_logs SET request_model = ?1 WHERE request_id = ?2",
+        params!["gpt-5.6-sol-joybuilder", "codex-proxy-alias"],
+    )?;
+
+    let key = DedupKey {
+        app_type: "codex",
+        data_source: "codex_session",
+        model: "GPT-5.6-Sol-JoyBuilder",
+        input_tokens: 100,
+        output_tokens: 20,
+        cache_read_tokens: 10,
+        cache_creation_tokens: 0,
+        created_at: 1_060,
+    };
+    assert!(has_matching_proxy_usage_log(&conn, &key)?);
+    assert!(should_skip_session_insert(
+        &conn,
+        "codex-session-alias",
+        &key
+    )?);
+
+    conn.execute(
+        "UPDATE proxy_request_logs SET request_model = ?1 WHERE request_id = ?2",
+        params![" gpt-5.6-sol-joybuilder ", "codex-proxy-alias"],
+    )?;
+    assert!(has_matching_proxy_usage_log(&conn, &key)?);
+    conn.execute(
+        "UPDATE proxy_request_logs SET request_model = ?1 WHERE request_id = ?2",
+        params!["gpt-5.6-sol-joybuilder", "codex-proxy-alias"],
+    )?;
+
+    let mut outside_window = key;
+    outside_window.created_at = 1_601;
+    assert!(!has_matching_proxy_usage_log(&conn, &outside_window)?);
+
+    let mut different_tokens = key;
+    different_tokens.input_tokens += 1;
+    assert!(!has_matching_proxy_usage_log(&conn, &different_tokens)?);
+
+    let mut different_app = key;
+    different_app.app_type = "gemini";
+    assert!(!has_matching_proxy_usage_log(&conn, &different_app)?);
+
+    let mut mismatched_codex_source = key;
+    mismatched_codex_source.app_type = "gemini";
+    mismatched_codex_source.data_source = "codex_session";
+    assert!(!has_matching_proxy_usage_log(
+        &conn,
+        &mismatched_codex_source
+    )?);
+
+    let mut non_codex_session = key;
+    non_codex_session.data_source = "session_log";
+    assert!(!has_matching_proxy_usage_log(&conn, &non_codex_session)?);
+
+    for invalid_request_model in [
+        None,
+        Some(""),
+        Some("  "),
+        Some("unknown"),
+        Some(" UNKNOWN "),
+    ] {
+        conn.execute(
+            "UPDATE proxy_request_logs SET request_model = ?1 WHERE request_id = ?2",
+            params![invalid_request_model, "codex-proxy-alias"],
+        )?;
+        assert!(!has_matching_proxy_usage_log(&conn, &key)?);
+    }
+
+    conn.execute(
+        "UPDATE proxy_request_logs SET request_model = ?1, status_code = 400 WHERE request_id = ?2",
+        params!["gpt-5.6-sol-joybuilder", "codex-proxy-alias"],
+    )?;
+    assert!(!has_matching_proxy_usage_log(&conn, &key)?);
+
+    Ok(())
+}
+
+#[test]
+fn test_effective_filter_dedups_only_codex_request_model_alias() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let conn = lock_conn!(db.conn);
+    insert_usage_log(
+        &conn,
+        "codex-proxy-alias",
+        "codex",
+        "provider-1",
+        "gpt-5.6-sol",
+        "proxy",
+        1_000,
+        100,
+        20,
+        10,
+        0,
+        200,
+        "0.10",
+    )?;
+    insert_usage_log(
+        &conn,
+        "codex-session-alias",
+        "codex",
+        "_codex_session",
+        "gpt-5.6-sol-joybuilder",
+        "codex_session",
+        1_060,
+        100,
+        20,
+        10,
+        0,
+        200,
+        "0.10",
+    )?;
+    insert_usage_log(
+        &conn,
+        "gemini-proxy-alias",
+        "gemini",
+        "provider-2",
+        "gemini-2.5-pro",
+        "proxy",
+        2_000,
+        200,
+        40,
+        30,
+        0,
+        200,
+        "0.20",
+    )?;
+    insert_usage_log(
+        &conn,
+        "gemini-session-alias",
+        "gemini",
+        "_gemini_session",
+        "gemini-logical-alias",
+        "gemini_session",
+        2_060,
+        200,
+        40,
+        30,
+        0,
+        200,
+        "0.20",
+    )?;
+    conn.execute(
+        "UPDATE proxy_request_logs SET request_model = ?1 WHERE request_id = ?2",
+        params![" gpt-5.6-sol-joybuilder ", "codex-proxy-alias"],
+    )?;
+    conn.execute(
+        "UPDATE proxy_request_logs SET request_model = ?1 WHERE request_id = ?2",
+        params!["gemini-logical-alias", "gemini-proxy-alias"],
+    )?;
+
+    let filter = effective_usage_log_filter("l");
+    let sql =
+        format!("SELECT request_id FROM proxy_request_logs l WHERE {filter} ORDER BY request_id");
+    let request_ids = conn
+        .prepare(&sql)?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(
+        request_ids,
+        vec![
+            "codex-proxy-alias".to_string(),
+            "gemini-proxy-alias".to_string(),
+            "gemini-session-alias".to_string(),
+        ]
+    );
+
+    Ok(())
+}
+
+#[test]
+fn test_scoped_backfill_matches_raw_alias_rows() -> Result<(), AppError> {
+    let db = Database::memory()?;
+
+    {
+        let conn = lock_conn!(db.conn);
+        // 代理日志按上游原文落库：带路由前缀和 :free 后缀的别名形式。
+        // 精准回填的筛选必须归一化后匹配，否则这类行要等全量回填才更新。
+        insert_usage_log(
+            &conn,
+            "openrouter-alias-zero-cost",
+            "claude",
+            "provider-1",
+            "openrouter/moonshot/kimi-k2-novel:free",
+            "proxy",
+            1000,
+            1_000_000,
+            0,
+            0,
+            0,
+            200,
+            "0",
+        )?;
+    }
+
+    // 定价缺失时不应回填
+    assert_eq!(db.backfill_missing_usage_costs()?, 0);
+
+    {
+        let conn = lock_conn!(db.conn);
+        conn.execute(
+                "INSERT INTO model_pricing (model_id, display_name, input_cost_per_million, output_cost_per_million)
+                 VALUES ('kimi-k2-novel', 'Kimi K2 Novel', '0.6', '2.5')",
+                [],
+            )?;
+    }
+
+    // 按归一化 ID 精准回填，应命中以原始别名落库的行
+    assert_eq!(
+        db.backfill_missing_usage_costs_for_model("kimi-k2-novel")?,
+        1
+    );
+
+    let conn = lock_conn!(db.conn);
+    let total_cost: String = conn.query_row(
+        "SELECT total_cost_usd
+             FROM proxy_request_logs WHERE request_id = 'openrouter-alias-zero-cost'",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(total_cost, "0.600000");
+
+    Ok(())
+}
+
+#[test]
+fn test_range_filter_dedups_codex_request_model_alias() -> Result<(), AppError> {
+    // 会话行不少于代理行时走 JOIN 写法，同样要认 Codex 的请求模型别名。
+    let db = Database::memory()?;
+    {
+        let conn = lock_conn!(db.conn);
+        insert_usage_log(
+            &conn,
+            "proxy",
+            "codex",
+            "provider-1",
+            "glm-5.3",
+            "proxy",
+            10_000,
+            19_472,
+            165,
+            16_704,
+            0,
+            200,
+            "0.10",
+        )?;
+        conn.execute(
+            "UPDATE proxy_request_logs SET request_model = 'ccswitch-live-alpha'
+                 WHERE request_id = 'proxy'",
+            [],
+        )?;
+        insert_usage_log(
+            &conn,
+            "session-alias",
+            "codex",
+            "_codex_session",
+            "ccswitch-live-alpha",
+            "codex_session",
+            10_001,
+            19_472,
+            165,
+            16_704,
+            0,
+            200,
+            "0.10",
+        )?;
+        insert_usage_log(
+            &conn,
+            "session-other-alias",
+            "codex",
+            "_codex_session",
+            "other-alias",
+            "codex_session",
+            10_002,
+            19_472,
+            165,
+            16_704,
+            0,
+            200,
+            "0.10",
+        )?;
+
+        let filter = effective_usage_log_filter_for_range(&conn, "l", None, None)?;
+        assert!(filter.contains("rowid NOT IN"), "应走 JOIN 写法: {filter}");
+        let kept: Vec<String> = conn
+            .prepare(&format!(
+                "SELECT request_id FROM proxy_request_logs l WHERE {filter} ORDER BY request_id"
+            ))?
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        assert_eq!(kept, ["proxy", "session-other-alias"]);
+    }
+    assert_eq!(
+        db.get_usage_summary(None, None, Some("codex"), None, None)?
+            .total_requests,
+        2
+    );
+    Ok(())
+}
+
+#[test]
+fn test_pricing_lookup_matches_custom_rows_with_uppercase_model_id() -> Result<(), AppError> {
+    // 回归 #8413：自定义定价常按界面显示名原样入库（如 GLM-5.3-Flash-EXL3），
+    // 而查价候选会被 clean_model_id_for_pricing 小写归一化；若精确匹配大小写
+    // 敏感，这类行永远命中不了，成本恒为 0。查价必须大小写不敏感。
+    let db = Database::memory()?;
+    let conn = lock_conn!(db.conn);
+
+    conn.execute(
+        "INSERT OR REPLACE INTO model_pricing (
+                model_id, display_name, input_cost_per_million, output_cost_per_million,
+                cache_read_cost_per_million, cache_creation_cost_per_million
+            ) VALUES ('GLM-5.3-Flash-EXL3', 'GLM-5.3-Flash-EXL3', '1.4', '4.4', '0.26', '0')",
+        [],
+    )?;
+
+    let row = find_model_pricing_row(&conn, "GLM-5.3-Flash-EXL3")?;
+    assert!(row.is_some(), "小写候选应能命中按大写入库的自定义定价行");
+    let (input, output, ..) = row.unwrap();
+    assert_eq!(input, "1.4");
+    assert_eq!(output, "4.4");
+
+    Ok(())
+}
+
+fn local_ts(year: i32, month: u32, day: u32, hour: u32, minute: u32, second: u32) -> i64 {
+    match Local.with_ymd_and_hms(year, month, day, hour, minute, second) {
+        chrono::LocalResult::Single(dt) => dt.timestamp(),
+        chrono::LocalResult::Ambiguous(earliest, _) => earliest.timestamp(),
+        chrono::LocalResult::None => panic!("valid local datetime"),
+    }
+}
+
+#[test]
+fn test_claude_desktop_folds_into_claude_for_display() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let ts = local_ts(2026, 6, 10, 12, 0, 0);
+
+    {
+        let conn = lock_conn!(db.conn);
+        // 一条 Claude Code 行 + 一条 Claude Desktop 网关行，同一时间窗。
+        insert_usage_log(
+            &conn,
+            "cc-1",
+            "claude",
+            "p-claude",
+            "claude-sonnet-4-5",
+            "proxy",
+            ts,
+            100,
+            10,
+            0,
+            0,
+            200,
+            "0.5",
+        )?;
+        insert_usage_log(
+            &conn,
+            "cd-1",
+            "claude-desktop",
+            "p-desktop",
+            "claude-opus-4-8",
+            "proxy",
+            ts,
+            200,
+            20,
+            0,
+            0,
+            200,
+            "1.5",
+        )?;
+    }
+
+    // ① 分应用汇总：desktop 折叠进 claude，不再单列 claude-desktop 桶。
+    let by_app = db.get_usage_summary_by_app(None, None, None, None)?;
+    assert_eq!(by_app.len(), 1, "应只剩一个合并后的 claude 桶");
+    assert_eq!(by_app[0].app_type, "claude");
+    assert_eq!(by_app[0].summary.total_requests, 2, "两条行都计入 claude");
+    assert!(
+        !by_app.iter().any(|a| a.app_type == "claude-desktop"),
+        "不应再出现 claude-desktop 桶"
+    );
+
+    // ② 选中 claude 过滤：汇总应同时覆盖 desktop 行。
+    let claude_summary = db.get_usage_summary(None, None, Some("claude"), None, None)?;
+    assert_eq!(claude_summary.total_requests, 2);
+
+    // ③ 请求日志按 claude 过滤返回两行，且 desktop 行投影仍是原始 app_type。
+    let logs = db.get_request_logs(
+        &LogFilters {
+            app_type: Some("claude".to_string()),
+            ..Default::default()
+        },
+        0, // 页码从 0 开始
+        50,
+    )?;
+    assert_eq!(logs.total, 2, "claude 过滤含 desktop 行");
+    assert!(
+        logs.data.iter().any(|r| r.app_type == "claude-desktop"),
+        "详情面板需要看到真实入口，行投影不可被折叠"
+    );
+
+    // ④ 折叠不外溢：codex 过滤为空。
+    let codex_summary = db.get_usage_summary(None, None, Some("codex"), None, None)?;
+    assert_eq!(codex_summary.total_requests, 0);
+
+    Ok(())
+}
+
+/// 最早日期：明细和日聚合取较早的一天，筛选与 Dashboard 同口径（claude 包含 claude-desktop）。
+#[test]
+fn test_get_first_usage_date_spans_rollups_and_logs() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    assert_eq!(db.get_first_usage_date(None, None, None)?, None);
+
+    {
+        let conn = lock_conn!(db.conn);
+        conn.execute(
+            "INSERT INTO usage_daily_rollups (
+                    date, app_type, provider_id, model,
+                    request_count, success_count, input_tokens, output_tokens,
+                    cache_read_tokens, cache_creation_tokens, total_cost_usd, avg_latency_ms
+                ) VALUES ('2024-03-05', 'claude', 'p1', 'claude-3', 1, 1, 10, 5, 0, 0, '0', 100)",
+            [],
+        )?;
+        insert_usage_log(
+            &conn,
+            "codex-1",
+            "codex",
+            "p2",
+            "gpt-5.5",
+            "proxy",
+            local_ts(2025, 1, 2, 10, 0, 0),
+            10,
+            5,
+            0,
+            0,
+            200,
+            "0",
+        )?;
+        insert_usage_log(
+            &conn,
+            "desktop-1",
+            "claude-desktop",
+            "p3",
+            "claude-3",
+            "proxy",
+            local_ts(2023, 12, 31, 23, 30, 0),
+            10,
+            5,
+            0,
+            0,
+            200,
+            "0",
+        )?;
+    }
+
+    assert_eq!(
+        db.get_first_usage_date(None, None, None)?.as_deref(),
+        Some("2023-12-31")
+    );
+    assert_eq!(
+        db.get_first_usage_date(Some("claude"), None, None)?
+            .as_deref(),
+        Some("2023-12-31")
+    );
+    assert_eq!(
+        db.get_first_usage_date(Some("codex"), None, None)?
+            .as_deref(),
+        Some("2025-01-02")
+    );
+    assert_eq!(
+        db.get_first_usage_date(None, None, Some("claude-3"))?
+            .as_deref(),
+        Some("2023-12-31")
+    );
+    assert_eq!(db.get_first_usage_date(Some("gemini"), None, None)?, None);
+
+    Ok(())
+}
+
+#[test]
+fn test_get_usage_summary_excludes_partial_rollup_boundary_days() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let start = local_ts(2024, 1, 1, 12, 0, 0);
+    let end = local_ts(2024, 1, 3, 12, 0, 0);
+
+    {
+        let conn = lock_conn!(db.conn);
+        conn.execute(
+            "INSERT INTO usage_daily_rollups (
+                    date, app_type, provider_id, model,
+                    request_count, success_count, input_tokens, output_tokens,
+                    cache_read_tokens, cache_creation_tokens, total_cost_usd, avg_latency_ms
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            params![
+                "2024-01-01",
+                "claude",
+                "p1",
+                "claude-3",
+                10,
+                10,
+                1000,
+                500,
+                0,
+                0,
+                "1.00",
+                100
+            ],
+        )?;
+        conn.execute(
+            "INSERT INTO usage_daily_rollups (
+                    date, app_type, provider_id, model,
+                    request_count, success_count, input_tokens, output_tokens,
+                    cache_read_tokens, cache_creation_tokens, total_cost_usd, avg_latency_ms
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            params![
+                "2024-01-02",
+                "claude",
+                "p1",
+                "claude-3",
+                20,
+                19,
+                2000,
+                1000,
+                0,
+                0,
+                "2.00",
+                120
+            ],
+        )?;
+        conn.execute(
+            "INSERT INTO usage_daily_rollups (
+                    date, app_type, provider_id, model,
+                    request_count, success_count, input_tokens, output_tokens,
+                    cache_read_tokens, cache_creation_tokens, total_cost_usd, avg_latency_ms
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            params![
+                "2024-01-03",
+                "claude",
+                "p1",
+                "claude-3",
+                30,
+                29,
+                3000,
+                1500,
+                0,
+                0,
+                "3.00",
+                140
+            ],
+        )?;
+    }
+
+    let summary = db.get_usage_summary(Some(start), Some(end), Some("claude"), None, None)?;
+    assert_eq!(summary.total_requests, 20);
+    assert_eq!(summary.total_input_tokens, 2000);
+    assert_eq!(summary.total_output_tokens, 1000);
+
+    Ok(())
+}
+
+#[test]
+fn test_get_request_detail_reads_proxy_and_session_rows() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let ts = local_ts(2026, 6, 10, 12, 0, 0);
+
+    {
+        let conn = lock_conn!(db.conn);
+        // providers 也有 created_at / cost_multiplier 列：详情查询的列必须带表别名，
+        // 否则 SQLite 报 ambiguous column name，整个命令失败。
+        conn.execute(
+            "INSERT INTO providers (id, app_type, name, settings_config, created_at) VALUES
+                 ('prov-a', 'claude', 'Packy', '{}', 1)",
+            [],
+        )?;
+        insert_usage_log(
+            &conn,
+            "a-1",
+            "claude",
+            "prov-a",
+            "claude-sonnet-4-6",
+            "proxy",
+            ts,
+            100,
+            10,
+            0,
+            0,
+            200,
+            "1.0",
+        )?;
+        insert_usage_log(
+            &conn,
+            "session:msg_1",
+            "claude",
+            "_session",
+            "claude-sonnet-4-6",
+            "session_log",
+            ts,
+            999,
+            99,
+            0,
+            0,
+            200,
+            "0.5",
+        )?;
+    }
+
+    let proxy = db.get_request_detail("a-1")?.expect("proxy row");
+    assert_eq!(proxy.provider_name.as_deref(), Some("Packy"));
+    assert_eq!(proxy.created_at, ts);
+    assert_eq!(proxy.input_tokens, 100);
+
+    let session = db
+        .get_request_detail("session:msg_1")?
+        .expect("session row");
+    assert_eq!(session.provider_name.as_deref(), Some("Claude (Session)"));
+    assert_eq!(session.created_at, ts);
+
+    assert!(db.get_request_detail("missing")?.is_none());
+
+    Ok(())
+}
+
+#[test]
+fn test_provider_and_model_filters_cover_detail_and_rollup() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let detail_ts = local_ts(2026, 6, 10, 12, 0, 0);
+
+    {
+        let conn = lock_conn!(db.conn);
+        conn.execute(
+            "INSERT INTO providers (id, app_type, name, settings_config) VALUES
+                 ('prov-a', 'claude', 'Packy', '{}'),
+                 ('prov-b', 'claude', 'DeepSeek', '{}')",
+            [],
+        )?;
+
+        insert_usage_log(
+            &conn,
+            "a-1",
+            "claude",
+            "prov-a",
+            "claude-sonnet-4-6",
+            "proxy",
+            detail_ts,
+            100,
+            10,
+            0,
+            0,
+            200,
+            "1.0",
+        )?;
+        insert_usage_log(
+            &conn,
+            "b-1",
+            "claude",
+            "prov-b",
+            "deepseek-v3",
+            "proxy",
+            detail_ts,
+            200,
+            20,
+            0,
+            0,
+            200,
+            "2.0",
+        )?;
+        // 会话占位行：providers 表无此 id，展示名走 CASE 映射。
+        insert_usage_log(
+            &conn,
+            "s-1",
+            "claude",
+            "_session",
+            "claude-sonnet-4-6",
+            "session_log",
+            detail_ts,
+            999,
+            99,
+            0,
+            0,
+            200,
+            "0.5",
+        )?;
+        // 计价模型与请求模型不同的行：模型筛选必须按有效计价模型命中。
+        insert_usage_log(
+            &conn,
+            "a-2",
+            "claude",
+            "prov-a",
+            "alias-model",
+            "proxy",
+            detail_ts,
+            50,
+            5,
+            0,
+            0,
+            200,
+            "0.3",
+        )?;
+        conn.execute(
+            "UPDATE proxy_request_logs SET pricing_model = 'real-model' WHERE request_id = 'a-2'",
+            [],
+        )?;
+
+        // rollup 历史日行：无范围过滤时全部计入。
+        conn.execute(
+                "INSERT INTO usage_daily_rollups (
+                    date, app_type, provider_id, model,
+                    request_count, success_count, input_tokens, output_tokens,
+                    cache_read_tokens, cache_creation_tokens, total_cost_usd, avg_latency_ms
+                ) VALUES
+                ('2026-06-08', 'claude', 'prov-a', 'claude-sonnet-4-6', 5, 5, 500, 50, 0, 0, '5.0', 100),
+                ('2026-06-08', 'claude', 'prov-b', 'deepseek-v3', 7, 7, 700, 70, 0, 0, '7.0', 100)",
+                [],
+            )?;
+    }
+
+    // ① 汇总按 Provider 展示名过滤：明细 + rollup 都命中。
+    let packy = db.get_usage_summary(None, None, None, Some("Packy"), None)?;
+    assert_eq!(packy.total_requests, 7, "a-1 + a-2 + rollup 5");
+
+    // ② 汇总按模型过滤（有效计价模型口径）。
+    let deepseek = db.get_usage_summary(None, None, None, None, Some("deepseek-v3"))?;
+    assert_eq!(deepseek.total_requests, 8, "b-1 + rollup 7");
+
+    // ③ pricing_model 优先于 model：alias-model 查不到，real-model 查得到。
+    let by_alias = db.get_usage_summary(None, None, None, None, Some("alias-model"))?;
+    assert_eq!(by_alias.total_requests, 0);
+    let by_real = db.get_usage_summary(None, None, None, None, Some("real-model"))?;
+    assert_eq!(by_real.total_requests, 1);
+
+    // ④ 会话占位行可按可读名选中。
+    let session = db.get_usage_summary(None, None, None, Some("Claude (Session)"), None)?;
+    assert_eq!(session.total_requests, 1);
+
+    // ⑤ Provider 统计 + 模型过滤：只剩 DeepSeek 一行。
+    let provider_stats = db.get_provider_stats(None, None, None, None, Some("deepseek-v3"))?;
+    assert_eq!(provider_stats.len(), 1);
+    assert_eq!(provider_stats[0].provider_name, "DeepSeek");
+    assert_eq!(provider_stats[0].request_count, 8);
+
+    // ⑥ 模型统计 + Provider 过滤：只剩 Packy 名下的模型。
+    let model_stats = db.get_model_stats(None, None, None, Some("Packy"), None)?;
+    let models: Vec<&str> = model_stats.iter().map(|m| m.model.as_str()).collect();
+    assert!(models.contains(&"claude-sonnet-4-6"));
+    assert!(models.contains(&"real-model"));
+    assert!(!models.contains(&"deepseek-v3"));
+
+    // ⑦ 分应用汇总（Hero 卡片数据源）同样受过滤影响。
+    let by_app = db.get_usage_summary_by_app(None, None, Some("Packy"), None)?;
+    assert_eq!(by_app.len(), 1);
+    assert_eq!(by_app[0].app_type, "claude");
+    assert_eq!(by_app[0].summary.total_requests, 7);
+
+    // ⑧ 趋势（>24h 走天分桶 + rollup 分支）。
+    let t_start = local_ts(2026, 6, 8, 0, 0, 0);
+    let t_end = local_ts(2026, 6, 10, 23, 59, 0);
+    let trends = db.get_daily_trends(Some(t_start), Some(t_end), None, Some("Packy"), None)?;
+    let total_req: u64 = trends.iter().map(|d| d.request_count).sum();
+    assert_eq!(total_req, 7, "明细 2 + rollup 5");
+
+    // ⑨ 趋势 ≤24h 走小时分桶分支（?1/?2/?3 编号参数与追加过滤混用的路径），
+    //    同时验证 Provider + 模型组合过滤。
+    let h_start = local_ts(2026, 6, 10, 0, 0, 0);
+    let h_end = local_ts(2026, 6, 10, 20, 0, 0);
+    let hourly = db.get_daily_trends(
+        Some(h_start),
+        Some(h_end),
+        None,
+        Some("Packy"),
+        Some("claude-sonnet-4-6"),
+    )?;
+    let hourly_req: u64 = hourly.iter().map(|d| d.request_count).sum();
+    assert_eq!(hourly_req, 1, "仅 a-1 命中（a-2 计价模型不同）");
+
+    // ⑩ 请求日志列表与下拉同口径：精确名 + 有效计价模型。
+    let logs = db.get_request_logs(
+        &LogFilters {
+            provider_name: Some("Packy".to_string()),
+            model: Some("real-model".to_string()),
+            ..Default::default()
+        },
+        0,
+        10,
+    )?;
+    assert_eq!(logs.total, 1);
+    assert_eq!(logs.data[0].request_id, "a-2");
+
+    Ok(())
+}
+
+#[test]
+fn test_get_usage_summary_includes_end_day_rollup_for_minute_precision_end_time(
+) -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let start = local_ts(2024, 1, 1, 0, 0, 0);
+    let end = local_ts(2024, 1, 2, 23, 59, 0);
+
+    {
+        let conn = lock_conn!(db.conn);
+        conn.execute(
+            "INSERT INTO usage_daily_rollups (
+                    date, app_type, provider_id, model,
+                    request_count, success_count, input_tokens, output_tokens,
+                    cache_read_tokens, cache_creation_tokens, total_cost_usd, avg_latency_ms
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            params![
+                "2024-01-01",
+                "claude",
+                "p1",
+                "claude-3",
+                10,
+                10,
+                1000,
+                500,
+                0,
+                0,
+                "1.00",
+                100
+            ],
+        )?;
+        conn.execute(
+            "INSERT INTO usage_daily_rollups (
+                    date, app_type, provider_id, model,
+                    request_count, success_count, input_tokens, output_tokens,
+                    cache_read_tokens, cache_creation_tokens, total_cost_usd, avg_latency_ms
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            params![
+                "2024-01-02",
+                "claude",
+                "p1",
+                "claude-3",
+                20,
+                19,
+                2000,
+                1000,
+                0,
+                0,
+                "2.00",
+                120
+            ],
+        )?;
+    }
+
+    let summary = db.get_usage_summary(Some(start), Some(end), Some("claude"), None, None)?;
+    assert_eq!(summary.total_requests, 30);
+    assert_eq!(summary.total_input_tokens, 3000);
+    assert_eq!(summary.total_output_tokens, 1500);
+
+    Ok(())
+}
+
+#[test]
+fn test_get_model_stats_success_rate_and_speed_per_model() -> Result<(), AppError> {
+    let db = Database::memory()?;
+
+    {
+        let conn = lock_conn!(db.conn);
+        let insert = |id: &str,
+                      model: &str,
+                      output: i64,
+                      latency: i64,
+                      first: Option<i64>,
+                      status: i64,
+                      source: &str| {
+            conn.execute(
+                "INSERT INTO proxy_request_logs (
+                        request_id, provider_id, app_type, model,
+                        input_tokens, output_tokens, total_cost_usd,
+                        latency_ms, first_token_ms, status_code, created_at, data_source
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                params![
+                    id, "p1", "claude", model, 10, output, "0", latency, first, status, 1000,
+                    source
+                ],
+            )
+        };
+        // fast：精确速度 1000 token / 10000 ms，另有一条失败请求
+        insert("fast-ok", "fast", 1_000, 11_000, Some(1_000), 200, "proxy")?;
+        insert("fast-err", "fast", 0, 500, None, 500, "proxy")?;
+        // slow：只有会话日志，估算速度 400 token / 8000 ms
+        insert("slow-a", "slow", 400, 8_000, None, 200, "session_log")?;
+    }
+
+    let stats = db.get_model_stats(None, None, None, None, None)?;
+    let fast = stats.iter().find(|s| s.model == "fast").expect("fast");
+    assert_eq!(fast.request_count, 2);
+    assert!((fast.success_rate - 50.0).abs() < f32::EPSILON);
+    assert_eq!(fast.speed_output_tokens, 1_000);
+    assert_eq!(fast.speed_generation_ms, 10_000);
+    assert_eq!(fast.est_speed_output_tokens, 0);
+
+    let slow = stats.iter().find(|s| s.model == "slow").expect("slow");
+    assert!((slow.success_rate - 100.0).abs() < f32::EPSILON);
+    assert_eq!(slow.speed_output_tokens, 0);
+    assert_eq!(slow.est_speed_output_tokens, 400);
+    assert_eq!(slow.est_speed_duration_ms, 8_000);
+
+    Ok(())
+}
+
+#[test]
+fn test_stats_first_token_median_only_counts_successful_proxy_streams() -> Result<(), AppError> {
+    let db = Database::memory()?;
+
+    {
+        let conn = lock_conn!(db.conn);
+        let insert = |id: &str,
+                      provider: &str,
+                      model: &str,
+                      first: Option<i64>,
+                      status: i64,
+                      source: &str| {
+            conn.execute(
+                "INSERT INTO proxy_request_logs (
+                        request_id, provider_id, app_type, model,
+                        input_tokens, output_tokens, total_cost_usd,
+                        latency_ms, first_token_ms, status_code, created_at, data_source
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                params![
+                    id,
+                    provider,
+                    "codex",
+                    model,
+                    10,
+                    // 会话日志的用量和路由的一样会被当成重复记录滤掉，错开
+                    if source == "proxy" { 500 } else { 777 },
+                    "0",
+                    20_000,
+                    first,
+                    status,
+                    1000,
+                    source
+                ],
+            )
+        };
+        // p1 / m1：奇数个样本取中间那个，长尾不拉高
+        insert("a", "p1", "m1", Some(1_000), 200, "proxy")?;
+        insert("b", "p1", "m1", Some(2_000), 200, "proxy")?;
+        insert("c", "p1", "m1", Some(15_000), 200, "proxy")?;
+        // 不计：失败、非流式、会话日志
+        insert("err", "p1", "m1", Some(100), 500, "proxy")?;
+        insert("non-stream", "p1", "m1", None, 200, "proxy")?;
+        insert("session", "p1", "m1", Some(50), 200, "codex_session")?;
+        // 会话日志推出来的首字：单独取中位数
+        insert("est-a", "p1", "m1", Some(3_000), 200, "codex_session")?;
+        // p2 / m2：偶数个样本取中间两个的平均
+        insert("d", "p2", "m2", Some(1_000), 200, "proxy")?;
+        insert("e", "p2", "m2", Some(3_000), 200, "proxy")?;
+        // p3 / m3：没有可计的请求
+        insert("f", "p3", "m3", None, 200, "proxy")?;
+    }
+
+    let providers = db.get_provider_stats(None, None, None, None, None)?;
+    let median_of = |id: &str| {
+        providers
+            .iter()
+            .find(|s| s.provider_id == id)
+            .expect(id)
+            .first_token_median_ms
+    };
+    assert_eq!(median_of("p1"), Some(2_000));
+    assert_eq!(median_of("p2"), Some(2_000));
+    assert_eq!(median_of("p3"), None);
+    let p1 = providers.iter().find(|s| s.provider_id == "p1").unwrap();
+    // 会话日志两条：50 和 3000
+    assert_eq!(p1.est_first_token_median_ms, Some(1_525));
+    // 会话日志推出来的首字不算精确速度：进速度的只有路由的 a、b、c、err 四条
+    assert_eq!(p1.speed_output_tokens, 2_000);
+
+    let models = db.get_model_stats(None, None, None, None, None)?;
+    let median_of = |m: &str| {
+        models
+            .iter()
+            .find(|s| s.model == m)
+            .expect(m)
+            .first_token_median_ms
+    };
+    assert_eq!(median_of("m1"), Some(2_000));
+    assert_eq!(median_of("m2"), Some(2_000));
+    assert_eq!(median_of("m3"), None);
+
+    // 带筛选条件时 WHERE 要接上，不能拼出两个 WHERE
+    let filtered = db.get_provider_stats(None, None, Some("codex"), None, Some("m2"))?;
+    assert_eq!(filtered.len(), 1);
+    assert_eq!(filtered[0].first_token_median_ms, Some(2_000));
+
+    Ok(())
+}
+
+#[test]
+fn test_get_provider_stats_with_time_filter() -> Result<(), AppError> {
+    let db = Database::memory()?;
+
+    {
+        let conn = lock_conn!(db.conn);
+        conn.execute(
+            "INSERT INTO proxy_request_logs (
+                    request_id, provider_id, app_type, model,
+                    input_tokens, output_tokens, total_cost_usd,
+                    latency_ms, status_code, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            params!["old", "p1", "claude", "claude-3", 100, 50, "0.01", 100, 200, 1000],
+        )?;
+        conn.execute(
+            "INSERT INTO proxy_request_logs (
+                    request_id, provider_id, app_type, model,
+                    input_tokens, output_tokens, total_cost_usd,
+                    latency_ms, status_code, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            params!["new", "p1", "claude", "claude-3", 200, 75, "0.02", 120, 200, 2000],
+        )?;
+    }
+
+    let stats = db.get_provider_stats(Some(1500), Some(2500), Some("claude"), None, None)?;
+    assert_eq!(stats.len(), 1);
+    assert_eq!(stats[0].provider_id, "p1");
+    assert_eq!(stats[0].app_type, "claude");
+    assert_eq!(stats[0].request_count, 1);
+    assert_eq!(stats[0].total_tokens, 275);
+
+    Ok(())
+}
+
+#[test]
+fn test_get_provider_stats_preserves_app_type_identity_across_apps() -> Result<(), AppError> {
+    let db = Database::memory()?;
+
+    {
+        let conn = lock_conn!(db.conn);
+        conn.execute(
+            "INSERT INTO providers (id, app_type, name, settings_config) VALUES (?, ?, ?, '{}')",
+            params!["shared-p1", "claude", "Shared Provider"],
+        )?;
+        conn.execute(
+            "INSERT INTO providers (id, app_type, name, settings_config) VALUES (?, ?, ?, '{}')",
+            params!["shared-p1", "claude-desktop", "Shared Provider"],
+        )?;
+
+        // Detail log under claude
+        conn.execute(
+            "INSERT INTO proxy_request_logs (
+                    request_id, provider_id, app_type, model,
+                    input_tokens, output_tokens, total_cost_usd,
+                    latency_ms, status_code, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            params![
+                "req-1",
+                "shared-p1",
+                "claude",
+                "m1",
+                100,
+                50,
+                "0.01",
+                100,
+                200,
+                1000
+            ],
+        )?;
+
+        // Rollup under claude-desktop
+        conn.execute(
+            "INSERT INTO usage_daily_rollups (
+                    date, app_type, provider_id, model,
+                    request_count, input_tokens, output_tokens,
+                    cache_creation_tokens, cache_read_tokens, total_cost_usd,
+                    success_count, avg_latency_ms
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            params![
+                "2026-10-08",
+                "claude-desktop",
+                "shared-p1",
+                "m1",
+                10,
+                1000,
+                500,
+                0,
+                0,
+                "0.10",
+                10,
+                120
+            ],
+        )?;
+    }
+
+    // Folded query for "claude" matches both claude and claude-desktop
+    let stats = db.get_provider_stats(None, None, Some("claude"), None, None)?;
+    assert_eq!(stats.len(), 2);
+
+    let claude_stat = stats
+        .iter()
+        .find(|s| s.app_type == "claude")
+        .expect("claude stat");
+    assert_eq!(claude_stat.provider_id, "shared-p1");
+    assert_eq!(claude_stat.provider_name, "Shared Provider");
+    assert_eq!(claude_stat.request_count, 1);
+
+    let desktop_stat = stats
+        .iter()
+        .find(|s| s.app_type == "claude-desktop")
+        .expect("claude-desktop stat");
+    assert_eq!(desktop_stat.provider_id, "shared-p1");
+    assert_eq!(desktop_stat.provider_name, "Shared Provider");
+    assert_eq!(desktop_stat.request_count, 10);
+
+    Ok(())
+}
+
+#[test]
+fn test_get_provider_stats_labels_opencode_session_provider() -> Result<(), AppError> {
+    let db = Database::memory()?;
+
+    {
+        let conn = lock_conn!(db.conn);
+        insert_usage_log(
+            &conn,
+            "opencode-session",
+            "opencode",
+            "_opencode_session",
+            "opencode-model",
+            "opencode_session",
+            1000,
+            100,
+            50,
+            0,
+            0,
+            200,
+            "0.01",
+        )?;
+    }
+
+    let stats = db.get_provider_stats(None, None, Some("opencode"), None, None)?;
+    assert_eq!(stats.len(), 1);
+    assert_eq!(stats[0].provider_id, "_opencode_session");
+    assert_eq!(stats[0].provider_name, "OpenCode (Session)");
+
+    Ok(())
+}
+
+#[test]
+fn test_get_provider_stats_excludes_partial_rollup_boundary_days() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let start = local_ts(2024, 2, 1, 12, 0, 0);
+    let end = local_ts(2024, 2, 3, 12, 0, 0);
+
+    {
+        let conn = lock_conn!(db.conn);
+        conn.execute(
+            "INSERT INTO usage_daily_rollups (
+                    date, app_type, provider_id, model,
+                    request_count, success_count, input_tokens, output_tokens,
+                    cache_read_tokens, cache_creation_tokens, total_cost_usd, avg_latency_ms
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            params![
+                "2024-02-01",
+                "claude",
+                "p-rollup",
+                "claude-3",
+                5,
+                5,
+                500,
+                250,
+                0,
+                0,
+                "0.50",
+                100
+            ],
+        )?;
+        conn.execute(
+            "INSERT INTO usage_daily_rollups (
+                    date, app_type, provider_id, model,
+                    request_count, success_count, input_tokens, output_tokens,
+                    cache_read_tokens, cache_creation_tokens, total_cost_usd, avg_latency_ms
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            params![
+                "2024-02-02",
+                "claude",
+                "p-rollup",
+                "claude-3",
+                8,
+                7,
+                800,
+                400,
+                0,
+                0,
+                "0.80",
+                120
+            ],
+        )?;
+        conn.execute(
+            "INSERT INTO usage_daily_rollups (
+                    date, app_type, provider_id, model,
+                    request_count, success_count, input_tokens, output_tokens,
+                    cache_read_tokens, cache_creation_tokens, total_cost_usd, avg_latency_ms
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            params![
+                "2024-02-03",
+                "claude",
+                "p-rollup",
+                "claude-3",
+                12,
+                11,
+                1200,
+                600,
+                0,
+                0,
+                "1.20",
+                140
+            ],
+        )?;
+    }
+
+    let stats = db.get_provider_stats(Some(start), Some(end), Some("claude"), None, None)?;
+    assert_eq!(stats.len(), 1);
+    assert_eq!(stats[0].provider_id, "p-rollup");
+    assert_eq!(stats[0].request_count, 8);
+    assert_eq!(stats[0].total_tokens, 1200);
+
+    Ok(())
+}
+
+#[test]
+fn test_get_daily_trends_respects_shorter_than_24_hours() -> Result<(), AppError> {
+    let db = Database::memory()?;
+
+    {
+        let conn = lock_conn!(db.conn);
+        conn.execute(
+            "INSERT INTO proxy_request_logs (
+                    request_id, provider_id, app_type, model,
+                    input_tokens, output_tokens, total_cost_usd,
+                    latency_ms, status_code, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            params![
+                "req-short",
+                "p1",
+                "claude",
+                "claude-3",
+                100,
+                50,
+                "0.01",
+                100,
+                200,
+                10_800
+            ],
+        )?;
+    }
+
+    let stats = db.get_daily_trends(Some(0), Some(15 * 60 * 60), Some("claude"), None, None)?;
+    assert_eq!(stats.len(), 15);
+    assert_eq!(stats[3].request_count, 1);
+
+    Ok(())
+}
+
+#[test]
+fn test_get_daily_trends_groups_ranges_longer_than_24_hours_by_local_day() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let start = local_ts(2024, 3, 1, 12, 0, 0);
+    let end = local_ts(2024, 3, 3, 12, 0, 0);
+
+    {
+        let conn = lock_conn!(db.conn);
+        conn.execute(
+            "INSERT INTO proxy_request_logs (
+                    request_id, provider_id, app_type, model,
+                    input_tokens, output_tokens, total_cost_usd,
+                    latency_ms, status_code, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            params![
+                "day-1-detail",
+                "p1",
+                "claude",
+                "claude-3",
+                100,
+                50,
+                "0.01",
+                100,
+                200,
+                local_ts(2024, 3, 1, 13, 0, 0)
+            ],
+        )?;
+        conn.execute(
+            "INSERT INTO proxy_request_logs (
+                    request_id, provider_id, app_type, model,
+                    input_tokens, output_tokens, total_cost_usd,
+                    latency_ms, status_code, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            params![
+                "day-3-detail",
+                "p1",
+                "claude",
+                "claude-3",
+                200,
+                75,
+                "0.02",
+                110,
+                200,
+                local_ts(2024, 3, 3, 10, 0, 0)
+            ],
+        )?;
+        conn.execute(
+            "INSERT INTO usage_daily_rollups (
+                    date, app_type, provider_id, model,
+                    request_count, success_count, input_tokens, output_tokens,
+                    cache_read_tokens, cache_creation_tokens, total_cost_usd, avg_latency_ms
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            params![
+                "2024-03-02",
+                "claude",
+                "p1",
+                "claude-3",
+                4,
+                4,
+                400,
+                200,
+                0,
+                0,
+                "0.40",
+                120
+            ],
+        )?;
+    }
+
+    let stats = db.get_daily_trends(Some(start), Some(end), Some("claude"), None, None)?;
+    assert_eq!(stats.len(), 3);
+    assert_eq!(stats[0].request_count, 1);
+    assert_eq!(stats[0].total_tokens, 150);
+    assert_eq!(stats[1].request_count, 4);
+    assert_eq!(stats[1].total_tokens, 600);
+    assert_eq!(stats[2].request_count, 1);
+    assert_eq!(stats[2].total_tokens, 275);
+
+    Ok(())
+}
+
+#[test]
+fn test_provider_and_model_stats_tokens_sum_to_summary_real_total() -> Result<(), AppError> {
+    let db = Database::memory()?;
+
+    {
+        let conn = lock_conn!(db.conn);
+        // Claude：input 不含缓存。真实消耗 = 100 + 200 + 1000 + 5000
+        insert_usage_log(
+            &conn,
+            "claude-1",
+            "claude",
+            "p-claude",
+            "claude-x",
+            "session_log",
+            1000,
+            100,
+            200,
+            5000,
+            1000,
+            200,
+            "0.10",
+        )?;
+        // Codex：input 已含缓存命中 600。真实消耗 = (1000 - 600) + 50 + 600
+        insert_usage_log(
+            &conn,
+            "codex-1",
+            "codex",
+            "p-codex",
+            "gpt-x",
+            "codex_session",
+            1000,
+            1000,
+            50,
+            600,
+            0,
+            200,
+            "0.05",
+        )?;
+        // 日汇总行同样要带上缓存。真实消耗 = (900 - 300) + 40 + 300 + 0
+        conn.execute(
+            "INSERT INTO usage_daily_rollups (
+                    date, app_type, provider_id, model,
+                    request_count, success_count, input_tokens, output_tokens,
+                    cache_read_tokens, cache_creation_tokens, total_cost_usd, avg_latency_ms
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            params![
+                "2020-01-01",
+                "codex",
+                "p-codex",
+                "gpt-x",
+                3,
+                3,
+                900,
+                40,
+                300,
+                0,
+                "0.30",
+                100
+            ],
+        )?;
+    }
+
+    let summary = db.get_usage_summary(None, None, None, None, None)?;
+    assert_eq!(summary.real_total_tokens, 6300 + 1050 + 940);
+
+    let providers = db.get_provider_stats(None, None, None, None, None)?;
+    let tokens_of = |id: &str| {
+        providers
+            .iter()
+            .find(|s| s.provider_id == id)
+            .map(|s| s.total_tokens)
+    };
+    assert_eq!(tokens_of("p-claude"), Some(6300));
+    assert_eq!(tokens_of("p-codex"), Some(1050 + 940));
+    let provider_sum: u64 = providers.iter().map(|s| s.total_tokens).sum();
+    assert_eq!(provider_sum, summary.real_total_tokens);
+
+    let models = db.get_model_stats(None, None, None, None, None)?;
+    let model_sum: u64 = models.iter().map(|s| s.total_tokens).sum();
+    assert_eq!(model_sum, summary.real_total_tokens);
+
+    Ok(())
+}
+
+#[test]
+fn test_get_model_stats_excludes_partial_rollup_boundary_days() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let start = local_ts(2024, 4, 1, 12, 0, 0);
+    let end = local_ts(2024, 4, 3, 12, 0, 0);
+
+    {
+        let conn = lock_conn!(db.conn);
+        conn.execute(
+            "INSERT INTO usage_daily_rollups (
+                    date, app_type, provider_id, model,
+                    request_count, success_count, input_tokens, output_tokens,
+                    cache_read_tokens, cache_creation_tokens, total_cost_usd, avg_latency_ms
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            params![
+                "2024-04-01",
+                "claude",
+                "p1",
+                "claude-3-haiku",
+                6,
+                6,
+                600,
+                300,
+                0,
+                0,
+                "0.60",
+                100
+            ],
+        )?;
+        conn.execute(
+            "INSERT INTO usage_daily_rollups (
+                    date, app_type, provider_id, model,
+                    request_count, success_count, input_tokens, output_tokens,
+                    cache_read_tokens, cache_creation_tokens, total_cost_usd, avg_latency_ms
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            params![
+                "2024-04-02",
+                "claude",
+                "p1",
+                "claude-3-haiku",
+                9,
+                8,
+                900,
+                450,
+                0,
+                0,
+                "0.90",
+                110
+            ],
+        )?;
+        conn.execute(
+            "INSERT INTO usage_daily_rollups (
+                    date, app_type, provider_id, model,
+                    request_count, success_count, input_tokens, output_tokens,
+                    cache_read_tokens, cache_creation_tokens, total_cost_usd, avg_latency_ms
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            params![
+                "2024-04-03",
+                "claude",
+                "p1",
+                "claude-3-haiku",
+                12,
+                11,
+                1200,
+                600,
+                0,
+                0,
+                "1.20",
+                130
+            ],
+        )?;
+    }
+
+    let stats = db.get_model_stats(Some(start), Some(end), Some("claude"), None, None)?;
+    assert_eq!(stats.len(), 1);
+    assert_eq!(stats[0].model, "claude-3-haiku");
+    assert_eq!(stats[0].request_count, 9);
+    assert_eq!(stats[0].total_tokens, 1350);
+
+    Ok(())
+}
+
+#[test]
+fn test_get_session_usage_summary_counts_only_session_log_rows() -> Result<(), AppError> {
+    let db = Database::memory()?;
+
+    {
+        let conn = lock_conn!(db.conn);
+        // (request_id, app_type, session_id, data_source, input, output, cache_read, cost)
+        let rows = [
+            (
+                "s1",
+                "claude",
+                "sess-a",
+                "session_log",
+                10,
+                200,
+                5000,
+                "0.10",
+            ),
+            (
+                "s2",
+                "claude-desktop",
+                "sess-a",
+                "session_log",
+                20,
+                300,
+                7000,
+                "0.20",
+            ),
+            // 代理行即便会话 ID 相同也不数，避免与会话日志重复
+            ("p1", "claude", "sess-a", "proxy", 10, 200, 5000, "0.10"),
+            ("s3", "claude", "sess-b", "session_log", 1, 1, 1, "9.00"),
+            ("s4", "codex", "sess-a", "codex_session", 1, 1, 0, "9.00"),
+        ];
+        for (id, app, session, source, input, output, cache_read, cost) in rows {
+            conn.execute(
+                "INSERT INTO proxy_request_logs (
+                        request_id, provider_id, app_type, model,
+                        input_tokens, output_tokens, cache_read_tokens, total_cost_usd,
+                        latency_ms, status_code, created_at, session_id, data_source
+                    ) VALUES (?, 'p1', ?, 'claude-x', ?, ?, ?, ?, 0, 200, 1000, ?, ?)",
+                params![id, app, input, output, cache_read, cost, session, source],
+            )?;
+        }
+    }
+
+    let summary = db.get_session_usage_summary("claude", "sess-a")?;
+    assert_eq!(summary.total_requests, 2);
+    assert_eq!(summary.real_total_tokens, 10 + 200 + 5000 + 20 + 300 + 7000);
+    assert_eq!(summary.total_cost, "0.300000");
+
+    let empty = db.get_session_usage_summary("claude", "missing")?;
+    assert_eq!(empty.total_requests, 0);
+
+    Ok(())
+}
+
+#[test]
+fn test_backfill_missing_usage_costs_uses_new_gpt_5_5_pricing() -> Result<(), AppError> {
+    let db = Database::memory()?;
+
+    {
+        let conn = lock_conn!(db.conn);
+        insert_usage_log(
+            &conn,
+            "codex-gpt-5-5-zero-cost",
+            "codex",
+            "_codex_session",
+            "gpt-5.5",
+            "codex_session",
+            1000,
+            1_000_000,
+            1_000_000,
+            0,
+            0,
+            200,
+            "0",
+        )?;
+    }
+
+    assert_eq!(db.backfill_missing_usage_costs()?, 1);
+
+    let conn = lock_conn!(db.conn);
+    let (input_cost, output_cost, total_cost): (String, String, String) = conn.query_row(
+        "SELECT input_cost_usd, output_cost_usd, total_cost_usd
+             FROM proxy_request_logs WHERE request_id = 'codex-gpt-5-5-zero-cost'",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    assert_eq!(input_cost, "5.000000");
+    assert_eq!(output_cost, "30.000000");
+    assert_eq!(total_cost, "35.000000");
+
+    Ok(())
+}
+
+#[test]
+fn test_backfill_new_anthropic_openai_pricing_after_upgrade() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let cases = [
+        (
+            "anthropic/claude-opus-5.5",
+            "claude",
+            1_000_000,
+            ["4.000000", "20.000000", "0.200000", "5.000000", "29.200000"],
+        ),
+        (
+            "OpenAI/GPT-6-SOL@HIGH",
+            "codex",
+            3_000_000,
+            ["2.000000", "10.000000", "0.200000", "2.500000", "14.700000"],
+        ),
+        (
+            "OpenAI/GPT-6.1-SOL@HIGH",
+            "codex",
+            3_000_000,
+            ["2.000000", "10.000000", "0.100000", "2.500000", "14.600000"],
+        ),
+        (
+            "gpt-6-luna",
+            "codex",
+            3_000_000,
+            ["0.100000", "0.500000", "0.010000", "0.125000", "0.735000"],
+        ),
+        (
+            "gpt-5.6-cyber",
+            "codex",
+            3_000_000,
+            [
+                "12.500000",
+                "75.000000",
+                "1.250000",
+                "15.625000",
+                "104.375000",
+            ],
+        ),
+        // Pro 系列无缓存折扣，缓存列记 0
+        (
+            "gpt-5.5-pro",
+            "codex",
+            3_000_000,
+            [
+                "30.000000",
+                "180.000000",
+                "0.000000",
+                "0.000000",
+                "210.000000",
+            ],
+        ),
+        // 剥日期后缀后精确命中 gpt-4o-mini，不会落到更短的 gpt-4o
+        (
+            "gpt-4o-mini-2024-07-18",
+            "codex",
+            3_000_000,
+            ["0.150000", "0.600000", "0.075000", "0.000000", "0.825000"],
+        ),
+    ];
+    {
+        let conn = lock_conn!(db.conn);
+        // Simulate an existing database with unpriced usage before the update.
+        conn.execute(
+            "DELETE FROM model_pricing WHERE model_id IN
+                 ('claude-opus-5-5', 'gpt-6-sol', 'gpt-6.1-sol', 'gpt-6-luna', 'gpt-5.6-cyber',
+                  'gpt-5.5-pro', 'gpt-4o-mini')",
+            [],
+        )?;
+        for (model, app, input, _) in &cases {
+            insert_usage_log(
+                &conn, model, app, "p1", model, "proxy", 1000, *input, 1_000_000, 1_000_000,
+                1_000_000, 200, "0",
+            )?;
+        }
+        conn.execute(
+            "UPDATE proxy_request_logs SET input_token_semantics = ?1",
+            [INPUT_TOKEN_SEMANTICS_TOTAL],
+        )?;
+    }
+    assert_eq!(db.backfill_missing_usage_costs()?, 0);
+    db.ensure_model_pricing_seeded()?;
+    assert_eq!(db.backfill_missing_usage_costs()?, cases.len() as u64);
+
+    let conn = lock_conn!(db.conn);
+    for (model, _, _, expected) in cases {
+        let costs: [String; 5] = conn.query_row(
+            "SELECT input_cost_usd, output_cost_usd, cache_read_cost_usd,
+                        cache_creation_cost_usd, total_cost_usd
+                 FROM proxy_request_logs WHERE request_id = ?1",
+            [model],
+            |row| {
+                Ok([
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ])
+            },
+        )?;
+        assert_eq!(costs, expected, "{model}");
+    }
+    Ok(())
+}
+
+#[test]
+fn test_backfill_distinguishes_legacy_and_total_cache_semantics() -> Result<(), AppError> {
+    let db = Database::memory()?;
+
+    {
+        let conn = lock_conn!(db.conn);
+        // v12 mirror row: input = fresh + read; creation was reported separately.
+        insert_usage_log(
+            &conn,
+            "legacy-cache-semantics",
+            "codex",
+            "p1",
+            "gpt-5.5",
+            "proxy",
+            1000,
+            800_000,
+            0,
+            600_000,
+            200_000,
+            200,
+            "0",
+        )?;
+        // v13 proxy row: input = fresh + read + creation.
+        insert_usage_log(
+            &conn,
+            "total-cache-semantics",
+            "codex",
+            "p1",
+            "gpt-5.5",
+            "proxy",
+            1001,
+            1_000_000,
+            0,
+            600_000,
+            200_000,
+            200,
+            "0",
+        )?;
+        conn.execute(
+            "UPDATE proxy_request_logs
+                 SET input_token_semantics = ?1
+                 WHERE request_id = 'total-cache-semantics'",
+            [INPUT_TOKEN_SEMANTICS_TOTAL],
+        )?;
+    }
+
+    assert_eq!(db.backfill_missing_usage_costs()?, 2);
+
+    let conn = lock_conn!(db.conn);
+    let mut stmt = conn.prepare(
+        "SELECT request_id, input_cost_usd
+             FROM proxy_request_logs
+             WHERE request_id IN ('legacy-cache-semantics', 'total-cache-semantics')
+             ORDER BY request_id",
+    )?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(
+        rows,
+        vec![
+            ("legacy-cache-semantics".to_string(), "1.000000".to_string()),
+            ("total-cache-semantics".to_string(), "1.000000".to_string()),
+        ]
+    );
+
+    Ok(())
+}
+
+#[test]
+fn test_backfill_deducts_cache_read_for_grokbuild_total_rows() -> Result<(), AppError> {
+    // 回归：回填侧的 cache-inclusive 判定曾硬编码 codex|gemini 漏掉
+    // grokbuild，导致 TOTAL 行按全量 input 计价、cache_read 双算。
+    // 判定收敛到 sql_helpers::is_cache_inclusive_app 后按 450 fresh 计价。
+    let db = Database::memory()?;
+    {
+        let conn = lock_conn!(db.conn);
+        insert_usage_log(
+            &conn,
+            "grokbuild-total-backfill",
+            "grokbuild",
+            "_grok_session",
+            "grok-4.5",
+            "grok_session",
+            1000,
+            700,
+            100,
+            250,
+            0,
+            200,
+            "0",
+        )?;
+        conn.execute(
+            "UPDATE proxy_request_logs
+                 SET input_token_semantics = ?1
+                 WHERE request_id = 'grokbuild-total-backfill'",
+            [INPUT_TOKEN_SEMANTICS_TOTAL],
+        )?;
+    }
+
+    assert_eq!(db.backfill_missing_usage_costs()?, 1);
+
+    let conn = lock_conn!(db.conn);
+    let (input_cost, cache_read_cost, total_cost): (String, String, String) = conn.query_row(
+        "SELECT input_cost_usd, cache_read_cost_usd, total_cost_usd
+             FROM proxy_request_logs WHERE request_id = 'grokbuild-total-backfill'",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    // grok-4.5 定价 2/6/0.30：input = (700-250)×2/1M，cache_read = 250×0.3/1M
+    assert_eq!(input_cost, "0.000900");
+    assert_eq!(cache_read_cost, "0.000075");
+    assert_eq!(total_cost, "0.001575");
+    Ok(())
+}
+
+#[test]
+fn test_backfill_missing_usage_costs_uses_stored_multiplier() -> Result<(), AppError> {
+    let db = Database::memory()?;
+
+    {
+        let conn = lock_conn!(db.conn);
+        insert_usage_log(
+            &conn,
+            "codex-gpt-5-5-multiplier",
+            "codex",
+            "_codex_session",
+            "gpt-5.5",
+            "codex_session",
+            1000,
+            1_000_000,
+            0,
+            0,
+            0,
+            200,
+            "0",
+        )?;
+        conn.execute(
+            "UPDATE proxy_request_logs
+                 SET cost_multiplier = '1.5'
+                 WHERE request_id = 'codex-gpt-5-5-multiplier'",
+            [],
+        )?;
+    }
+
+    assert_eq!(db.backfill_missing_usage_costs()?, 1);
+
+    let conn = lock_conn!(db.conn);
+    let (input_cost, total_cost): (String, String) = conn.query_row(
+        "SELECT input_cost_usd, total_cost_usd
+             FROM proxy_request_logs WHERE request_id = 'codex-gpt-5-5-multiplier'",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    assert_eq!(input_cost, "5.000000");
+    assert_eq!(total_cost, "7.500000");
+
+    Ok(())
+}
+
+#[test]
+fn test_backfill_missing_usage_costs_falls_back_to_request_model() -> Result<(), AppError> {
+    let db = Database::memory()?;
+
+    {
+        let conn = lock_conn!(db.conn);
+        conn.execute(
+            "INSERT INTO proxy_request_logs (
+                    request_id, provider_id, app_type, model, request_model,
+                    input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                    input_cost_usd, output_cost_usd, cache_read_cost_usd, cache_creation_cost_usd,
+                    total_cost_usd, latency_ms, status_code, created_at, data_source
+                ) VALUES (
+                    'codex-request-model-fallback', '_codex_session', 'codex', 'unknown', 'gpt-5.5',
+                    1000000, 0, 0, 0,
+                    '0', '0', '0', '0',
+                    '0', 100, 200, 1000, 'codex_session'
+                )",
+            [],
+        )?;
+    }
+
+    assert_eq!(db.backfill_missing_usage_costs()?, 1);
+
+    let conn = lock_conn!(db.conn);
+    let total_cost: String = conn.query_row(
+        "SELECT total_cost_usd
+             FROM proxy_request_logs WHERE request_id = 'codex-request-model-fallback'",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(total_cost, "5.000000");
+
+    Ok(())
+}
+
+#[test]
+fn test_backfill_skips_request_model_fallback_for_real_unpriced_model() -> Result<(), AppError> {
+    let db = Database::memory()?;
+
+    {
+        let conn = lock_conn!(db.conn);
+        // 路由接管场景：model 是上游回显的真实模型（缺定价），request_model
+        // 是客户端别名（有定价）。回填不得按别名定价，必须保持 0 成本等待补价。
+        conn.execute(
+            "INSERT INTO proxy_request_logs (
+                    request_id, provider_id, app_type, model, request_model,
+                    input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                    input_cost_usd, output_cost_usd, cache_read_cost_usd, cache_creation_cost_usd,
+                    total_cost_usd, latency_ms, status_code, created_at, data_source
+                ) VALUES (
+                    'takeover-unpriced-model', 'provider-1', 'claude',
+                    'takeover-real-model-unpriced', 'claude-sonnet-4-6',
+                    1000000, 0, 0, 0,
+                    '0', '0', '0', '0',
+                    '0', 100, 200, 1000, 'proxy'
+                )",
+            [],
+        )?;
+    }
+
+    // request_model（claude-sonnet-4-6）有定价，但 model 是真实模型名：不得回退
+    assert_eq!(db.backfill_missing_usage_costs()?, 0);
+
+    {
+        let conn = lock_conn!(db.conn);
+        let total_cost: String = conn.query_row(
+            "SELECT total_cost_usd
+                 FROM proxy_request_logs WHERE request_id = 'takeover-unpriced-model'",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(total_cost, "0");
+
+        // 补上真实模型定价后，回填必须按真实模型价格修复（0 成本行未被污染固化）
+        conn.execute(
+                "INSERT INTO model_pricing (model_id, display_name, input_cost_per_million, output_cost_per_million)
+                 VALUES ('takeover-real-model-unpriced', 'Takeover Real Model', '0.6', '2.5')",
+                [],
+            )?;
+    }
+
+    assert_eq!(db.backfill_missing_usage_costs()?, 1);
+
+    let conn = lock_conn!(db.conn);
+    let total_cost: String = conn.query_row(
+        "SELECT total_cost_usd
+             FROM proxy_request_logs WHERE request_id = 'takeover-unpriced-model'",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(total_cost, "0.600000");
+
+    Ok(())
+}
+
+#[test]
+fn test_backfill_uses_persisted_pricing_model() -> Result<(), AppError> {
+    let db = Database::memory()?;
+
+    {
+        let conn = lock_conn!(db.conn);
+        // request 计价模式 + 接管：写入时锚定出站模型 kimi-k2-novel（当时缺价），
+        // 但上游回显了别名 → model/request_model 都是 claude-sonnet-4-6（有定价）。
+        // 回填必须按落库的 pricing_model 重算，不得换用 model 列的别名价格。
+        conn.execute(
+            "INSERT INTO proxy_request_logs (
+                    request_id, provider_id, app_type, model, request_model, pricing_model,
+                    input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                    input_cost_usd, output_cost_usd, cache_read_cost_usd, cache_creation_cost_usd,
+                    total_cost_usd, latency_ms, status_code, created_at, data_source
+                ) VALUES (
+                    'persisted-pricing-model', 'provider-1', 'claude',
+                    'claude-sonnet-4-6', 'claude-sonnet-4-6', 'kimi-k2-novel',
+                    1000000, 0, 0, 0,
+                    '0', '0', '0', '0',
+                    '0', 100, 200, 1000, 'proxy'
+                )",
+            [],
+        )?;
+    }
+
+    // pricing_model（kimi-k2-novel）缺价：不得回退到 model 列的别名价格
+    assert_eq!(db.backfill_missing_usage_costs()?, 0);
+
+    {
+        let conn = lock_conn!(db.conn);
+        conn.execute(
+                "INSERT INTO model_pricing (model_id, display_name, input_cost_per_million, output_cost_per_million)
+                 VALUES ('kimi-k2-novel', 'Kimi K2 Novel', '0.6', '2.5')",
+                [],
+            )?;
+    }
+
+    // 按 pricing_model 也能定位到该行（model/request_model 都不是 kimi-k2-novel）
+    assert_eq!(
+        db.backfill_missing_usage_costs_for_model("kimi-k2-novel")?,
+        1
+    );
+
+    let conn = lock_conn!(db.conn);
+    let total_cost: String = conn.query_row(
+        "SELECT total_cost_usd
+             FROM proxy_request_logs WHERE request_id = 'persisted-pricing-model'",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(total_cost, "0.600000");
+
+    Ok(())
+}
+
+#[test]
+fn test_backfill_missing_usage_costs_keeps_claude_fresh_input() -> Result<(), AppError> {
+    let db = Database::memory()?;
+
+    {
+        let conn = lock_conn!(db.conn);
+        insert_usage_log(
+            &conn,
+            "claude-cache-fresh-input",
+            "claude",
+            "_session",
+            "claude-haiku-4-5",
+            "session_log",
+            1000,
+            100,
+            0,
+            200,
+            0,
+            200,
+            "0",
+        )?;
+    }
+
+    assert_eq!(db.backfill_missing_usage_costs()?, 1);
+
+    let conn = lock_conn!(db.conn);
+    let (input_cost, cache_read_cost, total_cost): (String, String, String) = conn.query_row(
+        "SELECT input_cost_usd, cache_read_cost_usd, total_cost_usd
+             FROM proxy_request_logs WHERE request_id = 'claude-cache-fresh-input'",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    assert_eq!(input_cost, "0.000100");
+    assert_eq!(cache_read_cost, "0.000020");
+    assert_eq!(total_cost, "0.000120");
+
+    Ok(())
+}

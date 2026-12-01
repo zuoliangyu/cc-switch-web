@@ -1034,6 +1034,202 @@ fn anthropic_2xx_error_envelope_is_retryable() {
 }
 
 #[test]
+fn responses_2xx_failure_is_detected_for_failover() {
+    assert_eq!(
+        responses_error_envelope_message(
+            br#"{"status":"failed","error":{"type":"server_error","message":"busy"},"output":[]}"#
+        )
+        .as_deref(),
+        Some("server_error: busy")
+    );
+    assert_eq!(
+        responses_error_envelope_message(br#"{"status":"cancelled","output":[]}"#).as_deref(),
+        Some("cancelled: response generation was cancelled")
+    );
+    assert!(responses_error_envelope_message(
+        br#"{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output":[]}"#
+    )
+    .is_none());
+    assert!(responses_error_envelope_message(
+        br#"{"status":"completed","error":null,"output":[]}"#
+    )
+    .is_none());
+}
+
+#[test]
+fn responses_stream_start_semantic_failure_is_retryable() {
+    let created = concat!(
+        "event: response.created\n",
+        "data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\"}}"
+    );
+    assert!(inspect_responses_start_event(created).is_none());
+
+    let failed = concat!(
+        "event: response.failed\n",
+        "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"type\":\"server_error\",\"message\":\"boom\"}}}"
+    );
+    assert!(matches!(
+        inspect_responses_start_event(failed),
+        Some(Err(ProxyError::TransformError(message))) if message.contains("boom")
+    ));
+
+    let delta = concat!(
+        "event: response.output_text.delta\n",
+        "data: {\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}"
+    );
+    assert!(matches!(inspect_responses_start_event(delta), Some(Ok(()))));
+}
+
+/// 输出前说验不了密文（#9424）：改成上游 400，回到重试循环做密文整流，不当转换错误换家。
+#[test]
+fn responses_stream_start_opaque_rejection_becomes_upstream_error() {
+    let foreign_resource = concat!(
+        "event: response.failed\n",
+        "data: {\"type\":\"response.failed\",\"response\":{\"status\":\"failed\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"The requested item was created under a different Azure OpenAI resource.\"}}}"
+    );
+    let Some(Err(ProxyError::UpstreamError {
+        status: 400,
+        body: Some(body),
+    })) = inspect_responses_start_event(foreign_resource)
+    else {
+        panic!("expected an upstream 400");
+    };
+    assert!(body.contains("different Azure OpenAI resource"));
+
+    let error_event = concat!(
+        "event: error\n",
+        "data: {\"type\":\"error\",\"error\":{\"code\":\"invalid_encrypted_content\",\"message\":\"bad\"}}"
+    );
+    assert!(matches!(
+        inspect_responses_start_event(error_event),
+        Some(Err(ProxyError::UpstreamError { status: 400, .. }))
+    ));
+
+    assert!(matches!(
+        inspect_responses_json_document(
+            r#"{"status":"failed","error":{"code":"invalid_encrypted_content","message":"bad"}}"#
+        ),
+        Some(Err(ProxyError::UpstreamError { status: 400, .. }))
+    ));
+}
+
+/// 上游 4151bc33 的模拟上游用例里「先回 200、在 Response 对象里说验不了密文」那一段：Web 没有
+/// 模拟上游，改为直接验两步——2xx 失败信封被改成上游 400，这个 400 又被 Claude 路径识别为密文
+/// 拒绝，整流后的请求体去掉带推理信封的 thinking 块（重试与「只重试一次」由重试循环负责）。
+#[test]
+fn claude_responses_2xx_opaque_failure_is_rectified_like_http_400() {
+    use crate::proxy::providers::reasoning_bridge::encode_openai_reasoning_item;
+
+    let failed_ok = json!({
+        "id": "r0", "object": "response", "status": "failed",
+        "error": { "code": "invalid_encrypted_content",
+            "message": "The encrypted content gAAAA could not be verified." }
+    })
+    .to_string();
+    assert!(responses_error_envelope_message(failed_ok.as_bytes()).is_some());
+    let error = responses_envelope_opaque_rejection(failed_ok.as_bytes())
+        .expect("2xx opaque failure becomes an upstream 400");
+    assert!(matches!(
+        error,
+        ProxyError::UpstreamError { status: 400, .. }
+    ));
+
+    let envelope = encode_openai_reasoning_item(&json!({
+        "type": "reasoning", "id": "rs_1", "summary": [],
+        "encrypted_content": "gAAAA-resource-a"
+    }))
+    .unwrap();
+    let mut request = json!({
+        "model": "gpt-6.1-sol",
+        "max_tokens": 64,
+        "stream": false,
+        "messages": [
+            { "role": "user", "content": "hi" },
+            { "role": "assistant", "content": [
+                { "type": "thinking", "thinking": "", "signature": envelope },
+                { "type": "text", "text": "a" }
+            ] },
+            { "role": "user", "content": "again" }
+        ]
+    });
+    let rejection = crate::proxy::opaque_state_rectifier::detect_opaque_state_rejection(
+        &error,
+        &RectifierConfig::default(),
+        &request,
+        false,
+    )
+    .expect("Claude path recognises the synthesized 400");
+    let rectified = crate::proxy::opaque_state_rectifier::rectify_claude_responses_replay(
+        &mut request,
+        rejection,
+    );
+    assert!(rectified.applied);
+    let assistant = request["messages"][1]["content"].as_array().unwrap();
+    assert_eq!(assistant.len(), 1);
+    assert_eq!(assistant[0]["type"], "text");
+
+    // 其他 2xx 失败照旧当转换错误，可以换下一家。
+    assert!(responses_envelope_opaque_rejection(
+        br#"{"status":"failed","error":{"type":"server_error","message":"busy"}}"#
+    )
+    .is_none());
+}
+
+#[test]
+fn responses_stream_start_accepts_unlabelled_whole_json() {
+    assert!(matches!(
+        inspect_responses_json_document(
+            r#"{
+                "status": "completed",
+
+                "output": []
+            }"#
+        ),
+        Some(Ok(()))
+    ));
+    assert!(inspect_responses_json_document(r#"{"status":"completed""#).is_none());
+
+    let failed = inspect_responses_json_document(
+        r#"{"status":"failed","error":{"message":"backend unavailable"}}"#,
+    );
+    assert!(
+        matches!(failed, Some(Err(ProxyError::TransformError(message))) if message.contains("backend unavailable"))
+    );
+}
+
+#[test]
+fn codex_anthropic_cache_is_default_on_but_honors_sub_switch() {
+    let default = codex_anthropic_cache_config(&OptimizerConfig::default());
+    assert!(default.enabled);
+    assert!(default.cache_injection);
+    assert_eq!(default.cache_ttl, "1h");
+
+    let disabled = codex_anthropic_cache_config(&OptimizerConfig {
+        cache_injection: false,
+        ..OptimizerConfig::default()
+    });
+    assert!(disabled.enabled);
+    assert!(!disabled.cache_injection);
+}
+
+#[test]
+fn invalid_client_history_is_not_retryable() {
+    let provider = Provider::with_id(
+        "third-party".to_string(),
+        "Third Party".to_string(),
+        json!({}),
+        None,
+    );
+    assert_eq!(
+        RequestForwarder::categorize_proxy_error(
+            &ProxyError::InvalidRequest("invalid historical tool arguments".to_string()),
+            &provider,
+        ),
+        ErrorCategory::NonRetryable
+    );
+}
+
+#[test]
 fn official_codex_rejects_placeholder_and_auth_failures_do_not_failover() {
     let mut provider = Provider::with_id(
         crate::database::CODEX_OFFICIAL_PROVIDER_ID.to_string(),

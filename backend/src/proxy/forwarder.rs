@@ -120,6 +120,9 @@ pub struct RequestForwarder {
     optimizer_config: OptimizerConfig,
     /// 非流式请求超时（秒）
     non_streaming_timeout: std::time::Duration,
+    /// 流式首包超时。Claude 转 Responses 的流在重试循环里等首个有效事件时，每读一块都按它计时
+    /// （0 表示不限）；其余流式首包超时仍由客户端链路负责。
+    streaming_first_byte_timeout: std::time::Duration,
     /// 最近一次 `forward` 实际选用的 Codex 上游格式（每个请求一个转发器实例）
     last_codex_upstream_format: std::sync::Mutex<Option<CodexUpstreamFormat>>,
     last_outbound_model: std::sync::Mutex<Option<String>>,
@@ -259,7 +262,7 @@ impl RequestForwarder {
         current_provider_id_at_start: String,
         session_id: String,
         session_client_provided: bool,
-        _streaming_first_byte_timeout: u64,
+        streaming_first_byte_timeout: u64,
         _streaming_idle_timeout: u64,
         rectifier_config: RectifierConfig,
         optimizer_config: OptimizerConfig,
@@ -281,6 +284,9 @@ impl RequestForwarder {
             rectifier_config,
             optimizer_config,
             non_streaming_timeout: std::time::Duration::from_secs(non_streaming_timeout),
+            streaming_first_byte_timeout: std::time::Duration::from_secs(
+                streaming_first_byte_timeout,
+            ),
             last_codex_upstream_format: std::sync::Mutex::new(None),
             last_outbound_model: std::sync::Mutex::new(None),
             privacy_filter: PrivacyFilterConfig::default(),
@@ -1624,12 +1630,7 @@ impl RequestForwarder {
             }
             super::cache_injector::inject(
                 &mut anthropic_body,
-                &super::types::OptimizerConfig {
-                    enabled: true,
-                    thinking_optimizer: false,
-                    cache_injection: self.optimizer_config.cache_injection,
-                    cache_ttl: self.optimizer_config.cache_ttl.clone(),
-                },
+                &codex_anthropic_cache_config(&self.optimizer_config),
             );
             anthropic_body
         } else if needs_transform {
@@ -2413,10 +2414,25 @@ impl RequestForwarder {
         let status = response.status();
 
         if status.is_success() {
+            // 流式请求通常回 SSE；兼容网关明确回 JSON 时也在重试循环里缓冲检查，2xx 的失败
+            // 信封仍能换下一家。类型不明的不缓冲：有的网关不带 SSE 头。
             let response =
                 if codex_responses_to_anthropic && (!request_is_streaming || response.is_json()) {
                     self.validate_codex_anthropic_success_response(response)
                         .await?
+                } else if matches!(
+                    resolved_claude_api_format.as_deref(),
+                    Some("openai_responses")
+                ) {
+                    if !request_is_streaming || response.is_json() {
+                        // Claude 转 Responses 的网关也会在 HTTP 2xx 的 Response 对象里报失败，
+                        // 在重试循环里检查，早期失败还能选下一家。
+                        self.validate_responses_success_response(response).await?
+                    } else {
+                        // 上游吐出有效输出或非失败的结局事件之前不交出流：输出前的
+                        // response.failed / error 仍可故障转移。
+                        self.validate_responses_stream_start(response).await?
+                    }
                 } else if matches!(app_type, AppType::Codex | AppType::GrokBuild)
                     && !codex_responses_to_chat
                     && !codex_responses_to_anthropic

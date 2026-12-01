@@ -89,6 +89,17 @@ pub(super) fn should_strip_codex_openai_only_fields(
         && !provider.is_codex_oauth()
 }
 
+/// 提示缓存是 Codex→Anthropic 协议桥的一部分，不是可选的 Bedrock 优化器。Codex 请求不带
+/// Anthropic 的 `cache_control`，所以桥接缓存默认开启，但仍服从缓存注入子开关与配置的 TTL。
+pub(super) fn codex_anthropic_cache_config(config: &OptimizerConfig) -> OptimizerConfig {
+    OptimizerConfig {
+        enabled: true,
+        thinking_optimizer: false,
+        cache_injection: config.cache_injection,
+        cache_ttl: config.cache_ttl.clone(),
+    }
+}
+
 pub(super) fn apply_local_proxy_body_overrides(
     body: &mut Value,
     overrides: &LocalProxyRequestOverrides,

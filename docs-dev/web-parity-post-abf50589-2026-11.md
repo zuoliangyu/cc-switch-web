@@ -51,7 +51,7 @@
 | R | 同源文件的结构重构 / 测试整理 | 70 | 69 | 1 | 0 | 进行中（R1、R2a 完成；R2a-2 做 4 项（`f9e40d4f` 只做了 proxy 标志一段，其余 DAO 待续）；R2c 做 7 项、推迟 5 项；R2d 做 3 项、`cfe78474` 做了代理 / 故障转移一段，`8f465ebd` 未开始；R2e 续做 `f9e40d4f`：settings 配置片段、prompts、failover、proxy 全部改完，只剩 providers；R2e-2 改完 providers，`f9e40d4f` 已迁移；R2b-1 做工具管理 6 项：`3bd8b457`、`57d17960`、`f4ef3eba` 已迁移，`06e7d4d5` 部分迁移，`26831d4e`、`176bb05e` 推迟；R2b-2 做 7 项全部已迁移：`26831d4e`、`176bb05e`、`06e7d4d5`、`0f5c767d`、`01e68a44`、`5fd8300f`、`c8b5481d`（tray 一段不适用）） |
 | A | 代理 / 协议转换 | 53 | 51 | 2 | 0 | 进行中（A1 完成 11 项，`4151bc33` 经补迁 A-650（上游 `650905af`）后已迁移；A2 完成 13 项、A3 完成 12 项，全部已迁移） |
 | B | 用量 / 价格 | 43 | 42 | 1 | 0 | 进行中（B1 完成 12 项；B2 完成 13 项：已迁移 12、部分迁移 1（`933cba13` 推理档位合并等 `f9b40c01`）） |
-| C | 供应商 / 预设 / 深链 / 配置写入 | 57 | 55 | 2 | 0 | 进行中（C1 完成 15 项预设 / 深链 / 文案，全部已迁移） |
+| C | 供应商 / 预设 / 深链 / 配置写入 | 57 | 55 | 2 | 0 | 进行中（C1 完成 15 项预设 / 深链 / 文案，全部已迁移；C2 做 14 项 Codex / Claude 配置写入：已迁移 11、部分迁移 2，`9bc68243` 推迟仍待迁移） |
 | D | 账号与额度 | 40 | 36 | 0 | 4 | 进行中（D1 完成 11 项，另带 R 批的 `8dc7c704` 夹具；D2 做 11 项：已迁移 8，`9431a6bc`、`37e3eabf`、`e809b9fd` 推迟仍待迁移） |
 | E | Skills / MCP / 同步 / 备份 / 安全 | 32 | 31 | 0 | 1 | 进行中（E1 做 13 项：已迁移 11、改判已有 1（`bdbc9604`），`df5069cf` 推迟到 GitLab / Gitea / 私有仓库令牌之后；顺带修了 Web 自 `9b5091003` 起「更新仓库 Skill 清空文件」的回归） |
 | F | 会话管理 | 16 | 15 | 1 | 0 | 未开始 |
@@ -1016,3 +1016,38 @@
 - 后端（`-j 6`）：`cargo check --locked --lib --tests`、`cargo check --locked --bin cc-switch-web` 无警告；`cargo test --locked --lib`（PATH 去掉 `~/.bun/bin`）4141 通过、1 失败、11 忽略——失败的 `tool_discovery::tests::build_tool_search_paths_includes_standalone_installer_dirs` 是环境性的：本机 PATH 里有 `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin`，于是 gemini 的搜索路径也带上它，与本批无关（该文件未改）；PATH 再去掉这一项后单独重跑通过；三个改动的 Rust 文件 `rustfmt --check` 干净。
 - README 三语只有一段「不展示赞助 / 合作标识」的说明，没有赞助商区块，未动。
 - 协调者合入：在 main 上 `git cherry-pick` 为 `117e13726`（无冲突）。复核（`CARGO_JOBS=6`）：`cargo check --locked --lib --tests` 与 `--bin cc-switch-web` 无警告，`cargo test --locked --lib` 4142 项通过、0 失败、11 项忽略；`pnpm typecheck` 通过，`pnpm test:unit` 280 个文件、3037 个用例全部通过。另在第 4 节补记 2026-11-30 agy / VS Code Copilot 联动与 2026-12-01 删除赞助 / 邀请链接两条决定。
+
+### 2026-12-01 批次 C2（Codex / Claude 配置写入：Codex `f6423b5d`、`f1d438e0`、`a559a0e1`、`625dff3f`、`851dac1b`、`a18d91c5`、`048466e9`、`60bb09b6`、`66817dc2`、`c8903de7`；Claude `cf341a8a`、`9bc68243`、`058aa18c`、`5909b050`，14 项）
+
+**处置统计**：已迁移 11（`cf341a8a`、`f6423b5d`、`f1d438e0`、`a559a0e1`、`625dff3f`、`851dac1b`、`a18d91c5`、`60bb09b6`、`66817dc2`、`058aa18c`、`5909b050`）；部分迁移 2（`048466e9` 改判为行为已有、只迁结构；`c8903de7` 文案按 Web 改写）；推迟 1（`9bc68243`，保持待迁移）。
+
+**做法**
+
+- 起点：worktree 快进到 main `876fb8c35`；第一个分身被 429 限流中断后由第二个分身接手：`git stash push -u` → `git merge --ff-only 1d4d37dbc` → `git stash pop`（无冲突），逐项对照上游抽查已迁入的函数与用例，补完前端检查与全部验证。
+- 接手后修的两处用例：`tests/components/CodexFormFields.test.tsx` 新增的 Fast 档用例原来传 `shouldShowSpeedTest={false}`，而 Web 高级选项里的上游格式与 Fast 档开关只在 `shouldShowSpeedTest`（或 Copilot）时显示，改为传 `shouldShowSpeedTest`；Web 自有的 `tests/components/ClaudeFormFields.test.tsx`「勾选 1M 会在角色模型后追加标记」期望改为 `[1m]`（跟 `5909b050`）。
+- 后端补丁一律 `git show <提交> --output=<补丁>` 导出后 `git apply -p2 --directory=backend`（前端 / `tests/` 部分不加映射，用 `--include` / `--exclude` 分开套），套不上的用 `--reject` 拿到能套的 hunk，`.rej` 逐个按 Web 结构手改后删除。
+- 测试位置映射：Web 的 `codex_config` 用例分在 `codex_config/tests.rs`（文件模块）与 `codex_config.rs` 内联的 `official_mirror_tests` 等模块里；上游 `codex_config/tests/reasoning_overrides.rs` 放到 `backend/src/codex_config/official_mirror_tests/reasoning_overrides.rs`（辅助函数 `with_official_models` / `official_gpt_rows` / `catalog_for` 在 `official_mirror_tests` 里，由它 `mod reasoning_overrides;`）。上游 `src-tauri/tests/*.rs` 的集成用例改写进 Web 的 `services/provider/codex_runtime_tests.rs`。上游 `mode/controller.rs` 的测试改动（`851dac1b` 两处时间、`5909b050` 两段 Stack 断言）Web 没有对应用例，不适用。
+- `f6423b5d`：新增 `reapply_current_codex_third_party_live`，加锁方式照 Web 现有的 `reapply_current_codex_official_live`（`lock_service` + `lock_switch_for_app` + `settle`），写入走 `sync_live_for_provider_respecting_takeover`；`save_settings_internal` 在开关变化时调用、失败回滚该项。
+- `048466e9`：Web 检测到的 `codex` 经 `run_detected_tool_command_with_timeout` 运行，早已补登录 shell PATH 与工具目录，#9764 不会发生；只迁 `cached_login_shell_path`，`mcp_connectivity` 改用它。
+- `5909b050`：Web 自有的旧代理接管 `services/proxy.rs::CLAUDE_ONE_M_MARKER_FOR_CLIENT` 一并改 `[1m]`；Stack 表单用例落在 Web 的 `ProviderForm.stackLayout.test.tsx`。
+- `66817dc2`：`CodexFormFields.tsx` 手改（Web 的 `t()` 不带默认文案），样式用 Web 的 `text-muted-foreground`；用例按 Web 的 i18n mock（返回 key）改写，原「只在原生 Responses 下显示」用例补上模型列表。
+- 新文案只加 zh / en / ja。
+
+**命令行机械操作**：`git apply`（`-p2 --directory=backend`、`--include` / `--exclude`、`--reject`）套 `cf341a8a`、`60bb09b6`、`851dac1b`、`f1d438e0`、`a559a0e1`、`625dff3f`、`a18d91c5`、`058aa18c`、`5909b050`、`66817dc2`（后者全部 hunk 被拒，改为手改）；`rm` 删除处理完的 `.rej`；接手时 `git stash` / `git merge --ff-only` / `git stash pop` 同步起点，测试后 `git checkout` 还原只变了换行的快照。其余改动（含 `reasoning_overrides.rs` 新文件、ledger）均用 Edit / Write。未用 rustfmt / Prettier 改写文件（检查见下）。
+
+**与上游的差异**
+
+- `9bc68243`（Claude 热切换空值墓碑）推迟：1000+ 行，牵涉 `JsonPatch`、`claude_direct` / `claude_editor` 写入流程、`AppWrite` 内部接口、设备状态目录记录、启动续删与退出等待（要接到 `web_server.rs` 的关闭流程），`git apply --check` 在 6 个文件上下文全部对不上。建议单独成批。
+- `f6423b5d`：Web 前端没有「非接管切换时保留官方登录」开关的界面（后端设置默认关，只能经 `PUT /api/settings` 改），重写逻辑照迁；需要用户决定是否补界面。
+- `c8903de7`：提示里「打开设置里的『非接管切换时保留官方登录』」改写为只提路由模式（Web 没有这个设置项界面）。
+- `048466e9`：桌面版自带 CLI 候选没有补 PATH（原生二进制，不需要）；上游 `first_bundled_catalog` / `codex_bundled_models_command` 的签名与用例 Web 没有对应函数。
+- `a18d91c5`：上游 `docs/user-manual` 三语改动不适用。
+- `f6423b5d`：上游 `lib.rs` re-export 与 `src-tauri/tests/provider_service.rs` 集成用例不适用，改写为单元用例。
+
+**验证**
+
+- 前端：`pnpm typecheck` 通过；`pnpm test:unit --exclude '.claude/worktrees/**'` 280 个文件、3039 条全部通过（首轮 3 条失败即上面修的两处用例，修后单独重跑 17/17 通过，再全量通过）；改动的前端文件 `npx prettier --check` 干净。`ProviderForm.presetRows.golden.test.tsx.snap` 只有换行变化，已 `git checkout` 还原。
+- 后端（`-j 6`）：`cargo check --locked --lib --tests`、`cargo check --locked --bin cc-switch-web` 均无警告；`cargo test --locked --lib`（PATH 去掉 `~/.bun/bin` 与 Codex 桌面版 `bin`）4158 通过、0 失败、11 忽略；改动与新增的 16 个 Rust 文件 `rustfmt --check --edition 2021` 干净。
+- 台账 `ledger_check.py`：`bad rows: 0`。
+- 未做：Docker Linux 严格检查（留待合并 S1 / C2 / G1 / F1 后统一跑）；`f6423b5d` 无前端界面，未做界面联调。
+- 协调者合入：在 main（S1 之后）上 `git cherry-pick` 为 `80ea545a9`，无冲突；查过没有带回 `isPartner` / 推广参数。复核（`CARGO_JOBS=6`，同时有两个分身在编译）：`cargo check --locked --lib --tests` 与 `--bin cc-switch-web` 无警告，`cargo test --locked --lib` 4158 项通过、0 失败、11 项忽略；`pnpm typecheck` 通过；`pnpm test:unit` 280 个文件、3039 个用例中 `tests/lib/sessionsQuery.test.tsx` 的 2 个 `useSessionImage` LRU 用例失败（单个用时约 5 秒，满载下的时序问题，本批没碰会话相关文件），单独重跑该文件全部通过，其余 3037 个通过。

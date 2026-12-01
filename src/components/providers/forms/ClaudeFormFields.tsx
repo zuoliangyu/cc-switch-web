@@ -58,6 +58,7 @@ import {
 } from "@/lib/api/model-fetch";
 import { CustomUserAgentField } from "./CustomUserAgentField";
 import { LocalProxyRequestOverridesField } from "./LocalProxyRequestOverridesField";
+import { BillingMultiplierField } from "./BillingMultiplierField";
 import {
   ClaudeReasoningEffortField,
   type ClaudeReasoningEffortChoice,
@@ -177,6 +178,9 @@ interface ClaudeFormFieldsProps {
 
   customUserAgent: string;
   onCustomUserAgentChange: (value: string) => void;
+  /** 供应商费用倍率；不传 onBillingMultiplierChange 时不显示（官方卡等）。 */
+  billingMultiplier?: string;
+  onBillingMultiplierChange?: (value: string) => void;
   localProxyHeadersOverride: string;
   onLocalProxyHeadersOverrideChange: (value: string) => void;
   localProxyBodyOverride: string;
@@ -244,6 +248,8 @@ export function ClaudeFormFields({
   variant = "classic",
   customUserAgent,
   onCustomUserAgentChange,
+  billingMultiplier = "",
+  onBillingMultiplierChange,
   localProxyHeadersOverride,
   onLocalProxyHeadersOverrideChange,
   localProxyBodyOverride,
@@ -262,15 +268,19 @@ export function ClaudeFormFields({
     reasoningEffort !== "auto" ||
     apiKeyField !== "ANTHROPIC_AUTH_TOKEN" ||
     customUserAgent ||
+    billingMultiplier ||
     hasRequestOverrides ||
     isFullUrl
   );
   const [advancedExpanded, setAdvancedExpanded] = useState(
     isXaiOauthPreset ? false : hasAnyAdvancedValue,
   );
-  // 聚合布局的高级区只有完整 URL、User-Agent 和请求覆盖，开了或填了才展开。
+  // 聚合布局的高级区只有完整 URL、费用倍率、User-Agent 和请求覆盖，开了或填了才展开。
   const [stackAdvancedExpanded, setStackAdvancedExpanded] = useState(
-    isFullUrl || !!customUserAgent || hasRequestOverrides,
+    isFullUrl ||
+      !!customUserAgent ||
+      !!billingMultiplier ||
+      hasRequestOverrides,
   );
 
   // 预设填充高级值后自动展开（仅从折叠→展开，不会自动折叠）
@@ -848,14 +858,30 @@ export function ClaudeFormFields({
     </>
   );
 
+  const billingMultiplierField = onBillingMultiplierChange && (
+    <BillingMultiplierField
+      id="claude-billing-multiplier"
+      value={billingMultiplier}
+      onChange={onBillingMultiplierChange}
+    />
+  );
+
   const userAgentAndOverrides = (
     <>
-      {/* Copilot 的请求由转发层按 Copilot 客户端的样子发，UA 和请求覆盖都会被跳过 */}
-      {!isCopilotPreset && (
+      {/* Copilot 的请求由转发层按 Copilot 客户端的样子发，UA 和请求覆盖都会被跳过；
+          Copilot 本来就只能走路由，费用倍率照常显示 */}
+      {isCopilotPreset ? (
+        billingMultiplierField && (
+          <div className="space-y-4 border-t border-border-default pt-4">
+            {billingMultiplierField}
+          </div>
+        )
+      ) : (
         <div className="space-y-4 border-t border-border-default pt-4">
           <p className="text-xs leading-relaxed text-muted-foreground">
             {t("codexConfig.routeOnlySettingsHint")}
           </p>
+          {billingMultiplierField}
           <CustomUserAgentField
             id="claude-custom-user-agent"
             value={customUserAgent}

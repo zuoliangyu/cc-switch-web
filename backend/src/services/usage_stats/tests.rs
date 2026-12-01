@@ -318,6 +318,733 @@ fn test_hydrogen_orchestrator_backfills_without_transcripts() -> Result<(), AppE
 }
 
 #[test]
+fn test_hydrogen_tiered_pricing_preserves_exact_overrides() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let conn = lock_conn!(db.conn);
+    let base = find_model_pricing_row(&conn, "gemini-4-hydrogen")?;
+    assert!(base.is_some());
+    for model in [
+        "gemini-4-hydrogen-tiered",
+        "gemini-4-hydrogen-tiered-high",
+        "gemini-4-hydrogen-tiered-medium",
+        "gemini-4-hydrogen-tiered-low",
+        "gemini-4-hydrogen-tiered-xhigh",
+        "models/gemini-4-hydrogen-tiered-high",
+        "google/GEMINI-4-HYDROGEN-TIERED-HIGH",
+        "google.gemini-4-hydrogen-tiered-high:free",
+        "claude-gemini-4-hydrogen-tiered-high",
+        "gemini-4-hydrogen-tiered-high-2026-11-18",
+    ] {
+        assert_eq!(find_model_pricing_row(&conn, model)?, base, "{model}");
+    }
+    for model in [
+        "gemini-4-hydrogen-tiered-preview",
+        "gemini-4-carbon-tiered-high",
+        "gemini-4-argon-tiered-high",
+        "custom-tiered-high",
+    ] {
+        assert!(find_model_pricing_row(&conn, model)?.is_none(), "{model}");
+    }
+
+    conn.execute(
+        "INSERT INTO model_pricing VALUES ('gemini-4-hydrogen-tiered-high',
+         'Custom Hydrogen Tiered High', '3', '12', '0.2', '0')",
+        [],
+    )?;
+    for model in [
+        "gemini-4-hydrogen-tiered-high",
+        "google.gemini-4-hydrogen-tiered-high",
+        "claude-gemini-4-hydrogen-tiered-high",
+    ] {
+        assert_eq!(
+            find_model_pricing_row(&conn, model)?,
+            Some(("3".into(), "12".into(), "0.2".into(), "0".into())),
+            "{model}"
+        );
+    }
+    conn.execute(
+        "INSERT INTO model_pricing VALUES ('gemini-4-hydrogen-tiered',
+         'Custom Hydrogen Tiered', '2', '10', '0.1', '0')",
+        [],
+    )?;
+    assert_eq!(
+        find_model_pricing_row(&conn, "gemini-4-hydrogen-tiered-high")?,
+        Some(("3".into(), "12".into(), "0.2".into(), "0".into()))
+    );
+    assert_eq!(
+        find_model_pricing_row(&conn, "gemini-4-hydrogen-tiered-medium")?,
+        Some(("2".into(), "10".into(), "0.1".into(), "0".into()))
+    );
+    conn.execute(
+        "DELETE FROM model_pricing WHERE model_id IN
+         ('gemini-4-hydrogen', 'gemini-4-hydrogen-tiered', 'gemini-4-hydrogen-tiered-high')",
+        [],
+    )?;
+    conn.execute(
+        "INSERT INTO model_pricing VALUES ('gemini-4-hydrogen-preview',
+         'Custom Hydrogen Preview', '4', '16', '0.3', '0')",
+        [],
+    )?;
+    conn.execute(
+        "INSERT INTO model_pricing VALUES ('gemini-4-hydrogen-tiered-low',
+         'Custom Hydrogen Tiered Low', '1', '5', '0.1', '0')",
+        [],
+    )?;
+    // A missing exact base must not borrow a preview or another tier's price.
+    assert!(find_model_pricing_row(&conn, "gemini-4-hydrogen-tiered-high")?.is_none());
+    Ok(())
+}
+
+#[test]
+fn test_hydrogen_tiered_backfills_without_transcripts() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    {
+        let conn = lock_conn!(db.conn);
+        for (id, model, cost) in [
+            ("tiered-history", "gemini-4-hydrogen-tiered-high", "0"),
+            ("unresolved-mode", "orchestrator-carbon", "0"),
+            ("already-priced", "gemini-4-hydrogen-tiered-high", "9"),
+        ] {
+            insert_usage_log(
+                &conn,
+                id,
+                "agy",
+                "_agy_session",
+                model,
+                "agy_session",
+                1000,
+                1_000_000,
+                100_000,
+                1_000_000,
+                0,
+                200,
+                cost,
+            )?;
+        }
+        conn.execute(
+            "UPDATE proxy_request_logs SET request_model=model, input_token_semantics=?1",
+            [INPUT_TOKEN_SEMANTICS_FRESH],
+        )?;
+    }
+    assert_eq!(
+        db.backfill_missing_usage_costs_for_model("gemini-4-hydrogen")?,
+        1
+    );
+    assert_eq!(db.backfill_missing_usage_costs()?, 0);
+    let conn = lock_conn!(db.conn);
+    let row: (String, String, String) = conn.query_row(
+        "SELECT model, request_model, total_cost_usd FROM proxy_request_logs
+         WHERE request_id='tiered-history'",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    assert_eq!(
+        row,
+        (
+            "gemini-4-hydrogen-tiered-high".into(),
+            "gemini-4-hydrogen-tiered-high".into(),
+            "2.325000".into(),
+        )
+    );
+    for (id, expected) in [("unresolved-mode", "0"), ("already-priced", "9")] {
+        let cost: String = conn.query_row(
+            "SELECT total_cost_usd FROM proxy_request_logs WHERE request_id=?1",
+            [id],
+            |r| r.get(0),
+        )?;
+        assert_eq!(cost, expected);
+    }
+    let totals: (i64, i64, i64, i64) = conn.query_row(
+        "SELECT COUNT(*),SUM(input_tokens),SUM(output_tokens),SUM(cache_read_tokens)
+         FROM proxy_request_logs",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+    )?;
+    assert_eq!(totals, (3, 3_000_000, 300_000, 3_000_000));
+    Ok(())
+}
+
+#[test]
+fn test_claude_thinking_pricing_matches_base_model() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let conn = lock_conn!(db.conn);
+    let opus = find_model_pricing_row(&conn, "claude-opus-4-6")?;
+    let sonnet = find_model_pricing_row(&conn, "claude-sonnet-4-6")?;
+    assert!(opus.is_some() && sonnet.is_some());
+    for model in [
+        "claude-opus-4.6-thinking",
+        "claude-opus-4-6-thinking",
+        "models/claude-opus-4.6-thinking",
+        "anthropic.claude-opus-4-6-thinking",
+    ] {
+        assert_eq!(find_model_pricing_row(&conn, model)?, opus, "{model}");
+    }
+    for model in ["claude-sonnet-4.6-thinking", "claude-sonnet-4-6-thinking"] {
+        assert_eq!(find_model_pricing_row(&conn, model)?, sonnet, "{model}");
+    }
+    // A thinking variant resolves exactly like its base ID, including bases that only
+    // have a dated row (short ID -> dated row is the normal Claude lookup).
+    for base in [
+        "claude-opus-4-1",
+        "claude-opus-4-5",
+        "claude-opus-4-6",
+        "claude-opus-4-8",
+        "claude-opus-5-5",
+        "claude-sonnet-4-5",
+        "claude-sonnet-4-6",
+        "claude-haiku-4-5",
+    ] {
+        let expected = find_model_pricing_row(&conn, base)?;
+        assert!(expected.is_some(), "{base}");
+        let dotted = format!("{}.{}", &base[..base.len() - 2], &base[base.len() - 1..]);
+        for model in [format!("{base}-thinking"), format!("{dotted}-thinking")] {
+            assert_eq!(find_model_pricing_row(&conn, &model)?, expected, "{model}");
+        }
+    }
+
+    // Other `-thinking` models are separately priced; never strip them to a base ID.
+    let kimi_thinking = query_model_pricing_exact(&conn, "kimi-k2-thinking")?;
+    assert!(kimi_thinking.is_some());
+    assert_ne!(kimi_thinking, query_model_pricing_exact(&conn, "kimi-k2")?);
+    for model in ["kimi-k2-thinking", "claude-kimi-k2-thinking"] {
+        assert_eq!(
+            find_model_pricing_row(&conn, model)?,
+            kimi_thinking,
+            "{model}"
+        );
+    }
+    assert_eq!(
+        strip_claude_thinking_suffix("claude-kimi-k2-thinking"),
+        None
+    );
+    assert_eq!(strip_claude_thinking_suffix("claude-thinking"), None);
+
+    // An exact custom thinking price still wins over the base estimate.
+    conn.execute(
+        "INSERT INTO model_pricing VALUES ('claude-opus-4-6-thinking',
+         'Custom Opus 4.6 Thinking', '9', '45', '0.9', '11.25')",
+        [],
+    )?;
+    assert_eq!(
+        find_model_pricing_row(&conn, "claude-opus-4.6-thinking")?,
+        Some(("9".into(), "45".into(), "0.9".into(), "11.25".into()))
+    );
+
+    // Unknown Claude versions stay unpriced instead of borrowing another family's price.
+    assert!(find_model_pricing_row(&conn, "claude-opus-9-9-thinking")?.is_none());
+    Ok(())
+}
+
+#[test]
+fn test_claude_thinking_backfills_without_transcripts() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    {
+        let conn = lock_conn!(db.conn);
+        for (id, model, cost) in [
+            ("thinking-history", "claude-opus-4.6-thinking", "0"),
+            ("already-priced", "claude-opus-4.6-thinking", "9"),
+        ] {
+            insert_usage_log(
+                &conn,
+                id,
+                "agy",
+                "_agy_session",
+                model,
+                "agy_session",
+                1000,
+                1_000_000,
+                100_000,
+                1_000_000,
+                0,
+                200,
+                cost,
+            )?;
+        }
+        conn.execute(
+            "UPDATE proxy_request_logs SET request_model='Claude Opus 4.6 (Thinking)',
+             input_token_semantics=?1",
+            [INPUT_TOKEN_SEMANTICS_FRESH],
+        )?;
+    }
+    // Updating the base Opus 4.6 price must reach the retained thinking row.
+    assert_eq!(
+        db.backfill_missing_usage_costs_for_model("claude-opus-4-6")?,
+        1
+    );
+    assert_eq!(db.backfill_missing_usage_costs()?, 0);
+    let conn = lock_conn!(db.conn);
+    for (id, expected) in [("thinking-history", "8.000000"), ("already-priced", "9")] {
+        let row: (String, String, String) = conn.query_row(
+            "SELECT model, request_model, total_cost_usd FROM proxy_request_logs
+             WHERE request_id=?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        assert_eq!(
+            row,
+            (
+                "claude-opus-4.6-thinking".into(),
+                "Claude Opus 4.6 (Thinking)".into(),
+                expected.into(),
+            ),
+            "{id}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn test_gemini_flash_tiered_pricing_preserves_exact_overrides() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let conn = lock_conn!(db.conn);
+    let base_38 = find_model_pricing_row(&conn, "gemini-3.8-flash")?;
+    let base_37 = find_model_pricing_row(&conn, "gemini-3.7-flash")?;
+    assert!(base_38.is_some());
+    assert!(base_37.is_some());
+    // Built-in seeds contain `gemini-3.1-flash-lite` (no `gemini-3.1-flash`) and
+    // `gemini-3-flash-preview` (no `gemini-3-flash`); verify they exist before
+    // asserting that `-tiered` never prefix-matches across sub-tiers or previews.
+    assert!(find_model_pricing_row(&conn, "gemini-3.1-flash-lite")?.is_some());
+    assert!(find_model_pricing_row(&conn, "gemini-3-flash-preview")?.is_some());
+
+    for model in [
+        "gemini-3.8-flash-tiered",
+        "models/gemini-3.8-flash-tiered",
+        "google/GEMINI-3.8-FLASH-TIERED",
+        "google.gemini-3.8-flash-tiered:free",
+        "gemini-3.8-flash@tiered",
+        "gemini-3.8-flash-tiered-high",
+        "gemini-3.8-flash-tiered-2026-09-02",
+        "claude-gemini-3.8-flash-tiered",
+    ] {
+        assert_eq!(find_model_pricing_row(&conn, model)?, base_38, "{model}");
+    }
+    for model in ["gemini-3.7-flash-tiered", "models/gemini-3.7-flash-tiered"] {
+        assert_eq!(find_model_pricing_row(&conn, model)?, base_37, "{model}");
+    }
+
+    // `-tiered` is a Gemini Flash endpoint suffix, not a generic suffix for other families,
+    // and must not prefix-match `gemini-3.1-flash-lite` or `-preview` when the exact base
+    // `gemini-<ver>-flash` entry is absent.
+    for model in [
+        "gemini-3.1-flash-tiered",
+        "models/gemini-3.1-flash-tiered",
+        "claude-gemini-3.1-flash-tiered",
+        "gemini-3.1-flash-tiered-high",
+        "gemini-3.1-flash-tiered-2026-09-02",
+        "gemini-3-flash-tiered",
+        "gemini-4-argon-tiered",
+        "gemini-3.1-pro-tiered",
+        "gemini-3.5-flash-lite-tiered",
+        "gemini-3.8-flash-tiered-preview",
+        "gemini-pro-flash-tiered",
+        "gemini-.8-flash-tiered",
+        "gemini-3.-flash-tiered",
+        "gemini--flash-tiered",
+        "gemini-3..8-flash-tiered",
+        "step-3.7-flash-tiered",
+        "custom-flash-tiered",
+        "gemini-3.8-flash-n",
+    ] {
+        assert!(find_model_pricing_row(&conn, model)?.is_none(), "{model}");
+    }
+
+    // Deleting an existing base Flash row or adding only a sub-tier row must also
+    // stay unpriced rather than falling into `LIKE 'gemini-<ver>-flash-%'`.
+    conn.execute(
+        "DELETE FROM model_pricing WHERE model_id = 'gemini-3.5-flash'",
+        [],
+    )?;
+    conn.execute(
+        "INSERT INTO model_pricing VALUES ('gemini-3.9-flash-low',
+         'Custom Gemini 3.9 Flash Low', '0.2', '1.0', '0.02', '0')",
+        [],
+    )?;
+    conn.execute(
+        "INSERT INTO model_pricing VALUES ('gemini-3.9-flash-tiered-low',
+         'Custom Gemini 3.9 Flash Tiered Low', '0.4', '2.0', '0.04', '0')",
+        [],
+    )?;
+    assert!(find_model_pricing_row(&conn, "gemini-3.5-flash-lite")?.is_some());
+    assert!(find_model_pricing_row(&conn, "gemini-3.5-flash-tiered")?.is_none());
+    assert!(find_model_pricing_row(&conn, "gemini-3.9-flash-tiered")?.is_none());
+    assert!(find_model_pricing_row(&conn, "models/gemini-3.9-flash-tiered")?.is_none());
+    assert!(find_model_pricing_row(&conn, "gemini-3.9-flash-tiered-high")?.is_none());
+    assert_eq!(
+        find_model_pricing_row(&conn, "gemini-3.9-flash-tiered-low")?,
+        Some(("0.4".into(), "2.0".into(), "0.04".into(), "0".into()))
+    );
+
+    // Single-integer major versions still match when an exact `gemini-<major>-flash` row exists.
+    conn.execute(
+        "INSERT INTO model_pricing VALUES ('gemini-4-flash',
+         'Custom Gemini 4 Flash', '1', '5', '0.1', '0')",
+        [],
+    )?;
+    assert_eq!(
+        find_model_pricing_row(&conn, "gemini-4-flash-tiered")?,
+        Some(("1".into(), "5".into(), "0.1".into(), "0".into()))
+    );
+
+    conn.execute(
+        "INSERT INTO model_pricing VALUES ('gemini-3.8-flash-tiered',
+         'Custom Gemini 3.8 Flash Tiered', '2', '8', '0.2', '0')",
+        [],
+    )?;
+    for model in [
+        "gemini-3.8-flash-tiered",
+        "models/gemini-3.8-flash-tiered",
+        "google.gemini-3.8-flash-tiered:free",
+        "claude-gemini-3.8-flash-tiered",
+        "gemini-3.8-flash-tiered-high",
+        "google.gemini-3.8-flash-tiered-high",
+    ] {
+        assert_eq!(
+            find_model_pricing_row(&conn, model)?,
+            Some(("2".into(), "8".into(), "0.2".into(), "0".into())),
+            "{model}"
+        );
+    }
+    assert_eq!(
+        find_model_pricing_row(&conn, "gemini-3.7-flash-tiered")?,
+        base_37
+    );
+
+    conn.execute(
+        "INSERT INTO model_pricing VALUES ('gemini-3.8-flash-tiered-high',
+         'Custom Gemini 3.8 Flash Tiered High', '3', '12', '0.3', '0')",
+        [],
+    )?;
+    for model in [
+        "gemini-3.8-flash-tiered-high",
+        "models/gemini-3.8-flash-tiered-high",
+        "google.gemini-3.8-flash-tiered-high:free",
+        "claude-gemini-3.8-flash-tiered-high",
+        "bedrock.google.gemini-3.8-flash-tiered-high-v1:0",
+    ] {
+        assert_eq!(
+            find_model_pricing_row(&conn, model)?,
+            Some(("3".into(), "12".into(), "0.3".into(), "0".into())),
+            "{model}"
+        );
+    }
+    assert_eq!(
+        find_model_pricing_row(&conn, "google.gemini-3.8-flash-tiered-low")?,
+        Some(("2".into(), "8".into(), "0.2".into(), "0".into()))
+    );
+    Ok(())
+}
+
+#[test]
+fn test_gemini_flash_tiered_backfills_without_transcripts() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    {
+        let conn = lock_conn!(db.conn);
+        for (id, model, cost) in [
+            ("browser-38", "gemini-3.8-flash-tiered", "0"),
+            ("browser-37", "gemini-3.7-flash-tiered", "0"),
+            ("unpriced-31", "gemini-3.1-flash-tiered", "0"),
+            ("unpriced-n", "gemini-3.8-flash-n", "0"),
+            ("already-priced", "gemini-3.8-flash-tiered", "5"),
+        ] {
+            insert_usage_log(
+                &conn,
+                id,
+                "agy",
+                "_agy_session",
+                model,
+                "agy_session",
+                1000,
+                1_000_000,
+                100_000,
+                1_000_000,
+                0,
+                200,
+                cost,
+            )?;
+        }
+        conn.execute(
+            "UPDATE proxy_request_logs SET input_token_semantics=?1",
+            [INPUT_TOKEN_SEMANTICS_FRESH],
+        )?;
+    }
+
+    // Scoped Flash Lite updates and full backfills must never misprice `gemini-3.1-flash-tiered`.
+    assert_eq!(
+        db.backfill_missing_usage_costs_for_model("gemini-3.1-flash-lite")?,
+        0
+    );
+    // Scoped base-model updates must only backfill matching Flash version rows.
+    assert_eq!(
+        db.backfill_missing_usage_costs_for_model("gemini-3.8-flash")?,
+        1
+    );
+    assert_eq!(
+        db.backfill_missing_usage_costs_for_model("gemini-3.7-flash")?,
+        1
+    );
+    assert_eq!(db.backfill_missing_usage_costs()?, 0);
+
+    {
+        let conn = lock_conn!(db.conn);
+        for (id, expected_model) in [
+            ("browser-38", "gemini-3.8-flash-tiered"),
+            ("browser-37", "gemini-3.7-flash-tiered"),
+        ] {
+            let row: (String, String, String, String, String) = conn.query_row(
+                "SELECT model,input_cost_usd,output_cost_usd,cache_read_cost_usd,total_cost_usd
+                 FROM proxy_request_logs WHERE request_id=?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )?;
+            assert_eq!(
+                row,
+                (
+                    expected_model.into(),
+                    "0.750000".into(),
+                    "0.375000".into(),
+                    "0.075000".into(),
+                    "1.200000".into(),
+                )
+            );
+        }
+        for (id, expected) in [
+            ("unpriced-31", "0"),
+            ("unpriced-n", "0"),
+            ("already-priced", "5"),
+        ] {
+            let cost: String = conn.query_row(
+                "SELECT total_cost_usd FROM proxy_request_logs WHERE request_id=?1",
+                [id],
+                |r| r.get(0),
+            )?;
+            assert_eq!(cost, expected, "{id}");
+        }
+        conn.execute(
+            "INSERT INTO model_pricing VALUES ('gemini-3.1-flash-tiered-high',
+             'Custom Gemini 3.1 Flash Tiered High', '3', '12', '0.3', '0')",
+            [],
+        )?;
+    }
+
+    // Adding a custom per-effort `-tiered-high` entry must not misprice bare `-tiered` rows
+    // and permanently lock them out of a later base-model backfill.
+    assert_eq!(
+        db.backfill_missing_usage_costs_for_model("gemini-3.1-flash-tiered-high")?,
+        0
+    );
+    assert_eq!(db.backfill_missing_usage_costs()?, 0);
+
+    {
+        let conn = lock_conn!(db.conn);
+        conn.execute(
+            "INSERT INTO model_pricing VALUES ('gemini-3.1-flash',
+             'Custom Gemini 3.1 Flash', '0.5', '2.5', '0.05', '0')",
+            [],
+        )?;
+    }
+
+    // Once an exact base `gemini-3.1-flash` entry is added, scoped backfill reprices it.
+    assert_eq!(
+        db.backfill_missing_usage_costs_for_model("gemini-3.1-flash")?,
+        1
+    );
+    let conn = lock_conn!(db.conn);
+    let cost_31: String = conn.query_row(
+        "SELECT total_cost_usd FROM proxy_request_logs WHERE request_id='unpriced-31'",
+        [],
+        |r| r.get(0),
+    )?;
+    assert_eq!(cost_31, "0.800000");
+    let totals: (i64, i64, i64, i64) = conn.query_row(
+        "SELECT COUNT(*),SUM(input_tokens),SUM(output_tokens),SUM(cache_read_tokens) FROM proxy_request_logs",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+    )?;
+    assert_eq!(totals, (5, 5_000_000, 500_000, 5_000_000));
+    Ok(())
+}
+
+#[test]
+fn test_orchestrator_cli_worker_alias_pricing_and_orphan_backfill() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    {
+        let conn = lock_conn!(db.conn);
+        let base = find_model_pricing_row(&conn, "gemini-4-hydrogen")?;
+        assert!(base.is_some());
+        for model in [
+            "gemini-flash-worker-agy",
+            "google/GEMINI-FLASH-WORKER-AGY",
+            "google.gemini-flash-worker-agy:free",
+            "gemini-flash-worker-agy-high",
+        ] {
+            assert_eq!(find_model_pricing_row(&conn, model)?, base, "{model}");
+        }
+        for model in [
+            "gemini-flash",
+            "gemini-flash-worker",
+            "gemini-flash-worker-agy-preview",
+            "gemini-pro-orchestrator",
+        ] {
+            assert!(find_model_pricing_row(&conn, model)?.is_none(), "{model}");
+        }
+
+        conn.execute(
+            "INSERT INTO model_pricing VALUES ('gemini-flash-worker-agy',
+             'Custom Hydrogen Worker', '3', '12', '0.2', '0')",
+            [],
+        )?;
+        for model in [
+            "gemini-flash-worker-agy",
+            "google.gemini-flash-worker-agy:free",
+            "claude-gemini-flash-worker-agy",
+            "gemini-flash-worker-agy-high",
+            "google.gemini-flash-worker-agy-high",
+        ] {
+            assert_eq!(
+                find_model_pricing_row(&conn, model)?,
+                Some(("3".into(), "12".into(), "0.2".into(), "0".into())),
+                "{model}"
+            );
+        }
+        conn.execute(
+            "INSERT INTO model_pricing VALUES ('gemini-flash-worker-agy-high',
+             'Custom Hydrogen Worker High', '4', '16', '0.3', '0')",
+            [],
+        )?;
+        for model in [
+            "gemini-flash-worker-agy-high",
+            "models/gemini-flash-worker-agy-high",
+            "google.gemini-flash-worker-agy-high:free",
+            "claude-gemini-flash-worker-agy-high",
+        ] {
+            assert_eq!(
+                find_model_pricing_row(&conn, model)?,
+                Some(("4".into(), "16".into(), "0.3".into(), "0".into())),
+                "{model}"
+            );
+        }
+        assert_eq!(
+            find_model_pricing_row(&conn, "google.gemini-flash-worker-agy-low")?,
+            Some(("3".into(), "12".into(), "0.2".into(), "0".into()))
+        );
+        conn.execute(
+            "DELETE FROM model_pricing WHERE model_id LIKE 'gemini-flash-worker-agy%'",
+            [],
+        )?;
+
+        // When base `gemini-4-hydrogen` is absent, neither `gemini-flash-worker-agy` nor its
+        // base fallback may prefix-match sibling `gemini-4-hydrogen-*` or `-high` entries.
+        conn.execute(
+            "DELETE FROM model_pricing WHERE model_id = 'gemini-4-hydrogen'",
+            [],
+        )?;
+        conn.execute(
+            "INSERT INTO model_pricing VALUES ('gemini-4-hydrogen-orchestrator',
+             'Custom Hydrogen Orchestrator', '5', '20', '0.5', '0')",
+            [],
+        )?;
+        conn.execute(
+            "INSERT INTO model_pricing VALUES ('gemini-flash-worker-agy-high',
+             'Custom Hydrogen Worker High', '4', '16', '0.3', '0')",
+            [],
+        )?;
+        assert!(find_model_pricing_row(&conn, "gemini-flash-worker-agy")?.is_none());
+        assert!(find_model_pricing_row(&conn, "google.gemini-flash-worker-agy")?.is_none());
+
+        for (id, model, cost) in [
+            ("worker-orphan", "gemini-flash-worker-agy", "0"),
+            ("unresolved-planner", "gemini-pro-orchestrator", "0"),
+            ("already-priced", "gemini-flash-worker-agy", "7"),
+        ] {
+            insert_usage_log(
+                &conn,
+                id,
+                "agy",
+                "_agy_session",
+                model,
+                "agy_session",
+                1000,
+                1_000_000,
+                100_000,
+                1_000_000,
+                0,
+                200,
+                cost,
+            )?;
+        }
+        conn.execute(
+            "UPDATE proxy_request_logs SET input_token_semantics=?1",
+            [INPUT_TOKEN_SEMANTICS_FRESH],
+        )?;
+    }
+
+    // Sibling custom entries must never misprice bare `gemini-flash-worker-agy` rows when
+    // base `gemini-4-hydrogen` is absent.
+    assert_eq!(
+        db.backfill_missing_usage_costs_for_model("gemini-flash-worker-agy-high")?,
+        0
+    );
+    assert_eq!(
+        db.backfill_missing_usage_costs_for_model("gemini-4-hydrogen-orchestrator")?,
+        0
+    );
+    assert_eq!(db.backfill_missing_usage_costs()?, 0);
+
+    {
+        let conn = lock_conn!(db.conn);
+        conn.execute(
+            "DELETE FROM model_pricing
+             WHERE model_id IN ('gemini-4-hydrogen-orchestrator', 'gemini-flash-worker-agy-high')",
+            [],
+        )?;
+        conn.execute(
+            "INSERT INTO model_pricing VALUES ('gemini-4-hydrogen',
+             'Gemini 4 Hydrogen', '1.5', '7.5', '0.075', '0')",
+            [],
+        )?;
+    }
+
+    // Retained worker rows whose transcripts are gone still reprice on Hydrogen updates.
+    assert_eq!(
+        db.backfill_missing_usage_costs_for_model("gemini-4-hydrogen")?,
+        1
+    );
+    assert_eq!(db.backfill_missing_usage_costs()?, 0);
+
+    let conn = lock_conn!(db.conn);
+    let row: (String, String, String, String, String) = conn.query_row(
+        "SELECT model,request_model,input_cost_usd,output_cost_usd,cache_read_cost_usd
+         FROM proxy_request_logs WHERE request_id='worker-orphan'",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+    )?;
+    assert_eq!(
+        row,
+        (
+            "gemini-flash-worker-agy".into(),
+            "gemini-flash-worker-agy".into(),
+            "1.500000".into(),
+            "0.750000".into(),
+            "0.075000".into(),
+        )
+    );
+    for (id, expected) in [
+        ("worker-orphan", "2.325000"),
+        ("unresolved-planner", "0"),
+        ("already-priced", "7"),
+    ] {
+        let cost: String = conn.query_row(
+            "SELECT total_cost_usd FROM proxy_request_logs WHERE request_id=?1",
+            [id],
+            |r| r.get(0),
+        )?;
+        assert_eq!(cost, expected, "{id}");
+    }
+    Ok(())
+}
+
+#[test]
 fn test_model_pricing_matching() -> Result<(), AppError> {
     let db = Database::memory()?;
     let conn = lock_conn!(db.conn);
@@ -2808,6 +3535,90 @@ fn test_backfill_missing_usage_costs_uses_stored_multiplier() -> Result<(), AppE
     )?;
     assert_eq!(input_cost, "5.000000");
     assert_eq!(total_cost, "7.500000");
+
+    Ok(())
+}
+
+#[test]
+fn test_backfill_skips_zero_multiplier_rows() -> Result<(), AppError> {
+    let db = Database::memory()?;
+
+    {
+        let conn = lock_conn!(db.conn);
+        insert_usage_log(
+            &conn,
+            "codex-gpt-5-5-free",
+            "codex",
+            "free-relay",
+            "gpt-5.5",
+            "proxy",
+            1000,
+            1_000_000,
+            0,
+            0,
+            0,
+            200,
+            "0",
+        )?;
+        conn.execute(
+            "UPDATE proxy_request_logs
+             SET cost_multiplier = '0', input_cost_usd = '1.000000'
+             WHERE request_id = 'codex-gpt-5-5-free'",
+            [],
+        )?;
+    }
+
+    // 已按 0 倍率计过价的行不是缺价行：回填不得重写它，也不得每次读取都 UPDATE。
+    assert_eq!(db.backfill_missing_usage_costs()?, 0);
+    let detail = db
+        .get_request_detail("codex-gpt-5-5-free")?
+        .expect("row exists");
+    assert_eq!(detail.input_cost_usd, "1.000000");
+    assert_eq!(detail.total_cost_usd, "0");
+
+    Ok(())
+}
+
+#[test]
+fn test_backfill_keeps_sub_micro_dollar_costs() -> Result<(), AppError> {
+    let db = Database::memory()?;
+
+    {
+        let conn = lock_conn!(db.conn);
+        conn.execute(
+            "INSERT OR REPLACE INTO model_pricing
+             (model_id, display_name, input_cost_per_million, output_cost_per_million)
+             VALUES ('tiny-model', 'Tiny', '2', '0')",
+            [],
+        )?;
+        insert_usage_log(
+            &conn,
+            "tiny-request",
+            "claude",
+            "relay",
+            "tiny-model",
+            "proxy",
+            1000,
+            3,
+            0,
+            0,
+            0,
+            200,
+            "0",
+        )?;
+        conn.execute(
+            "UPDATE proxy_request_logs SET cost_multiplier = '0.07'
+             WHERE request_id = 'tiny-request'",
+            [],
+        )?;
+    }
+
+    // 3 token × $2/M × 0.07 = $0.00000042：按 6 位小数存会变成 0，下次读取又被当成缺价重算。
+    assert_eq!(db.backfill_missing_usage_costs()?, 1);
+    let detail = db.get_request_detail("tiny-request")?.expect("row exists");
+    assert_eq!(detail.input_cost_usd, "0.000006");
+    assert_eq!(detail.total_cost_usd, "0.00000042");
+    assert_eq!(db.backfill_missing_usage_costs()?, 0);
 
     Ok(())
 }

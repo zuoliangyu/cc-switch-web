@@ -1,9 +1,14 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { RequestLog } from "@/types/usage";
 import { RequestDetailPanel } from "@/components/usage/RequestDetailPanel";
 
 const detail = vi.hoisted(() => ({ current: null as RequestLog | null }));
+const copyTextMock = vi.hoisted(() => vi.fn());
+
+vi.mock("@/lib/clipboard", () => ({
+  copyText: (text: string) => copyTextMock(text),
+}));
 
 vi.mock("@/lib/query/usage", () => ({
   useRequestDetail: () => ({
@@ -73,5 +78,21 @@ describe("RequestDetailPanel 计价模型", () => {
     detail.current = makeLog({ pricingModel: undefined });
     render(<RequestDetailPanel requestId="req-1" onClose={() => {}} />);
     expect(screen.queryByText("usage.pricingModel")).not.toBeInTheDocument();
+  });
+});
+
+describe("RequestDetailPanel 请求 ID 复制", () => {
+  it("行内截断显示时仍复制完整请求 ID", async () => {
+    const longId =
+      "resp_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    copyTextMock.mockResolvedValue(undefined);
+    detail.current = makeLog({ requestId: longId });
+    render(<RequestDetailPanel requestId={longId} onClose={() => {}} />);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "usage.detail.copyRequestId" }),
+    );
+
+    await waitFor(() => expect(copyTextMock).toHaveBeenCalledWith(longId));
   });
 });

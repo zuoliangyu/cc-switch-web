@@ -107,6 +107,7 @@ import {
 } from "@/lib/api/model-fetch";
 import { CustomUserAgentField } from "./CustomUserAgentField";
 import { LocalProxyRequestOverridesField } from "./LocalProxyRequestOverridesField";
+import { BillingMultiplierField } from "./BillingMultiplierField";
 import type {
   CodexApiFormat,
   CodexCopilotApiFormat,
@@ -237,6 +238,9 @@ interface CodexFormFieldsProps {
 
   customUserAgent: string;
   onCustomUserAgentChange: (value: string) => void;
+  /** 供应商费用倍率；不传 onBillingMultiplierChange 时不显示（官方卡等）。 */
+  billingMultiplier?: string;
+  onBillingMultiplierChange?: (value: string) => void;
   localProxyHeadersOverride: string;
   onLocalProxyHeadersOverrideChange: (value: string) => void;
   localProxyBodyOverride: string;
@@ -661,6 +665,8 @@ export function CodexFormFields({
   speedTestEndpoints,
   customUserAgent,
   onCustomUserAgentChange,
+  billingMultiplier = "",
+  onBillingMultiplierChange,
   localProxyHeadersOverride,
   onLocalProxyHeadersOverrideChange,
   localProxyBodyOverride,
@@ -708,15 +714,19 @@ export function CodexFormFields({
   const hasAnyAdvancedValue =
     !!isCopilotPreset ||
     !!customUserAgent ||
+    !!billingMultiplier ||
     hasRequestOverrides ||
     (isGrokBuild && takeoverEnabled) ||
     (!isGrokBuild && isChatFormat) ||
     isFullUrl;
   const [advancedExpanded, setAdvancedExpanded] = useState(hasAnyAdvancedValue);
   const isStack = variant === "stack";
-  // 聚合布局的高级区（完整 URL、思考能力、User-Agent、请求覆盖）：开了或填了才展开。
+  // 聚合布局的高级区（完整 URL、思考能力、费用倍率、User-Agent、请求覆盖）：开了或填了才展开。
   const [stackAdvancedExpanded, setStackAdvancedExpanded] = useState(
-    isFullUrl || !!customUserAgent || hasRequestOverrides,
+    isFullUrl ||
+      !!customUserAgent ||
+      !!billingMultiplier ||
+      hasRequestOverrides,
   );
 
   useEffect(() => {
@@ -1517,7 +1527,7 @@ export function CodexFormFields({
     </div>
   );
 
-  // 两项都只在路由模式下生效：在分组开头说一次，各自的作用收进字段名后的「?」。
+  // 这一组都只在路由模式下生效：在分组开头说一次，各自的作用收进字段名后的「?」。
   // Copilot 的请求由转发层按 Copilot 客户端的样子发，UA 和请求覆盖都会被跳过，不显示。
   const userAgentAndOverrides = isCopilotPreset ? null : (
     <>
@@ -1528,6 +1538,13 @@ export function CodexFormFields({
             : "codexConfig.routeOnlySettingsHint",
         )}
       </p>
+      {onBillingMultiplierChange && (
+        <BillingMultiplierField
+          id="codex-billing-multiplier"
+          value={billingMultiplier}
+          onChange={onBillingMultiplierChange}
+        />
+      )}
       <CustomUserAgentField
         id="codex-custom-user-agent"
         value={customUserAgent}

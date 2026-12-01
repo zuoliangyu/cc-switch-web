@@ -188,6 +188,8 @@ export interface ClaudeStackModel {
 }
 
 export interface ProviderMeta {
+  /** 参考成本倍率：经本地路由的请求按此倍率估算花费；没有即 1 倍 */
+  billingMultiplier?: string;
   stackModels?: ClaudeStackModel[];
   // 自定义端点：以 URL 为键，值为端点信息
   custom_endpoints?: Record<string, CustomEndpoint>;

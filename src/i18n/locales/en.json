@@ -1034,7 +1034,7 @@
     "defaultModelPlaceholder": "e.g. grok-4.7",
     "defaultModelHint": "The model Grok Build requests by default; change it anytime without waiting for a preset update.",
     "reasoningEffortHint": "Enable when the upstream supports thinking-depth control such as low/high/max. Enabling this also turns on thinking mode and converts the request's reasoning effort into the upstream Chat parameter.",
-    "routeOnlySettingsHint": "The two settings below only apply in routing mode."
+    "routeOnlySettingsHint": "The settings below only apply in routing mode."
   },
   "sessionManager": {
     "title": "Session Manager",
@@ -1379,6 +1379,9 @@
     "openReleaseNotesFailed": "Failed to open release notes:"
   },
   "providerForm": {
+    "billingMultiplier": "Provider cost multiplier",
+    "billingMultiplierHelp": "Every model's reference price for this provider is multiplied by this value to estimate what requests through local routing cost. 0.5 means half price; leave blank for 1×. Only affects future requests; in direct mode (routing off), usage imported from session logs is still counted at 1×.",
+    "billingMultiplierInvalid": "Enter a number from 0 to 1000, or leave blank for 1×.",
     "modelRoleHaiku": "Haiku",
     "quickSetModels": "Quick Set",
     "modelNoDisplayName": "Not shown in /model",
@@ -1822,7 +1825,7 @@
     "modelListHint": "Restart Codex after changes.",
     "defaultModelNotInList": "The default model {{model}} is not in the list: Codex still requests it by default, but /model won't show it.",
     "addToModelList": "Add to list",
-    "routeOnlySettingsHint": "The two settings below only apply in routing and Aggregation modes.",
+    "routeOnlySettingsHint": "The settings below only apply in routing and Aggregation modes.",
     "upstreamFormatCopilotRouteHint": "Every mode requires routing, which injects the Copilot account credentials. A protocol you pick explicitly fails for models that don't support it.",
     "stackModelDefaultHelp": "These models appear in Codex's /model menu and picking one sends requests straight to this provider. The first row is the default model, used while this provider is the default."
   },
@@ -2430,7 +2433,10 @@
       "speedEstimateTooFew": "Under 200 output tokens, so no estimate",
       "noTimingSession": "Session logs have no timing data",
       "noFirstToken": "No first-token timing, so no speed",
-      "providerId": "Provider ID"
+      "providerId": "Provider ID",
+      "copyRequestId": "Copy request ID",
+      "requestIdCopied": "Request ID copied",
+      "requestIdCopyFailed": "Failed to copy request ID"
     },
     "sources": {
       "scanTitle": "Scan session logs automatically",

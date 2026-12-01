@@ -395,6 +395,7 @@ async fn handle_claude_transform(
         let usage_collector = {
             let state = state.clone();
             let provider_id = ctx.provider.id.clone();
+            let multiplier = crate::provider::billing_multiplier(&ctx.provider);
             let model = ctx.request_model.clone();
             let status_code = status.as_u16();
             let start_time = ctx.start_time;
@@ -420,6 +421,7 @@ async fn handle_claude_transform(
                             log_usage(
                                 &state,
                                 &provider_id,
+                                multiplier,
                                 "claude",
                                 &model,
                                 &model,
@@ -543,11 +545,13 @@ async fn handle_claude_transform(
         tokio::spawn({
             let state = state.clone();
             let provider_id = ctx.provider.id.clone();
+            let multiplier = crate::provider::billing_multiplier(&ctx.provider);
             let model = model.to_string();
             async move {
                 log_usage(
                     &state,
                     &provider_id,
+                    multiplier,
                     "claude",
                     &model,
                     &request_model,
@@ -2054,6 +2058,7 @@ async fn log_forward_error(
 async fn log_usage(
     state: &ProxyState,
     provider_id: &str,
+    multiplier: rust_decimal::Decimal,
     app_type: &str,
     model: &str,
     request_model: &str,
@@ -2087,6 +2092,7 @@ async fn log_usage(
         logger.log_with_calculation(
             request_id,
             provider_id,
+            multiplier,
             app_type,
             model,
             request_model,

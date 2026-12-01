@@ -1034,7 +1034,7 @@
     "defaultModelPlaceholder": "例: grok-4.7",
     "defaultModelHint": "Grok Build がデフォルトでリクエストするモデルです。プリセットの更新を待たずにいつでも変更できます。",
     "reasoningEffortHint": "上流が low/high/max などの思考の深さの制御に対応している場合に有効化します。有効にすると思考モードも自動的にオンになり、リクエストの reasoning effort を上流の Chat パラメータに変換します。",
-    "routeOnlySettingsHint": "以下の二つはルーティングモードでのみ有効です。"
+    "routeOnlySettingsHint": "以下の設定はルーティングモードでのみ有効です。"
   },
   "sessionManager": {
     "title": "セッション管理",
@@ -1379,6 +1379,9 @@
     "openReleaseNotesFailed": "リリースノートを開けませんでした:"
   },
   "providerForm": {
+    "billingMultiplier": "プロバイダーの料金倍率",
+    "billingMultiplierHelp": "このプロバイダーの全モデルの参考価格にこの値を掛けて、ローカルルーティング経由のリクエストにかかった費用を見積もります。0.5 は半額、空欄は 1 倍です。今後のリクエストにのみ適用されます。ルーティングを使わない直結モードでは、セッション記録から取り込んだ使用量は引き続き 1 倍で集計されます。",
+    "billingMultiplierInvalid": "0 から 1000 までの数値を入力するか、空欄のまま 1 倍にしてください。",
     "modelDisplayNamePlaceholder": "例: DeepSeek V4 Pro",
     "modelRoleFable": "Fable",
     "quickSetSuccess": "モデル名をすべての役割に適用しました",
@@ -1822,7 +1825,7 @@
     "modelListHint": "変更後は Codex を再起動してください。",
     "defaultModelNotInList": "デフォルトモデル {{model}} は一覧にありません。Codex は既定でこれをリクエストしますが、/model には表示されません。",
     "addToModelList": "一覧に追加",
-    "routeOnlySettingsHint": "以下の二つはルーティングモードと集約モードでのみ有効です。",
+    "routeOnlySettingsHint": "以下の設定はルーティングモードと集約モードでのみ有効です。",
     "upstreamFormatCopilotRouteHint": "どのモードでもルーティングが必要で、ルーティングが Copilot アカウントの認証情報を注入します。手動指定したプロトコルにモデルが対応していないとエラーになります。",
     "stackModelDefaultHelp": "これらのモデルは Codex の /model に表示され、選ぶとこのプロバイダーへ直接送られます。先頭の行がデフォルトモデルで、このプロバイダーがデフォルトのとき使われます。"
   },
@@ -2430,7 +2433,10 @@
       "speedEstimateTooFew": "出力が 200 トークン未満のため速度は推定しません",
       "noTimingSession": "セッションログには計測データがありません",
       "noFirstToken": "最初のトークンの計測がないため速度は出しません",
-      "providerId": "プロバイダー ID"
+      "providerId": "プロバイダー ID",
+      "copyRequestId": "リクエスト ID をコピー",
+      "requestIdCopied": "リクエスト ID をコピーしました",
+      "requestIdCopyFailed": "リクエスト ID をコピーできませんでした"
     },
     "sources": {
       "scanTitle": "セッションログを自動スキャン",

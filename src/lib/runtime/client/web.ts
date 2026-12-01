@@ -2804,7 +2804,12 @@ export async function restartWebProxyService(
 }
 
 export const manageWebTools = <T>(
-  path: "versions" | "installations" | "action" | "uninstall-plan",
+  path:
+    | "versions"
+    | "installations"
+    | "install-locations"
+    | "action"
+    | "uninstall-plan",
   payload: Record<string, unknown>,
 ): Promise<T> => requestWithBody<T>(`/api/tools/${path}`, "POST", payload);
 

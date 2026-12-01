@@ -401,8 +401,9 @@ export async function invoke<T>(
     case "get_managed_tool_versions":
       return manageWebTools<T>("versions", args ?? {});
     case "probe_tool_installations":
-    case "list_tool_installations":
       return manageWebTools<T>("installations", args ?? {});
+    case "list_tool_installations":
+      return manageWebTools<T>("install-locations", args ?? {});
     case "run_tool_lifecycle_action":
       return manageWebTools<T>("action", args ?? {});
     case "prepare_tool_uninstall":

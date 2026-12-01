@@ -771,6 +771,36 @@ mod anchored_upgrade {
     }
 
     #[test]
+    fn opencode_v2_installs_upgrade_their_own_package() {
+        // OpenCode 2 是另一个包（@opencode/cli）：兜底装 opencode-ai 会和它抢 `opencode`
+        // 命令（npm 报 EEXIST，pnpm / bun 静默顶掉 2.x 的入口）。
+        let cases: &[(&str, &str, &str)] = &[
+            (
+                "/Users/me/.nvm/versions/node/v22/bin/opencode",
+                "/Users/me/.nvm/versions/node/v22/lib/node_modules/@opencode/cli/bin/opencode.exe",
+                "npm_config_allow_scripts=@opencode/cli npm_config_ignore_scripts=false npm_config_include=optional /Users/me/.nvm/versions/node/v22/bin/opencode upgrade || PATH='/Users/me/.nvm/versions/node/v22/bin':\"$PATH\" /Users/me/.nvm/versions/node/v22/bin/npm i -g @opencode/cli@latest --ignore-scripts=false --include=optional --allow-scripts=@opencode/cli",
+            ),
+            (
+                "/Users/me/.bun/bin/opencode",
+                "/Users/me/.bun/install/global/node_modules/@opencode/cli/bin/opencode.exe",
+                "/Users/me/.bun/bin/opencode upgrade || /Users/me/.bun/bin/bun add -g @opencode/cli@latest",
+            ),
+            (
+                "/opt/homebrew/bin/opencode",
+                "/opt/homebrew/Cellar/opencode-v2/2.4.2/bin/opencode",
+                "/opt/homebrew/bin/brew upgrade opencode-v2",
+            ),
+        ];
+        for &(bin_path, real, expected) in cases {
+            assert_eq!(
+                anchored_command_from_paths("opencode", bin_path, real).as_deref(),
+                Some(expected),
+                "bin={bin_path} real={real}"
+            );
+        }
+    }
+
+    #[test]
     fn omp_updates_through_its_own_updater_with_source_specific_fallbacks() {
         // Homebrew owns its formula even though `omp update` would also delegate.
         assert_eq!(
@@ -1350,19 +1380,46 @@ mod anchored_upgrade {
         assert_eq!(first_abs_path_line("welcome\nbye\n"), None);
     }
 
+    #[cfg(not(target_os = "windows"))]
     #[test]
-    fn path_line_from_env_output_survives_shell_noise() {
-        // `$SHELL -lic /usr/bin/env` 的 stdout 前面可能有交互式 rc 的欢迎语。
-        let raw = "🚀 Welcome back, Jason!\nSHELL=/bin/zsh\nPATH=/opt/homebrew/bin:/usr/bin\nHOME=/Users/me\n";
-        assert_eq!(
-            path_line_from_env_output(raw),
-            Some("/opt/homebrew/bin:/usr/bin")
+    fn parse_login_shell_env_extracts_toolchain_vars_after_marker() {
+        let raw = format!(
+            "PATH=/stale/bin\nVP_HOME=/stale\n{LOGIN_ENV_MARKER}\
+             PATH=/usr/bin\0VP_HOME=/Users/me/.vite-plus\0XDG_DATA_HOME=relative\0\
+             OTHER=value\nVP_HOME=/wrong/home\0NPM_CONFIG_REGISTRY=https://example.org\0"
         );
-        // 多行值的环境变量里恰好有一行以 `PATH=` 开头时，「值须以 / 开头」把它筛掉。
-        let poisoned = "SOME_SCRIPT=line1\nPATH=not-a-path\nPATH=/usr/bin:/bin\n";
-        assert_eq!(path_line_from_env_output(poisoned), Some("/usr/bin:/bin"));
-        // 完全没有 PATH 行 → None，调用方保持不注入。
-        assert_eq!(path_line_from_env_output("HOME=/Users/me\n"), None);
+        let parsed = parse_login_shell_env_output(&raw).unwrap();
+        assert_eq!(parsed.path.as_deref(), Some("/usr/bin"));
+        assert_eq!(
+            parsed.vars,
+            [("VP_HOME".to_owned(), "/Users/me/.vite-plus".to_owned())]
+        );
+        assert!(parse_login_shell_env_output("PATH=/stale/bin").is_none());
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn apply_login_shell_vars_fills_missing_without_clobbering_process_env() {
+        let existing_home = std::env::var("HOME").expect("HOME should be set on Unix");
+        let vars = vec![
+            (
+                "CC_SWITCH_TEST_LOGIN_ONLY_VAR".to_string(),
+                "/Users/me/.vite-plus".to_string(),
+            ),
+            ("HOME".to_string(), "/should/not/override".to_string()),
+        ];
+        let mut cmd = std::process::Command::new("/bin/sh");
+        cmd.args([
+            "-c",
+            "printf '%s|%s' \"$CC_SWITCH_TEST_LOGIN_ONLY_VAR\" \"$HOME\"",
+        ]);
+        apply_login_shell_vars(&mut cmd, &vars);
+        let out = cmd.output().expect("sh should run");
+        assert!(out.status.success());
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            format!("/Users/me/.vite-plus|{existing_home}")
+        );
     }
 
     #[test]
@@ -1677,6 +1734,68 @@ fn prepend_search_dir_to_path_preserves_non_utf8_bytes() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn install_probe_base_path_puts_login_path_before_inherited() {
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+
+    let inherited = std::ffi::OsString::from_vec(b"/usr/bin:/tmp/\xff/bin".to_vec());
+    assert_eq!(
+        install_probe_base_path(Some("/opt/homebrew/bin:/usr/bin"), &inherited)
+            .as_os_str()
+            .as_bytes(),
+        b"/opt/homebrew/bin:/usr/bin:/usr/bin:/tmp/\xff/bin"
+    );
+    // 解析不到登录 shell：沿用继承的 PATH。
+    assert_eq!(install_probe_base_path(None, &inherited), inherited);
+    assert_eq!(install_probe_base_path(Some(""), &inherited), inherited);
+    assert_eq!(
+        install_probe_base_path(Some("/login/bin"), std::ffi::OsStr::new("")),
+        std::ffi::OsString::from("/login/bin")
+    );
+}
+
+/// `#!/usr/bin/env node` 的启动器所在目录里没有 node、继承的 PATH 里也没有：只有补上登录
+/// shell 的 PATH，`--version` 探测才跑得起来（#9810）。
+#[cfg(unix)]
+#[test]
+fn install_probe_finds_interpreter_through_login_path() {
+    use std::os::unix::fs::PermissionsExt;
+    let write_exec = |path: &Path, body: &str| {
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("create dir");
+        std::fs::write(path, body).expect("write script");
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    };
+    let interpreter = "cc-switch-test-fake-node-9810";
+    let dir = tempfile::tempdir().expect("create temp dir");
+    let node_bin = dir.path().join("node/bin");
+    write_exec(
+        &node_bin.join(interpreter),
+        "#!/bin/sh\necho 'codex-cli 0.170.0'\n",
+    );
+    let npm_bin = dir.path().join("npm/bin");
+    let launcher = npm_bin.join("codex");
+    write_exec(&launcher, &format!("#!/usr/bin/env {interpreter}\n"));
+
+    let inherited = std::ffi::OsStr::new("/usr/bin:/bin:/usr/sbin:/sbin");
+    let without_login =
+        prepend_search_dir_to_path(&npm_bin, &install_probe_base_path(None, inherited));
+    let out = run_probe_version_command(&launcher, &without_login).expect("spawn");
+    assert!(!out.status.success());
+
+    let login_path = node_bin.to_string_lossy().into_owned();
+    let with_login = prepend_search_dir_to_path(
+        &npm_bin,
+        &install_probe_base_path(Some(&login_path), inherited),
+    );
+    let out = run_probe_version_command(&launcher, &with_login).expect("spawn");
+    assert!(out.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        "codex-cli 0.170.0"
+    );
+}
+
 #[cfg(target_os = "windows")]
 #[test]
 fn expand_env_chars_preserves_unknown_vars_and_plain_text() {
@@ -1853,6 +1972,32 @@ fn mise_shim_target_resolves_shim_through_mise_which() {
     );
     // mise 说不出路径（工具没装在当前版本里）时不猜。
     assert_eq!(mise_shim_target("codex", &shim, &shim_real, None), None);
+
+    // 枚举安装时 shim 换成真身，和 installs 目录那处去重成同一处（#9515）；
+    // shim 模式下默认入口是 mise 本体，也换成真身。
+    let mut path_default = Some(shim_real.clone());
+    let (path, real) = resolve_mise_shim_install(
+        "claude",
+        shim.clone(),
+        shim_real.clone(),
+        &mut path_default,
+        None,
+    );
+    assert_eq!(path, target);
+    assert_eq!(real, target_real);
+    assert_eq!(path_default, Some(target_real.clone()));
+    // 解析不了的 shim 原样保留，默认入口不动。
+    let mut path_default = Some(shim_real.clone());
+    let (path, real) = resolve_mise_shim_install(
+        "codex",
+        shim.clone(),
+        shim_real.clone(),
+        &mut path_default,
+        None,
+    );
+    assert_eq!(path, shim);
+    assert_eq!(real, shim_real);
+    assert_eq!(path_default, Some(shim_real));
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -1899,6 +2044,56 @@ fn same_dir_cmd_is_shadowed_by_exe_sibling_issue_8839() {
     let other = dir.path().join("codex.cmd");
     std::fs::write(&other, "").expect("other launcher should be created");
     assert!(!shadowed_by_pathext_sibling(&other, default_pathext));
+}
+
+#[test]
+fn pathext_shadowing_sibling_names_the_launcher_that_runs_issue_9931() {
+    let dir = tempfile::tempdir().expect("temp dir should be created");
+    let cmd = dir.path().join("hermes.cmd");
+    let exe = dir.path().join("hermes.exe");
+    std::fs::write(&cmd, "").expect("cmd launcher should be created");
+    std::fs::write(&exe, "").expect("exe launcher should be created");
+
+    // `where` lists hermes.cmd before hermes.exe, but the command line runs the
+    // PATHEXT winner, so the PATH default must move to the .exe.
+    let default_pathext = Some(".COM;.EXE;.BAT;.CMD;.VBS;.JS");
+    assert_eq!(
+        pathext_shadowing_sibling(&cmd, default_pathext),
+        Some(exe.clone())
+    );
+    assert_eq!(pathext_shadowing_sibling(&exe, default_pathext), None);
+    assert_eq!(pathext_shadowing_sibling(&cmd, None), Some(exe.clone()));
+
+    let cmd_first = Some(".COM;.CMD;.EXE");
+    assert_eq!(pathext_shadowing_sibling(&cmd, cmd_first), None);
+    assert_eq!(
+        pathext_shadowing_sibling(&exe, cmd_first),
+        Some(cmd.clone())
+    );
+
+    // Without a sibling on disk nothing is shadowed.
+    std::fs::remove_file(&exe).expect("exe launcher should be removed");
+    assert_eq!(pathext_shadowing_sibling(&cmd, default_pathext), None);
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn windows_path_default_prefers_pathext_winner_over_where_order_issue_9931() {
+    let dir = tempfile::tempdir().expect("temp dir should be created");
+    let cmd = dir.path().join("hermes.cmd");
+    let exe = dir.path().join("hermes.exe");
+    std::fs::write(&cmd, "").expect("cmd launcher should be created");
+    std::fs::write(&exe, "").expect("exe launcher should be created");
+
+    let raw = format!("{}\r\n{}\r\n", cmd.display(), exe.display());
+    assert_eq!(
+        windows_preferred_path_default("hermes", &raw, Some(".COM;.EXE;.BAT;.CMD")),
+        Some(exe)
+    );
+    assert_eq!(
+        windows_preferred_path_default("hermes", &raw, Some(".COM;.CMD;.EXE")),
+        Some(cmd)
+    );
 }
 
 #[cfg(target_os = "windows")]
@@ -2083,9 +2278,12 @@ fn windows_path_default_skips_pip_pi_and_uses_npm_pi() {
     std::fs::write(&npm_pi, "").expect("npm shim should be created");
 
     let raw = format!("{}\r\n{}\r\n", pip_pi.display(), npm_pi.display());
-    assert_eq!(windows_preferred_path_default("pi", &raw), Some(npm_pi));
     assert_eq!(
-        windows_preferred_path_default("pi", &format!("{}\r\n", pip_pi.display())),
+        windows_preferred_path_default("pi", &raw, None),
+        Some(npm_pi)
+    );
+    assert_eq!(
+        windows_preferred_path_default("pi", &format!("{}\r\n", pip_pi.display()), None),
         None
     );
 }
@@ -2106,7 +2304,10 @@ fn windows_path_default_skips_desktop_without_sidecar_and_uses_next_cli() {
 
     let raw = format!("{}\r\n{}\r\n", desktop.display(), cli.display());
 
-    assert_eq!(windows_preferred_path_default("opencode", &raw), Some(cli));
+    assert_eq!(
+        windows_preferred_path_default("opencode", &raw, None),
+        Some(cli)
+    );
 }
 
 #[cfg(target_os = "windows")]
@@ -2161,5 +2362,32 @@ fn run_windows_tool_version_command_accepts_canonicalized_cmd_path() {
     assert_eq!(
         decode_command_output(&output.stdout).trim(),
         "codex-cli 0.144.3"
+    );
+}
+
+#[test]
+fn opencode_desktop_sidecar_needs_the_gui_layout() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("opencode.exe"), b"").unwrap();
+    for relative in ["opencode-cli.exe", "resources/opencode-cli.exe"] {
+        let sidecar = dir.path().join(relative);
+        std::fs::create_dir_all(sidecar.parent().unwrap()).unwrap();
+        std::fs::write(&sidecar, b"").unwrap();
+        assert_eq!(
+            infer_install_source_for_tool("opencode", &sidecar, &sidecar),
+            "desktop"
+        );
+        assert_ne!(
+            infer_install_source_for_tool("codex", &sidecar, &sidecar),
+            "desktop"
+        );
+    }
+    // 不和 GUI 在一起的 opencode-cli.exe 不算 Desktop 自带
+    let unrelated = dir.path().join("standalone/opencode-cli.exe");
+    std::fs::create_dir_all(unrelated.parent().unwrap()).unwrap();
+    std::fs::write(&unrelated, b"").unwrap();
+    assert_eq!(
+        infer_install_source_for_tool("opencode", &unrelated, &unrelated),
+        "system"
     );
 }

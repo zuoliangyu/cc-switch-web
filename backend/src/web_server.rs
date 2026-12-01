@@ -3531,6 +3531,16 @@ async fn get_managed_tool_versions(
 async fn probe_tool_installations(
     Json(payload): Json<ToolManagementRequest>,
 ) -> Result<Json<Vec<crate::commands::tool_management::ToolInstallationReport>>, ApiError> {
+    crate::commands::tool_management::probe_tool_installations(payload.tools.unwrap_or_default())
+        .await
+        .map(Json)
+        .map_err(ApiError::bad_request)
+}
+
+/// 「应用」页的安装概览：只定位、不跑 `--version`（上游 `list_tool_installations`）。
+async fn list_tool_installations(
+    Json(payload): Json<ToolManagementRequest>,
+) -> Result<Json<Vec<crate::commands::tool_management::ToolInstallationOverview>>, ApiError> {
     crate::commands::tool_management::list_tool_installations(payload.tools.unwrap_or_default())
         .await
         .map(Json)
@@ -5299,6 +5309,10 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
         )
         .route("/api/tools/versions", post(get_managed_tool_versions))
         .route("/api/tools/installations", post(probe_tool_installations))
+        .route(
+            "/api/tools/install-locations",
+            post(list_tool_installations),
+        )
         .route("/api/tools/action", post(run_tool_lifecycle_action))
         .route("/api/tools/uninstall-plan", post(prepare_tool_uninstall))
         .route(

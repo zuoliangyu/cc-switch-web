@@ -68,14 +68,41 @@ pub(super) async fn get_single_tool_version_impl(
         "unexpected tool name in get_single_tool_version_impl: {tool}"
     );
 
-    // 判断该工具的运行环境 & WSL distro（如有）
-    let (env_type, wsl_distro) = tool_env_type_and_wsl_distro(tool);
-
     // 使用全局 HTTP 客户端（已包含代理配置）
     let client = crate::proxy::http_client::get();
 
-    // 1. 获取本地版本
-    let probe = probe_local_version(tool, wsl_distro.as_deref(), wsl_shell, wsl_shell_flag);
+    // 1. 本地版本（`where` + `--version` 子进程，阻塞）放进 blocking 线程池，
+    //    与 latest 的网络请求并发：总耗时取两者较慢者，而不是相加；也不再占住
+    //    async worker 线程，拖慢同时进行的其它工具的探测与 IPC。
+    let local_probe = {
+        let tool_owned = tool.to_string();
+        let wsl_shell = wsl_shell.map(str::to_string);
+        let wsl_shell_flag = wsl_shell_flag.map(str::to_string);
+        tokio::task::spawn_blocking(move || {
+            // 判断该工具的运行环境 & WSL distro（如有）
+            let (env_type, wsl_distro) = tool_env_type_and_wsl_distro(&tool_owned);
+            let probe = probe_local_version(
+                &tool_owned,
+                wsl_distro.as_deref(),
+                wsl_shell.as_deref(),
+                wsl_shell_flag.as_deref(),
+            );
+            (env_type, wsl_distro, probe)
+        })
+    };
+    let (local_probe, prefetched) = tokio::join!(local_probe, prefetch_latest(&client, tool));
+    let (env_type, wsl_distro, probe) = match local_probe {
+        Ok(result) => result,
+        Err(e) => {
+            let (env_type, wsl_distro) = tool_env_type_and_wsl_distro(tool);
+            (
+                env_type,
+                wsl_distro,
+                ShellProbe::NotFound(format!("version probe task failed: {e}")),
+            )
+        }
+    };
+
     let (local_version, local_error, installed_but_broken) = match probe {
         ShellProbe::Found(v) => (Some(v), None, false),
         ShellProbe::FoundButFailed(e) => (None, Some(e), true),
@@ -85,21 +112,10 @@ pub(super) async fn get_single_tool_version_impl(
         ShellProbe::NotFound(e) => (None, Some(e), false),
     };
 
-    // 2. 获取远程最新版本（npm 工具在本地领先 latest 时会按预发布通道补查，见
-    //    fetch_npm_latest_for_tool / npm_prerelease_tags）
+    // 2. 远程最新版本：网络部分已与本地探测并发拉回，这里只按本地版本做挑选 / 兜底
+    //    （npm 工具在本地领先 latest 时按预发布通道补选，见 ToolSpec::npm_prerelease_tags）
     let local = local_version.as_deref();
-    let latest_version = match (tool, tool_spec(tool).npm_package) {
-        ("hermes", _) => fetch_hermes_latest_version(&client, local).await,
-        ("agy", _) => fetch_agy_latest_version(&client).await,
-        ("opencode", Some(package)) => {
-            match fetch_npm_latest_for_tool(&client, package, tool, local).await {
-                Some(version) => Some(version),
-                None => fetch_github_latest_version(&client, "anomalyco/opencode").await,
-            }
-        }
-        (_, Some(package)) => fetch_npm_latest_for_tool(&client, package, tool, local).await,
-        (_, None) => None,
-    };
+    let latest_version = resolve_latest(&client, tool, prefetched, local).await;
 
     // 3. 有新版本时，看新版本要求的 Node 与这处安装用的对不对得上
     let update_blocked_by_node = match (local, latest_version.as_deref()) {
@@ -267,20 +283,95 @@ pub(super) async fn fetch_npm_dist_tags(
         .ok()
 }
 
-/// 查询某 npm 工具要展示的"最新版本":取 `latest`,并在本地版本领先时按工具的
-/// 预发布通道(见 `npm_prerelease_tags`)补查 —— 复用同一次 registry 响应,无额外请求。
-async fn fetch_npm_latest_for_tool(
+/// latest 查询中不依赖本地版本的网络部分，可与本地 `--version` 探测并发进行。
+enum PrefetchedLatest {
+    /// npm dist-tags：选哪个 tag 要看本地版本，等本地探测结束后由 `resolve_latest` 定。
+    Npm(Option<serde_json::Map<String, serde_json::Value>>),
+    /// OpenCode 1.x（`opencode-ai`）与 2.x（`@opencode/cli`）两条线的 dist-tags，并发拉回，
+    /// 等本地版本出来再按主版本挑（见 `misc::OPENCODE_V2_NPM`）。
+    OpenCode {
+        v1: Option<serde_json::Map<String, serde_json::Value>>,
+        v2: Option<serde_json::Map<String, serde_json::Value>>,
+    },
+    /// Hermes 的 GitHub Release；取不到时再按本地版本走 PyPI 兜底。
+    Hermes(Option<String>),
+    Resolved(Option<String>),
+}
+
+async fn prefetch_latest(client: &reqwest::Client, tool: &str) -> PrefetchedLatest {
+    match (tool, tool_spec(tool).npm_package) {
+        ("hermes", _) => PrefetchedLatest::Hermes(
+            fetch_github_latest_version(client, "NousResearch/hermes-agent").await,
+        ),
+        ("agy", _) => PrefetchedLatest::Resolved(fetch_agy_latest_version(client).await),
+        ("opencode", Some(package)) => {
+            let (v1, v2) = tokio::join!(
+                fetch_npm_dist_tags(client, package),
+                fetch_npm_dist_tags(client, OPENCODE_V2_NPM.name),
+            );
+            PrefetchedLatest::OpenCode { v1, v2 }
+        }
+        (_, Some(package)) => PrefetchedLatest::Npm(fetch_npm_dist_tags(client, package).await),
+        (_, None) => PrefetchedLatest::Resolved(None),
+    }
+}
+
+/// 结合本地版本得出要展示的"最新版本"。
+///
+/// npm 工具取 `latest`,本地版本领先时按工具的预发布通道(见 `ToolSpec::npm_prerelease_tags`)
+/// 补选 —— 复用同一次 registry 响应,无额外请求;OpenCode 按本地主版本在 1.x / 2.x 两个包里挑,
+/// 1.x 取不到时退到 GitHub。
+/// Hermes 以 GitHub Releases 为主、PyPI 兜底:
+/// cc-switch 安装/升级 Hermes 走的是官方 install.sh（`git clone` main 分支）与
+/// `hermes update`（`git pull`），整条链路与 PyPI 无关；而 PyPI 的 `hermes-agent`
+/// 自 0.19.0（2026-07-20）起停更，上游只在 GitHub Releases 发版
+/// （#6475 / #6618 / #7033：「最新版本」长期停在 0.19.0、比当前还旧、升级按钮不出现）。
+/// 仅当 GitHub 不可达或被限流时才退到 PyPI，且该值已被本地超过时不展示，宁可显示未知。
+async fn resolve_latest(
     client: &reqwest::Client,
-    package: &str,
     tool: &str,
+    prefetched: PrefetchedLatest,
     local_version: Option<&str>,
 ) -> Option<String> {
-    let dist_tags = fetch_npm_dist_tags(client, package).await?;
-    pick_latest_version(
-        &dist_tags,
-        tool_spec(tool).npm_prerelease_tags,
-        local_version,
-    )
+    match prefetched {
+        PrefetchedLatest::Npm(dist_tags) => dist_tags.and_then(|tags| {
+            pick_latest_version(&tags, tool_spec(tool).npm_prerelease_tags, local_version)
+        }),
+        PrefetchedLatest::OpenCode { v1, v2 } => {
+            let picked = pick_opencode_latest(v1.as_ref(), v2.as_ref(), local_version);
+            // GitHub 的 releases/latest 标在 1.x 上，只能给 1.x 兜底。
+            if picked.is_none() && !local_version.is_some_and(is_opencode_v2_version) {
+                fetch_github_latest_version(client, "anomalyco/opencode").await
+            } else {
+                picked
+            }
+        }
+        PrefetchedLatest::Hermes(Some(version)) => Some(version),
+        PrefetchedLatest::Hermes(None) => drop_latest_behind_local(
+            fetch_pypi_latest_version(client, "hermes-agent").await,
+            local_version,
+        ),
+        PrefetchedLatest::Resolved(version) => version,
+    }
+}
+
+/// OpenCode 的「最新版本」跟着本地那条线走：装的是 2.x 看 `@opencode/cli`，否则（含没装、
+/// 版本认不出）看 1.x 的 `opencode-ai`。2.x 用户若拿 1.x 的 latest 比，永远「已是最新」。
+fn pick_opencode_latest(
+    v1: Option<&serde_json::Map<String, serde_json::Value>>,
+    v2: Option<&serde_json::Map<String, serde_json::Value>>,
+    local_version: Option<&str>,
+) -> Option<String> {
+    if local_version.is_some_and(is_opencode_v2_version) {
+        return v2.and_then(|tags| pick_latest_version(tags, &[], local_version));
+    }
+    v1.and_then(|tags| {
+        pick_latest_version(
+            tags,
+            tool_spec("opencode").npm_prerelease_tags,
+            local_version,
+        )
+    })
 }
 
 /// 版本探测请求的请求级超时。全局客户端是给代理转发用的（总超时 600s / 连接 30s），
@@ -371,24 +462,6 @@ fn drop_latest_behind_local(latest: Option<String>, local_version: Option<&str>)
         .and_then(|local| compare_semver(local, &latest))
         .is_some_and(|ord| ord == std::cmp::Ordering::Greater);
     (!local_leads).then_some(latest)
-}
-
-/// Hermes 的「最新版本」：GitHub Releases 为主，PyPI 兜底。
-///
-/// cc-switch 安装/升级 Hermes 走的是官方 install.sh（`git clone` main 分支）与
-/// `hermes update`（`git pull`），整条链路与 PyPI 无关；而 PyPI 的 `hermes-agent`
-/// 自 0.19.0（2026-07-20）起停更，上游只在 GitHub Releases 发版
-/// （#6475 / #6618 / #7033：「最新版本」长期停在 0.19.0、比当前还旧、升级按钮不出现）。
-/// 仅当 GitHub 不可达或被限流时才退到 PyPI，且该值已被本地超过时不展示，宁可显示未知。
-async fn fetch_hermes_latest_version(
-    client: &reqwest::Client,
-    local_version: Option<&str>,
-) -> Option<String> {
-    if let Some(version) = fetch_github_latest_version(client, "NousResearch/hermes-agent").await {
-        return Some(version);
-    }
-    let pypi = fetch_pypi_latest_version(client, "hermes-agent").await;
-    drop_latest_behind_local(pypi, local_version)
 }
 
 /// Helper function to fetch latest version from PyPI
@@ -933,6 +1006,36 @@ mod tests {
             npm_dist_tags_url("@openai/codex"),
             "https://registry.npmjs.org/-/package/@openai%2fcodex/dist-tags"
         );
+    }
+
+    /// 2.x 是另一个 npm 包：拿 1.x 的 latest 比，2.x 用户永远「已是最新」、收不到 2.x 的更新。
+    #[test]
+    fn opencode_latest_follows_the_installed_release_line() {
+        // 2026-11-25 两个包的真实 dist-tags（节选）。
+        let v1 = serde_json::json!({ "latest": "1.19.6", "beta": "0.0.0-beta-202608110357" });
+        let v2 = serde_json::json!({ "latest": "2.4.2", "beta": "0.0.0-beta-19507" });
+        let (v1, v2) = (v1.as_object(), v2.as_object());
+        assert_eq!(extract_version("opencode v2.4.1"), "2.4.1");
+
+        assert_eq!(
+            pick_opencode_latest(v1, v2, Some("2.4.1")).as_deref(),
+            Some("2.4.2")
+        );
+        assert_eq!(
+            pick_opencode_latest(v1, v2, Some("1.19.5")).as_deref(),
+            Some("1.19.6")
+        );
+        // 没装、版本认不出：安装按钮装的是 1.x，就按 1.x 看。
+        assert_eq!(
+            pick_opencode_latest(v1, v2, None).as_deref(),
+            Some("1.19.6")
+        );
+        assert_eq!(
+            pick_opencode_latest(v1, v2, Some("dev")).as_deref(),
+            Some("1.19.6")
+        );
+        // 2.x 那条线取不到时不回退 1.x 的版本。
+        assert_eq!(pick_opencode_latest(v1, None, Some("2.4.1")), None);
     }
 
     /// 文件在、却拿不到版本（起不来 / 没输出）算「装了但跑不起来」，不算没装：

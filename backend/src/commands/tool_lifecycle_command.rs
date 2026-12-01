@@ -1143,7 +1143,10 @@ fn package_manager_anchored_command_from_paths(
         let brew = sibling_bin(bin_path, "brew")?;
         return Some(format!("{} upgrade {formula}", quote_path_if_spaced(&brew)));
     }
-    let pkg = tool_spec(tool).npm_package?;
+    let NpmPackage {
+        name: pkg,
+        install_args,
+    } = npm_package_for_install(tool, bin_path, real_target)?;
     let source = infer_install_source(Path::new(bin_path));
     // omp 的 npm 包只能由 bun 运行：除 bun 外的 node 管理器装不出能跑的 omp。
     if tool == "omp" && source != "bun" {
@@ -1167,10 +1170,7 @@ fn package_manager_anchored_command_from_paths(
         // self-update，上层会直接锚到 CLI 自身；否则返回 None 走静态兜底。
         _ => return None,
     }
-    anchored_npm_command(
-        bin_path,
-        &format!("i -g {pkg}@latest{}", tool_spec(tool).npm_install_args),
-    )
+    anchored_npm_command(bin_path, &format!("i -g {pkg}@latest{install_args}"))
 }
 
 /// 给定工具、原始 bin 路径（命令行命中的入口）、canonicalize 后的真身路径，
@@ -1265,7 +1265,9 @@ pub(super) fn anchored_command_from_paths(
         // Bun-installed OpenCode upgrades through bun, not npm.
         let npm_scripts_package = match tool {
             "claude" => Some("@anthropic-ai/claude-code"),
-            "opencode" if !real_lower.contains("/.bun/") => Some("opencode-ai"),
+            "opencode" if !real_lower.contains("/.bun/") => {
+                npm_package_for_install(tool, bin_path, real_target).map(|pkg| pkg.name)
+            }
             _ => None,
         };
         if let Some(pkg) = npm_scripts_package {
@@ -1287,7 +1289,10 @@ fn package_manager_anchored_command_from_paths(tool: &str, bin_path: &str) -> Op
     if tool == "omp" {
         return None;
     }
-    let pkg = tool_spec(tool).npm_package?;
+    let NpmPackage {
+        name: pkg,
+        install_args,
+    } = npm_package_for_install(tool, bin_path, bin_path)?;
 
     match infer_install_source(Path::new(bin_path)) {
         "volta" => {
@@ -1309,9 +1314,8 @@ fn package_manager_anchored_command_from_paths(tool: &str, bin_path: &str) -> Op
         _ => {
             let npm = sibling_bin_with_ext(bin_path, "npm", &["cmd", "exe"])?;
             Some(format!(
-                "{} i -g {pkg}@latest{}",
+                "{} i -g {pkg}@latest{install_args}",
                 win_quote_path_for_batch(&npm),
-                tool_spec(tool).npm_install_args
             ))
         }
     }
@@ -1457,6 +1461,11 @@ pub(super) enum UpdateCommand {
 }
 
 pub(super) fn resolve_update_command(tool: &str, installs: &[ToolInstallation]) -> UpdateCommand {
+    // OpenCode Desktop 自己更新它带的命令行；npm 升级只会另装一份。
+    if tool == "opencode" && default_install(installs).is_some_and(|inst| inst.source == "desktop")
+    {
+        return UpdateCommand::Unmanaged;
+    }
     if let Some(command) = installs_anchored_command(tool, installs) {
         return UpdateCommand::Anchored(command);
     }
@@ -1502,9 +1511,14 @@ pub(super) fn is_native_executable(path: &Path) -> bool {
 /// 执行路径的兜底报错。正常流程里前端已按 probe 的 `unmanaged` 跳过该工具并给出
 /// 本地化提示；只有 probe 失败、前端直接执行时才会走到这里。
 fn unmanaged_update_error(tool: &str, installs: &[ToolInstallation]) -> String {
-    let path = default_install(installs)
-        .map(|inst| inst.path.as_str())
-        .unwrap_or_default();
+    let default = default_install(installs);
+    let path = default.map(|inst| inst.path.as_str()).unwrap_or_default();
+    if tool == "opencode" && default.is_some_and(|inst| inst.source == "desktop") {
+        return format!(
+            "{} at {path} is bundled with OpenCode Desktop; update it with the Desktop app",
+            tool_spec(tool).display_name
+        );
+    }
     format!(
         "{} at {path} was not installed by npm or a recognized installer; update it the way it was installed",
         tool_spec(tool).display_name
@@ -1604,6 +1618,39 @@ pub(super) fn is_conflicting(installs: &[ToolInstallation]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn opencode_install(path: &str, source: &str, is_path_default: bool) -> ToolInstallation {
+        ToolInstallation {
+            path: path.to_string(),
+            version: Some("1.0.0".to_string()),
+            runnable: true,
+            error: None,
+            exited_with_error: false,
+            source: source.to_string(),
+            is_path_default,
+            real: Path::new(path).to_path_buf(),
+        }
+    }
+
+    #[test]
+    fn opencode_desktop_cli_is_not_updated_separately() {
+        let desktop = opencode_install("desktop/opencode-cli.exe", "desktop", true);
+        assert_eq!(
+            resolve_update_command("opencode", &[desktop]),
+            UpdateCommand::Unmanaged
+        );
+    }
+
+    #[test]
+    fn standalone_default_still_upgrades_when_desktop_is_also_installed() {
+        let desktop = opencode_install("desktop/opencode-cli.exe", "desktop", false);
+        let standalone =
+            opencode_install("/tmp/node_modules/opencode-ai/bin/opencode", "system", true);
+        assert_ne!(
+            resolve_update_command("opencode", &[desktop, standalone]),
+            UpdateCommand::Unmanaged
+        );
+    }
 
     #[test]
     fn grok_lifecycle_metadata_is_consistent() {
@@ -2115,6 +2162,21 @@ mod tests {
                 expect_quoted_path(&pnpm_full)
             );
             assert_eq!(cmd.as_deref(), Some(expected.as_str()));
+
+            // OpenCode 2 的 shim 指向 @opencode/cli；装 opencode-ai 会被 pnpm 静默顶掉入口。
+            std::fs::write(
+                &bin_path,
+                "@\"%~dp0\\global\\5\\node_modules\\@opencode\\cli\\bin\\opencode.exe\" %*",
+            )
+            .unwrap();
+            let expected = format!(
+                "{} add -g @opencode/cli@latest",
+                expect_quoted_path(&pnpm_full)
+            );
+            assert_eq!(
+                anchored_command_from_paths("opencode", &bin_path, &bin_path).as_deref(),
+                Some(expected.as_str())
+            );
         }
 
         #[test]

@@ -200,6 +200,76 @@ fn tool_spec(id: &str) -> &'static ToolSpec {
     known_tool(id).unwrap_or(&UNKNOWN_TOOL)
 }
 
+/// 一处安装归属的 npm 包，以及 `npm i -g` 它时要追加的参数（前导空格已含）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct NpmPackage {
+    pub(super) name: &'static str,
+    pub(super) install_args: &'static str,
+}
+
+/// OpenCode 2 是与 1.x 并行发布的另一条线：npm 包 `@opencode/cli`、安装脚本
+/// `opencode.ai/v2/install`、brew `anomalyco/tap/opencode-v2`，从 1.x 升上去要用户自己跑
+/// `opencode upgrade --major`（首次启动会迁移共用的 opencode.db）。`TOOLS` 里登记的仍是 1.x
+/// 的 `opencode-ai`，安装按钮也只装 1.x；应用页只跟着本地已装的那条线查版本、升级、卸载，
+/// 从不替用户换线。两个包都提供 `opencode` 命令，pnpm 给 2.x 装 `opencode-ai` 会静默顶掉
+/// 2.x 的入口（npm 则 EEXIST 失败），所以拼包管理器命令前必须先认对是哪条线。
+pub(super) const OPENCODE_V2_NPM: NpmPackage = NpmPackage {
+    name: "@opencode/cli",
+    install_args: " --ignore-scripts=false --include=optional --allow-scripts=@opencode/cli",
+};
+
+/// 版本号是否属于 OpenCode 2 及以后（1.x 之外的线）。认不出的版本按 1.x 处理。
+pub(super) fn is_opencode_v2_version(version: &str) -> bool {
+    parse_semver(version).is_some_and(|([major, ..], _)| major >= 2)
+}
+
+/// 真身路径（或 Windows npm `.cmd` shim 的内容）是否落在 `@opencode/cli` 包里。
+/// npm / pnpm / bun 的全局安装都形如 `.../node_modules/@opencode/cli/bin/opencode.exe`。
+pub(super) fn mentions_opencode_v2_package(text: &str) -> bool {
+    text.replace('\\', "/")
+        .to_ascii_lowercase()
+        .contains("node_modules/@opencode/cli/")
+}
+
+/// 看版本号挑 npm 包：版本探测、Node 要求检查用（此时只有 `--version` 的结果）。
+pub(super) fn npm_package_for_version(tool: &str, version: Option<&str>) -> Option<NpmPackage> {
+    if tool == "opencode" && version.is_some_and(is_opencode_v2_version) {
+        return Some(OPENCODE_V2_NPM);
+    }
+    let spec = tool_spec(tool);
+    spec.npm_package.map(|name| NpmPackage {
+        name,
+        install_args: spec.npm_install_args,
+    })
+}
+
+/// 看安装位置挑 npm 包：锚定升级、卸载用。POSIX 只看真身路径（纯函数）；Windows 的
+/// npm / pnpm 入口是 `.cmd` shim、不是软链，真身就是它自己，要读 shim 内容才知道指向哪个包。
+/// Volta 的入口是它自己的 shim 程序，两边都看不出，按 1.x 处理。
+pub(super) fn npm_package_for_install(
+    tool: &str,
+    bin_path: &str,
+    real: &str,
+) -> Option<NpmPackage> {
+    if tool == "opencode"
+        && (mentions_opencode_v2_package(real) || windows_shim_mentions_opencode_v2(bin_path))
+    {
+        return Some(OPENCODE_V2_NPM);
+    }
+    npm_package_for_version(tool, None)
+}
+
+#[cfg(target_os = "windows")]
+fn windows_shim_mentions_opencode_v2(bin_path: &str) -> bool {
+    bin_path.to_ascii_lowercase().ends_with(".cmd")
+        && std::fs::read_to_string(bin_path).is_ok_and(|shim| mentions_opencode_v2_package(&shim))
+}
+
+#[cfg(not(target_os = "windows"))]
+fn windows_shim_mentions_opencode_v2(_bin_path: &str) -> bool {
+    false
+}
+
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WslShellPreferenceInput {
@@ -242,15 +312,15 @@ pub async fn get_tool_versions(
         Some(tools) => normalize_requested_tools(tools),
         None => TOOLS.iter().map(|tool| tool.id).collect(),
     };
-    let mut results = Vec::new();
-
-    for tool in requested {
+    // 各工具互不依赖，并发探测：总耗时取最慢的那个，而不是逐个累加（启动后台检查一次
+    // 传入全部工具）。join_all 保持输入顺序。
+    let results = futures::future::join_all(requested.into_iter().map(|tool| {
         let pref = wsl_shell_by_tool.as_ref().and_then(|m| m.get(tool));
         let tool_wsl_shell = pref.and_then(|p| p.wsl_shell.as_deref());
         let tool_wsl_shell_flag = pref.and_then(|p| p.wsl_shell_flag.as_deref());
-
-        results.push(get_single_tool_version_impl(tool, tool_wsl_shell, tool_wsl_shell_flag).await);
-    }
+        get_single_tool_version_impl(tool, tool_wsl_shell, tool_wsl_shell_flag)
+    }))
+    .await;
 
     Ok(results)
 }
@@ -317,9 +387,11 @@ impl ToolLifecycleCoordinator {
 
         // 必须把锁移进 blocking 任务：即使等待它的 IPC future 被取消，
         // 子进程仍会继续运行，直到它真正退出前都不能允许下一次写入。
+        // 局部变量按声明的逆序释放：工具锁要先于执行锁放开，否则排队的下一个写入
+        // 拿到执行锁、跑完之后，紧接着对这个工具的请求还会撞上没放开的工具锁。
         tokio::task::spawn_blocking(move || {
-            let _tool_guards = tool_guards;
             let _execution_guard = execution_guard;
+            let _tool_guards = tool_guards;
             operation(&tools)
         })
         .await
@@ -410,12 +482,13 @@ fn run_tool_lifecycle_silently(
     // 避免用户默认 shell 为 fish/zsh 时 `set -e` 等语义不一致。
     let mut cmd = Command::new("bash");
     cmd.arg("-c").arg(command_line);
-    // GUI App 继承的是 launchd 的窄 PATH，而锚定探测用的是登录 shell —— 见
-    // `login_shell_path` doc。命令自身用绝对路径不受影响，但工具**内部** spawn 的
-    // npm/node 等子进程、以及 install 链里裸的 npm fallback 都需要真实 PATH。
-    if let Some(login_path) = login_shell_path(None) {
-        let inherited = std::env::var("PATH").unwrap_or_default();
-        cmd.env("PATH", merge_path_segments(&login_path, &inherited));
+    // 服务进程继承的是窄 PATH，安装脚本的 node/npm 子进程也需要登录 shell 的 PATH 和 Vite+ 目录。
+    if let Some(login_env) = login_shell_env(None) {
+        if let Some(login_path) = login_env.path.as_deref() {
+            let inherited = std::env::var("PATH").unwrap_or_default();
+            cmd.env("PATH", merge_path_segments(login_path, &inherited));
+        }
+        apply_login_shell_vars(&mut cmd, &login_env.vars);
     }
     let output = tool_lifecycle_progress::run_with_progress(cmd, progress)
         .map_err(|e| format!("启动安装进程失败: {e}"))?;
@@ -450,8 +523,16 @@ fn run_tool_lifecycle_silently(
 fn windows_lifecycle_command(bat_file: &Path, effective_path: &str) -> std::process::Command {
     let mut command = std::process::Command::new(windows_system_executable("cmd.exe"));
     command
-        .arg("/C")
-        .arg(bat_file)
+        // 用户目录含空格加括号、`&`、`^` 等字符时（%TEMP% 随之带上），`cmd /C "<路径>"`
+        // 按 `cmd /?` 的引号规则会剥掉首尾引号，把路径在空格处切开，报
+        // "'C:\Users\<名字前半>' 不是内部或外部命令"（#10067）。`/S` 固定只剥最外层一对，
+        // 内层引号原样保留；路径经子进程环境变量展开，展开结果不会再被解析 `%`/`^`。
+        .args(["/D", "/V:OFF", "/S", "/C"])
+        .raw_arg("\"\"%CC_SWITCH_LIFECYCLE_SCRIPT%\"\"")
+        .env(
+            "CC_SWITCH_LIFECYCLE_SCRIPT",
+            windows_shell_compatible_path(bat_file),
+        )
         // MSI 自动重启可能丢失用户 PATH（#8171）。执行与探测共用补全后的 PATH，
         // 让裸 npm 兜底及工具内部启动的 node/npm 都能找到；仅设置子进程环境。
         .env("PATH", effective_path)
@@ -995,12 +1076,35 @@ pub async fn probe_tool_installations(
     .map_err(|e| format!("probe task join error: {e}"))
 }
 
-/// 「应用」页显示每个工具的路径、安装来源和多处安装。和升级前的预检是同一份枚举，
-/// 单列一个命令只为把「打开页面时的展示」和「点升级时的预检」分开调用。
+/// 「应用」页的安装概览：每个工具装在哪几处、来源和命令行默认那处。只定位、不跑命令，
+/// 用来在版本探测回来之前先把工具分进「已安装 / 未安装」。
+#[derive(Debug, serde::Serialize)]
+pub struct ToolInstallationOverview {
+    tool: &'static str,
+    installs: Vec<ToolInstallLocation>,
+    /// 这个工具跑在 WSL 里：本机清单说明不了 WSL 里装没装，前端等版本探测再分组。
+    is_wsl: bool,
+}
+
+/// 「应用」页展示路径、来源和多处安装。和升级前的预检是同一份定位，但不对每处安装跑
+/// `--version`（那一步留给诊断和升级预检），打开页面不必等每个命令行工具启动一遍。
+/// 各工具的定位各要开一个登录 shell / `where`，互不依赖，并发进行。
 pub async fn list_tool_installations(
     tools: Vec<String>,
-) -> Result<Vec<ToolInstallationReport>, String> {
-    probe_tool_installations(tools).await
+) -> Result<Vec<ToolInstallationOverview>, String> {
+    let requested = normalize_requested_tools(&tools);
+    let tasks = requested.into_iter().map(|tool| {
+        tokio::task::spawn_blocking(move || ToolInstallationOverview {
+            tool,
+            installs: list_tool_install_locations(tool),
+            is_wsl: tool_runs_in_wsl(tool),
+        })
+    });
+    futures::future::join_all(tasks)
+        .await
+        .into_iter()
+        .map(|result| result.map_err(|e| format!("installation listing task join error: {e}")))
+        .collect()
 }
 
 #[cfg(target_os = "windows")]
@@ -1127,29 +1231,13 @@ pub(crate) fn run_detected_tool_command_with_timeout(
 
     // Runtime execution only needs the default entry point. Full installation
     // enumeration runs `--version` for every candidate and belongs to diagnostics.
-    let tool_path = locate_default_tool(tool, deadline)?;
-    let dir = tool_path
-        .parent()
-        .ok_or_else(|| format!("Invalid {tool} executable path"))?;
-    #[cfg(target_os = "windows")]
-    let current_path = effective_path_string();
-    // GUI 启动时继承的是 launchd 的窄 PATH（/usr/bin:/bin:/usr/sbin:/sbin）。npm 装的 CLI
-    // 是 `#!/usr/bin/env node` 脚本，node 常不在工具自己的目录里（如 codex 在
-    // /opt/homebrew/bin、node 在 /usr/local/bin），只补工具目录会 exit 127（#8653）。
-    // 与安装/升级同样补上登录 shell 的 PATH。
-    #[cfg(not(target_os = "windows"))]
-    let current_path = {
-        let inherited = std::env::var_os("PATH")
-            .map(|value| value.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        match login_shell_path(deadline) {
-            Some(login_path) => merge_path_segments(&login_path, &inherited),
-            None => inherited,
-        }
-    };
-
     #[cfg(target_os = "windows")]
     {
+        let tool_path = locate_default_tool(tool, deadline)?;
+        let dir = tool_path
+            .parent()
+            .ok_or_else(|| format!("Invalid {tool} executable path"))?;
+        let current_path = effective_path_string();
         run_windows_tool_command_capture(
             &tool_path,
             args,
@@ -1162,16 +1250,13 @@ pub(crate) fn run_detected_tool_command_with_timeout(
 
     #[cfg(not(target_os = "windows"))]
     {
-        use std::process::{Command, Stdio};
+        use std::process::Stdio;
 
-        let mut cmd = Command::new(&tool_path);
-        cmd.args(args)
-            .env("PATH", format!("{}:{current_path}", dir.display()))
-            .current_dir(working_dir)
+        let mut cmd = detected_unix_tool_command(tool, args, deadline)?;
+        cmd.current_dir(working_dir)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         apply_extra_env(&mut cmd, extra_env);
-        isolate_child_process_group(&mut cmd);
         let child = cmd
             .spawn()
             .map_err(|e| format!("Failed to run {tool}: {e}"))?;
@@ -1228,32 +1313,47 @@ pub(crate) fn detected_tool_command(
         ));
     }
 
-    let tool_path = locate_default_tool(tool, deadline)?;
-    let dir = tool_path
-        .parent()
-        .ok_or_else(|| format!("Invalid {tool} executable path"))?;
-
     #[cfg(target_os = "windows")]
     {
+        let tool_path = locate_default_tool(tool, deadline)?;
+        let dir = tool_path
+            .parent()
+            .ok_or_else(|| format!("Invalid {tool} executable path"))?;
         let new_path = format!("{};{}", dir.display(), effective_path_string());
         Ok(build_windows_tool_command(&tool_path, args, &new_path))
     }
 
     #[cfg(not(target_os = "windows"))]
-    {
-        let inherited = std::env::var_os("PATH")
-            .map(|value| value.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let current_path = match login_shell_path(deadline) {
-            Some(login_path) => merge_path_segments(&login_path, &inherited),
-            None => inherited,
-        };
-        let mut cmd = std::process::Command::new(&tool_path);
-        cmd.args(args)
-            .env("PATH", format!("{}:{current_path}", dir.display()));
-        isolate_child_process_group(&mut cmd);
-        Ok(cmd)
+    detected_unix_tool_command(tool, args, deadline)
+}
+
+/// 非 Windows 上运行本机工具默认入口的命令：PATH 取「工具目录 + 登录 shell PATH + 继承 PATH」，
+/// 并补齐登录 shell 里的 Vite+ / XDG 目录变量（#9960）。服务进程继承的常是窄 PATH，npm 装的
+/// CLI 是 `#!/usr/bin/env node` 脚本，node 常不在工具自己的目录里，只补工具目录会 exit 127（#8653）。
+#[cfg(not(target_os = "windows"))]
+fn detected_unix_tool_command(
+    tool: &str,
+    args: &[&str],
+    deadline: Option<CommandDeadline>,
+) -> Result<std::process::Command, String> {
+    let tool_path = locate_default_tool(tool, deadline)?;
+    let dir = tool_path
+        .parent()
+        .ok_or_else(|| format!("Invalid {tool} executable path"))?;
+    let inherited = std::env::var_os("PATH").unwrap_or_default();
+    let login_env = login_shell_env(deadline);
+    let path = match login_env.as_ref().and_then(|env| env.path.as_deref()) {
+        Some(login_path) => merge_path_segments(login_path, &inherited.to_string_lossy()).into(),
+        None => inherited,
+    };
+    let mut cmd = std::process::Command::new(&tool_path);
+    cmd.args(args)
+        .env("PATH", prepend_search_dir_to_path(dir, &path));
+    if let Some(env) = login_env {
+        apply_login_shell_vars(&mut cmd, &env.vars);
     }
+    isolate_child_process_group(&mut cmd);
+    Ok(cmd)
 }
 
 /// 这个工具的配置目录是不是指向 WSL（只有 Windows 上会是）。
@@ -1728,6 +1828,27 @@ mod tests {
             "restored-user-path"
         );
         assert_eq!(std::env::var_os("PATH"), parent_path);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_lifecycle_runs_script_under_path_with_spaces_and_special_chars() {
+        // %TEMP% 继承用户目录名，空格 + 括号会让 `cmd /C "<路径>"` 剥掉引号（#10067）。
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("Name With (Space) & 100% ^caret!");
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("tool_install.bat");
+        std::fs::write(&script, "@echo off\r\necho lifecycle-ran\r\nexit /b 0\r\n").unwrap();
+
+        let output = windows_lifecycle_command(&script, &effective_path_string())
+            .current_dir(std::env::var_os("SystemRoot").unwrap())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            decode_command_output(&output.stdout).trim(),
+            "lifecycle-ran"
+        );
     }
 
     #[cfg(target_os = "windows")]

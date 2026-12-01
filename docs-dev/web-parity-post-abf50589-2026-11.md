@@ -55,7 +55,7 @@
 | D | 账号与额度 | 40 | 36 | 0 | 4 | 进行中（D1 完成 11 项，另带 R 批的 `8dc7c704` 夹具；D2 做 11 项：已迁移 8，`9431a6bc`、`37e3eabf`、`e809b9fd` 推迟仍待迁移） |
 | E | Skills / MCP / 同步 / 备份 / 安全 | 32 | 31 | 0 | 1 | 进行中（E1 做 13 项：已迁移 11、改判已有 1（`bdbc9604`），`df5069cf` 推迟到 GitLab / Gitea / 私有仓库令牌之后；顺带修了 Web 自 `9b5091003` 起「更新仓库 Skill 清空文件」的回归） |
 | F | 会话管理 | 16 | 15 | 1 | 0 | 未开始 |
-| G | 应用页 / 工具 / 环境 / 终端 / 设置 | 30 | 28 | 1 | 1 | 未开始 |
+| G | 应用页 / 工具 / 环境 / 终端 / 设置 | 30 | 28 | 1 | 1 | 进行中（G1 完成 16 项应用页工具探测 / 升级 / 环境变量 / 终端，全部已迁移） |
 | H | Plugins 页 | 9 | 9 | 0 | 0 | 未开始 |
 | I | WorkBuddy | 10 | 10 | 0 | 0 | 未开始 |
 | J | CodeBuddy | 5 | 5 | 0 | 0 | 未开始 |
@@ -1051,3 +1051,37 @@
 - 台账 `ledger_check.py`：`bad rows: 0`。
 - 未做：Docker Linux 严格检查（留待合并 S1 / C2 / G1 / F1 后统一跑）；`f6423b5d` 无前端界面，未做界面联调。
 - 协调者合入：在 main（S1 之后）上 `git cherry-pick` 为 `80ea545a9`，无冲突；查过没有带回 `isPartner` / 推广参数。复核（`CARGO_JOBS=6`，同时有两个分身在编译）：`cargo check --locked --lib --tests` 与 `--bin cc-switch-web` 无警告，`cargo test --locked --lib` 4158 项通过、0 失败、11 项忽略；`pnpm typecheck` 通过；`pnpm test:unit` 280 个文件、3039 个用例中 `tests/lib/sessionsQuery.test.tsx` 的 2 个 `useSessionImage` LRU 用例失败（单个用时约 5 秒，满载下的时序问题，本批没碰会话相关文件），单独重跑该文件全部通过，其余 3037 个通过。
+
+### 2026-12-01 批次 G1（应用页 / 工具 / 环境变量 / 终端，16 项）
+
+- 起点：worktree `agent-a112d195bdb49fe40` 建在 `876fb8c35`。上一个分身做到一半被 API 限流（429）中断，没提交；本次接手。开工时 `git merge --ff-only 117e13726` 被拒（工作区三份 locale 各有一行 `toolUpgradeDesktopManagedDetail`，与 S1 改的同一批文件重叠）。处理：先把整个工作区 diff 备份到 `%TEMP%\ccparity\g1\wip-before-merge.diff`，`git checkout --` 只还原那三份 locale，再快进到 `117e13726`，随后用编辑工具把三行文案加回。没有用 `git stash`，没有动 main，也没有合并其他分支。
+- 处置：已迁移 16（`6463262c`、`ce967158`、`d66a9a65`、`49e5d9a0`、`4a1da640`、`5adff00c`、`2ccbfe2b`、`d910a92d`、`37ebb8aa`、`21d083ce`、`3c49b5cd`、`889e3f94`、`6489c5d8`、`01441512`、`078ea4a8`、`c0f640cf`），无推迟。逐项见第 5 节。
+- 做法：
+  - 上游 `misc.rs` 在 Web 对应 `commands/tool_management.rs`，上游 `tool_process.rs` 的运行时命令部分也在 `tool_management.rs`；`tool_discovery.rs`、`tool_lifecycle_command.rs`、`tool_version.rs`、`tool_uninstall.rs`、`tool_node_requirement.rs` 同名同源（都是 `tool_management.rs` 的 `#[path]` 子模块）。
+  - 接手时核对了上一个分身已做的 15 项（逐项对照上游 `git show` 与补丁里的函数 / 用例名，都在）；`3c49b5cd` 停在 `git apply --reject` 之后：`tool_uninstall.rs`、`tool_version.rs`、`tool_lifecycle_command.rs`、`tool_node_requirement.rs` 的实现 hunk 已套上，5 个 `.rej` 未合入、前端两处没动，后端编译不过（缺 `NpmPackage` 等 8 处错误）。本次补完：
+    - `misc.rs.rej`：`NpmPackage` / `OPENCODE_V2_NPM` / `is_opencode_v2_version` / `mentions_opencode_v2_package` / `npm_package_for_version` / `npm_package_for_install` / `windows_shim_mentions_opencode_v2` 手工加到 `tool_management.rs` 的 `tool_spec` 之后。
+    - `tool_uninstall.rs.rej`：两处 `npm_prefix_for_layout` 断言改为带包名的元组，新增 `opencode_v2_npm_install_is_owned_by_its_own_package`，WSL 卸载用例补 2.x 断言。
+    - `tool_version.rs.rej`：新增 `opencode_latest_follows_the_installed_release_line`。
+    - `tool_lifecycle_command.rs.rej`：Web 的对应用例是 Windows 子模块里的 `opencode_windows_uses_package_fallback_without_official_upgrade`，在它后面补 2.x shim 的断言（期望值按 Web 用例的 `expect_quoted_path` 写法）。
+    - `tool_discovery/tests.rs.rej`：上游是一张升级命令表格，Web 的 `anchored_upgrade` 模块是逐条用例，改写成一条 `opencode_v2_installs_upgrade_their_own_package`（nvm npm、bun、brew `opencode-v2` 三种）。
+    - 前端：`toolUninstallCommands.ts` 加 2.x 的 npm / pnpm / bun / brew 手动卸载命令（`variant` 1.x / 2.x）；上游 `AppsPage.manualCommands.test.tsx` 的断言写进 Web 的 `tests/components/AppsPage.test.tsx`。
+    - 核对完删掉 5 个 `.rej`（备份在 `%TEMP%\ccparity\g1\rej-backup\`），没有 `.orig`。
+  - 命令行机械操作（用户允许的三类）：
+    - `git apply`（部分带 `--reject`）：上一个分身用它套过上游补丁（`%TEMP%\ccparity\g1\*.patch`，路径已改成 Web 结构），具体套到哪些文件没有留记录；`3c49b5cd` 的 5 个被拒 hunk 本次用编辑工具手工合入。
+    - rustfmt：`rustfmt --edition 2021 backend/src/web_server.rs`（新路由一行折行）；HEAD 版本该文件 rustfmt 干净。
+    - Prettier：`npx prettier --write src/components/apps/AppsPage.tsx`（`isToolPresent` 里 `Boolean(...)` 的折行）；HEAD 版本该文件 Prettier 干净。
+    - 其余全部用编辑工具。
+- 与上游的差异：
+  - `2ccbfe2b`：Web 没有 Tauri 命令，新增 HTTP `POST /api/tools/install-locations`；前端 `list_tool_installations` 改走它，原来与预检共用的 `/api/tools/installations` 只留给 `probe_tool_installations`。
+  - `49e5d9a0` / `21d083ce`：进程级缓存按 Web 写法做成 `cached_login_shell_env()`（`LazyLock`，10 秒限时），缓存的是 PATH 与工具链目录变量，两项共用。Web 自有的 MCP 连通性检测仍调 `login_shell_path`，保留为 `login_shell_env` 的 PATH 视图。Plugins 页的调用点 Web 还没有，随 H 批。
+  - `4a1da640`：只对本机部署有用，Docker 镜像里没有桌面版 Codex。
+  - `d910a92d`：文案只加 zh / en / ja；上游 `AppsPage.upgrades.test.tsx` 的三条用例写进 Web 的 `AppsPage.test.tsx`。
+  - `5adff00c`：上游 Vitest 两条用例写进 Web 的 `AppsPage.test.tsx`。
+  - 其余（`6463262c`、`ce967158`、`d66a9a65`、`37ebb8aa`、`889e3f94`、`6489c5d8`、`01441512`、`078ea4a8`、`c0f640cf`）与上游一致。
+- 验证：
+  - 后端（`backend`，cargo 全部 `-j 6`）：`cargo check --locked --lib --tests` 与 `cargo check --locked --bin cc-switch-web` 无警告；`cargo test --locked --lib`（PATH 去掉 `~/.bun/bin` 与 `Programs/OpenAI/Codex/bin`）4153 项通过、0 失败、11 项忽略，一次跑通。本批在本机编译到的新用例都在其中并通过（`detect_installed_*` 2、`desktop_cli_is_the_first_existing_bundled_candidate`、`pathext_shadowing_sibling_*` / `windows_path_default_prefers_pathext_*`、`opencode_desktop_sidecar_needs_the_gui_layout`、`opencode_desktop_cli_is_not_updated_separately`、`standalone_default_still_upgrades_*`、`windows_lifecycle_runs_script_under_path_with_spaces_and_special_chars`、`opencode_latest_follows_the_installed_release_line`、`opencode_v2_npm_install_is_owned_by_its_own_package`，以及补了 2.x 断言的 `opencode_windows_uses_package_fallback_without_official_upgrade`）。`services/env_manager.rs` 的测试模块是 `#[cfg(all(test, not(target_os = "windows")))]`（与上游相同），`6489c5d8` / `01441512` / `078ea4a8` 的 6 条用例本机不编译。改动的 Rust 文件 `rustfmt --edition 2021 --check` 干净。
+  - 前端：`pnpm typecheck` 通过；`npx vitest run --cache=false --exclude '.claude/**'` 280 个文件、3046 个用例全部通过；改动的前端文件（含三份 locale 与两份测试）`npx prettier --check` 干净；`ProviderForm.presetRows.golden.test.tsx.snap` 只有换行变化，已 `git checkout` 还原。worktree 的 `node_modules` 是指向主仓库的目录联接。
+  - 台账 `ledger_check.py`：`bad rows: 0`；第 5 节只改了本批 16 行。
+  - 含中文的改动文件与本记录无 U+FFFD 替换字符。
+- 未做的检查：Docker Linux 检查与浏览器验收（应用页先按安装清单分组、OpenCode Desktop 说明、OpenCode 2 升级 / 卸载都没在浏览器里实际看过）；`#[cfg(not(target_os = "windows"))]` 的用例（`anchored_upgrade` 模块里新加的 OpenCode 2 用例、`login_shell_env` / `install_probe_base_path` / mise shim 相关用例、`env_manager` 的 6 条）本机 Windows 编译不到；没有联网实测 OpenCode 两个包的 dist-tags。
+- 协调者合入：在 main（S1、C2 之后）上 `git cherry-pick` 为 `62aca092f`；台账第 5 节与 C2 相邻行有两处冲突（`f6423b5d` / `f1d438e0` / `6463262c` 与 `66817dc2` / `c8903de7` / `3c49b5cd`），按行保留各自批次的版本，核对 C2 14 行、G1 16 行都在、468 行、`bad rows: 0`。复核（`CARGO_JOBS=10`）：`cargo check --locked --lib --tests` 与 `--bin cc-switch-web` 无警告，`cargo test --locked --lib` 4169 项通过、0 失败、11 项忽略；`pnpm typecheck` 通过，`pnpm test:unit` 280 个文件、3048 个用例全部通过。

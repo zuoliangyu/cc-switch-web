@@ -49,7 +49,7 @@
 | 批次 | 范围 | 提交数 | 待迁移 | 已有 | 不适用 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- |
 | R | 同源文件的结构重构 / 测试整理 | 70 | 69 | 1 | 0 | 进行中（R1、R2a 完成；R2a-2 做 4 项（`f9e40d4f` 只做了 proxy 标志一段，其余 DAO 待续）；R2c 做 7 项、推迟 5 项；R2d 做 3 项、`cfe78474` 做了代理 / 故障转移一段，`8f465ebd` 未开始；R2e 续做 `f9e40d4f`：settings 配置片段、prompts、failover、proxy 全部改完，只剩 providers；R2e-2 改完 providers，`f9e40d4f` 已迁移；R2b-1 做工具管理 6 项：`3bd8b457`、`57d17960`、`f4ef3eba` 已迁移，`06e7d4d5` 部分迁移，`26831d4e`、`176bb05e` 推迟；R2b-2 做 7 项全部已迁移：`26831d4e`、`176bb05e`、`06e7d4d5`、`0f5c767d`、`01e68a44`、`5fd8300f`、`c8b5481d`（tray 一段不适用）） |
-| A | 代理 / 协议转换 | 53 | 51 | 2 | 0 | 进行中（A1 完成 11 项：已迁移 10、部分迁移 1（`4151bc33`，缺上游 `650905af`）；A2 完成 13 项，全部已迁移） |
+| A | 代理 / 协议转换 | 53 | 51 | 2 | 0 | 进行中（A1 完成 11 项，`4151bc33` 经补迁 A-650（上游 `650905af`）后已迁移；A2 完成 13 项、A3 完成 12 项，全部已迁移） |
 | B | 用量 / 价格 | 43 | 42 | 1 | 0 | 进行中（B1 完成 12 项；B2 完成 13 项：已迁移 12、部分迁移 1（`933cba13` 推理档位合并等 `f9b40c01`）） |
 | C | 供应商 / 预设 / 深链 / 配置写入 | 57 | 55 | 2 | 0 | 未开始 |
 | D | 账号与额度 | 40 | 36 | 0 | 4 | 进行中（D1 完成 11 项，另带 R 批的 `8dc7c704` 夹具；D2 做 11 项：已迁移 8，`9431a6bc`、`37e3eabf`、`e809b9fd` 推迟仍待迁移） |
@@ -294,7 +294,7 @@
 | `b2b6e784` | v4.0.37 | fix(plugins): address follow-up issues from #9220 (#9742) | H | Plugins 后续修复：PluginEntry 加 catalog_id、WSL 下读包清单、`wsl_unc_root` 的 UTF-8 边界 panic、安装卸载过程中的状态。随 `81b84221`；用到的 appSpecs.ts Web 没有，按 Web 写法接 | 待迁移 |
 | `8ddb73e4` | v4.0.37 | feat(pi): add Mistral AI preset on Pi's native Mistral protocol (#9344) | C | Pi 新增 Mistral AI 预设（原生 `mistral-conversations` 协议、`cc-switch-mistral` 键），Pi 表单协议列表加该项，omp 预设与格式下拉排除它。Web `piProviderPresets.ts`、`piModelCatalog.ts`、`piThinkingProfiles.ts`、`ompProviderPresets.ts`、`PiProviderForm.tsx` 同源，无该协议 | 待迁移 |
 | `2a750c3f` | v4.0.37 | chore: delete dead re-exports, unused locale keys and dead TS exports; run knip in CI (#9751) | R | 删无用 Rust 重导出、`UsageLogger::log_error`、SkillsShApiResponse 两个字段、17 个 locale key 与若干 TS 死导出。Web 同源文件可跟（这批 key Web 基本都有，复查后删）；CI 加 knip 不适用，Web package.json 没有 knip；PluginsPage 部分随 H | 待迁移 |
-| `fe99cae4` | v4.0.37 | fix: resolve frontend & backend memory/resource leaks and enforce proxy request limits (#9773) | A | 代理主 handler 读请求体也执行 200 MiB 上限（接收原始 Request 时 DefaultBodyLimit 不生效）、解压加上限，缓存 no_redirect / https_only 客户端；会话阅读器退出时回收图片 ObjectURL。Web `proxy/handlers.rs`、`content_encoding.rs`、`http_client.rs`、`SessionReader.tsx`、`lib/query/sessions.ts` 同源；WindowControls 与更新器部分不适用 | 待迁移 |
+| `fe99cae4` | v4.0.37 | fix: resolve frontend & backend memory/resource leaks and enforce proxy request limits (#9773) | A | 代理主 handler 读请求体也执行 200 MiB 上限（接收原始 Request 时 DefaultBodyLimit 不生效）、解压加上限，缓存 no_redirect / https_only 客户端；会话阅读器退出时回收图片 ObjectURL。Web `proxy/handlers.rs`、`content_encoding.rs`、`http_client.rs`、`SessionReader.tsx`、`lib/query/sessions.ts` 同源；WindowControls 与更新器部分不适用。A3 提醒：上游此时透传流已带 `connection_guard` 参数，迁本项时给 `create_logged_passthrough_stream` 与 A3 新加的 `create_logged_passthrough_stream_with_max_pending_bytes` 一起补 | 待迁移 |
 | `fca6b1bb` | v4.0.37 | fix(mcp): roll back an app flag toggle when the row can't be read back (#9767) | C | 供应商与 MCP 行的 JSON 解析失败不再默认成空值（避免下次保存覆盖），DAO 分可读 / 不可读，列表单列不可读项并可只删库行，MCP 开关读回失败时回滚。Web `dao/providers.rs`、`dao/mcp.rs`、`services/provider`、`services/mcp` 同源但有分叉，改动面大（57 个文件）；新增 UnreadableEntriesNotice，三语；托盘不适用 | 待迁移 |
 | `bd3d3880` | v4.0.37 | fix(proxy): reset circuit breakers when health is cleared; warn on failed OMO variant cleanup (#9750) | A | A2：`ProviderRouter::forget`、`ProxyServer::forget_circuit_breakers`、`ProxyService::remove_from_failover_queue` / `clear_provider_health_for_app`（DB 与运行中熔断器一起清）；Web 的对应调用点是 `web_server.rs` 的移出队列路由与 `ProxyService` 关闭单应用接管的第 4 步（Web 没有上游 `mode/controller` 的两处退出路径与 `set_auto_failover_enabled` 回滚）。OMO / OMO Slim 切换删另一变体失败时返回 `omo_variant_cleanup_failed:{id}` 警告（Web 两个分支共用新的 `omo_variant_switch_result`）。`useProviderActions` 按警告代码分别提示，zh / en / ja 加 `notifications.omoVariantCleanupFailed`。用例：`services/proxy.rs` 熔断器清除、`provider/opencode_tests.rs` OMO 警告（用 Web 的 `Fixture`）、前端两条 | 已迁移 |
 | `6e066072` | v4.0.37 | fix(auth): give account details room in the auth center rows (#9369) | D | 认证中心账号行：「N 个供应商在用」单独一行，额度标签宽度按最长档名，进度条缩短，百分比不截断。Web `settings/auth/AccountQuota.tsx`、`providers/DshAccount.tsx`、`ManagedAccountRemoveDialog.tsx` 同源。D1：补丁因 Web 配色类名（`text-xs` / `text-muted-foreground`）与 `index.css` 位置不同全部不适用，按上游逐处手改：`index.css` 的 `.auth-quota-col` 改成 CSS 变量（档名 56–112、条 72 / 宽卡 104、数值、倒计时、间距），加 `.auth-quota-col-static`、舒适密度放宽、`.auth-quota-refresh` 最小宽、分组卡片窄于 560 时额度换行；`AccountQuota.tsx` 档名格按内容放宽、条定宽、数值最小宽不截断、说明文字有上下限、刷新格去掉 84 定宽、非额度条状态收到最小列宽；`DshAccount.tsx` 余额列改为右对齐、最宽 220 截断；`ManagedAccountUsage` 加 `className`；`ManagedAccountsGroup.tsx` 的「N 个供应商在用」单独一行，没有额度时不渲染额度容器。与上游差异：Web 原有的手机宽度布局保留（行 `flex-wrap md:flex-nowrap`、额度容器小于 md 时整行换到下面），额度容器 md 起由原来的 `display: contents` 改成和上游一样的 `.auth-account-quota` 弹性格，好让容器查询生效；`DshAccount` 原来是 Web 自己的 212 定宽，改成上游写法。`AuthCenterGroups.test.tsx` 收上游新用例（格式化改动不收） | 已迁移 |
@@ -828,3 +828,27 @@
   - 含中文的改动文件无 U+FFFD 替换字符。
 - 未做：未动前端，前端检查未跑；Docker Linux 检查；没有用真实的 Claude→Responses 网关（2xx 失败信封、流首失败、Azure 多资源）验证。
 - 协调者合入：在 main 上 `git cherry-pick` 为 `158f94326`，无冲突；复核 `cargo check --locked --lib --tests` 与 `--bin cc-switch-web` 无警告，`cargo test --locked --lib` 4069 项通过、0 失败、11 项忽略（前端未改，未跑前端检查）。之后按用户决定与上游对齐 `hold_opaque_state_stream` 的压流时长：由固定 10 秒改为首包超时与 10 秒取小（首包超时为 0 时仍按 10 秒），`RequestForwarder.streaming_first_byte_timeout` 的注释同步；编译检查无警告，`opaque` 相关 34 个用例通过。
+
+### 2026-12-01 批次 A3（代理 / 协议转换：SSE 缓冲上限 `84e4612c`、`8b045ff7`、`f2b3c12e`；Codex Chat 桥 `c73d8a48`、`82c29d09`、`d15cb087`、`9c2a2b9d`、`de730a6d`、`148c1005`、`1963028e`、`0c1121ce`；原生 Responses 并行工具批次重排 `1fba4e16`，12 项）
+
+- 起点：worktree 建在旧提交 `a17162b0` 上，开工时 `git merge --ff-only 158f94326` 快进到当时的 main（A-650 之后）再动手。
+- 处置：已迁移 12。逐项见第 5 节。
+- 做法：
+  - 按台账第 5 节的行序（`c73d8a48` → `82c29d09` → `d15cb087` → `f2b3c12e` → `84e4612c` → `1fba4e16` → `0c1121ce` → `148c1005` → `1963028e` → `8b045ff7` → `9c2a2b9d` → `de730a6d`）逐个套用。临时目录里的只读脚本读上游 `<提交>^` 与 `<提交>` 两版文件、只写临时目录，生成 Web 布局的补丁：Web 已拆成「主文件 + `<文件>/tests.rs`」而上游当时仍是内联测试的（`c73d8a48`、`82c29d09` 的 `transform_codex_chat.rs`），把内联 `mod tests { }` 去一层缩进分成两段补丁；其余文件直接按 `src-tauri/src/` → `backend/src/` 映射。脚本未进仓库。
+  - `git apply` 干净套用：`c73d8a48`、`82c29d09`、`d15cb087`、`84e4612c`、`1fba4e16`、`0c1121ce`、`148c1005`、`1963028e`、`de730a6d` 全部文件；`8b045ff7` 用 `--exclude` 跳过 Web 没有的 `codex_chat_history.rs`，其余 10 个文件干净套用。`forwarder.rs` 的两处（`1fba4e16`、`1963028e`）因 R1 拆分后偏移数百行，逐处核对过落在同一段上下文。
+  - `git apply --reject`：`f2b3c12e`（`response_processor.rs` 被拒 1 段：上游此时 `create_logged_passthrough_stream` 已带 `connection_guard` 参数，属 `fe99cae4`，Web 没有）；`9c2a2b9d`（`handlers.rs`、`codex.rs` 各被拒 1 段文档注释，Web 注释措辞与上游不同）。被拒段用编辑工具手工合入，`.rej` 文件删除。
+  - rustfmt：`transform_codex_chat/tests.rs` 用 rustfmt 格式化一次（去缩进后两处 `let ... =` 折行可并成一行，只有新增行受影响，文件 0 行删除）。
+  - 其余用编辑工具：`response_processor.rs` 的 `create_logged_passthrough_stream_with_max_pending_bytes` 与两条用例去掉 guard 实参；`transform_codex_responses_reorder.rs` 的 `is_tool_output` 改用 `crate::proxy::copilot_optimizer::is_call_output_item_type`（该函数改为 `pub(crate)`）；`handlers.rs`、`codex.rs` 两段注释；台账。
+- 与上游的差异：
+  - `f2b3c12e`：Web 的 `create_logged_passthrough_stream` 没有 `connection_guard`（`fe99cae4` 不在本批），新加的带上限内部函数与两条透传流用例按 Web 的签名少这个参数。
+  - `1fba4e16`：上游 `is_call_output_item_type` 在 `codex_chat_history.rs`，Web 没有该模块（R 批已在 `copilot_optimizer.rs` 内联同一判断），reorder 改用 Web 那一份。
+  - `8b045ff7`：`codex_chat_history.rs` 的 `record_responses_sse_stream` 上限不适用（Web 没有 Chat 桥历史缓存模块）。
+  - `9c2a2b9d`：只是文档注释措辞，行为与上游相同。
+  - 合入后用只读脚本对照上游 `de730a6d` 版本：`sse.rs`、`transform_codex_responses_kimi_history.rs`、`transform_codex_chat_gemini_schema.rs`、`streaming_gemini.rs`、`codex_compaction.rs`、`copilot_responses.rs` 与上游逐字相同；`transform_codex_responses_reorder.rs` 只差上面那一处；其余文件的剩余差异都属于 Web 自有用例、Web 注释或本轮台账里其他未迁提交（如 `streaming.rs` 的表驱动用例合并、`transform.rs` 的 Kimi / DeepSeek 措辞），与本批无关。
+- 验证（`backend`，cargo 全部 `-j 4`）：
+  - `cargo check --locked --lib --tests` 与 `cargo check --locked --bin cc-switch-web` 无警告。
+  - `cargo test --locked --lib`（PATH 去掉 `~/.bun/bin` 与 `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin`）：4124 项通过、0 失败、11 项忽略，一次跑通，编译无警告。本批按用例函数计数新增 55 项（`c73d8a48` 6、`82c29d09` 2、`d15cb087` 1、`f2b3c12e` 5、`84e4612c` 2、`1fba4e16` 9、`0c1121ce` 5、`148c1005` 2、`1963028e` 8、`8b045ff7` 3、`9c2a2b9d` 11、`de730a6d` 1）；起点 `158f94326` 未单独跑全量，按 B2 + D2 复核的 4062 项加 A-650 的 7 项推算为 4069，相加一致。
+  - `rustfmt --edition 2021 --check src/proxy/{sse,response_processor,copilot_optimizer,forwarder,handlers}.rs src/proxy/providers/mod.rs`（递归覆盖 `forwarder/`、`providers/` 下全部改动与新增文件）干净。
+  - 含中文的改动文件无 U+FFFD 替换字符。
+- 未做：未动前端，前端检查未跑；Docker Linux 检查；没有用真实上游（Mistral 分块 content、Gemini 经 Chat 网关、Kimi 原生 Responses、MiMo 空 name / call_id、超过 64 MiB 的 SSE 事件）验证。
+- 协调者合入：在 main 上 `git cherry-pick` 为 `7f016cae0`，无冲突（A3 基于 `158f94326`，之后 main 只多了台账与压流时长对齐 `3df36e8d0`）。复核：`cargo check --locked --lib --tests` 与 `--bin cc-switch-web` 无警告，`cargo test --locked --lib` 4124 项通过、0 失败、11 项忽略（前端未改，未跑前端检查）。第 5 节 `fe99cae4` 行补注 `connection_guard` 提醒。

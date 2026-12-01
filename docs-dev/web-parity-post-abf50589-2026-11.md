@@ -54,7 +54,7 @@
 | C | 供应商 / 预设 / 深链 / 配置写入 | 57 | 55 | 2 | 0 | 进行中（C1 完成 15 项预设 / 深链 / 文案，全部已迁移；C2 做 14 项 Codex / Claude 配置写入：已迁移 11、部分迁移 2，`9bc68243` 推迟仍待迁移） |
 | D | 账号与额度 | 40 | 36 | 0 | 4 | 进行中（D1 完成 11 项，另带 R 批的 `8dc7c704` 夹具；D2 做 11 项：已迁移 8，`9431a6bc`、`37e3eabf`、`e809b9fd` 推迟仍待迁移） |
 | E | Skills / MCP / 同步 / 备份 / 安全 | 32 | 31 | 0 | 1 | 进行中（E1 做 13 项：已迁移 11、改判已有 1（`bdbc9604`），`df5069cf` 推迟到 GitLab / Gitea / 私有仓库令牌之后；顺带修了 Web 自 `9b5091003` 起「更新仓库 Skill 清空文件」的回归） |
-| F | 会话管理 | 16 | 15 | 1 | 0 | 未开始 |
+| F | 会话管理 | 16 | 15 | 1 | 0 | 完成（F1 做 15 项，全部已迁移；另 1 项原判已有） |
 | G | 应用页 / 工具 / 环境 / 终端 / 设置 | 30 | 28 | 1 | 1 | 进行中（G1 完成 16 项应用页工具探测 / 升级 / 环境变量 / 终端，全部已迁移） |
 | H | Plugins 页 | 9 | 9 | 0 | 0 | 未开始 |
 | I | WorkBuddy | 10 | 10 | 0 | 0 | 未开始 |
@@ -1085,3 +1085,40 @@
   - 含中文的改动文件与本记录无 U+FFFD 替换字符。
 - 未做的检查：Docker Linux 检查与浏览器验收（应用页先按安装清单分组、OpenCode Desktop 说明、OpenCode 2 升级 / 卸载都没在浏览器里实际看过）；`#[cfg(not(target_os = "windows"))]` 的用例（`anchored_upgrade` 模块里新加的 OpenCode 2 用例、`login_shell_env` / `install_probe_base_path` / mise shim 相关用例、`env_manager` 的 6 条）本机 Windows 编译不到；没有联网实测 OpenCode 两个包的 dist-tags。
 - 协调者合入：在 main（S1、C2 之后）上 `git cherry-pick` 为 `62aca092f`；台账第 5 节与 C2 相邻行有两处冲突（`f6423b5d` / `f1d438e0` / `6463262c` 与 `66817dc2` / `c8903de7` / `3c49b5cd`），按行保留各自批次的版本，核对 C2 14 行、G1 16 行都在、468 行、`bad rows: 0`。复核（`CARGO_JOBS=10`）：`cargo check --locked --lib --tests` 与 `--bin cc-switch-web` 无警告，`cargo test --locked --lib` 4169 项通过、0 失败、11 项忽略；`pnpm typecheck` 通过，`pnpm test:unit` 280 个文件、3048 个用例全部通过。
+
+### 2026-12-01 批次 F1（会话管理，15 项）
+
+**处置统计**：已迁移 15（`c1bf062d`、`3795de7e`、`5ed28195`、`fe6acd37`、`c29332ef`、`2e2f3bbf`、`b13ee269`、`52f78ba1`、`3a7495bf`、`908a83ed`、`78d2daf7`、`92f61db1`、`3da2c3ca`、`2372b113`、`4c9e5c3b`）。无推迟、无改判。
+
+**做法**
+
+- 起点：worktree 从 `876fb8c35` 开工，中途因 API 限流中断一次；接手时快进到 main `1d4d37dbc`（只多一份 docs-dev 暂停现场文档，与工作区不重叠），未用 `git stash`。
+- 套补丁：按台账顺序逐个提交 `git apply --3way`，后端补丁路径映射 `src-tauri/src` → `backend/src`（`-p2 --directory=backend`），前端补丁排除 `src/i18n/locales`；新文案只手工加 zh / en / ja。`2e2f3bbf`（Antigravity 结构化解析）在 `5ed28195`（Antigravity 删除）之后套。冲突处按 Web 写法手工合（见各行说明）。
+- `5ed28195`：Antigravity CLI 会话可删；上游冲突处同时带的 WorkBuddy 拒删分支不带（Web 还没有 WorkBuddy）。删除仍走 Web 现有的删除确认对话框。
+- `b13ee269` + `78d2daf7`：omp 恢复命令在 Windows 出 PowerShell 形式；冲突处保留 Web 的 `super::utils::shell_escape`（Web 没有上游的 `session_manager::terminal`）。前端 `buildCdResumeCommand` 不看浏览器的 `isWindows()`（命令在服务端那台机器上执行），改为按服务端返回的项目目录判断：盘符或 UNC 开头出 `Set-Location '...'; ...`。
+- `52f78ba1`：会话标题 / 目录搜索改为按需子串扫描，删 `flexsearch` 依赖：`package.json`、`pnpm-lock.yaml`（三处）、Web 自有的 `vite.config.ts` 分块表与 `search.rs` 顶部注释一并去掉。主仓库 `node_modules` 不需要变动（只删依赖，没有新增）。
+- `908a83ed`：正文搜索失败上报错误而不是空结果；保留 Web 的来源校验与 `limit` 上限；重试按钮 Web 的 `Button` 没有 `neutral` 变体，用 `outline`。
+- `3da2c3ca`：短查询走索引、独立只读 WAL 连接。Web 的来源过滤要在截到 `limit` 之前做：同一快照里先批量取各会话来源、依次过滤凑够 `limit` 再取摘录，被滤掉的不占名额；Web 自有的 `INDEX_PATH`（数据目录被覆盖时换索引）在 `search()` 入口对齐。
+- `2372b113`：取消机制按上游套上；Web 的来源过滤放在新增的 `search_filtered_with_task`（生产 `search()` 走它），上游签名的 `search_in_with_task` / `search_in` 只在测试编译、不过滤，上游 `search/tests/cancellation.rs` 原样可用。Web 没有 Tauri IPC：`POST /api/sessions/content-search` 加可选 `requestId`，新增 `POST /api/sessions/content-search/cancel`；前端 `sessionsApi.searchContent` 照上游带 `signal`，中止时经运行时 `cancel_session_content_search` 调取消接口。Web 专有兜底：请求处理被丢弃（浏览器中止 fetch、连接断开）时用 drop 守卫取消后台查询。`docs/web-global-resources-guide-zh.md` 接口表同步。
+- `c29332ef`：章节行用 Web 阅读器在用的 Tailwind 类名代替上游设计令牌类名。
+- 用例：上游 Rust 用例随补丁迁入；命令层取消用例改为 tokio 测试；前端迁 `sessionUtils`、`turns`、`describeEvent`（新建）、`SessionReader`、`SessionManagerPage`、`useSessionContentSearch`（保留 Web 服务端推送进度一组，追加上游失败上报与取消用例）、`useSessionSearch`（新建，原样取上游）、`sessionsApi`（新建，桩运行时 `invoke`）；msw 加取消端点；codex 夹具加 goal 事件。
+
+**命令行机械操作**：`git apply --3way`（含路径映射、排除语言文件、只取部分文件；为 `--3way` 用过 `git add` 暂存）；Prettier `--write` 格式化 `tests/components/sessions/reader/turns.test.ts`、`tests/components/sessionUtils.test.ts`、`vite.config.ts`。其余改动（含 `pnpm-lock.yaml` 删 `flexsearch` 三处）均用 Edit / Write。
+
+**与上游的差异**
+
+- 新文案只加 zh / en / ja；上游 `tests/types/sessionFixtures.test.ts` Web 没有，`EVENT_KINDS` 加 `goal` 那一行不迁。
+- 没有 WorkBuddy 相关分支（随 K 批）。
+- omp「进入目录并恢复」按服务端项目目录判断平台，而不是浏览器平台。
+- 正文搜索保留 Web 的来源校验（只回会话根目录内、此刻能读的来源），取消走 HTTP 取消接口加连接断开兜底。
+- `92f61db1` 的跟进修正 `a09a99d7`（`sync_agy_usage` 测试辅助的 cfg 放宽）属 B 批，未在本批做。
+
+**验证**
+
+- 后端（worktree 自己的 `backend/target`，`-j 6`）：`cargo check --locked --lib --tests`、`cargo check --locked --bin cc-switch-web` 都通过，0 警告；`cargo test --locked --lib`（PATH 去掉 `~/.bun/bin` 和 `Programs/OpenAI/Codex/bin`）4186 通过 / 0 失败 / 13 忽略；改动的 Rust 文件（含新文件 `search/tests/cancellation.rs`）`rustfmt --check` 干净。
+- 前端（worktree 的 `node_modules` 是指向主仓库的联接）：`pnpm typecheck` 通过；`npx vitest run --exclude '.claude/worktrees/**'` 283 个文件 / 3069 个用例全部通过；改动的 34 个 ts / tsx / json 文件 `npx prettier --check` 通过（`docs/web-global-resources-guide-zh.md` 与台账在 HEAD 就不符合 Prettier 表格格式，不动）。
+- `ProviderForm.presetRows.golden.test.tsx.snap` 跑测后只有换行变化，已 `git checkout` 还原。
+- 台账 `ledger_check.py`：`bad rows: 0`。
+
+**未做的检查**：没有在浏览器里手动试会话页（Codex 对话分组、章节、Antigravity 删除与 ACP 会话、正文搜索失败重试与取消）；没有用真实 OpenCode 2.4、Antigravity / T3 Code 数据冒烟；没有在 Windows 宿主之外实际执行 omp 恢复命令；Docker Linux 严格检查未跑。
+- 协调者合入：在 main（S1、C2、G1 之后）上 `git cherry-pick` 为 `1071a5edc`；台账第 5 节与 G1 相邻行冲突一处（`92f61db1` 与 `5adff00c` / `2ccbfe2b` / `d910a92d`），按行保留各自批次的版本，核对 468 行、顺序与上游一致、F1 15 行与 G1 16 行都在、`bad rows: 0`。复核（`CARGO_JOBS=6`）：`cargo check --locked --lib --tests` 与 `--bin cc-switch-web` 无警告，`cargo test --locked --lib` 4213 项通过、0 失败、13 项忽略；`pnpm typecheck` 通过，`pnpm test:unit` 283 个文件、3080 个用例全部通过。

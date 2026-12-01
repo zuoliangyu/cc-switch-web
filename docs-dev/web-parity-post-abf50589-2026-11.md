@@ -49,7 +49,7 @@
 | 批次 | 范围 | 提交数 | 待迁移 | 已有 | 不适用 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- |
 | R | 同源文件的结构重构 / 测试整理 | 70 | 69 | 1 | 0 | 进行中（R1、R2a 完成；R2a-2 做 4 项（`f9e40d4f` 只做了 proxy 标志一段，其余 DAO 待续）；R2c 做 7 项、推迟 5 项；R2d 做 3 项、`cfe78474` 做了代理 / 故障转移一段，`8f465ebd` 未开始；R2e 续做 `f9e40d4f`：settings 配置片段、prompts、failover、proxy 全部改完，只剩 providers；R2e-2 改完 providers，`f9e40d4f` 已迁移；R2b-1 做工具管理 6 项：`3bd8b457`、`57d17960`、`f4ef3eba` 已迁移，`06e7d4d5` 部分迁移，`26831d4e`、`176bb05e` 推迟；R2b-2 做 7 项全部已迁移：`26831d4e`、`176bb05e`、`06e7d4d5`、`0f5c767d`、`01e68a44`、`5fd8300f`、`c8b5481d`（tray 一段不适用）） |
-| A | 代理 / 协议转换 | 53 | 51 | 2 | 0 | 进行中（A1 完成 11 项：已迁移 10、部分迁移 1（`4151bc33`，缺上游 `650905af`）） |
+| A | 代理 / 协议转换 | 53 | 51 | 2 | 0 | 进行中（A1 完成 11 项：已迁移 10、部分迁移 1（`4151bc33`，缺上游 `650905af`）；A2 完成 13 项，全部已迁移） |
 | B | 用量 / 价格 | 43 | 42 | 1 | 0 | 进行中（B1 完成 12 项） |
 | C | 供应商 / 预设 / 深链 / 配置写入 | 57 | 55 | 2 | 0 | 未开始 |
 | D | 账号与额度 | 40 | 36 | 0 | 4 | 进行中（D1 完成 11 项，另带 R 批的 `8dc7c704` 夹具） |
@@ -152,7 +152,7 @@
 | `bcb29997` | v4.0.32 | fix(i18n): add missing periods to usage rate status messages (#9436) | B | B1：zh / ja 的 `rateAutoUpdated` / `rateAutoNever` / `rateAutoFailed` 与 en 的前两条补句号（en 的 `rateAutoFailed` 本来就有），与上游三语一致；其余五种语言 Web 不保留 | 已迁移 |
 | `c0f640cf` | v4.0.32 | fix(terminal): keep the open-terminal confirm button reachable on short windows | G | 上游打开终端弹窗正文 `min-h-0 flex-auto overflow-y-auto` 自己滚动，额外参数框回车直接打开（跳过输入法组合）。Web `src/components/providers/OpenTerminalDialog.tsx:335` 正文不滚动，只有目录框支持回车，按补丁改 | 待迁移 |
 | `5494a765` | v4.0.32 | fix(codex): stop sending Responses-only and thinking fields to Mistral Chat | A | A1：`codex.rs` 的 `api.mistral.ai` 平台规则与 `transform_codex_chat.rs` 去 `stream_options.reasoning_summary_delivery` 按 Web 布局 `git apply`；`codex` 的两条用例手工放进 `codex/tests.rs`（Web 没有上游作锚点的 Zen 用例），转换用例里的 `responses_to_chat_completions(...)` 改为直接调三参数的 `responses_to_chat_completions_with_reasoning`（Web 已删包装函数）。（原判断：Responses→Chat 去掉 `stream_options.reasoning_summary_delivery`，Mistral 官方 API 不发 thinking / effort） | 已迁移 |
-| `f72c3048` | v4.0.32 | fix(codex): stop sending reasoning_content to Mistral Chat upstreams | A | A1：与 `5494a765` 一起做。`codex.rs` 新增 `codex_chat_upstream_rejects_reasoning_content`（`git apply`），`providers/mod.rs` 导出；`responses_to_chat_completions_with_reasoning` 加第三参数 `preserve_reasoning_content` 与出口的 `strip_assistant_reasoning_content`，forwarder 按 base_url 传值；Web 测试里约 75 处两参数调用用编辑工具按调用形状补 `true`，新增上游两条用例。（原判断：Codex→Chat 对 `api.mistral.ai` 不带 assistant 的 `reasoning_content`） | 已迁移 |
+| `f72c3048` | v4.0.32 | fix(codex): stop sending reasoning_content to Mistral Chat upstreams | A | A1：与 `5494a765` 一起做。`codex.rs` 新增 `codex_chat_upstream_rejects_reasoning_content`（`git apply`），`providers/mod.rs` 导出；`responses_to_chat_completions_with_reasoning` 加第三参数 `preserve_reasoning_content` 与出口的 `strip_assistant_reasoning_content`，forwarder 按 base_url 传值；Web 测试里约 75 处两参数调用用编辑工具按调用形状补 `true`，新增上游两条用例。A2 的 `e580a271` 已删掉 `codex_chat_upstream_rejects_reasoning_content`，改用 `is_mistral_api`。（原判断：Codex→Chat 对 `api.mistral.ai` 不带 assistant 的 `reasoning_content`） | 已迁移 |
 | `1af6aaa6` | v4.0.32 | refactor(presets): write each shared preset model list once (#9513) | R | 上游把 Codex / Hermes / OpenClaw / OpenCode / Pi 预设里重复的模型列表收成 `const <preset>Models = () => [...]`，序列化结果不变，加 `presetModelLists.test.ts`。Web 这些预设文件同源可跟改；Web 预设按名称排序、部分预设可能已删或改过，需以 Web 现有内容为准、确认序列化不变 | 待迁移 |
 | `f670f995` | v4.0.32 | feat(settings): add IP diagnostics to the Network settings (#9449) | G | 上游设置 › 网络加 IP 诊断：经全局代理或临时代理查出口 IP（icanhazip / ipify）与归属（ipwho.is），显式代理不回落直连。Web 有 `GlobalProxySettings.tsx` 与 `commands/global_proxy.rs`，需新增 `services/ip_diagnostics.rs`、HTTP 路由、面板与 zh/en/ja 文案；手册不适用 | 待迁移 |
 | `ce967158` | v4.0.32 | fix(apps): count a mise shim as the install it dispatches to | G | 上游枚举安装时先用 `mise which` 把 mise shim 解析到真实安装再去重，PATH 默认是 mise 本体时也映射，探测时把目标 bin 放 PATH 前。Web `backend/src/commands/tool_management.rs:2871` 的 `enumerate_tool_installations` 只 canonicalize，`mise_shim_target` 已有，可按上游接入 | 待迁移 |
@@ -724,3 +724,28 @@
   - 环境说明：worktree 的 `node_modules` 用 `ln -s`（MSYS 原生链接）指向主仓库，`cmd //c mklink /J` 在本环境报参数错误；`pnpm typecheck` / `pnpm test:unit` 因 pnpm 对该链接 `realpath` 被拒（EACCES）跑不起来，改用 `npx tsc --noEmit` / `npx vitest run`，命令与 package.json 脚本相同。
 - 未做的检查：非 Windows 分支（macOS 的 agy 切号用例、Linux / macOS 专属 cfg）没有编译；未做 Docker Linux 检查；授权中心账号行与 ProviderCard 副标题没有在浏览器里实际看过布局（只有单元测试与类名断言）。
 - 协调者合入：在 main 上 `git cherry-pick` 为 `ec62ea333`；台账第 5 节合并后多出一列、一处说明里的竖线没转义，由 `612cde0fe` 修正。A1 + D1 合入后复核：`cargo check --locked --lib --tests` 与 `--bin cc-switch-web` 无警告，`cargo test --locked --lib` 3981 项通过、0 失败、10 项忽略；`pnpm typecheck` 通过，`pnpm test:unit` 275 个文件、2959 个用例全部通过（2026-11-30 第一次前端复核被暂停打断，2026-12-01 重跑）。`a9f9b80f` 那一行的说明暂未改，待核对上游夹具后处理。
+
+### 2026-11-30 批次 A2（代理 / 协议转换：`d5dfa830`、`fc3eb797`、`e580a271`、`ed6d51e5`、`182e1b73`、`db54a775`、`f7002d1e`、`aa11bfc2`、`f5ab4dfa`、`f2e7b171`、`3c9d7765`、`bd3d3880`、`52752710`，13 项）
+
+- 处置：已迁移 13。逐项见第 5 节。
+- 接手半成品：本批由第二个分身接手。前一个分身在 worktree（建在 `ec62ea333`）里留下 14 个文件的未提交改动，没有改台账、没写执行记录。起点处理：先把工作区 diff 存到临时目录备查，`git stash push -u -m a2-wip` → `git merge --ff-only 0983e07d3`（快进成功，之后 main 只多了台账与文档提交）→ `git stash pop`，没有冲突，未用 `git reset`。之后逐项对照上游 diff 核对半成品：`d5dfa830`、`e580a271`、`db54a775`、`f2e7b171`、`3c9d7765`、`52752710` 六项已完整且与上游一致（`3c9d7765` 与上游逐行相同；`52752710` 的注释删掉了上游「设置页保存时也是这么改写的」半句，核对 Web 设置页（`RoutingSection.tsx` 保存时同样把 `localhost` 改写为 `127.0.0.1`）后补回，其余相同），没有发现越界改动，全部保留；`f7002d1e` + `aa11bfc2` 停在开工前（文件里还没有改动）；`fc3eb797`、`ed6d51e5`、`182e1b73`、`f5ab4dfa`、`bd3d3880` 没动，均由本分身完成。
+- 做法：
+  - `git apply` 套用上游补丁（补丁只放在临时目录）：`f5ab4dfa` 的 `thinking_budget_rectifier.rs`（`-p2 --directory=backend`，Web 与上游改前相同）；`fc3eb797` 的 `copilot_auth.rs`、`copilot_model_map.rs`、`media_sanitizer.rs`（同上，带偏移干净合入，核对过每个 `CopilotModel` 字面量都补上了 `supports_vision`）与前端 `CodexFormFields.tsx`、`codexProviderPresets.ts`、`codexProviderPresets.test.ts`、`lib/api/copilot.ts`（`--exclude='tests/*'`）；`182e1b73` 的 `copilot_model_map.rs` 与 `useModelState.ts`、`tests/hooks/useModelState.test.tsx`（`--include`）。
+  - 其余用编辑工具：`f7002d1e` 主文件与三条用例；`ed6d51e5` 的 `transform.rs` / `claude.rs` 及用例；`f5ab4dfa` 的 forwarder 分支（Web 的 `forward()` 与上游分叉，按行为接到 `forward_with_retry` 的 budget 整流分支）；`fc3eb797` 的 `forwarder/tests.rs` 补字段、`codex_config/tests.rs` 用例、`CodexFormFields.modelFetch.test.tsx`（Web 少上游改前的一处 `inputModalities: ["text"]` 断言，补丁套不上）；`182e1b73` 的 `ClaudeFormFields.tsx` 与三语 locale；`bd3d3880` 全部；`docs/` 两份中文指南的版本号；台账。
+  - rustfmt：没有用命令行格式化；`rustfmt --check` 报出的唯一一处折行（`claude/tests.rs` 新用例）用编辑工具按 rustfmt 输出改好。没有用 Prettier 改文件。
+- 与上游的差异：
+  - `ed6d51e5`：Web 的 `claude.rs` 没导入 `Value`，入口判断与用例里写 `serde_json::Value`。
+  - `f5ab4dfa`：上游 3 条 forwarder 用例（Claude / Claude Desktop 路由重试、非 disabled 不重试）依赖 Web 没有的模拟上游设施，未迁；检测与整流行为由 rectifier 的 5 条用例覆盖，Claude Desktop 路由经 `uses_anthropic_rectifiers` 同样进入该分支（代码核对）。
+  - `182e1b73`：配色沿用 Web 的 `text-muted-foreground` / `text-amber-600 dark:text-amber-400`，不引入上游的 `text-fg-2` / `text-warning-text` 令牌；只加 zh / en / ja。
+  - `bd3d3880`：Web 的「移出故障转移队列」是 `web_server.rs` 路由，改为走 `ProxyService::remove_from_failover_queue`；「退出路由清健康」在 Web 只有 `ProxyService` 关闭单应用接管的第 4 步一处（全部停止时服务已停、熔断器随之销毁，未改）；Web 没有上游 `mode/controller` 的两处退出路径与 `set_auto_failover_enabled` 的回滚删除。OMO 警告在 Web 的两个分支里共用新加的 `ProviderService::omo_variant_switch_result`；OMO 用例改用 Web `opencode_tests.rs` 的 `Fixture`，在 OpenCode 配置目录放同名目录挡住删除。只加 zh / en / ja。
+  - `db54a775`：`docs/claude-codex-routing-guide-zh.md`、`docs/web-global-resources-guide-zh.md` 里写的客户端身份 0.159.0 同步改为 0.169.0（上游无对应文档）。
+  - `fc3eb797`：用户手册不适用。
+  - 第 5 节 `f72c3048`（A1）行说明里提到的 `codex_chat_upstream_rejects_reasoning_content` 已被本批 `e580a271` 删掉，那一行未改（不在本批行内），留给协调者决定是否加注。
+- 验证（`backend`，cargo 全部 `-j 4`）：
+  - `cargo check --locked --lib --tests` 与 `cargo check --locked --bin cc-switch-web` 无警告。
+  - `cargo test --locked --lib`（PATH 去掉 `~/.bun/bin`）：第一次全量 4008 项通过、1 项失败、10 项忽略。失败的是 `commands::tool_management::tool_discovery::tests::build_tool_search_paths_includes_standalone_installer_dirs`（断言 gemini 的搜索路径不含 `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin`）：本机进程 PATH 里本来就有这个目录，按 PATH 收进了所有工具的搜索路径，单独跑同样失败；PATH 再去掉该目录后单独跑通过。属环境性失败，本批没有改 `tool_discovery`。之后 PATH 同时去掉 `~/.bun/bin` 与 Codex bin 目录重跑全量：4009 项通过、0 失败、10 项忽略。本批按用例函数计数新增 28 项（`d5dfa830` 4、`e580a271` 净 1、`db54a775` 1、`f2e7b171` 1、`3c9d7765` 1、`52752710` 2、`f7002d1e` 3、`ed6d51e5` 3、`f5ab4dfa` 5、`fc3eb797` 4、`182e1b73` 1、`bd3d3880` 2），新增用例都在通过之列（含本机能起 `::1` 的 `proxy_starts_on_ipv6_loopback`）。建议协调者之后的验证命令也把 PATH 里的 Codex 独立安装目录去掉，或把该用例记为已知环境性失败。
+  - 改动的 26 个 Rust 文件 `rustfmt --edition 2021 --check` 干净。
+  - 前端（worktree 的 `node_modules` 是指向主仓库的符号链接，`ln -s` 建立，已被 gitignore）：`pnpm typecheck` 通过；`pnpm test:unit` 275 个文件、2972 项全部通过（worktree 内没有 `.claude/worktrees/**` 用例被跑进来）；改动的 13 个前端文件 `npx prettier --check` 干净；`ProviderForm.presetRows.golden.test.tsx.snap` 只有换行变化（`git diff --ignore-cr-at-eol` 为空），已 `git checkout` 还原。
+  - 含中文的改动文件无 U+FFFD 替换字符。
+- 未做：Docker Linux 检查与浏览器验收（Claude 表单 1M 复选框禁用 / 警告、切换提示没有在浏览器里实际看过）；没有用真实 Copilot / MiniMax / IPv6 环境验证。
+- 协调者合入：在 main 上 `git cherry-pick` 为 `20b385027`；复核脚本 PATH 改为同时去掉 Codex 桌面版 bin 目录。复核：`cargo check --locked --lib --tests` 与 `--bin cc-switch-web` 无警告，`cargo test --locked --lib` 4009 项通过、0 失败、10 项忽略；`pnpm typecheck` 通过，`pnpm test:unit` 275 个文件、2972 个用例全部通过。第 5 节 `f72c3048` 行已补注 `codex_chat_upstream_rejects_reasoning_content` 被 `e580a271` 删掉。

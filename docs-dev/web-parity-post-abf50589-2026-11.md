@@ -51,7 +51,7 @@
 | R | 同源文件的结构重构 / 测试整理 | 70 | 69 | 1 | 0 | 进行中（R1、R2a 完成；R2a-2 做 4 项（`f9e40d4f` 只做了 proxy 标志一段，其余 DAO 待续）；R2c 做 7 项、推迟 5 项；R2d 做 3 项、`cfe78474` 做了代理 / 故障转移一段，`8f465ebd` 未开始；R2e 续做 `f9e40d4f`：settings 配置片段、prompts、failover、proxy 全部改完，只剩 providers；R2e-2 改完 providers，`f9e40d4f` 已迁移；R2b-1 做工具管理 6 项：`3bd8b457`、`57d17960`、`f4ef3eba` 已迁移，`06e7d4d5` 部分迁移，`26831d4e`、`176bb05e` 推迟；R2b-2 做 7 项全部已迁移：`26831d4e`、`176bb05e`、`06e7d4d5`、`0f5c767d`、`01e68a44`、`5fd8300f`、`c8b5481d`（tray 一段不适用）） |
 | A | 代理 / 协议转换 | 53 | 51 | 2 | 0 | 进行中（A1 完成 11 项，`4151bc33` 经补迁 A-650（上游 `650905af`）后已迁移；A2 完成 13 项、A3 完成 12 项，全部已迁移） |
 | B | 用量 / 价格 | 43 | 42 | 1 | 0 | 进行中（B1 完成 12 项；B2 完成 13 项：已迁移 12、部分迁移 1（`933cba13` 推理档位合并等 `f9b40c01`）） |
-| C | 供应商 / 预设 / 深链 / 配置写入 | 57 | 55 | 2 | 0 | 未开始 |
+| C | 供应商 / 预设 / 深链 / 配置写入 | 57 | 55 | 2 | 0 | 进行中（C1 完成 15 项预设 / 深链 / 文案，全部已迁移） |
 | D | 账号与额度 | 40 | 36 | 0 | 4 | 进行中（D1 完成 11 项，另带 R 批的 `8dc7c704` 夹具；D2 做 11 项：已迁移 8，`9431a6bc`、`37e3eabf`、`e809b9fd` 推迟仍待迁移） |
 | E | Skills / MCP / 同步 / 备份 / 安全 | 32 | 31 | 0 | 1 | 进行中（E1 做 13 项：已迁移 11、改判已有 1（`bdbc9604`），`df5069cf` 推迟到 GitLab / Gitea / 私有仓库令牌之后；顺带修了 Web 自 `9b5091003` 起「更新仓库 Skill 清空文件」的回归） |
 | F | 会话管理 | 16 | 15 | 1 | 0 | 未开始 |
@@ -886,3 +886,40 @@
   - 含中文的改动文件与本记录无 U+FFFD 替换字符。
 - 未做的检查：Docker Linux 检查与浏览器验收（⋯ 菜单重新同步、添加仓库失败提示、元数据刷新都没在浏览器里实际看过）；`update_skill` 的回归修复没有联网实测更新一个仓库 Skill；`#[cfg(unix)]` 用例与 `create_symlink` 的 unix 分支本机编译不到。
 - 协调者合入：在 main 上 `git cherry-pick` 为 `ac4daaf9a`，无冲突。E1 在第 5 节本批 13 行把说明写成了新的第 7 列（原说明与处置之间），协调者把两列间的分隔改成句号合回一列（形如「原说明。E1：…」），468 行恢复 6 列。协调者核实了 `update_skill` 回归：`9b5091003`（2026-09-24）删掉了 `Self::copy_dir_recursive(&source, &dest)?;`，此后删旧目录后直接算哈希、没有放入新文件。复核：`cargo check --locked --lib --tests` 与 `--bin cc-switch-web` 无警告，`cargo test --locked --lib` 4142 项通过、0 失败、11 项忽略；`pnpm typecheck` 通过，`pnpm test:unit` 278 个文件、3008 个用例全部通过。
+
+### 2026-12-01 批次 C1（供应商预设 / 深链 / 文案，15 项）
+
+**处置统计**：已迁移 15（预设 11：`0a77d828`、`8b8518bf`、`8ddb73e4`、`89723290`、`1da9baf5`、`9dc694a8`、`f81715e5`、`730b72af`、`0e658b0e`、`2932fb41`、`711f32d5`；深链 2：`42116161`、`96113d13`；文案 2：`74ea1a52`、`ce30437e`）。无推迟、无改判。
+
+**做法**
+
+- 起点：worktree 快进到 main `158f94326`。
+- 预设数据：能干净套上的用 `git apply`（只取 `src/config/*`，必要时 `--include` 限定文件、`--reject` 拿到能套的 hunk）；套不上的 hunk 都是 Web 结构不同处（OpenClaw / OpenCode / Pi / Hermes 上游有 `stringAiModels()`、`vApiModels()` 等共用模型表，Web 是内联写法；Claude / Claude Desktop / Codex / Gemini / Hermes 上游有「非赞助商预设」分隔注释，Web 没有），用 Edit 改成 Web 写法：新增预设插在与上游相同的位置，删除 V-API 时删整块，`.rej` 文件处理完即删。
+- 赞助相关取舍：新预设（StringAI、FastAIToken、APIONE）去掉 `isPartner` / `partnerPromotionKey`，各语言的 `partnerPromotion.*` 推广文案不加；文件里的位置照上游，界面展示本来就按分组（登录 / 厂商 / 第三方 / 云 / 本地 / 插件）+ 名称 A–Z（`getVisiblePresetEntries` → `sortPresetsByName`），不受文件顺序影响，没有置顶。
+- 邀请 / 渠道链接（`0a77d828` 的 `channel=ccs`、`2932fb41` 的 FastAIToken `promo=CC-SWITCH&utm=ccs`、StringAI 的 `ref=`、APIONE 的邀请链接）照迁。依据：前几轮同类提交都迁了链接、只不展示赞助身份——`e0a03184`（OpenModel 指向 cc-switch 推荐链接）、`453cdaf9`（GrooRoute 邀请链接）、`ebdedbee`（StreamLake 渠道参数）、`7c0d0fc6`（Kimi 邀请追踪 ID），见 `docs-dev/web-parity-post-a189980f-2026-11.md`、`docs-dev/web-parity-post-f8788719-2026-10.md`。
+- 图标：`stringai.png`、`teleai.png`、`fastaitoken.png`、`apione.png` 用 `git checkout <上游提交> -- <路径>` 取出（二进制补丁 `git apply` 不认缺完整 index 的 PNG）；Web 没有上游 `index.ts` 的 `iconUrls`，位图登记在 `src/icons/local.ts`，元数据加在 `metadata.ts`；V-API 的 SVG 和元数据删除。
+- `8ddb73e4`：先确认 Web 已有 Pi / omp 且后端不校验 Pi 的 `api`（上游也没改 Rust）；`PiProviderForm.tsx` 结构不同（下拉直接列协议值），手改：加 `mistral-conversations`，omp 下按 `OMP_API_FORMATS` 过滤，已有配置里列表外的值仍显示。表单用例改写为 `tests/components/PiProviderForm.apiFormats.test.tsx`；`ompProviderPresets.test.ts` 读 Rust 的路径改为 `backend/src/omp_config.rs`。
+- `9dc694a8`：先确认 Web 已有 Command Code（Claude / Codex 预设）和 Claude Desktop 的 proxy + `openai_chat` 路由，补丁与用例整份 `git apply`。
+- `ce30437e`：`useProviderActions.ts` 改用 `appHas(app, "additive")` 排除 hermes / kimi。按 Web 的能力表，效果是 Copilot CLI 新显示「已添加到配置」，Hermes、Kimi 由 Web 原来的「已添加到配置」改回「切换成功」（跟上游）。
+- `96113d13`：新建 `src/lib/query/additiveLiveState.ts`，从 Web `App.tsx` 抽出（Pi / omp 改用已有的 `invalidatePiProviderCaches`，比原来多刷 `["providers", app]`），深链导入所有累加式应用后都调用；无 ZCode / WorkBuddy / CodeBuddy 分支（随 K）。
+- `42116161`：Web 的三类确认都在 `deeplink/DeepLinkImportDialog.tsx`，应用值改用 `getAppLabel`，MCP 标签去掉 `capitalize`。
+- 文案：只改 zh / en / ja（`74ea1a52` 用 `git apply --include` 只取三个语言文件）。
+
+**命令行机械操作**：`git apply`（含 `--include` / `--exclude` / `--reject`；一次 `--3way` 试套 `f81715e5` 冲突面过大，`git checkout --ours` 退回该五个文件后改用 `--reject` + Edit）；`git checkout <上游提交> -- src/icons/extracted/*.png` 取 4 个图标；Prettier `--write` 格式化 `PiProviderForm.tsx`、`tests/components/DeepLinkImportDialog.test.tsx`。为 `--3way` 用过 `git add`（只暂存）。其余改动均用 Edit / Write。
+
+**与上游的差异**
+
+- 新预设不带赞助字段与推广文案；README、横幅、de / ko / ru / tr / zh-TW 文案不迁。
+- Web 不建上游的共用模型表（`stringAiModels`、`claudeDashIdModels` 等），模型内联；`vApiModels` → `claudeDashIdModels` 改名在 Web 不适用。
+- Pi 表单下拉显示协议值而不是上游的标签（Web 原有写法）。
+- `ce30437e` / `96113d13` 的用例里 zcode / codebuddy 换成 Web 已有的累加式应用（copilot、hermes、openclaw、omp、dsh）。
+
+**快照**：`ProviderForm.presetRows.golden.test.tsx` 快照内容不变（选中的预设都没受本批影响，`presetId` 已归一为 `<index>`）；跑测后文件只有换行变化，已 `git checkout` 还原。随预设数目变化更新的是：`claudeDesktopProviderPresets.test.ts` 数目 130 → 134（+StringAI、TeleAI、Command Code、FastAIToken、APIONE，−V-API）、`hermesProviderPresets.test.ts` 122 → 125（+StringAI、TeleAI、FastAIToken、APIONE，−V-API）、`currentProviderPresets.test.ts` 的 Gemini 目录（+StringAI、APIONE、FastAIToken，−V-API，顺序同上游）。
+
+**验证**
+
+- 后端（本批没改 Rust，照规定仍全跑；worktree 自己的 `backend/target`，`-j 4`）：`cargo check --locked --lib --tests`、`cargo check --locked --bin cc-switch-web` 都通过，0 警告；`cargo test --locked --lib`（PATH 去掉 `~/.bun/bin` 和 `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin`）4069 通过 / 0 失败 / 11 忽略。没有改动的 Rust 文件，rustfmt 不涉及。
+- 前端（worktree 的 `node_modules` 用 `ln -s` 指向主仓库，故用 npx）：`npx tsc --noEmit` 通过；`npx vitest run --cache=false --exclude '.claude/**'` 279 个文件 / 3032 个用例全部通过（第一次跑有 3 个预设数目 / Gemini 目录断言因本批增删预设失败，更新后全过）；改动的 39 个前端文件 `npx prettier --check` 通过（`--cache-location` 指到临时目录）。
+
+**未做的检查**：没有用真 Key 冒烟新预设（上游注释里写明部分模型 ID 未验证）；没有在浏览器里手动打开深链确认框和 Pi 表单。
+- 协调者合入：在 main 上 `git cherry-pick` 为 `cfb4eac18`；台账第 5 节与 A3 / E1 相邻行有三处冲突，按行保留各自批次的版本，核对 C1 15 行、A3 12 行、E1 13 行都在。复核：`cargo check --locked --lib --tests` 与 `--bin cc-switch-web` 无警告，`cargo test --locked --lib` 4142 项通过、0 失败、11 项忽略；`pnpm typecheck` 通过，`pnpm test:unit` 280 个文件、3037 个用例全部通过。

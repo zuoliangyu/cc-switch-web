@@ -49,10 +49,10 @@
 | 批次 | 范围 | 提交数 | 待迁移 | 已有 | 不适用 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- |
 | R | 同源文件的结构重构 / 测试整理 | 70 | 69 | 1 | 0 | 进行中（R1、R2a 完成；R2a-2 做 4 项（`f9e40d4f` 只做了 proxy 标志一段，其余 DAO 待续）；R2c 做 7 项、推迟 5 项；R2d 做 3 项、`cfe78474` 做了代理 / 故障转移一段，`8f465ebd` 未开始；R2e 续做 `f9e40d4f`：settings 配置片段、prompts、failover、proxy 全部改完，只剩 providers；R2e-2 改完 providers，`f9e40d4f` 已迁移；R2b-1 做工具管理 6 项：`3bd8b457`、`57d17960`、`f4ef3eba` 已迁移，`06e7d4d5` 部分迁移，`26831d4e`、`176bb05e` 推迟；R2b-2 做 7 项全部已迁移：`26831d4e`、`176bb05e`、`06e7d4d5`、`0f5c767d`、`01e68a44`、`5fd8300f`、`c8b5481d`（tray 一段不适用）） |
-| A | 代理 / 协议转换 | 53 | 51 | 2 | 0 | 未开始 |
+| A | 代理 / 协议转换 | 53 | 51 | 2 | 0 | 进行中（A1 完成 11 项：已迁移 10、部分迁移 1（`4151bc33`，缺上游 `650905af`）） |
 | B | 用量 / 价格 | 43 | 42 | 1 | 0 | 进行中（B1 完成 12 项） |
 | C | 供应商 / 预设 / 深链 / 配置写入 | 57 | 55 | 2 | 0 | 未开始 |
-| D | 账号与额度 | 40 | 36 | 0 | 4 | 未开始 |
+| D | 账号与额度 | 40 | 36 | 0 | 4 | 进行中（D1 完成 11 项，另带 R 批的 `8dc7c704` 夹具） |
 | E | Skills / MCP / 同步 / 备份 / 安全 | 32 | 31 | 0 | 1 | 未开始 |
 | F | 会话管理 | 16 | 15 | 1 | 0 | 未开始 |
 | G | 应用页 / 工具 / 环境 / 终端 / 设置 | 30 | 28 | 1 | 1 | 未开始 |
@@ -677,3 +677,50 @@
   - 含中文的改动文件已检查无 U+FFFD 替换字符。
 - 未做的检查：没有在真实 Antigravity / Codex 0.167 数据上回放（`replay_real_codex_corpus` 为手动 harness，未跑）；没有启动 Web 界面目测状态码筛选与汇率文案。
 - 协调者合入：main 快进到 B1 提交 `77ae561c6`（B1 开工后 main 无新提交）；复核 `cargo test --locked --lib` 3929 项通过、10 项忽略，编译检查无警告，`pnpm typecheck` 通过，前端 Vitest 272 个文件通过。
+
+### 2026-11-30 批次 A1（代理 / 协议转换：`74f0d41c`、`08ec82aa`、`664a46ab`、`4151bc33`、`fd979421`、`da830bfd`、`e91114fe`、`86c749b9`、`24eb40c6`、`5494a765`、`f72c3048`，11 项）
+
+- 起点：worktree 建在旧提交 `a17162b0` 上，开工时 `git merge --ff-only 422a76d4c` 快进到当时的 main（R2b-2 之后）再动手。
+- 处置：已迁移 10（`74f0d41c`、`08ec82aa`、`664a46ab`、`fd979421`、`da830bfd`、`e91114fe`、`86c749b9`、`24eb40c6`、`5494a765`、`f72c3048`）、部分迁移 1（`4151bc33`：HTTP 200 后的密文拒绝一段推迟，依赖从未迁入的上游 `650905af` Responses 2xx 预检）。逐项见第 5 节。
+- 做法：
+  - 上游这几项提交时 forwarder 与 `transform_*` 还是带内联 `mod tests` 的单文件，Web 已按 R1 拆成主文件 + `<文件>/tests.rs`。用临时目录里的脚本读上游提交前后两版文件，把内联测试段去一层缩进，生成 Web 布局（主文件 + tests.rs）的补丁，再 `git apply` 套用（`fd979421`、`da830bfd`、`5494a765`、`f72c3048` 的 `codex.rs`、`08ec82aa` 的 `codex.rs`）；测试段对不上的（`codex/tests.rs` 两处）改用编辑工具放入，`08ec82aa` 的 `codex/tests.rs` 用 `git apply -C1` 落在原 include 标记用例之后。脚本只读 git 对象、只写临时目录，未进仓库。
+  - 直接 `git apply -p2 --directory=backend`（可加 `--include`）套用的：`streaming_gemini.rs`（`e91114fe`）、`copilot_model_map.rs`（`86c749b9`）、`codex_responses_arguments.rs` 与 `providers/mod.rs`（`74f0d41c`）、`opaque_state_rectifier.rs`（`4151bc33`、`24eb40c6`，Web 与上游改前逐字相同）。
+  - `privacy_filter/{mod,secrets,tests}.rs`（`664a46ab`）用 `git apply --3way`，三处冲突（Web 的 `LazyLock` 导入、`placeholder_language` / 区域名函数与用例）用编辑工具解决，之后 `git reset -- backend/src/proxy/privacy_filter/` 清掉索引里的未合并标记（只动索引，不动文件）。
+  - 依赖：编辑工具给 `backend/Cargo.toml` 加 `aho-corasick = "1.1"`，再 `cargo update -p aho-corasick --precise 1.1.4`（与上游锁文件同版本；1.1.4 本来就是 regex 的传递依赖，锁文件只给 `cc-switch-web` 多一行依赖，没有下载新包）。
+  - forwarder / handlers / handler_context / parser / request_body / response_check / copilot.rs 的改动按 Web 结构用编辑工具手工合入；`f72c3048` 加第三参数后 Web 测试里约 75 处两参数调用也用编辑工具按调用形状批量补 `true`。
+  - rustfmt：`handlers.rs`（删入口调用后的空行）、`codex/tests.rs`、`transform_codex_chat/tests.rs`（补参数后行过长）三个文件用 rustfmt 格式化；HEAD 版本这三个文件本来 rustfmt 干净。
+- 与上游的差异：
+  - 隐私过滤：Web 转发器没有接 Claude 侧 Copilot 优化器（孤儿 tool_result 降级 / 合并），上游的 `copilot` 那一遍与对应用例不适用；其余 `client` / `override` / `upstream` 三遍照上游，占位符语言沿用 Web 的 `placeholder_language`。handler 入口实际删了五处调用（上一轮记的「六个入口」里 Claude 与 Claude Desktop 共用 `handle_messages_for_app`）。
+  - Web 的 forwarder 测试没有上游那套模拟上游（`upstream()` / `scripted_upstream` / `raw_upstream` / `send`），依赖它的用例改写成直接验函数的等价用例（`08ec82aa` 的 `third_party_requests_drop_openai_only_fields`、`24eb40c6` 的 `resumed_thread_rejected_in_stream_is_held_and_rejected`），或不迁（`664a46ab` 三条出口过滤用例、`4151bc33` 的 Claude 回放重试用例）。
+  - `4151bc33` 推迟的一段：上游 `650905af`（2026-07，fix(proxy): harden Responses and Anthropic protocol bridges）在 forwarder 里加的 Responses 2xx 失败信封与流首预检（`inspect_responses_start_event` / `inspect_responses_json_document` / `responses_error_envelope_message`），Web 一直没有，任何一轮台账都没记这项。需要协调者 / 用户决定是否补迁 `650905af` 的 forwarder 部分，补齐后 `4151bc33` 的「200 后拒绝转 400 整流」才能接上。
+  - `response_check.rs` 顺手删掉 R1 剪切时错位留下的两行文档注释（「从 ProxyError 中提取错误消息」「转发单个请求（使用适配器）」）。
+- 验证（`backend`，cargo 全部 `-j 4`）：`cargo check --locked --lib --tests` 与 `cargo check --locked --bin cc-switch-web` 无警告；`cargo test --locked --lib`（PATH 去掉 `~/.bun/bin`）3952 项通过、0 失败、10 项忽略，一次跑通；改动与新增的 Rust 文件（含各父模块递归到的子模块）`rustfmt --check` 干净。
+- 未做：Docker Linux 检查与浏览器验收；未动前端，前端检查未跑。
+- 协调者合入：在 main 上 `git cherry-pick` 为 `42943a876`，与 D1 一起复核（见 D1 一段末尾）。`650905af` 补迁与否还没定，`4151bc33` 暂按部分迁移记。
+
+### 2026-11-30 批次 D1（账号与额度：前后端常量夹具、Command Code 路径边界、Ollama Cloud 额度、xAI 刷新暂时错误与默认账号、agy 1.5 钥匙串、Codex / Copilot 卡账号副标题、Copilot CLI 空选项文案、授权中心账号行布局、Copilot 日志，12 项）
+
+- 处置：已迁移 12（`8dc7c704`（R 批，放在本批做）、`7269b51f`、`1c1346d0`、`1d68de34`、`a062485a`、`168556b4`、`3369fe89`、`1a98613e`、`36041067`、`2abcaa6e`、`db7a0e75`、`6e066072`）。逐项见第 5 节。`a6f0101b`（Windows 切 agy 账号）不在本批，没做。
+- 起点：分身 worktree 建在 `a17162b0c`（比 main 落后，没有台账与 R1–R2b-2 的改动）。工作区干净、`a17162b0c` 是 main（`422a76d4c`）的祖先，开工时用 `git reset --hard 422a76d4c` 把 worktree 分支移到 main（效果与 `git merge --ff-only` 相同，当时补充说明还没写明要用 ff-only）；没有动 main，也没有合并其他分支。
+- 顺序：先 `8dc7c704`（夹具），再按依赖 `7269b51f` → `1c1346d0` → `1d68de34`；然后 xAI 两项、`3369fe89`、`1a98613e`、`36041067`、`6e066072`，最后 `2abcaa6e` + `db7a0e75`（ProviderCard 副标题一起做）。
+- 命令行机械操作（用户允许的三类）：
+  - `git apply` 套用上游补丁：`1a98613e` 的 `src-tauri/src/services/agy_account/` 四个文件（`-p3 --directory=backend/src`）整个干净套上；`36041067` 只取 `CopilotProviderForm.tsx` 与 zh / en / ja 三个 locale（`--exclude` 掉 `CopilotAuthSection.tsx`），干净套上。
+  - rustfmt：`services/coding_plan.rs`（测试模块 `use super::{…}` 加了 `parse_ollama_cloud_tiers` 后的折行），格式化后 diff 只有本批内容。
+  - Prettier：`ProviderCard.tsx`、`AuthCenterGroups.test.tsx`、`ProviderCard.codexAccount.test.tsx` 三个文件（本批新增 JSX / 用例的折行），格式化后 diff 只有本批内容。
+  - 其余全部用编辑工具：`frontend_parity_tests.rs`、`backendConstants.json`（手写，由后端用例校验，没有用 `CC_SWITCH_UPDATE_GOLDEN=1` 生成）、`backendConstants.test.ts`、`coding_plan.rs`、`codex_config.rs`、`lib.rs`、`xai_oauth.rs`、`xai_oauth_auth.rs`、`copilot_auth.rs`、`useManagedAuth.ts`、`CopilotAuthSection.tsx`、`index.css`、`AccountQuota.tsx`、`DshAccount.tsx`、`ManagedAccountRemoveDialog.tsx`、`ManagedAccountsGroup.tsx`、`ProviderCard.tsx`、三语 locale 的 `codex.*` 三个键、两个新 ProviderCard 测试文件、其余测试与台账。
+- 与上游的差异：
+  - `8dc7c704`：Web 后端没有 `coding_plan::detect_provider_id`（上游给 `b13797e3` 的深链导入用，Web 的深链在前端识别），补成 `#[cfg(test)]` 只给夹具用例用；Web 的 Token Plan 没有 ZenMux / 火山方舟，夹具不收这 5 条样本；读夹具时按 LF 比（同 `appSpecs.json` / `tools.json`）。
+  - `1d68de34`：Web 的 `QuotaTier` 没有 `used_value_usd` / `max_value_usd`，不写这两个字段。
+  - `a062485a`：台账原判「`xai_oauth_auth.rs` 已有 `is_transient_token_error`」有误，Web 只有 Codex 版（`commands/codex_oauth.rs`），xAI 版按上游新加在 `commands/xai_oauth.rs`；Web 对应函数是 `get_xai_oauth_quota_internal(account_id, &Arc<RwLock<XaiOAuthManager>>)`，没有 `with_plan` 参数，用例按这个签名改写。
+  - `2abcaa6e`：连上游此前的 Codex 官方卡身份行一起补（native_login 说明行、托管账号行、读失败 / 账号不在 / 加载中三种状态、「选择账号」按钮），补 `codex.followCodexLoginDescription` / `openAiAccount` / `chooseAccount` 三语文案；Web 的 `isCodexOauth` 保留原判断（`providerType === codex_oauth` 或绑定的 Codex 官方卡），上游在 Codex 应用里只认后者；`ClaudeBoundAccountLine` 的 `note` 参数（上游另一次提交）不在本批，没接。
+  - `2abcaa6e` / `db7a0e75` / `6e066072`：配色与字号用 Web 的 `text-xs` / `text-muted-foreground` / `text-amber-600`，不引入上游的 `text-caption` / `text-fg-*` 令牌。
+  - `6e066072`：Web 原有的手机宽度布局保留（账号行 `flex-wrap md:flex-nowrap`，额度容器小于 md 时整行换到下面）；额度容器 md 起由原来的 `display: contents` 改成上游的 `.auth-account-quota` 弹性格，让「分组卡片窄于 560 时换行」的容器查询能生效；`DshAccount` 余额列原来是 Web 自己的 212 定宽，改成上游的右对齐写法。
+  - 测试：`ProviderCard.codexAccount.test.tsx` 用 mock 的 `authApi` 与预置缓存代替上游 Tauri 的 msw 地址，另加读失败、加载中、需要重新登录三条，上游测额度 footer 轮询间隔的几条（Web 已有行为）不收；`ProviderCard.copilotAccount.test.tsx` 上游 6 条加「名字里已有账号」1 条；`AuthCenterGroups.test.tsx` 只收上游新用例，不收它对已有用例的格式化改动。
+  - `36041067`：只加 zh / en / ja。
+- 顺带发现、未改（不在本批行内）：第 5 节 `a9f9b80f` 的说明仍写「`backendConstants.json` Web 还没有，随 R3 的 `8dc7c704` 补」，现在夹具已有，但 `a9f9b80f` 那次新增的 `CODEX_CHAT_WIRE_API_VALUES` / `CODEX_ANTHROPIC_WIRE_API_VALUES` 上游后续是否也进夹具没有核对，留给协调者合并时决定是否改那一行。
+- 验证：
+  - 后端（`-j 4`）：`cargo check --locked --lib --tests` 与 `cargo check --locked --bin cc-switch-web` 均无警告；`cargo test --locked --lib`（PATH 去掉 `~/.bun/bin`）3920 通过、0 失败、10 忽略（比 R2b-2 的 3910 多 10 条：夹具 1、Ollama Cloud 3、xAI 命令 3、xAI 默认账号 3；`1a98613e` 新增的 6 条 agy 用例在 `#[cfg(target_os = "macos")]` 的 `switching` 模块里，本机 Windows 不编译）；改动与新增的 Rust 文件 `rustfmt --edition 2021 --check` 干净（含 `lib.rs` 整个模块树）。
+  - 前端：`tsc --noEmit`（即 `pnpm typecheck`）通过；`vitest run`（即 `pnpm test:unit`）第一次 275 个文件、2957 个用例全部通过，但 vitest 往 `node_modules/.vite/vitest` 写结果缓存时因 `node_modules` 是指向主仓库的链接、写入被拒（EACCES）导致退出码 1；加 `--cache=false` 重跑一次 274 文件通过、`AppsPage.test.tsx` 3 条超时（5 s / 15 s，本批没动 AppsPage，当时另两个分身在编译），单独重跑该文件 55 条全部通过。worktree 内没有 `.claude/worktrees/**` 用例。改动的 23 个前端文件 `npx prettier --check` 干净（Prettier 缓存同样写不进链接的 `node_modules`，改用 `--cache-location` 指到临时目录）。`ProviderForm.presetRows.golden.test.tsx.snap` 只有换行变化，已 `git checkout` 还原。新增与改动文件没有 U+FFFD 替换字符。
+  - 环境说明：worktree 的 `node_modules` 用 `ln -s`（MSYS 原生链接）指向主仓库，`cmd //c mklink /J` 在本环境报参数错误；`pnpm typecheck` / `pnpm test:unit` 因 pnpm 对该链接 `realpath` 被拒（EACCES）跑不起来，改用 `npx tsc --noEmit` / `npx vitest run`，命令与 package.json 脚本相同。
+- 未做的检查：非 Windows 分支（macOS 的 agy 切号用例、Linux / macOS 专属 cfg）没有编译；未做 Docker Linux 检查；授权中心账号行与 ProviderCard 副标题没有在浏览器里实际看过布局（只有单元测试与类名断言）。
+- 协调者合入：在 main 上 `git cherry-pick` 为 `ec62ea333`；台账第 5 节合并后多出一列、一处说明里的竖线没转义，由 `612cde0fe` 修正。A1 + D1 合入后复核：`cargo check --locked --lib --tests` 与 `--bin cc-switch-web` 无警告，`cargo test --locked --lib` 3981 项通过、0 失败、10 项忽略；`pnpm typecheck` 通过，`pnpm test:unit` 275 个文件、2959 个用例全部通过（2026-11-30 第一次前端复核被暂停打断，2026-12-01 重跑）。`a9f9b80f` 那一行的说明暂未改，待核对上游夹具后处理。

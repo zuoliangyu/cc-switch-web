@@ -2347,11 +2347,23 @@ export async function searchWebSessionContent(
   query: string,
   providerIds?: string[],
   limit?: number,
+  requestId?: string,
 ): Promise<SessionContentSearchResult> {
   return requestWithBody<SessionContentSearchResult>(
     "/api/sessions/content-search",
     "POST",
-    { query, providerIds, limit },
+    { query, providerIds, limit, requestId },
+  );
+}
+
+/** 取消一次正文搜索；取消先于搜索请求到达时后端也会记住这个 id */
+export async function cancelWebSessionContentSearch(
+  requestId: string,
+): Promise<boolean> {
+  return requestWithBody<boolean>(
+    "/api/sessions/content-search/cancel",
+    "POST",
+    { requestId },
   );
 }
 

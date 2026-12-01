@@ -2405,6 +2405,13 @@ struct SessionContentSearchRequest {
     query: String,
     provider_ids: Option<Vec<String>>,
     limit: Option<usize>,
+    request_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SessionContentSearchCancelRequest {
+    request_id: String,
 }
 
 /// 后台同步会话正文索引，立即返回当前进度；后续进度走 `/api/events` 的 `session-index-status`
@@ -2423,10 +2430,19 @@ async fn search_session_content(
         payload.query,
         payload.provider_ids,
         payload.limit,
+        payload.request_id,
     )
     .await
     .map(Json)
     .map_err(|e| ApiError::internal(format!("failed to search session content: {e}")))
+}
+
+/// 取消一次正文搜索（发起新查询或清空搜索框时前端调用，对应上游跨 IPC 取消）
+async fn cancel_session_content_search(
+    Json(payload): Json<SessionContentSearchCancelRequest>,
+) -> Json<bool> {
+    crate::commands::cancel_session_content_search_internal(&payload.request_id);
+    Json(true)
 }
 
 async fn clear_session_index() -> Result<Json<bool>, ApiError> {
@@ -5638,6 +5654,10 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
         )
         .route("/api/sessions/content-index/sync", post(sync_session_index))
         .route("/api/sessions/content-search", post(search_session_content))
+        .route(
+            "/api/sessions/content-search/cancel",
+            post(cancel_session_content_search),
+        )
         .route("/api/sessions/messages", get(get_session_messages))
         .route("/api/sessions/stream", get(stream_session_messages))
         .route("/api/sessions/usage", get(get_session_usage_summary))

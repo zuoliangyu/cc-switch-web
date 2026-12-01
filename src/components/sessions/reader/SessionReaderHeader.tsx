@@ -50,6 +50,7 @@ import {
   formatClock,
   formatShortDateTime,
   isSessionAppId,
+  nativeDeleteHintKey,
 } from "../utils";
 import { useReaderT } from "./i18n";
 import { useMoneyFormat } from "@/hooks/useMoneyFormat";
@@ -362,13 +363,8 @@ export const SessionReaderHeader = memo(function SessionReaderHeader({
           ["mcode", "agy", "dsh", "copilot"].includes(session.providerId) && (
             <p className="px-2.5 pb-1.5 text-xs text-muted-foreground">
               {t(
-                session.providerId === "dsh"
-                  ? "dsh.deleteSessionHint"
-                  : session.providerId === "agy"
-                    ? "sessionManager.agyDeleteHint"
-                    : session.providerId === "copilot"
-                      ? "sessionManager.copilotDeleteHint"
-                      : "sessionManager.mcodeDeleteHint",
+                nativeDeleteHintKey(session) ??
+                  "sessionManager.mcodeDeleteHint",
                 {
                   defaultValue: "请在 MiniMax Code 中删除",
                 },

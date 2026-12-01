@@ -1048,6 +1048,7 @@
     "contentSearchToggle": "Search message text",
     "contentSearchToggleFailed": "Couldn’t change the message text search setting: {{error}}",
     "contentIndexing": "Indexing message text ({{processed}}/{{total}}). Text matches may be incomplete",
+    "contentSearchFailed": "Text search failed, so only titles, folders and first/last messages can be searched right now",
     "contentHitPrefix": "Text: ",
     "contentHitMore": " ({{count}} messages match)",
     "moreContentHits": "More text matches",
@@ -1113,6 +1114,7 @@
     "messageCopied": "Message copied",
     "conversationHistory": "Conversation History",
     "unknownDirectory": "Unknown directory",
+    "codexChats": "Codex chats",
     "piRelativeSessionDir": "Pi sessionDir is relative to the directory where Pi is launched, so a global browser cannot enumerate it safely. Set an absolute sessionDir to browse all Pi sessions here:",
     "piDiscoveryUnavailable": "Pi sessions could not be inspected: {{error}}",
     "expandContent": "Expand full content",
@@ -1291,7 +1293,17 @@
         "prLink": "Linked PR #{{number}}",
         "prLinkPlain": "Linked a PR",
         "slashCommand": "Ran {{command}}",
-        "subAgent": "Subagent {{name}}"
+        "subAgent": "Subagent {{name}}",
+        "goal": "Goal · {{status}}",
+        "goalPlain": "Goal",
+        "goalStatus": {
+          "active": "Active",
+          "paused": "Paused",
+          "blocked": "Blocked",
+          "usageLimited": "Usage limit reached",
+          "budgetLimited": "Budget reached",
+          "complete": "Complete"
+        }
       },
       "injectedToggle": "Show injected context",
       "injectedRow": "Context · {{label}} · {{chars}} chars",
@@ -1356,6 +1368,7 @@
       "outlineFailed": "Has failed steps",
       "outlineAborted": "Interrupted",
       "outlineNoReply": "No reply",
+      "chapter": "Chapter",
       "viewOptions": "Display options",
       "noChanges": "No file changes in this session",
       "rawMatch": "Matches in source",

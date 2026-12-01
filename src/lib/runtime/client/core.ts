@@ -197,6 +197,7 @@ import {
   getWebSessions,
   syncWebSessionIndex,
   searchWebSessionContent,
+  cancelWebSessionContentSearch,
   clearWebSessionIndex,
   launchWebSessionTerminal,
   getWebModelPricing,
@@ -981,6 +982,11 @@ export async function invoke<T>(
         args?.query as string,
         args?.providerIds as string[] | undefined,
         args?.limit as number | undefined,
+        args?.requestId as string | undefined,
+      )) as T;
+    case "cancel_session_content_search":
+      return (await cancelWebSessionContentSearch(
+        args?.requestId as string,
       )) as T;
     case "clear_session_index":
       return (await clearWebSessionIndex()) as T;

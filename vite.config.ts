@@ -64,13 +64,7 @@ const VENDOR_CHUNKS: Array<[string, string[]]> = [
   ["vendor-query", ["@tanstack"]],
   [
     "vendor-misc",
-    [
-      "sonner",
-      "tailwind-merge",
-      "flexsearch",
-      "clsx",
-      "class-variance-authority",
-    ],
+    ["sonner", "tailwind-merge", "clsx", "class-variance-authority"],
   ],
 ];
 

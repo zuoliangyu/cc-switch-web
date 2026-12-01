@@ -5,6 +5,7 @@ import {
 } from "@/lib/runtime/client/web";
 import type { ContentRef, ImageRef, TranscriptChunk } from "@/types";
 import { invoke } from "@/lib/runtime/client/core";
+import { generateUUID } from "@/utils/uuid";
 import type {
   SessionContentSearchResult,
   SessionIndexStatus,
@@ -84,12 +85,33 @@ export const sessionsApi = {
     return await invoke("sync_session_index");
   },
 
-  /** 在消息正文里搜索（按会话聚合）；providerIds 为空时不按应用过滤 */
+  /** 在消息正文里搜索（按会话聚合）；providerIds 为空时不按应用过滤。
+   *  `signal` 中止时通知后端取消这次查询（Web：带请求 id 的取消接口） */
   async searchContent(
     query: string,
     providerIds?: string[],
+    signal?: AbortSignal,
   ): Promise<SessionContentSearchResult> {
-    return await invoke("search_session_content", { query, providerIds });
+    if (signal?.aborted)
+      throw new DOMException("Search cancelled", "AbortError");
+    const requestId = generateUUID();
+    const cancel = () => {
+      void invoke("cancel_session_content_search", { requestId }).catch(
+        (error) => console.warn("取消会话正文搜索失败", error),
+      );
+    };
+    signal?.addEventListener("abort", cancel, { once: true });
+    try {
+      const result = await invoke<SessionContentSearchResult>(
+        "search_session_content",
+        { query, providerIds, requestId },
+      );
+      if (signal?.aborted)
+        throw new DOMException("Search cancelled", "AbortError");
+      return result;
+    } finally {
+      signal?.removeEventListener("abort", cancel);
+    }
   },
 
   /** 删除正文索引文件（关闭「搜索消息正文」时） */

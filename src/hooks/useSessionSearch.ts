@@ -1,10 +1,10 @@
 import { useCallback, useMemo } from "react";
-import FlexSearch from "flexsearch";
 import type { SessionMeta } from "@/types";
 
 interface UseSessionSearchOptions {
   sessions: SessionMeta[];
   providerFilter: string;
+  providerIds?: readonly string[];
 }
 
 interface UseSessionSearchResult {
@@ -12,77 +12,49 @@ interface UseSessionSearchResult {
 }
 
 /**
- * 使用 FlexSearch 实现会话全文搜索
- * 索引会话元数据（标题、摘要、项目目录等）
+ * 会话元数据（标题、摘要、项目目录等）的字面、不分大小写搜索；多个词须全部出现。
+ * 结果顺序由页面决定。
  */
 export function useSessionSearch({
   sessions,
   providerFilter,
+  providerIds,
 }: UseSessionSearchOptions): UseSessionSearchResult {
-  const index = useMemo(() => {
-    // 使用 forward tokenizer 支持中文前缀搜索
-    const nextIndex = new FlexSearch.Index({
-      tokenize: "forward",
-      resolution: 9,
-    });
-
-    sessions.forEach((session, idx) => {
-      const metaContent = [
-        session.sessionId,
-        session.title,
-        session.summary,
-        session.projectDir,
-        session.sourcePath,
-      ]
-        .filter(Boolean)
-        .join(" ");
-
-      nextIndex.add(idx, metaContent);
-    });
-
-    return nextIndex;
+  // 每个会话列表最多准备一次，而且只在第一次非空搜索时才准备；
+  // 切换应用筛选不会重建元数据，也不建子串倒排。
+  const getRecords = useMemo(() => {
+    let records: { session: SessionMeta; text: string }[] | undefined;
+    return () =>
+      (records ??= sessions.map((session) => ({
+        session,
+        text: [
+          session.sessionId,
+          session.title,
+          session.summary,
+          session.projectDir,
+          session.sourcePath,
+        ]
+          .filter(Boolean)
+          .join("\n")
+          .toLowerCase(),
+      })));
   }, [sessions]);
 
-  // 搜索函数
   const search = useCallback(
     (query: string): SessionMeta[] => {
-      const needle = query.trim().toLowerCase();
-
-      // 先按 provider 过滤
-      let filtered = sessions;
-      if (providerFilter !== "all") {
-        filtered = sessions.filter((s) => s.providerId === providerFilter);
-      }
-
-      // 如果没有搜索词，返回按时间排序的结果
-      if (!needle) {
-        return [...filtered].sort((a, b) => {
-          const aTs = a.lastActiveAt ?? a.createdAt ?? 0;
-          const bTs = b.lastActiveAt ?? b.createdAt ?? 0;
-          return bTs - aTs;
-        });
-      }
-
-      // 使用 FlexSearch 搜索
-      const results = index.search(needle, { limit: 100 }) as number[];
-
-      // 转换为 session 并过滤
-      const matchedSessions = results
-        .map((idx) => sessions[idx])
+      const allowed = (session: SessionMeta) =>
+        (providerFilter === "all" || session.providerId === providerFilter) &&
+        (!providerIds || providerIds.includes(session.providerId));
+      const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
+      if (terms.length === 0) return sessions.filter(allowed);
+      return getRecords()
         .filter(
-          (session) =>
-            session &&
-            (providerFilter === "all" || session.providerId === providerFilter),
-        );
-
-      // 按时间排序
-      return matchedSessions.sort((a, b) => {
-        const aTs = a.lastActiveAt ?? a.createdAt ?? 0;
-        const bTs = b.lastActiveAt ?? b.createdAt ?? 0;
-        return bTs - aTs;
-      });
+          ({ session, text }) =>
+            allowed(session) && terms.every((term) => text.includes(term)),
+        )
+        .map(({ session }) => session);
     },
-    [index, providerFilter, sessions],
+    [sessions, getRecords, providerFilter, providerIds],
   );
 
   return useMemo(() => ({ search }), [search]);

@@ -49,7 +49,8 @@ Hermes 记忆页切换两个文件时保留各自草稿，保存只针对当前�
 | `GET /api/usage/first-date` | 同上的应用、供应商、模型筛选，返回最早有用量的本地日期 `YYYY-MM-DD` 或 `null` |
 | `GET /api/usage/exchange-rates` | 返回 `{rates, fetchedAt, source}`：1 美元折多少 CNY / EUR / JPY / TWD / TRY；两个源都失败时返回错误 |
 | `POST /api/sessions/content-index/sync` | 在后台把正文索引同步到当前会话列表，立即返回 `{running, processed, total}`；已在同步时只排一次重跑；功能关闭时不碰磁盘 |
-| `POST /api/sessions/content-search` | `{query, providerIds?, limit?}`；按会话聚合返回 `{hits, status}`，每个命中带最多 3 条摘录（`messageIndex`、`text`、UTF-16 高亮范围）与命中消息数；`limit` 最多 200 |
+| `POST /api/sessions/content-search` | `{query, providerIds?, limit?, requestId?}`；按会话聚合返回 `{hits, status}`，每个命中带最多 3 条摘录（`messageIndex`、`text`、UTF-16 高亮范围）与命中消息数；`limit` 最多 200；索引打开或查询失败时返回错误而不是空结果；带 `requestId` 的查询可被取消（取消后返回错误 `Session content search cancelled`），请求连接断开时后台查询也随之取消 |
+| `POST /api/sessions/content-search/cancel` | `{requestId}`；取消对应的正文搜索，返回 `true`；取消先于搜索请求到达时也会记住这个 id |
 | `DELETE /api/sessions/content-index` | 删除正文索引文件，返回 `true` |
 
 测试使用临时目录、内存数据库、本地 HTTP 夹具和浏览器全 API mock。真实账号登录、工具安装、跨平台编译、全量测试、发布构建和 Docker 验证不包含在本轮验收内。

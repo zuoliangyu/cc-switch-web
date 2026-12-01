@@ -225,6 +225,9 @@ export const handlers = [
     },
   ),
 
+  http.post(`${RUNTIME_ENDPOINT}/cancel_session_content_search`, () =>
+    success(true),
+  ),
   http.post(`${RUNTIME_ENDPOINT}/clear_session_index`, () => success(true)),
 
   http.post(`${RUNTIME_ENDPOINT}/list_profiles`, () =>

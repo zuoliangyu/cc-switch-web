@@ -28,18 +28,45 @@ pub async fn sync_session_index_internal() -> Result<session_manager::search::In
     .map_err(|e| format!("Failed to sync session index: {e}"))
 }
 
-/// 在消息正文里搜索，按会话聚合；`providerIds` 为空时不按应用过滤
+/// 取消一次正文搜索（对应上游的 `cancel_session_content_search` 命令）。取消可能先于
+/// 搜索请求到达，后端会记住最近一批这样的 id。
+pub fn cancel_session_content_search_internal(requestId: &str) {
+    session_manager::search::cancel_search(requestId);
+}
+
+/// 请求处理被丢弃（Web：浏览器中止 fetch、连接断开）时顺带取消后台搜索；
+/// 正常返回前解除，不影响同 id 的后续请求。
+struct CancelSearchOnDrop(Option<String>);
+
+impl Drop for CancelSearchOnDrop {
+    fn drop(&mut self) {
+        if let Some(id) = self.0.take() {
+            session_manager::search::cancel_search(&id);
+        }
+    }
+}
+
+/// 在消息正文里搜索，按会话聚合；`providerIds` 为空时不按应用过滤。
+/// `requestId` 用来在发起新查询时取消旧的（见 [`cancel_session_content_search_internal`]）。
 pub async fn search_session_content_internal(
     query: String,
     providerIds: Option<Vec<String>>,
     limit: Option<usize>,
+    requestId: Option<String>,
 ) -> Result<session_manager::search::ContentSearchResult, String> {
     let limit = limit
         .unwrap_or(session_manager::search::DEFAULT_LIMIT)
         .min(session_manager::search::DEFAULT_LIMIT);
-    spawn_blocking(move || session_manager::search::search(&query, providerIds, limit))
-        .await
-        .map_err(|e| format!("Failed to search session content: {e}"))
+    let requestId = requestId.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let mut guard = CancelSearchOnDrop(Some(requestId.clone()));
+    let request = session_manager::search::begin_search(requestId);
+    let result = spawn_blocking(move || {
+        session_manager::search::search(&query, providerIds, limit, request)
+    })
+    .await
+    .map_err(|e| format!("Failed to search session content: {e}"));
+    guard.0 = None;
+    result?
 }
 
 /// 删除会话正文索引文件（关闭「搜索消息正文」时调用）
@@ -106,4 +133,19 @@ pub async fn delete_sessions_internal(
     spawn_blocking(move || session_manager::delete_sessions(&items))
         .await
         .map_err(|e| format!("Failed to delete sessions: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn content_search_accepts_cancellation_before_its_first_poll() {
+        let request_id = uuid::Uuid::new_v4().to_string();
+        cancel_session_content_search_internal(&request_id);
+        let error = search_session_content_internal("的".into(), None, None, Some(request_id))
+            .await
+            .unwrap_err();
+        assert_eq!(error, "Session content search cancelled");
+    }
 }

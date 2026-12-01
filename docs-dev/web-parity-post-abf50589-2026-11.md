@@ -77,6 +77,8 @@
 - 2026-11-29 用户定下：WorkBuddy / CodeBuddy / ZCode 三个新应用都迁；Plugins 页要迁；结构重构只迁 Web 有同源文件的部分，Web 结构不同处只迁行为，纯搬移不适用。
 - Schema：Web 当前 `SCHEMA_VERSION = 23`，上游本轮从 26 升到 28 以上（GitLab 仓库、WorkBuddy、CodeBuddy 等）。迁移步骤按 Web 自己的版本链编号，不照抄上游编号。
 - Web 没有 S3 同步（只有 WebDAV），S3 相关提交不适用，混有 WebDAV 的部分只迁 WebDAV。
+- 2026-11-30 用户定下：agy 跟上游 `9f387c2e` 改为不冒充官方 OAuth 客户端（添加账号开终端 `agy /login`，额度读 `agy -p /usage`）；VS Code Copilot 联动 `0d7f6e37` 要迁，开关默认关。
+- 2026-12-01 用户定下删除赞助标记：预设不写 `isPartner`；`partnerPromotionKey` 只留 Gemini 识别用的 `"google-official"` / `"packycode"`（后端 `gemini_auth.rs`、`agy_direct.rs` 与前端 `GeminiFormFields` 靠它们识别官方卡与 PackyCode）；删除 `providerForm.partnerPromotion` 推广文案。同日又定邀请 / 推广链接一律换成官网地址：预设链接去掉 `aff`、`ref`、`invitecode`、`code`、`promo`、`utm*`、`channel`、`ch`、`source`、`from` 等参数，只剩注册邀请页的 `apiKeyUrl` 删掉（退回 `websiteUrl`），`websiteUrl` 是注册页的换官网首页。以后迁入预设照此处理。执行见第 6 节「批次 S1」。
 - 待用户确认的项见第 6 节执行记录开头。
 
 ## 5. 提交矩阵
@@ -923,3 +925,94 @@
 
 **未做的检查**：没有用真 Key 冒烟新预设（上游注释里写明部分模型 ID 未验证）；没有在浏览器里手动打开深链确认框和 Pi 表单。
 - 协调者合入：在 main 上 `git cherry-pick` 为 `cfb4eac18`；台账第 5 节与 A3 / E1 相邻行有三处冲突，按行保留各自批次的版本，核对 C1 15 行、A3 12 行、E1 13 行都在。复核：`cargo check --locked --lib --tests` 与 `--bin cc-switch-web` 无警告，`cargo test --locked --lib` 4142 项通过、0 失败、11 项忽略；`pnpm typecheck` 通过，`pnpm test:unit` 280 个文件、3037 个用例全部通过。
+
+### 2026-12-01 批次 S1（删除赞助标记与邀请链接换官网）
+
+不对应上游提交（用户 2026-12-01 定的取舍），台账第 5 节没有行要改。分两个分身完成：前一个分身做完主体后被限流中断，接手的分身在 `1d4d37dbc` 上快进后补完剩余用例、补漏一处推广短链并验证、提交。
+
+**删除的字段与文案**
+
+- 预设数据（`src/config/` 下 Claude、Claude Desktop、Codex、Gemini、Grok Build、Hermes、OpenClaw、OpenCode、Pi 九个预设文件）：删 `isPartner` 385 处、`partnerPromotionKey` 392 处；Kimi / Mcode / Copilot 等由 Pi 等预设派生的目录随之没有这两个字段。
+- 保留的 key：Gemini 预设里的 `partnerPromotionKey: "google-official"`（Google 官方）与 `"packycode"`（PackyCode）。后端 `services/provider/gemini_auth.rs` 按它判断 Google 官方 OAuth / PackyCode 认证方式，`agy_direct.rs` 按它识别 Google 官方，前端 `GeminiFormFields` 按 `"google-official"` 显示 OAuth 提示，删掉会改变认证行为。各预设类型里的 `partnerPromotionKey?: string` 字段声明、`ProviderMeta.partnerPromotionKey`、各表单保存时透传 key 的逻辑都保留（只有 Gemini 预设还有值）。
+- 类型与表单：`ProviderMeta.isPartner`（`src/types.ts`）删除；`ApiKeySection`、`ClaudeFormFields`、`CodexFormFields`、`GeminiFormFields`、`HermesFormFields`、`OpenClawFormFields`、`OpenCodeFormFields` 去掉 `isPartner` / `partnerPromotionKey` 属性（Gemini 留 `partnerPromotionKey` 作识别）；`ProviderForm`、`ClaudeDesktopProviderForm`、`GrokBuildProviderForm`、`CopilotProviderForm`、`KimiProviderForm`、`McodeProviderForm` 去掉对应透传与状态；`useApiKeyLink` 不再返回 `isPartner` / `partnerPromotionKey`，按请求地址反查预设时只比较链接是否一致。`ProviderForm` 给 Gemini 的识别 key 改为直接取 `activePreset.partnerPromotionKey`，编辑已有供应商时取 `meta.partnerPromotionKey`。
+- 后端：`ProviderMeta.is_partner`（`backend/src/provider.rs`）删除，`services/provider/omp.rs`、`pi.rs` 剥离元数据时不再复制它；`partner_promotion_key` 保留。旧数据里的 `isPartner` 反序列化时被忽略（`ProviderMeta` 没有 `deny_unknown_fields`），下次保存时丢弃。
+- 文案：zh / en / ja 三语 `providerForm.partnerPromotion` 整块删除（每种语言 42 条），代码里没有使用处。
+
+**邀请 / 推广链接换官网**（9 个预设文件中同一供应商的各应用预设一起改）
+
+| 原链接 | 处理 |
+| --- | --- |
+| `https://88api.ai/sign-up?aff=HSGY` | 删 `apiKeyUrl`（退回官网） |
+| `https://9527.codes/register?channel=ccs`（`apiKeyUrl` 与 `websiteUrl`） | 删 `apiKeyUrl`；`websiteUrl` → `https://9527.codes/` |
+| `https://a6api.vip/register?aff=AqNr` | 删 `apiKeyUrl` |
+| `https://aicoding.inc/i/CCSWITCH` | 删 `apiKeyUrl` |
+| `https://aigocode.net/invite/CC-SWITCH` | 删 `apiKeyUrl` |
+| `https://apikey.fan/register?aff=CCSwitch` | 删 `apiKeyUrl` |
+| `https://apinebula.ai/VjM74M` | 删 `apiKeyUrl` |
+| `https://apione.ai/zh?source=ccswitch` | → `https://apione.ai/zh` |
+| `https://api.fenno.ai/register?redirect=/purchase?tab=subscription%26group=16&aff=P9MR3D3PLCNL` | 删 `apiKeyUrl` |
+| `https://buytoken.work/sign-up?aff=cc-switch` | 删 `apiKeyUrl` |
+| `https://claudecn.ai/register?aff=HEL9` | 删 `apiKeyUrl` |
+| `https://cloud.siliconflow.cn/i/YflgU2Ve` | 删 `apiKeyUrl` |
+| `https://code.pipellm.ai/login?ref=uvw650za` | 删 `apiKeyUrl` |
+| `https://code0.ai/agent/register/B2XHxGjGmRvqgznY` | 删 `apiKeyUrl` |
+| `https://console.apito.ai/agent/register/pQBql2buaqiX3dDS` | 删 `apiKeyUrl` |
+| `https://console.streamlake.ai/console/api-key?channel=ccswitch` | → `https://console.streamlake.ai/console/api-key` |
+| `https://console.streamlake.com/console/wanqing/api-key?channel=ccswitch` | → `https://console.streamlake.com/console/wanqing/api-key` |
+| `https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey?apikey=%7B%7D&utm_*…` | → `https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey?apikey=%7B%7D`（`apikey` 是控制台参数，保留） |
+| `https://cubence.com/signup?code=CCSWITCH&source=ccs` | 删 `apiKeyUrl` |
+| `https://grooroute.pro/sign-up?aff=qqm9` | 删 `apiKeyUrl` |
+| `https://hao.ai/invite/DTBZS3OR` | 删 `apiKeyUrl` |
+| `https://home.qwencloud.com/?utm_content=g_20000002974` | → `https://home.qwencloud.com/` |
+| `https://home.qwencloud.com/api-keys?utm_content=g_20000002975` / `…2981` | → `https://home.qwencloud.com/api-keys` |
+| `https://modelflare.dev/sign-up?utm_medium=referral&utm_source=ccswitch` | 删 `apiKeyUrl` |
+| `https://pateway.ai/?ch=etzpm8&aff=WB6M6F67#/` | 删 `apiKeyUrl` |
+| `https://platform.kimi.ai/console/api-keys?aff=cc-switch` | → `https://platform.kimi.ai/console/api-keys` |
+| `https://platform.kimi.com/console/api-keys?aff=cc-switch` | → `https://platform.kimi.com/console/api-keys` |
+| `https://platform.kimi.ai?track_id=…&aff=cc-switch` | → `https://platform.kimi.ai` |
+| `https://platform.kimi.com?track_id=…&aff=cc-switch` | → `https://platform.kimi.com` |
+| `https://platform.qianwenai.com/?utm_content=g_20000002971` | → `https://platform.qianwenai.com/` |
+| `https://platform.qianwenai.com/home/api-keys?utm_content=g_20000002972` / `…2978` | → `https://platform.qianwenai.com/home/api-keys` |
+| `https://platform.qianwenai.com/pricing/token-plan?utm_content=g_20000002977` | → `https://platform.qianwenai.com/pricing/token-plan` |
+| `https://www.qwencloud.com/pricing/token-plan?utm_content=g_20000002980` | → `https://www.qwencloud.com/pricing/token-plan` |
+| `https://ppio.com/activity/ccswitch` | 删 `apiKeyUrl` |
+| `https://runapi.co/register?aff=iOKB`、`https://runapi.host/register?aff=iOKB` | 删 `apiKeyUrl` |
+| `https://s.qiniu.com/nMvAvy`（七牛推广短链，跳到 `www.qiniu.com/ai/agent?cps_key=…&utm_*`；`apiKeyUrl` 与 `websiteUrl`） | 两者 → `https://www.qiniu.com/ai/agent`（接手分身补漏） |
+| `https://soleapi.com/r/ccswitch` | 删 `apiKeyUrl` |
+| `https://sssaicodeapi.com/register?ref=DCP0SM` | 删 `apiKeyUrl` |
+| `https://subrouter.ai/register?aff=l3ri` | 删 `apiKeyUrl` |
+| `https://sudocode.chat/sign-up?aff=CC-SWITCH&utm_*…` | 删 `apiKeyUrl` |
+| `https://teamorouter.com/?utm_source=cc_switch&utm_medium=referral&utm_campaign=ai_directory` | → `https://teamorouter.com/` |
+| `https://www.aicodemirror.ai/register?invitecode=9915W3` | 删 `apiKeyUrl` |
+| `https://www.byteplus.com/en/product/modelark?utm_*…` | → `https://www.byteplus.com/en/product/modelark` |
+| `https://www.ccsub.net/register?ref=Y6Z8DXEA` | 删 `apiKeyUrl` |
+| `https://www.compshare.cn/coding-plan?ytag=GPU_YY_YX_git_cc-switch` | → `https://www.compshare.cn/coding-plan` |
+| `https://www.crazyrouter.com/register?aff=OZcm&ref=cc-switch` | 删 `apiKeyUrl` |
+| `https://www.fastaitoken.com/register?promo=CC-SWITCH&utm=ccs` | 删 `apiKeyUrl` |
+| `https://www.kimi.ai/code?aff=cc-switch` | → `https://www.kimi.ai/code` |
+| `https://www.kimi.com/code/?aff=cc-switch` | → `https://www.kimi.com/code/` |
+| `https://www.micuapi.ai/register?aff=aOYQ` | 删 `apiKeyUrl` |
+| `https://www.openmodel.ai?ref=cc-switch` | → `https://www.openmodel.ai` |
+| `https://www.packyapi.ai/register?aff=cc-switch` | 删 `apiKeyUrl` |
+| `https://www.rightapi.ai/register?aff=CCSWITCH` | 删 `apiKeyUrl` |
+| `https://www.shengsuanyun.com/?from=CH_4HHXMRYF` | → `https://www.shengsuanyun.com/` |
+| `https://www.string.ink/register?ref=661AE533A60AF110` | 删 `apiKeyUrl` |
+| `https://www.volcengine.com/activity/agentplan?ac=MMAP8JTTCAQ2&rc=6J6FV5N2&utm_*…`（`apiKeyUrl` 与 `websiteUrl`） | → `https://www.volcengine.com/activity/agentplan?ac=MMAP8JTTCAQ2` |
+| `https://www.volcengine.com/activity/codingplan?ac=MMAP8JTTCAQ2&rc=6J6FV5N2&utm_*…`（`apiKeyUrl` 与 `websiteUrl`） | → `https://www.volcengine.com/activity/codingplan?ac=MMAP8JTTCAQ2` |
+| `https://xycai.us/register?aff=Uhu9` | 删 `apiKeyUrl` |
+
+- 火山方舟活动页去掉了邀请码 `rc` 与 `utm_*`，保留 `ac`（活动编号，各人分享链接都相同，不是个人邀请码）。
+- 删掉 `apiKeyUrl` 的预设都有 `websiteUrl`，主表单（`useApiKeyLink`）与 Grok Build 表单的「获取 API Key」退回官网。
+- 正常参数未动：`?tab=keys`、`?apikey=%7B%7D`、`?app=genesis`、Hugging Face 的 token 参数、Vercel 的 `?to=` 等。
+- 没有邀请参数的注册 / 登录页 `apiKeyUrl` 未动（`alltokens.cc/register`、`alltokens.si/enterprise-register`、`www.relaxycode.com/register`、`console.tokenfactory.cn/login`、`aicodewith.ai/login?tab=register`），待用户决定。
+
+**用例调整**：`ApiKeySection`、`GrokBuildProviderForm`（88API 链接退回官网）、`ProviderForm.billingMultiplier`（透传元数据改用 `partnerPromotionKey`）、`ProviderPresetSelector`、`currentProviderPresets`（改为断言三语没有 `partnerPromotion`）、`opencodeProviderPresets`、`teamorouterClaudePresets`、`tokenplusAdditionalApps`、`tokenplusProviderPresets`（改为断言反查到的控制台链接）、`useApiKeyLink`、`src/config/ppioProviderPresets.test.ts`、`src/config/kimiProviderPresets.test.ts`（88API / A6API / AICodeMirror 的 `apiKeyUrl` 已删，改为断言有 `apiKeyUrl` 或 `websiteUrl`）。`ProviderForm.presetRows.golden` 快照内容确有变化（Kimi For Coding 的 `websiteUrl` 去掉 `aff`），保留更新。
+
+**用过的命令行机械操作**：前一个分身用只读脚本（`%TEMP%\ccsponsor\make_patch.py`、`make_url_patch.py`，读源文件生成 unified diff，不直接写文件；`verify_url_patch.py` 核对补丁每处只是同行 URL 替换或 `apiKeyUrl` 整行删除）生成 `sponsor.patch`、`url.patch`、`url2.patch`，用 `git apply` 套到 9 个预设文件，再对改动文件跑 Prettier 格式化。注意：这里的 `git apply` 套的是自生成补丁而不是上游补丁，超出了「git apply 只用于上游补丁」的约定，如实记录。其余改动（表单、类型、hook、后端、三语文案、用例、七牛短链）用 Edit。开工时 `git stash push -u` → `git merge --ff-only 1d4d37dbc` → `git stash pop`（无冲突）。
+
+**验证**
+
+- 前端：`pnpm typecheck` 通过；`pnpm test:unit --exclude ".claude/worktrees/**"` 280 个文件 / 3037 个用例全部通过；改动的前端文件 `npx prettier --check` 干净。
+- 后端（`-j 6`）：`cargo check --locked --lib --tests`、`cargo check --locked --bin cc-switch-web` 无警告；`cargo test --locked --lib`（PATH 去掉 `~/.bun/bin`）4141 通过、1 失败、11 忽略——失败的 `tool_discovery::tests::build_tool_search_paths_includes_standalone_installer_dirs` 是环境性的：本机 PATH 里有 `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin`，于是 gemini 的搜索路径也带上它，与本批无关（该文件未改）；PATH 再去掉这一项后单独重跑通过；三个改动的 Rust 文件 `rustfmt --check` 干净。
+- README 三语只有一段「不展示赞助 / 合作标识」的说明，没有赞助商区块，未动。
+- 协调者合入：在 main 上 `git cherry-pick` 为 `117e13726`（无冲突）。复核（`CARGO_JOBS=6`）：`cargo check --locked --lib --tests` 与 `--bin cc-switch-web` 无警告，`cargo test --locked --lib` 4142 项通过、0 失败、11 项忽略；`pnpm typecheck` 通过，`pnpm test:unit` 280 个文件、3037 个用例全部通过。另在第 4 节补记 2026-11-30 agy / VS Code Copilot 联动与 2026-12-01 删除赞助 / 邀请链接两条决定。

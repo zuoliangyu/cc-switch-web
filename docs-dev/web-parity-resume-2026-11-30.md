@@ -9,13 +9,21 @@
 - 最后一次复核（A1 + D1 合入后）：后端 `cargo test --locked --lib` 3981 项通过、0 失败，编译检查无警告；前端 Vitest 被暂停时的停止操作中断（日志最后是「Worker exited unexpectedly」，没有结果汇总行），**明天第一件事是重跑前端复核**：`bash $TEMP/ccscripts/verify.sh --frontend`。
 - 台账第 6 节还没贴 A1、D1 的执行记录：在 `%TEMP%\ccparity\records\A1.md`、`D1.md`，复核通过后用编辑工具贴进第 6 节末尾，并更新第 3 节 A、D 行的状态。
 
+## 2026-12-01 进展
+
+- 前端复核已重跑：`pnpm typecheck` 通过，Vitest 275 个文件、2959 个用例全部通过。
+- A1、D1 执行记录已贴进台账第 6 节，第 3 节 A、D 行已更新（`0983e07d3`）。
+- 已派新分身接手 B2 / A2 / D2 半成品：各自 stash → 快进到 `0983e07d3` → stash pop，再逐项核对、做完、在 worktree 分支提交；执行记录写 `%TEMP%\ccparity\records\{B2,A2,D2}.md`。三批原派活说明可从上一次会话记录（`9cab19db-…jsonl`）里的 Agent 调用找到。
+
 ## 停下的三个并行批次（都没提交，工作区里是半成品）
+
+worktree 都在主仓库下的 `.claude/worktrees/` 里（下表原先写成 `~/.claude-23dbb85f/worktrees/`，有误）。
 
 | 批次 | worktree | 起点 | 做到哪 |
 | --- | --- | --- | --- |
-| B2 用量 / 价格（13 项） | `~/.claude-23dbb85f/worktrees/agent-a92880c5d079055d1` | `6d1acbb44` | 17 个文件有改动，正在给 `log_usage_internal` 的测试调用补 `Decimal::ONE`（`b044f4b0` 参考成本倍率） |
-| A2 代理（13 项） | `~/.claude-23dbb85f/worktrees/agent-aba0a2724a934a27c` | `ec62ea333` | 14 个文件有改动，正在做 `f7002d1e` + `aa11bfc2` |
-| D2 账号（11 项） | `~/.claude-23dbb85f/worktrees/agent-a51738f4a625d3fed` | `ec62ea333` | 17 个文件有改动，正在给 `windows-sys` 加 Windows 凭据特性（`a6f0101b`） |
+| B2 用量 / 价格（13 项） | `.claude/worktrees/agent-a92880c5d079055d1` | `6d1acbb44` | 17 个文件有改动，正在给 `log_usage_internal` 的测试调用补 `Decimal::ONE`（`b044f4b0` 参考成本倍率） |
+| A2 代理（13 项） | `.claude/worktrees/agent-aba0a2724a934a27c` | `ec62ea333` | 14 个文件有改动，正在做 `f7002d1e` + `aa11bfc2` |
+| D2 账号（11 项） | `.claude/worktrees/agent-a51738f4a625d3fed` | `ec62ea333` | 17 个文件有改动，正在给 `windows-sys` 加 Windows 凭据特性（`a6f0101b`） |
 
 这三个分身的上下文已随会话结束，接着做有两种办法：
 

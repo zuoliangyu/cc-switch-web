@@ -55,8 +55,9 @@ const CLAUDE_TAKEOVER_HAIKU_MODEL: &str = "claude-haiku-4-5";
 const CLAUDE_TAKEOVER_SONNET_MODEL: &str = "claude-sonnet-5";
 const CLAUDE_TAKEOVER_OPUS_MODEL: &str = "claude-opus-5";
 const CLAUDE_TAKEOVER_FABLE_MODEL: &str = "claude-fable-5";
-// 写给 Claude Code 时沿用文档示例的大写形式；解析侧大小写不敏感。
-const CLAUDE_ONE_M_MARKER_FOR_CLIENT: &str = "[1M]";
+// 写给 Claude Code 时用官方文档的小写形式（`opus[1m]`）；解析侧大小写不敏感，旧配置里的
+// `[1M]` 仍然认（上游 5909b050，#9757）。
+const CLAUDE_ONE_M_MARKER_FOR_CLIENT: &str = "[1m]";
 
 /// Claude Live 配置接管时的 token 注入策略（跟随上游 cc-switch 61e68d75）。
 ///
@@ -3922,7 +3923,7 @@ base_url = \"https://old.example/v1\"
         assert_env_str(
             env,
             "ANTHROPIC_DEFAULT_SONNET_MODEL",
-            Some("claude-sonnet-5[1M]"),
+            Some("claude-sonnet-5[1m]"),
         );
         assert_env_str(
             env,
@@ -3932,7 +3933,7 @@ base_url = \"https://old.example/v1\"
         assert_env_str(
             env,
             "ANTHROPIC_DEFAULT_OPUS_MODEL",
-            Some("claude-opus-5[1M]"),
+            Some("claude-opus-5[1m]"),
         );
         assert_env_str(
             env,

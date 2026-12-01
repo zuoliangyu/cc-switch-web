@@ -138,7 +138,7 @@ describe("按打开的那格选表单布局（Claude Code）", () => {
     expect(values.meta?.stackModels).toEqual([
       { model: "m-s", displayName: "Model S", oneM: true },
     ]);
-    expect(settings.env.ANTHROPIC_MODEL).toBe("m-s[1M]");
+    expect(settings.env.ANTHROPIC_MODEL).toBe("m-s[1m]");
     expect(settings.env.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe("m-s[1M]");
   });
 

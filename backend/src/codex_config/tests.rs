@@ -4336,3 +4336,32 @@ fn codex_cli_candidates_try_the_newest_desktop_version_first() {
 
     assert_eq!(candidates, vec![newer, older]);
 }
+
+#[test]
+fn desktop_cli_versions_come_from_the_bundled_package_and_version_dirs() {
+    let temp_home = tempfile::tempdir().expect("create temp home");
+    let applications = temp_home.path().join("Applications");
+    let package = applications
+        .join("ChatGPT.app")
+        .join(CODEX_DESKTOP_CLI_PACKAGE_IN_BUNDLE);
+    std::fs::create_dir_all(package.parent().unwrap()).unwrap();
+    std::fs::write(&package, r#"{"version":"0.169.0-alpha.11.1","target":"x"}"#).unwrap();
+    // 旧结构没有包描述：不算，也不报错。
+    create_cli_candidate(&desktop_cli(
+        &applications,
+        "Codex.app",
+        CODEX_DESKTOP_CLI_IN_BUNDLE[1],
+    ));
+
+    // 本机 /Applications 里真装着的桌面版也会读到，只看临时 home 里的这一份。
+    let versions = codex_desktop_cli_versions_in(temp_home.path());
+    assert!(versions.contains(&"0.169.0-alpha.11.1".to_string()));
+
+    let bin = temp_home.path().join("bin");
+    create_cli_candidate(&bin.join("0.169.0").join("codex.exe"));
+    std::fs::create_dir_all(bin.join("logs")).unwrap();
+    assert_eq!(
+        codex_cli_version_dir_names(&bin, "codex.exe"),
+        vec!["0.169.0".to_string()]
+    );
+}

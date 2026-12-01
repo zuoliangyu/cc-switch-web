@@ -60,7 +60,7 @@ pub(crate) use stream_check::*;
 pub(crate) use subscription::*;
 pub(crate) use sync_support::*;
 #[cfg(not(target_os = "windows"))]
-pub(crate) use tool_management::tool_discovery::{login_shell_path, merge_path_segments};
+pub(crate) use tool_management::tool_discovery::{cached_login_shell_path, merge_path_segments};
 pub(crate) use tool_management::tool_version::local_tool_version;
 pub(crate) use tool_management::{
     decode_command_output, detected_tool_command, run_detected_tool_command_with_timeout,

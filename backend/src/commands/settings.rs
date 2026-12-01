@@ -39,6 +39,8 @@ pub fn save_settings_internal(
     let merged = merge_settings_for_save(settings, &existing);
     let unify_changed = merged.unify_codex_session_history != existing.unify_codex_session_history;
     let unify_enabled = merged.unify_codex_session_history;
+    let preserve_login_changed = merged.preserve_codex_official_auth_on_switch
+        != existing.preserve_codex_official_auth_on_switch;
     let content_search_disabled =
         existing.session_content_search_enabled && !merged.session_content_search_enabled;
     crate::settings::update_settings(merged).map_err(|e| e.to_string())?;
@@ -47,6 +49,22 @@ pub fn save_settings_internal(
     if content_search_disabled {
         if let Err(error) = crate::session_manager::search::clear() {
             log::warn!("关闭正文搜索后删除会话正文索引失败: {error}");
+        }
+    }
+    // 「非接管切换时保留官方登录」只影响直连切到第三方：当前就是直连第三方时立即重写，
+    // 不必先切回官方卡再切回来；失败回滚（上游 f6423b5d）。
+    if preserve_login_changed {
+        if let Err(err) = crate::services::provider::reapply_current_codex_third_party_live(state) {
+            log::warn!("「非接管切换时保留官方登录」变更后重写 Codex 配置失败，回滚设置: {err}");
+            let mut rollback = crate::settings::get_settings();
+            rollback.preserve_codex_official_auth_on_switch =
+                existing.preserve_codex_official_auth_on_switch;
+            if let Err(rollback_err) = crate::settings::update_settings(rollback) {
+                log::error!("回滚「非接管切换时保留官方登录」设置失败: {rollback_err}");
+            }
+            return Err(format!(
+                "「非接管切换时保留官方登录」未生效（Codex 配置重写失败） (\"Keep official login for direct switches\" did not take effect: rewriting the Codex config failed): {err}"
+            ));
         }
     }
     if unify_changed {

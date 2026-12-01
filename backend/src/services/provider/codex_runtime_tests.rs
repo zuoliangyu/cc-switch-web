@@ -280,6 +280,49 @@ fn native_login_stashes_and_restores_in_same_operation() {
         login
     );
 }
+/// 当前是直连第三方时关掉「非接管切换时保留官方登录」：立即把官方登录暂存走、
+/// `requires_openai_auth` 改成 false，不必先切回官方卡再切回来（上游 f6423b5d，#9367）。
+#[test]
+#[serial]
+fn turning_off_login_preservation_reapplies_the_current_third_party_codex_provider() {
+    let f = Fixture::new();
+    let state = &f.state;
+    let mut settings = get_settings();
+    settings.preserve_codex_official_auth_on_switch = true;
+    update_settings(settings).unwrap();
+    seed("model = 'gpt-5.4'\n");
+    let login = json!({"auth_mode":"chatgpt","OPENAI_API_KEY":null,"tokens":{"id_token":crate::codex_config::test_codex_id_token("native"),"access_token":"oauth-token","refresh_token":"native-refresh","account_id":"acct-1"}});
+    crate::config::write_json_file_private(&crate::codex_config::get_codex_auth_path(), &login)
+        .unwrap();
+    state
+        .db
+        .save_provider(&AppType::Codex, &row("third-party"))
+        .unwrap();
+    ProviderService::switch(state, AppType::Codex, "third-party").unwrap();
+
+    let requires_openai_auth = || {
+        let doc: toml::Value = toml::from_str(&live_text()).unwrap();
+        doc.get("model_providers")
+            .and_then(|v| v.get("custom"))
+            .and_then(|v| v.get("requires_openai_auth"))
+            .and_then(|v| v.as_bool())
+    };
+    assert_eq!(requires_openai_auth(), Some(true));
+    assert!(crate::codex_config::get_codex_auth_path().exists());
+
+    update_settings(AppSettings::default()).unwrap();
+    let reapplied = super::reapply_current_codex_third_party_live(state).unwrap();
+
+    assert!(
+        reapplied,
+        "the current direct third-party provider is rewritten"
+    );
+    assert_eq!(requires_openai_auth(), Some(false));
+    assert!(
+        !crate::codex_config::get_codex_auth_path().exists(),
+        "the official login is stashed away instead of staying next to the third-party route"
+    );
+}
 #[test]
 #[serial]
 fn interrupted_publish_recovers_all_files_and_pointer() {

@@ -158,6 +158,34 @@ pub fn reapply_current_codex_official_live(state: &AppState) -> Result<bool, App
     Ok(true)
 }
 
+/// 「非接管切换时保留官方登录」开关变更后，立即按新开关重写当前直连的第三方 Codex 供应商：
+/// 关掉时把 `auth.json` 里的官方登录暂存走、`requires_openai_auth` 改写成 false，和重新切换
+/// 一次一样，不必先切回官方卡再切回来（上游 f6423b5d，#9367）。开关只管直连切到第三方：
+/// 代理模式、当前是官方卡或没有当前供应商时为 no-op。
+pub fn reapply_current_codex_third_party_live(state: &AppState) -> Result<bool, AppError> {
+    let _service = futures::executor::block_on(crate::mode::controller::lock_service());
+    let _app = futures::executor::block_on(state.proxy_service.lock_switch_for_app("codex"));
+    crate::mode::operation::settle(&state.db, "codex")?;
+    if crate::mode::current::is_proxy(&AppType::Codex) {
+        return Ok(false);
+    }
+    let Some(current_id) = crate::mode::current::provider_for(
+        &state.db,
+        &AppType::Codex,
+        crate::mode::current::Purpose::Direct,
+    )?
+    else {
+        return Ok(false);
+    };
+    let Some(provider) = state.db.get_provider_by_id(&current_id, &AppType::Codex)? else {
+        return Ok(false);
+    };
+    if codex_direct::is_official(&provider) {
+        return Ok(false);
+    }
+    sync_live_for_provider_respecting_takeover(state, &AppType::Codex, &provider)
+}
+
 /// 本地代理当前是否持有该应用的 live 文件，返回 (是否接管, 是否存在备份)（上游 926af949）。
 ///
 /// 单独一条备份记录不是接管证据：崩溃或恢复失败都会留下残留备份；中断的
@@ -1335,6 +1363,7 @@ base_url = "http://localhost:8080"
             value,
             json!({
                 "env": {
+                    "CLAUDE_CODE_SUBAGENT_MODEL_FORCE": "1",
                     "CLAUDE_CODE_USE_POWERSHELL_TOOL": "1",
                     "CLAUDE_CODE_ATTRIBUTION_HEADER": "0",
                     "DISABLE_TELEMETRY": "1"

@@ -188,9 +188,10 @@ describe("ClaudeFormFields role-based model mapping", () => {
     // 行序：Sonnet、Opus、Fable、Haiku、Subagent，最后是兜底模型
     fireEvent.click(checkboxes[0]);
 
+    // 写出用官方文档的小写形式（上游 5909b050，#9757）
     expect(onModelChange).toHaveBeenCalledWith(
       "ANTHROPIC_DEFAULT_SONNET_MODEL",
-      "claude-sonnet[1M]",
+      "claude-sonnet[1m]",
     );
   });
 

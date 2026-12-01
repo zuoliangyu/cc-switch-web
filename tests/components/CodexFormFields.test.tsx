@@ -110,6 +110,8 @@ describe("CodexFormFields", () => {
           onPromptCacheRoutingChange={vi.fn()}
           modelName="gpt-5.5"
           onModelNameChange={vi.fn()}
+          catalogModels={[{ model: "gpt-5.5" }]}
+          onCatalogModelsChange={vi.fn()}
           officialSpeedTiers={false}
           onOfficialSpeedTiersChange={onOfficialSpeedTiersChange}
           speedTestEndpoints={[]}
@@ -147,6 +149,89 @@ describe("CodexFormFields", () => {
         name: "codexConfig.officialSpeedTiersLabel",
       }),
     ).toBeNull();
+  });
+
+  // 上游 66817dc2：没有模型列表时不生成目录、保存也不存这个设置（#10000）：开关锁住并说明原因，
+  // 不能让人打开后保存、再进来又是关的。
+  describe("official Fast tier without a model list", () => {
+    function renderSpeedTierForm(catalogModels: { model: string }[]) {
+      const onOfficialSpeedTiersChange = vi.fn();
+      render(
+        <CodexFormFields
+          codexApiKey="sk-test"
+          onApiKeyChange={vi.fn()}
+          category="third_party"
+          shouldShowApiKeyLink={false}
+          websiteUrl="https://example.com"
+          // Web 的高级选项里上游格式与 Fast 档开关只在可测速（有端点）的卡上显示
+          shouldShowSpeedTest
+          codexBaseUrl="https://relay.example/v1"
+          onBaseUrlChange={vi.fn()}
+          isFullUrl={false}
+          onFullUrlChange={vi.fn()}
+          isEndpointModalOpen={false}
+          onEndpointModalToggle={vi.fn()}
+          autoSelect={false}
+          onAutoSelectChange={vi.fn()}
+          apiFormat="openai_responses"
+          onApiFormatChange={vi.fn()}
+          promptCacheRouting="auto"
+          onPromptCacheRoutingChange={vi.fn()}
+          modelName="gpt-5.5"
+          onModelNameChange={vi.fn()}
+          catalogModels={catalogModels}
+          onCatalogModelsChange={vi.fn()}
+          officialSpeedTiers={true}
+          onOfficialSpeedTiersChange={onOfficialSpeedTiersChange}
+          speedTestEndpoints={[]}
+          customUserAgent=""
+          onCustomUserAgentChange={vi.fn()}
+          localProxyHeadersOverride=""
+          onLocalProxyHeadersOverrideChange={vi.fn()}
+          localProxyBodyOverride=""
+          onLocalProxyBodyOverrideChange={vi.fn()}
+        />,
+      );
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: /providerForm.advancedOptionsToggle/,
+        }),
+      );
+      return {
+        toggle: screen.getByRole("switch", {
+          name: "codexConfig.officialSpeedTiersLabel",
+        }),
+        onOfficialSpeedTiersChange,
+      };
+    }
+
+    it("locks the switch and explains why when the card has no model list", () => {
+      const { toggle, onOfficialSpeedTiersChange } = renderSpeedTierForm([]);
+
+      expect(toggle).toBeDisabled();
+      expect(toggle).toHaveAttribute("aria-checked", "false");
+      expect(
+        screen.getByText("codexConfig.officialSpeedTiersNoList"),
+      ).toBeInTheDocument();
+
+      fireEvent.click(toggle);
+      expect(onOfficialSpeedTiersChange).not.toHaveBeenCalled();
+    });
+
+    it("can be toggled once the model list has a model", () => {
+      const { toggle, onOfficialSpeedTiersChange } = renderSpeedTierForm([
+        { model: "gpt-5.5" },
+      ]);
+
+      expect(toggle).toBeEnabled();
+      expect(toggle).toHaveAttribute("aria-checked", "true");
+      expect(
+        screen.queryByText("codexConfig.officialSpeedTiersNoList"),
+      ).toBeNull();
+
+      fireEvent.click(toggle);
+      expect(onOfficialSpeedTiersChange).toHaveBeenCalledWith(false);
+    });
   });
   it("xAI OAuth 模式隐藏凭据和端点，并用绑定账号拉取模型", async () => {
     fetchXaiOauthModelsMock.mockResolvedValueOnce([{ id: "grok-4.5" }]);

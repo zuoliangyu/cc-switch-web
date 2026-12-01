@@ -30,7 +30,7 @@ Codex 的自定义模型目录可在直连模式使用。编辑第三方供应�
 
 第三方预设使用原生 Responses 协议；供应商没有 API Key、却设置 `requires_openai_auth = true` 时会使 Codex 回退到本机登录，因此可以保存为草稿，但不能切换、加入路由或覆盖当前配置。不要为第三方复用官方登录。官方或代理注入 OAuth 的供应商使用各自认证规则。
 
-Claude 表单可拉取托管 ChatGPT 模型，接口为 `GET /api/auth/codex_oauth/models?accountId=...`；账号省略时用默认账号。此接口与生成请求共享 0.159.0 身份。原生官方目录镜像则使用本机 Codex 的实际版本。两套账号与版本来源不可混用。
+Claude 表单可拉取托管 ChatGPT 模型，接口为 `GET /api/auth/codex_oauth/models?accountId=...`；账号省略时用默认账号。此接口与生成请求共享 0.169.0 身份。原生官方目录镜像则使用本机 Codex 的实际版本。两套账号与版本来源不可混用。
 
 ### Web API
 

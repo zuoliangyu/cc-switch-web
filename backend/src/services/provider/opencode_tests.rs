@@ -353,6 +353,38 @@ fn opencode_jsonc_omo_registration_removal_and_failure_rollback() {
     assert_eq!(fs::read_to_string(&fixture.config_path).unwrap(), other);
 }
 
+/// 上游 bd3d3880：启用 OMO 后删不掉 OMO Slim 的配置时，切换本身成功，但要带一条警告。
+#[test]
+#[serial]
+fn switching_omo_variant_warns_when_the_other_variant_config_cannot_be_removed() {
+    use crate::services::omo::SLIM;
+    let fixture = Fixture::new();
+    // 另一个变体的配置位置被一个目录占着，删不掉。
+    let other = fixture
+        .config_path
+        .parent()
+        .unwrap()
+        .join(SLIM.preferred_filename);
+    fs::create_dir_all(other.join("blocker")).unwrap();
+    let mut provider = Provider::with_id(
+        "omo-a".to_string(),
+        "Provider omo-a".to_string(),
+        json!({
+            "agents": { "writer": { "model": "gpt-4o-mini" } },
+            "categories": { "default": ["writer"] },
+            "otherFields": { "theme": "dark" }
+        }),
+        None,
+    );
+    provider.category = Some("omo".to_string());
+    ProviderService::add(&fixture.state, AppType::OpenCode, provider, false).unwrap();
+
+    let result = ProviderService::switch(&fixture.state, AppType::OpenCode, "omo-a")
+        .expect("enabling the variant itself succeeded");
+
+    assert_eq!(result.warnings, vec!["omo_variant_cleanup_failed:omo-a"]);
+}
+
 #[test]
 #[serial]
 fn opencode_raw_fields_survive_import_edit_and_full_config_write() {

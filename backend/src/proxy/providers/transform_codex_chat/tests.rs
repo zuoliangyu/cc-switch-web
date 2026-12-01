@@ -1047,6 +1047,171 @@ fn responses_request_to_chat_normalizes_explicit_null_tool_parameter_type() {
 }
 
 #[test]
+fn responses_request_to_chat_normalizes_null_required_and_preserves_closed_schema() {
+    let input = json!({
+        "model": "gpt-5.4",
+        "tools": [{
+            "type": "function",
+            "name": "search",
+            "parameters": {
+                "type": "object",
+                "properties": {"query": {"type": "string"}},
+                "required": null,
+                "additionalProperties": false
+            }
+        }],
+        "input": "hi"
+    });
+
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
+    let parameters = &result["tools"][0]["function"]["parameters"];
+
+    assert_eq!(parameters["required"], json!([]));
+    assert_eq!(parameters["additionalProperties"], json!(false));
+    assert_eq!(parameters["properties"]["query"]["type"], json!("string"));
+}
+
+#[test]
+fn responses_request_to_chat_adds_required_for_closed_nested_schemas() {
+    let input = json!({
+        "model": "gpt-5.4",
+        "tools": [{
+            "type": "function",
+            "name": "inspect",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "options": {
+                        "type": "object",
+                        "properties": {"verbose": {"type": "boolean"}},
+                        "additionalProperties": false
+                    },
+                    "entries": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {"id": {"type": "string"}},
+                            "required": null,
+                            "additionalProperties": false
+                        }
+                    }
+                },
+                "required": ["options", "entries"]
+            }
+        }],
+        "input": "hi"
+    });
+
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
+    let parameters = &result["tools"][0]["function"]["parameters"];
+
+    assert_eq!(parameters["properties"]["options"]["required"], json!([]));
+    assert_eq!(
+        parameters["properties"]["options"]["additionalProperties"],
+        json!(false)
+    );
+    assert_eq!(
+        parameters["properties"]["entries"]["items"]["required"],
+        json!([])
+    );
+    assert_eq!(
+        parameters["properties"]["entries"]["items"]["additionalProperties"],
+        json!(false)
+    );
+}
+
+#[test]
+fn responses_request_to_chat_sanitizes_schema_combinators_and_defs() {
+    let input = json!({
+        "model": "gpt-5.4",
+        "tools": [{
+            "type": "function",
+            "name": "choose",
+            "parameters": {
+                "type": "object",
+                "oneOf": [{
+                    "type": "object",
+                    "required": null,
+                    "additionalProperties": false
+                }],
+                "$defs": {
+                    "payload": {
+                        "type": "object",
+                        "required": null,
+                        "additionalProperties": false
+                    }
+                }
+            }
+        }],
+        "input": "hi"
+    });
+
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
+    let parameters = &result["tools"][0]["function"]["parameters"];
+
+    assert_eq!(parameters["oneOf"][0]["required"], json!([]));
+    assert_eq!(parameters["oneOf"][0]["additionalProperties"], json!(false));
+    assert_eq!(parameters["$defs"]["payload"]["required"], json!([]));
+    assert_eq!(
+        parameters["$defs"]["payload"]["additionalProperties"],
+        json!(false)
+    );
+}
+
+#[test]
+fn responses_request_to_chat_preserves_valid_and_unconstrained_schemas() {
+    let input = json!({
+        "model": "gpt-5.4",
+        "tools": [{
+            "type": "function",
+            "name": "lookup",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "default": {"required": null}
+                    }
+                },
+                "required": ["query"],
+                "additionalProperties": false
+            }
+        }, {
+            "type": "function",
+            "name": "open_lookup",
+            "parameters": {
+                "type": "object",
+                "properties": {"query": {"type": "string"}}
+            }
+        }],
+        "input": "hi"
+    });
+
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
+    assert_eq!(
+        result["tools"][0]["function"]["parameters"],
+        json!({
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "default": {"required": null}
+                }
+            },
+            "required": ["query"],
+            "additionalProperties": false
+        })
+    );
+    assert_eq!(
+        result["tools"][1]["function"]["parameters"],
+        json!({
+            "type": "object",
+            "properties": {"query": {"type": "string"}}
+        })
+    );
+}
+
+#[test]
 fn responses_request_to_chat_defaults_top_level_one_of_tool_parameters_to_object() {
     let input = json!({
         "model": "gpt-5.4",
@@ -1931,6 +2096,72 @@ fn plain_developer_messages_convert_without_additional_tools_carrier() {
     assert_eq!(messages[0]["content"], "Instructions.");
     assert_eq!(messages[1]["role"], "user");
     assert!(result.get("tools").is_none());
+}
+
+#[test]
+fn empty_user_messages_from_compacted_media_only_input_are_dropped() {
+    // Codex 压缩后把只有图片的用户消息换成空文本，转成 Chat 不能留下 content: ""。
+    let input = json!({
+        "model": "agnes-2.5-flash",
+        "instructions": "Instructions.",
+        "input": [
+            {"type": "message", "role": "user", "content": [{"type": "input_text", "text": ""}]},
+            {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Fix the bug."}]},
+            {"type": "message", "role": "user", "content": []},
+            {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Summary."}]}
+        ]
+    });
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
+    let messages = result["messages"].as_array().unwrap();
+
+    assert_eq!(messages.len(), 3);
+    assert_eq!(messages[0]["role"], "system");
+    assert_eq!(messages[1]["content"], "Fix the bug.");
+    assert_eq!(messages[2]["content"], "Summary.");
+}
+
+#[test]
+fn dropping_empty_user_keeps_mid_conversation_developer_in_place() {
+    let input = json!({
+        "model": "agnes-2.5-flash",
+        "instructions": "Instructions.",
+        "input": [
+            {"type": "message", "role": "user", "content": "U1"},
+            {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "A1"}]},
+            {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": "S2"}]},
+            {"type": "message", "role": "user", "content": [{"type": "input_text", "text": ""}]},
+            {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "A2"}]}
+        ]
+    });
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
+    let messages = result["messages"].as_array().unwrap();
+
+    let roles: Vec<&str> = messages.iter().filter_map(|m| m["role"].as_str()).collect();
+    assert_eq!(
+        roles,
+        vec!["system", "user", "assistant", "user", "assistant"]
+    );
+    assert_eq!(messages[0]["content"], "Instructions.");
+    assert_eq!(messages[3]["content"], "S2");
+}
+
+#[test]
+fn non_empty_user_messages_are_kept_verbatim() {
+    let input = json!({
+        "model": "agnes-2.5-flash",
+        "input": [
+            {"type": "message", "role": "user", "content": [{"type": "input_text", "text": " "}]},
+            {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": ""}]},
+            {"type": "message", "role": "user", "content": "Next."}
+        ]
+    });
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
+    let messages = result["messages"].as_array().unwrap();
+
+    assert_eq!(messages.len(), 3);
+    assert_eq!(messages[0]["content"], " ");
+    assert_eq!(messages[1]["role"], "assistant");
+    assert_eq!(messages[2]["content"], "Next.");
 }
 
 #[test]

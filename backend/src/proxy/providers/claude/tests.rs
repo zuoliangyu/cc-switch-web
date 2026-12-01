@@ -22,7 +22,7 @@ fn test_extract_auth_reads_bedrock_bearer_token_env() {
 }
 
 #[test]
-fn codex_oauth_generation_uses_gpt6_compatible_identity() {
+fn codex_oauth_generation_uses_current_client_identity() {
     let headers: http::HeaderMap = ClaudeAdapter::new()
         .get_auth_headers(&AuthInfo::new(
             "test-token".into(),
@@ -38,10 +38,9 @@ fn codex_oauth_generation_uses_gpt6_compatible_identity() {
         .split('.')
         .map(|part| part.parse().unwrap())
         .collect();
-    // GPT-6.1 Sol 的 ChatGPT 账号目录要求至少 0.159.0。
     assert!(
-        version.as_slice() >= [0, 159, 0].as_slice(),
-        "gpt-6.1-sol requires Codex >= 0.159.0; sent {version:?}"
+        version.as_slice() >= [0, 169, 0].as_slice(),
+        "ChatGPT OAuth requests should advertise Codex >= 0.169.0; sent {version:?}"
     );
 }
 
@@ -971,6 +970,72 @@ fn test_transform_claude_request_openai_chat_strips_stop_for_copilot() {
             .unwrap();
 
     assert!(transformed.get("stop").is_none());
+}
+
+#[test]
+fn copilot_gemini_chat_sends_mid_conversation_system_as_user() {
+    // #9613: Copilot hoists every system message into the Gemini instruction,
+    // so only Gemini models on Copilot get later system messages as user ones.
+    let copilot = create_provider(json!({
+        "env": { "ANTHROPIC_BASE_URL": "https://api.githubcopilot.com" }
+    }));
+    let generic = create_provider(json!({
+        "env": { "ANTHROPIC_BASE_URL": "https://openrouter.ai/api/v1" }
+    }));
+    let body = |model: &str| {
+        json!({
+            "model": model,
+            "system": "You are Claude Code.",
+            "max_tokens": 64,
+            "messages": [
+                { "role": "user", "content": "hello" },
+                { "role": "assistant", "content": "hi" },
+                { "role": "system", "content": "<total_tokens>15000000 tokens left</total_tokens>" },
+                { "role": "user", "content": "go on" }
+            ]
+        })
+    };
+    let roles = |transformed: &serde_json::Value| -> Vec<String> {
+        transformed["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["role"].as_str().unwrap().to_string())
+            .collect()
+    };
+
+    let transformed = transform_claude_request_for_api_format(
+        body("gemini-4-carbon"),
+        &copilot,
+        "openai_chat",
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        roles(&transformed),
+        ["system", "user", "assistant", "user", "user"]
+    );
+    assert_eq!(
+        transformed["messages"][3]["content"],
+        "<total_tokens>15000000 tokens left</total_tokens>"
+    );
+
+    for (model, provider) in [("gpt-4.1", &copilot), ("gemini-4-carbon", &generic)] {
+        let transformed = transform_claude_request_for_api_format(
+            body(model),
+            provider,
+            "openai_chat",
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            roles(&transformed),
+            ["system", "user", "assistant", "system", "user"],
+            "{model}"
+        );
+    }
 }
 
 #[test]

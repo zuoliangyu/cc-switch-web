@@ -102,9 +102,7 @@ fn should_preserve_reasoning_content_for_openai_chat(
     // over model-name hints; retain the existing behavior for other gateways.
     if ClaudeAdapter::new()
         .extract_base_url(provider)
-        .ok()
-        .and_then(|base_url| url::Url::parse(&base_url).ok())
-        .is_some_and(|url| url.host_str() == Some("api.mistral.ai"))
+        .is_ok_and(|base_url| super::is_mistral_api(&base_url))
     {
         return false;
     }
@@ -228,6 +226,17 @@ pub fn transform_claude_request_for_api_format(
             if is_github_copilot_upstream(provider) {
                 if let Some(obj) = result.as_object_mut() {
                     obj.remove("stop");
+                }
+                // Copilot 的 chat 端点给 Gemini 模型转格式时，把所有 system 消息都提进
+                // 开头的指令；Claude Code 每轮追加的中途 system 消息于是改写请求开头，
+                // 前缀缓存只命中到 system 为止（#9613）。只对 Copilot 的 Gemini 模型
+                // 把中途 system 原位改成 user 发出。
+                let is_gemini = result
+                    .get("model")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|model| model.to_ascii_lowercase().contains("gemini"));
+                if is_gemini {
+                    super::transform::demote_mid_conversation_system_messages(&mut result);
                 }
             }
             super::claude_reasoning::apply(&mut result, api_format, effort_plan);

@@ -21,7 +21,10 @@ use super::{
         gemini_shadow::GeminiShadowStore, get_adapter, AuthInfo, AuthStrategy, ClaudeAdapter,
         ProviderAdapter, ProviderType,
     },
-    thinking_budget_rectifier::{rectify_thinking_budget, should_rectify_thinking_budget},
+    thinking_budget_rectifier::{
+        rectify_thinking_budget, rectify_thinking_disabled, should_rectify_thinking_budget,
+        should_rectify_thinking_disabled,
+    },
     thinking_rectifier::{
         normalize_thinking_type, rectify_anthropic_request, should_rectify_thinking_signature,
     },
@@ -919,13 +922,20 @@ impl RequestForwarder {
                         }
                     }
 
-                    // 检测是否需要触发 budget 整流器（上游为 Anthropic Messages 的供应商）
+                    // 检测是否需要触发 budget 整流器（上游为 Anthropic Messages 的供应商）；
+                    // 上游拒绝关思考（#8887、#9671）也走这条重试路径
                     if is_anthropic_provider {
                         let error_message = extract_error_message(&e);
-                        if should_rectify_thinking_budget(
+                        let budget_hit = should_rectify_thinking_budget(
                             error_message.as_deref(),
                             &self.rectifier_config,
-                        ) {
+                        );
+                        let disabled_hit = !budget_hit
+                            && should_rectify_thinking_disabled(
+                                error_message.as_deref(),
+                                &self.rectifier_config,
+                            );
+                        if budget_hit || disabled_hit {
                             // 已经重试过：直接返回错误（不可重试客户端错误）
                             if budget_rectifier_retried {
                                 log::warn!(
@@ -949,7 +959,11 @@ impl RequestForwarder {
                                 });
                             }
 
-                            let budget_rectified = rectify_thinking_budget(&mut provider_body);
+                            let budget_rectified = if budget_hit {
+                                rectify_thinking_budget(&mut provider_body)
+                            } else {
+                                rectify_thinking_disabled(&mut provider_body)
+                            };
                             if !budget_rectified.applied {
                                 log::warn!(
                                     "[{app_type_str}] [RECT-014] budget 整流器触发但无可整流内容，不做无意义重试"
@@ -973,8 +987,9 @@ impl RequestForwarder {
                             }
 
                             log::info!(
-                                "[{}] [RECT-010] thinking budget 整流器触发, before={:?}, after={:?}",
+                                "[{}] [RECT-010] thinking {} 整流器触发, before={:?}, after={:?}",
                                 app_type_str,
+                                if budget_hit { "budget" } else { "disabled" },
                                 budget_rectified.before,
                                 budget_rectified.after
                             );
@@ -1444,7 +1459,8 @@ impl RequestForwarder {
             let token = codex_bearer_access_token(headers).ok_or_else(|| {
                 ProxyError::AuthError("Codex official route requires a bearer token".to_string())
             })?;
-            super::codex_quota_protection::admit(token, headers).await?;
+            let request_model = body.get("model").and_then(|value| value.as_str());
+            super::codex_quota_protection::admit(token, headers, request_model).await?;
             quota_token = Some(token);
         }
         let codex_impersonate_claude_code = codex_responses_to_anthropic
@@ -1548,10 +1564,10 @@ impl RequestForwarder {
             }
             let reasoning_config =
                 super::providers::resolve_codex_chat_reasoning_config(provider, &mapped_body);
-            // 严格校验的上游（Mistral）拒收 assistant 历史里的 reasoning_content，
-            // 与 Claude → Chat 路径的 should_preserve_reasoning_content_for_openai_chat 同口径。
-            let preserve_reasoning_content =
-                !super::providers::codex_chat_upstream_rejects_reasoning_content(&base_url);
+            // Mistral 的 Chat 端点对未知字段是 `extra_forbidden`：assistant 历史里带
+            // reasoning_content 会整条 422。该字段只是 DeepSeek / Kimi 经第三方网关时的兼容
+            // 约定，按端点契约优先于模型名；Claude → Chat 路径用的是同一个判断。
+            let preserve_reasoning_content = !super::providers::is_mistral_api(&base_url);
             let mut chat_body =
                 super::providers::transform_codex_chat::responses_to_chat_completions_with_reasoning(
                     mapped_body,

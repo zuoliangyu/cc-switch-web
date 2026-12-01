@@ -1142,30 +1142,3 @@ fn copilot_namespace_compat_uses_only_the_outbound_grok_model() {
         Some("grok-4.7")
     ));
 }
-
-#[test]
-fn chat_upstream_rejects_reasoning_content_only_for_mistral_host() {
-    // 官方域名（含带路径 / 大小写差异的写法）判为拒收。
-    assert!(codex_chat_upstream_rejects_reasoning_content(
-        "https://api.mistral.ai/v1"
-    ));
-    assert!(codex_chat_upstream_rejects_reasoning_content(
-        "https://api.mistral.ai"
-    ));
-    assert!(codex_chat_upstream_rejects_reasoning_content(
-        "https://API.MISTRAL.AI/v1/chat/completions"
-    ));
-
-    // 其他网关、相似域名、非法 URL 一律保持原行为。
-    assert!(!codex_chat_upstream_rejects_reasoning_content(
-        "https://api.deepseek.com"
-    ));
-    assert!(!codex_chat_upstream_rejects_reasoning_content(
-        "https://api.mistral.ai.example/v1"
-    ));
-    assert!(!codex_chat_upstream_rejects_reasoning_content(
-        "https://relay.example/api.mistral.ai"
-    ));
-    assert!(!codex_chat_upstream_rejects_reasoning_content("not a url"));
-    assert!(!codex_chat_upstream_rejects_reasoning_content(""));
-}

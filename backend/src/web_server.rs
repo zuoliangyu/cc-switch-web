@@ -4702,10 +4702,12 @@ async fn remove_from_failover_queue(
     Path((app, provider_id)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
     let app_type = AppType::from_str(&app).map_err(|e| ApiError::bad_request(e.to_string()))?;
+    // 同时丢掉运行中路由里它的熔断器，再加回队列时路由与卡片一致（上游 bd3d3880）。
     state
         .app_state
-        .db
+        .proxy_service
         .remove_from_failover_queue(&app_type, &provider_id)
+        .await
         .map_err(|e| {
             ApiError::internal(format!(
                 "failed to remove provider from failover queue: {e}"

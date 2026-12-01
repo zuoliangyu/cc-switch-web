@@ -3360,6 +3360,19 @@ impl ProviderService {
         Self::switch_normal(state, app_type, id, &providers)
     }
 
+    /// 启用 OMO / OMO Slim 后删另一个变体的配置（二者互斥）。删不掉时两个都还生效，
+    /// 不能静默吞掉：记日志并给切换结果一条 `omo_variant_cleanup_failed:{id}` 警告。
+    fn omo_variant_switch_result(id: &str, cleanup: Result<(), AppError>) -> SwitchResult {
+        let mut result = SwitchResult::default();
+        if let Err(err) = cleanup {
+            log::warn!("切到 {id} 后删除另一个 OMO 变体的配置失败: {err}");
+            result
+                .warnings
+                .push(format!("omo_variant_cleanup_failed:{id}"));
+        }
+        result
+    }
+
     /// Normal switch flow (non-proxy mode)
     fn switch_normal(
         state: &AppState,
@@ -3375,8 +3388,10 @@ impl ProviderService {
             state.db.set_omo_provider_current(&app_type, id, "omo")?;
             OmoService::write_config_to_file(state, &crate::services::omo::STANDARD)?;
             // OMO ↔ OMO Slim mutually exclusive: remove Slim config
-            let _ = OmoService::delete_config_file(&crate::services::omo::SLIM);
-            return Ok(SwitchResult::default());
+            return Ok(Self::omo_variant_switch_result(
+                id,
+                OmoService::delete_config_file(&crate::services::omo::SLIM),
+            ));
         }
 
         if matches!(app_type, AppType::OpenCode) && provider.category.as_deref() == Some("omo-slim")
@@ -3386,8 +3401,10 @@ impl ProviderService {
                 .set_omo_provider_current(&app_type, id, "omo-slim")?;
             OmoService::write_config_to_file(state, &crate::services::omo::SLIM)?;
             // OMO ↔ OMO Slim mutually exclusive: remove Standard config
-            let _ = OmoService::delete_config_file(&crate::services::omo::STANDARD);
-            return Ok(SwitchResult::default());
+            return Ok(Self::omo_variant_switch_result(
+                id,
+                OmoService::delete_config_file(&crate::services::omo::STANDARD),
+            ));
         }
 
         if app_type == AppType::Claude {

@@ -1989,6 +1989,10 @@ export async function checkWebSkillUpdates(): Promise<SkillUpdateCheckResult> {
 export async function resyncWebSkills(): Promise<SkillAppSyncOutcome[]> {
   return requestWithBody<SkillAppSyncOutcome[]>("/api/skills/resync", "POST");
 }
+/** 刷新本地 Skill 的过期元数据，返回实际更新的数量 */
+export async function refreshWebLocalSkillMetadata(): Promise<number> {
+  return requestWithBody<number>("/api/skills/refresh-local-metadata", "POST");
+}
 export async function installWebSkillUnified(
   skill: DiscoverableSkill,
   currentApp: AppId,

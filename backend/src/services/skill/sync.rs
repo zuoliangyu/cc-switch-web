@@ -9,16 +9,21 @@ impl SkillService {
     ///
     /// - Unix: 使用 std::os::unix::fs::symlink
     /// - Windows: 使用 std::os::windows::fs::symlink_dir
-    #[cfg(unix)]
+    ///
+    /// 命令层用 `to_string()` 把错误交给前端，只显示最外层 context，所以系统错误
+    /// （如 Windows 的 `os error 5`）必须写进消息本身，否则用户只看到「失败」。
     pub(super) fn create_symlink(src: &Path, dest: &Path) -> Result<()> {
-        std::os::unix::fs::symlink(src, dest)
-            .with_context(|| format!("创建符号链接失败: {} -> {}", src.display(), dest.display()))
-    }
-
-    #[cfg(windows)]
-    pub(super) fn create_symlink(src: &Path, dest: &Path) -> Result<()> {
-        std::os::windows::fs::symlink_dir(src, dest)
-            .with_context(|| format!("创建符号链接失败: {} -> {}", src.display(), dest.display()))
+        #[cfg(unix)]
+        let result = std::os::unix::fs::symlink(src, dest);
+        #[cfg(windows)]
+        let result = std::os::windows::fs::symlink_dir(src, dest);
+        result.map_err(|error| {
+            anyhow!(
+                "创建符号链接失败: {} -> {}: {error}",
+                src.display(),
+                dest.display()
+            )
+        })
     }
 
     /// 检查路径是否为符号链接

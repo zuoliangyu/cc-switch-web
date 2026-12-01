@@ -3,8 +3,13 @@
 use super::*;
 
 impl SkillService {
+    /// 在仓库里按目录名查找技能（最多向下 3 层）。
+    ///
+    /// 先只走非隐藏目录（保持既有选择顺序）；找不到再放开点开头目录，
+    /// 因为不少仓库只把技能放在 `.claude/skills/<name>`、`.agents/skills/<name>`
+    /// 这类客户端目录里（#10040）。`.git` 始终跳过。
     pub(super) fn find_skill_dir_by_name(root: &Path, target_name: &str) -> Option<PathBuf> {
-        fn walk(dir: &Path, target: &str, depth: usize) -> Option<PathBuf> {
+        fn walk(dir: &Path, target: &str, depth: usize, include_hidden: bool) -> Option<PathBuf> {
             if depth > 3 {
                 return None;
             }
@@ -15,19 +20,19 @@ impl SkillService {
                 }
                 let name = entry.file_name();
                 let name = name.to_string_lossy();
-                if name.starts_with('.') {
+                if name.starts_with('.') && (!include_hidden || name == ".git") {
                     continue;
                 }
                 if name.eq_ignore_ascii_case(target) && path.join("SKILL.md").is_file() {
                     return Some(path);
                 }
-                if let Some(found) = walk(&path, target, depth + 1) {
+                if let Some(found) = walk(&path, target, depth + 1, include_hidden) {
                     return Some(found);
                 }
             }
             None
         }
-        walk(root, target_name, 0)
+        walk(root, target_name, 0, false).or_else(|| walk(root, target_name, 0, true))
     }
 
     /// 在仓库扫描结果中定位已安装的技能：已保存的源路径优先，其次目录名，
@@ -253,11 +258,13 @@ impl SkillService {
     pub(super) async fn download_and_extract(&self, url: &str, dest: &Path) -> Result<()> {
         let client = crate::proxy::http_client::get();
         // 共享客户端不带默认 User-Agent；GitHub 归档下载对无 UA 请求更容易被限流成 429（#8813）
-        let response = client
+        let request = client
             .get(url)
             .header(reqwest::header::USER_AGENT, SKILL_DOWNLOAD_USER_AGENT)
-            .send()
-            .await?;
+            .send();
+        let response = timeout(DOWNLOAD_STALL_TIMEOUT, request)
+            .await
+            .map_err(|_| Self::download_stalled_error())??;
         if !response.status().is_success() {
             let status = response.status().as_u16().to_string();
             return Err(anyhow::anyhow!(format_skill_error(
@@ -276,7 +283,10 @@ impl SkillService {
         let mut response = response;
         let mut body = std::io::BufWriter::new(tempfile::tempfile()?);
         let mut received: u64 = 0;
-        while let Some(chunk) = response.chunk().await? {
+        while let Some(chunk) = timeout(DOWNLOAD_STALL_TIMEOUT, response.chunk())
+            .await
+            .map_err(|_| Self::download_stalled_error())??
+        {
             received = received.saturating_add(chunk.len() as u64);
             if received > MAX_ARCHIVE_DOWNLOAD_BYTES {
                 let limit_mb = (MAX_ARCHIVE_DOWNLOAD_BYTES / 1024 / 1024).to_string();
@@ -290,8 +300,34 @@ impl SkillService {
         }
 
         let file = body.into_inner().map_err(|e| e.into_error())?;
-        let archive = zip::ZipArchive::new(file)?;
+        let archive = Self::open_downloaded_archive(file)?;
         Self::extract_repo_archive(archive, dest)
+    }
+
+    /// 打开下载到的归档。不兼容 GitHub / GitLab / Gitea 接口的站点（如 cnb.cool，#9812）
+    /// 对任何地址都回 200 的网页，拿到的不是 ZIP：报成结构化错误，让仓库显示「没有读到」
+    /// 和原因，而不是 zip 库的原文。
+    pub(super) fn open_downloaded_archive<R: std::io::Read + std::io::Seek>(
+        reader: R,
+    ) -> Result<zip::ZipArchive<R>> {
+        zip::ZipArchive::new(reader).map_err(|e| {
+            log::warn!("下载到的内容不是 ZIP 归档: {e}");
+            anyhow::anyhow!(format_skill_error(
+                "ARCHIVE_INVALID",
+                &[],
+                Some("checkRepoUrl"),
+            ))
+        })
+    }
+
+    /// 下载停滞的结构化错误。owner / name 由分支回落那一层的 `with_repo_context` 补上。
+    pub(super) fn download_stalled_error() -> anyhow::Error {
+        let seconds = DOWNLOAD_STALL_TIMEOUT.as_secs().to_string();
+        anyhow!(format_skill_error(
+            "DOWNLOAD_STALLED",
+            &[("timeout", &seconds)],
+            Some("checkNetwork"),
+        ))
     }
 
     pub(super) fn copy_entry_within_budget<R: std::io::Read, W: std::io::Write>(

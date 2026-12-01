@@ -1,5 +1,6 @@
 import {
   resyncWebSkills,
+  refreshWebLocalSkillMetadata,
   resyncWebMcp,
   getWebSkillStoragePaths,
   getWebInstalledSkillDir,
@@ -875,6 +876,8 @@ export async function invoke<T>(
       return (await getWebCurrentPromptFileContent(args?.app as AppId)) as T;
     case "get_installed_skills":
       return (await getWebInstalledSkills()) as T;
+    case "refresh_local_skill_metadata":
+      return (await refreshWebLocalSkillMetadata()) as T;
     case "resync_mcp_to_apps":
       return (await resyncWebMcp(args?.apps as any)) as T;
     case "skill_storage_paths":

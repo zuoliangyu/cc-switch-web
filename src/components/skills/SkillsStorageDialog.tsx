@@ -12,7 +12,7 @@ import { SkillStorageLocationSettings } from "@/components/settings/SkillStorage
 import { SkillSyncMethodSettings } from "@/components/settings/SkillSyncMethodSettings";
 import { toast } from "sonner";
 import { ResyncButton } from "@/components/common/ResyncButton";
-import { skillsApi } from "@/lib/api/skills";
+import { useIsResyncingSkills, useResyncSkillsToApps } from "@/hooks/useSkills";
 
 /** Skills 存储位置与同步方式（Skills 页「⋯」菜单打开）；改完可立即重新同步到各应用 */
 export function SkillsStorageDialog({
@@ -28,6 +28,9 @@ export function SkillsStorageDialog({
 }) {
   const { t } = useTranslation();
   const client = useQueryClient();
+  // 与 ⋯ 菜单的「立即重新同步」共用 mutation key：任一处在跑，另一处都不能再点
+  const resyncMutation = useResyncSkillsToApps();
+  const isResyncing = useIsResyncingSkills();
   const settings = useQuery({
     queryKey: ["settings"],
     queryFn: settingsApi.get,
@@ -67,9 +70,9 @@ export function SkillsStorageDialog({
                 {t("skills.resyncAfterSettings")}
               </p>
               <ResyncButton
-                run={skillsApi.resync}
+                run={() => resyncMutation.mutateAsync()}
                 queryKey={["skills", "installed"]}
-                disabled={resyncDisabled}
+                disabled={resyncDisabled || isResyncing}
               />
             </div>
           ) : (

@@ -337,6 +337,15 @@ const MAX_ARCHIVE_DOWNLOAD_BYTES: u64 = MAX_ARCHIVE_TOTAL_BYTES;
 
 /// 技能归档下载请求的 User-Agent。
 const SKILL_DOWNLOAD_USER_AGENT: &str = concat!("CC-Switch-Web/", env!("CARGO_PKG_VERSION"));
+
+/// 下载停滞判定：连接、等响应头、相邻两块数据之间，任一处等这么久都没动静即放弃。
+/// 下载的是整个仓库归档，大仓库（emqx/MQTTX 这类整套客户端源码）在慢的跨境链路上
+/// 要好几分钟，按总时长掐断会把一直在传的下载判成超时；按停滞判定，只要数据还在来
+/// 就让它下完，链路真断了照样很快报错。
+const DOWNLOAD_STALL_TIMEOUT: Duration = Duration::from_secs(60);
+/// 一次仓库下载（分支回落 + 下载 + 解压）的总上限，只兜底不该无限挂着的情况，
+/// 日常靠上面的停滞判定。与共享 HTTP 客户端单个请求的 600 秒上限对齐。
+const DOWNLOAD_TOTAL_TIMEOUT: Duration = Duration::from_secs(600);
 const MAX_SYMLINK_TARGET_BYTES: u64 = 4 * 1024;
 const DIRECTORY_BUDGET_COST: u64 = 4096;
 /// 空文件与不足一块的小文件照样占 inode 和一个磁盘块；只按内容字节计费时，
@@ -507,6 +516,20 @@ fn parse_agents_lock() -> HashMap<String, LockRepoInfo> {
 }
 
 // ========== SkillService ==========
+
+/// 本地 Skill 元数据刷新时扫描到的候选变更。
+///
+/// 扫描（目录哈希）在全局写锁外完成，写回前用这里记录的安装代次、目录和
+/// 旧哈希重新核对，避免覆盖扫描期间发生的并发更新。
+struct LocalSkillMetadataCandidate {
+    id: String,
+    directory: String,
+    installed_at: i64,
+    previous_hash: Option<String>,
+    name: String,
+    description: Option<String>,
+    new_hash: String,
+}
 
 pub struct SkillService {
     #[cfg(test)]
@@ -771,22 +794,7 @@ impl SkillService {
             };
 
             // 下载仓库
-            let (temp_guard, used_branch) = timeout(
-                std::time::Duration::from_secs(60),
-                self.download_repo(&repo),
-            )
-            .await
-            .map_err(|_| {
-                anyhow!(format_skill_error(
-                    "DOWNLOAD_TIMEOUT",
-                    &[
-                        ("owner", &repo.owner),
-                        ("name", &repo.name),
-                        ("timeout", "60")
-                    ],
-                    Some("checkNetwork"),
-                ))
-            })??;
+            let (temp_guard, used_branch) = self.download_repo_bounded(&repo).await?;
             let temp_dir = temp_guard.path();
             repo_branch = used_branch;
 
@@ -1015,8 +1023,14 @@ impl SkillService {
 
         crate::settings::set_skill_storage_location(target)?;
 
+        // 旧目录已经搬走：哪个应用没重链成功，它的 Skill 就指向不存在的路径，必须报出来。
         for app in AppType::all() {
-            let _ = Self::sync_to_app_unlocked(db, &app);
+            match Self::sync_to_app_unlocked(db, &app) {
+                Ok(failed) => result.errors.extend(failed.into_iter().map(|failure| {
+                    format!("{}/{}: {}", app.as_str(), failure.directory, failure.error)
+                })),
+                Err(err) => result.errors.push(format!("{}: {err}", app.as_str())),
+            }
         }
 
         log::info!(

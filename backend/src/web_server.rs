@@ -1853,6 +1853,16 @@ async fn get_installed_skills(
     Ok(Json(skills))
 }
 
+/// 后台刷新本地 Skill 的过期元数据（上游 `refresh_local_skill_metadata` 命令）。
+async fn refresh_local_skill_metadata(
+    State(state): State<WebApiState>,
+) -> Result<Json<usize>, ApiError> {
+    blocking_json(move || {
+        crate::commands::refresh_local_skill_metadata_internal(state.app_state.as_ref())
+    })
+    .await
+}
+
 async fn get_skill_backups() -> Result<Json<Vec<SkillBackupEntry>>, ApiError> {
     let backups = crate::commands::get_skill_backups_internal()
         .map_err(|e| ApiError::internal(format!("failed to load skill backups: {e}")))?;
@@ -5502,6 +5512,10 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
             axum::routing::put(rename_custom_icon).delete(delete_custom_icon),
         )
         .route("/api/skills/installed", get(get_installed_skills))
+        .route(
+            "/api/skills/refresh-local-metadata",
+            post(refresh_local_skill_metadata),
+        )
         .route("/api/skills/backups", get(get_skill_backups))
         .route("/api/skills/unmanaged", get(scan_unmanaged_skills))
         .route("/api/skills/import", post(import_skills_from_apps))

@@ -20,10 +20,22 @@ fn parse_app_type(app: &str) -> Result<AppType, String> {
 
 // ========== 统一管理命令 ==========
 
+/// 获取所有已安装的 Skills
+///
+/// 只读数据库，不扫描 SSOT 目录；元数据刷新由
+/// [`refresh_local_skill_metadata_internal`] 单独在后台完成（issue #7848）。
 pub(crate) fn get_installed_skills_internal(
     app_state: &AppState,
 ) -> Result<Vec<InstalledSkill>, String> {
     SkillService::get_all_installed(&app_state.db).map_err(|e| e.to_string())
+}
+
+/// 刷新本地 Skill 的过期元数据（手动编辑 SKILL.md 后同步名称/描述/哈希）。
+///
+/// 全目录哈希可能读入较大的资源文件，HTTP 层放到阻塞线程池执行；返回实际
+/// 更新的数量，前端仅在大于 0 时刷新列表。
+pub(crate) fn refresh_local_skill_metadata_internal(app_state: &AppState) -> Result<usize, String> {
+    SkillService::refresh_local_skill_metadata(&app_state.db).map_err(|e| e.to_string())
 }
 
 pub(crate) fn get_skill_backups_internal() -> Result<Vec<SkillBackupEntry>, String> {

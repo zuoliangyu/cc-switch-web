@@ -207,7 +207,7 @@ impl RequestForwarder {
     ///
     /// 整个缓冲阶段只有一个截止时间（不是每读一块重新计时）：上游在输出前一直发心跳时，流
     /// 也得按时交出去。解不开密文是上游一收到请求就报的错，不用等到生成，所以最多压
-    /// [`MAX_HOLD`]。
+    /// [`MAX_HOLD`]，首包超时更短时按首包超时。
     pub(super) async fn hold_opaque_state_stream(
         &self,
         response: ProxyResponse,
@@ -216,8 +216,11 @@ impl RequestForwarder {
         const MAX_HOLD_BYTES: usize = 256 * 1024;
         const MAX_HOLD: std::time::Duration = std::time::Duration::from_secs(10);
 
-        // Web 的流式首包超时由客户端链路负责，这里只用固定上限。
-        let deadline = tokio::time::Instant::now() + MAX_HOLD;
+        let window = match self.streaming_first_byte_timeout {
+            timeout if timeout.is_zero() => MAX_HOLD,
+            timeout => timeout.min(MAX_HOLD),
+        };
+        let deadline = tokio::time::Instant::now() + window;
         let status = response.status();
         let headers = response.headers().clone();
         let mut stream = Box::pin(response.bytes_stream());

@@ -121,7 +121,8 @@ pub struct RequestForwarder {
     /// 非流式请求超时（秒）
     non_streaming_timeout: std::time::Duration,
     /// 流式首包超时。Claude 转 Responses 的流在重试循环里等首个有效事件时，每读一块都按它计时
-    /// （0 表示不限）；其余流式首包超时仍由客户端链路负责。
+    /// （0 表示不限）；带密文状态的流压住等首个事件时，最多按它与 10 秒中较小的一个计时；
+    /// 其余流式首包超时仍由客户端链路负责。
     streaming_first_byte_timeout: std::time::Duration,
     /// 最近一次 `forward` 实际选用的 Codex 上游格式（每个请求一个转发器实例）
     last_codex_upstream_format: std::sync::Mutex<Option<CodexUpstreamFormat>>,

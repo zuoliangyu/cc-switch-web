@@ -283,6 +283,7 @@ pub(crate) fn open_provider_terminal_internal(
     cwd: Option<String>,
     skip_permissions: bool,
     extra_args: Option<String>,
+    agy_use_current_login: bool,
 ) -> Result<bool, String> {
     let app_type = AppType::from_str(&app).map_err(|e| e.to_string())?;
     let launch_cwd = resolve_launch_cwd(cwd)?;
@@ -304,7 +305,17 @@ pub(crate) fn open_provider_terminal_internal(
         .ok_or_else(|| format!("提供商 {provider_id} 不存在"))?;
 
     if app_type == AppType::Agy {
-        futures::executor::block_on(switch_agy_to_bound_account(provider))?;
+        // 绑了账号的官方卡：先把 agy 的全局登录切过去（不能切号的平台忽略绑定）；
+        // 用户勾了「本次使用 agy 当前登录」时不切
+        if !agy_use_current_login {
+            futures::executor::block_on(
+                crate::services::provider::agy_direct::switch_to_bound_account(
+                    &crate::commands::agy_account_manager(),
+                    provider,
+                ),
+            )
+            .map_err(|error| error.to_string())?;
+        }
         open_agy_terminal(provider, None, &user_args, launch_cwd.as_deref())?;
         return Ok(true);
     }
@@ -744,50 +755,6 @@ fn codex_launch_command(
         command.push_str(&format!("\r\ndel \"%{CATALOG_VAR}%\" >nul 2>&1"));
     }
     Ok(command)
-}
-
-/// 绑了 Antigravity 账号的官方卡：打开终端前先把 agy 的全局登录切到那个账号（只支持 macOS 钥匙串，
-/// 其他平台忽略绑定，与上游一致）。
-async fn switch_agy_to_bound_account(provider: &crate::provider::Provider) -> Result<(), String> {
-    if !crate::services::provider::agy_direct::is_official(provider) {
-        return Ok(());
-    }
-    let Some(account_id) = provider
-        .meta
-        .as_ref()
-        .and_then(|meta| meta.managed_account_id_for("agy_oauth"))
-        .filter(|id| !id.trim().is_empty())
-    else {
-        return Ok(());
-    };
-    if !crate::services::agy_account::keychain::supported() {
-        log::info!("[AgyAccount] 这个平台不能切号，忽略卡片绑定的账号");
-        return Ok(());
-    }
-    let accounts = crate::commands::agy_account_manager();
-    if !accounts
-        .list()
-        .await
-        .iter()
-        .any(|account| account.id == account_id)
-    {
-        return Err(crate::error::AppError::localized(
-            "agy.account.bound_missing",
-            format!(
-                "「{}」绑定的 Antigravity 账号不在这台电脑的授权中心里：请先在授权中心添加它，或编辑这张卡改选账号",
-                provider.name
-            ),
-            format!(
-                "The Antigravity account bound to \"{}\" is not in this computer's Auth Center. Add it there, or edit the card to choose another account.",
-                provider.name
-            ),
-        )
-        .to_string());
-    }
-    accounts
-        .switch_to(&account_id)
-        .await
-        .map_err(|error| error.to_string())
 }
 
 /// Antigravity CLI 的「打开终端」（上游 agy_terminal_launch 的 Web 版）：官方登录卡跑 `agy`，

@@ -219,6 +219,9 @@ struct OpenProviderTerminalRequest {
     skip_permissions: bool,
     /// 接在生成的参数后面的附加参数（按空白拆开，引号括住的算一个）
     extra_args: Option<String>,
+    /// Antigravity 官方卡：本次启动用 agy 当前的登录，不切到卡上绑定的账号
+    #[serde(default)]
+    agy_use_current_login: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -4342,6 +4345,7 @@ async fn open_provider_terminal(
         payload.cwd,
         payload.skip_permissions,
         payload.extra_args,
+        payload.agy_use_current_login,
     )
     .map_err(|e| ApiError::internal(format!("failed to open provider terminal: {e}")))?;
     Ok(Json(opened))

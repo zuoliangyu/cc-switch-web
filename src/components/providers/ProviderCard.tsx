@@ -29,6 +29,7 @@ import ClaudeAccountQuotaFooter from "@/components/ClaudeAccountQuotaFooter";
 import { ClaudeBoundAccountLine } from "@/components/providers/forms/ClaudeOfficialSection";
 import { claudePlanLabel } from "@/lib/claudePlan";
 import {
+  agyAuthStatusQuery,
   subscriptionKeys,
   useClaudeDefaultPlan,
 } from "@/lib/query/subscription";
@@ -354,10 +355,19 @@ export function ProviderCard({
   // Antigravity 官方卡绑了授权中心的账号：额度查绑定的号（服务端不支持切号时忽略绑定），
   // 与 AgyOfficialQuotaFooter 一致
   const agySupported = useAgyAccountSupported();
-  const agyBoundAccountId =
-    appId === "agy" && isOfficial && agySupported
-      ? resolveManagedAccountId(provider.meta, "agy_oauth")?.trim() || null
-      : null;
+  const canShowAgyAccount = appId === "agy" && isOfficial && agySupported;
+  const agyBoundAccountId = canShowAgyAccount
+    ? resolveManagedAccountId(provider.meta, "agy_oauth")?.trim() || null
+    : null;
+  // 官方卡显示它用的号（绑定的号，没绑就是 agy 当前登录的号）；就是 agy 当前登录时加「agy 在用」
+  const { data: agyAuthStatus } = useQuery({
+    ...agyAuthStatusQuery,
+    enabled: canShowAgyAccount,
+  });
+  const activeAgyAccountId = agyAuthStatus?.default_account_id;
+  const agyAccount = agyAuthStatus?.accounts.find(
+    (account) => account.id === (agyBoundAccountId ?? activeAgyAccountId),
+  );
   // 副标题末尾的套餐：读右边额度那个查询的缓存（键和各额度 footer 一致），额度查到才有，
   // 不另发请求。Claude 官方卡另有写法（ClaudeDefaultPlanSuffix / ClaudeBoundAccountLine）
   const quotaPlanKey: QueryKey | null = isCopilotCliOfficial
@@ -503,6 +513,12 @@ export function ProviderCard({
               </CardChip>
             ))}
 
+            {agyAccount && agyAccount.id === activeAgyAccountId && (
+              <CardChip className={CHIP_TONE.success}>
+                {t("authCenter.inUseBy", { app: "agy" })}
+              </CardChip>
+            )}
+
             {presentation.showHealth && health && (
               <ProviderHealthBadge
                 consecutiveFailures={health.consecutive_failures}
@@ -586,12 +602,19 @@ export function ProviderCard({
               providerName={provider.name}
               showPlan={usageEnabled}
             />
-          ) : agyModel ? (
-            <div
-              className="mt-0.5 flex min-w-0 items-center text-xs text-muted-foreground"
-              title={agyModel}
-            >
-              <span className="min-w-0 truncate">{agyModel}</span>
+          ) : agyModel || agyAccount ? (
+            <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+              {agyAccount && (
+                <span className="min-w-0 truncate" title={agyAccount.login}>
+                  {agyAccount.login}
+                </span>
+              )}
+              {agyAccount && agyModel && <span aria-hidden="true">·</span>}
+              {agyModel && (
+                <span className="min-w-0 truncate" title={agyModel}>
+                  {agyModel}
+                </span>
+              )}
               {quotaPlan && <PlanSuffix plan={quotaPlan} />}
             </div>
           ) : isCopilot && copilotAccount ? (

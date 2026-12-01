@@ -1771,11 +1771,12 @@ export async function openWebProviderTerminal(
   cwd?: string,
   skipPermissions?: boolean,
   extraArgs?: string,
+  agyUseCurrentLogin?: boolean,
 ): Promise<boolean> {
   return requestWithBody<boolean>(
     `/api/providers/${appId}/${encodeURIComponent(providerId)}/open-terminal`,
     "POST",
-    { cwd, skipPermissions, extraArgs },
+    { cwd, skipPermissions, extraArgs, agyUseCurrentLogin },
   );
 }
 

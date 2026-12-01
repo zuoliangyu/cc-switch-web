@@ -106,6 +106,32 @@ describe("OpenTerminalDialog", () => {
     expect(await screen.findByText(/检测到 agy 正在运行/)).toBeInTheDocument();
   });
 
+  // 上游只在 Linux 上给这个选项；Web 的浏览器不知道服务端系统，能切号的服务端上都给
+  it("can use agy's current login once when a synced binding is missing", async () => {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(["/work/alpha"]));
+    const onClose = renderDialog(vi.fn(), agyOfficial("remote"), "agy");
+
+    expect(
+      await screen.findByText("provider.openTerminalDialog.agyBindingMissing"),
+    ).toBeInTheDocument();
+    const useCurrent = screen.getByRole("checkbox", {
+      name: "provider.openTerminalDialog.agyUseCurrentLogin",
+    });
+    expect(useCurrent).not.toBeChecked();
+    fireEvent.click(useCurrent);
+    expect(
+      screen.queryByText("provider.openTerminalDialog.agyBindingMissing"),
+    ).not.toBeInTheDocument();
+    fireEvent.click(confirmButton());
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(openTerminalMock).toHaveBeenCalledWith("agy-official", "agy", {
+      cwd: "/work/alpha",
+      skipPermissions: false,
+      agyUseCurrentLogin: true,
+    });
+  });
+
   it("stays quiet when the bound account is already signed in, or nothing is bound", async () => {
     renderDialog(vi.fn(), agyOfficial("a"), "agy");
     await waitFor(() => expect(agyStatusMock).toHaveBeenCalled());

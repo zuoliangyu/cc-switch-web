@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { authApi } from "@/lib/api";
 import { deliverLoginLink } from "@/lib/authLoginLink";
 import { copyText } from "@/lib/clipboard";
-import { subscriptionKeys } from "@/lib/query/subscription";
+import { invalidateAgyLoginCaches } from "@/lib/query/subscription";
 import { CODEX_OAUTH_DUPLICATE_ACCOUNT_ERROR } from "@/lib/api/auth";
 import type { ManagedLoginMethod } from "@/lib/api/auth";
 import type {
@@ -320,19 +320,24 @@ export function useManagedAuth(
             }),
           );
         }
+        // 登录状态与跟着它的卡片额度在 onSettled 里一起重读
+        return;
       }
       await refetchStatus();
       await queryClient.invalidateQueries({ queryKey });
-      // 没绑账号的 Antigravity 官方卡查的是「agy 现在登着的号」，切完重查，别留着上个号的额度
-      if (authProvider === "agy_oauth") {
-        await queryClient.invalidateQueries({
-          queryKey: subscriptionKeys.quota("agy"),
-        });
-      }
     },
     onError: (e) => {
       console.error("[ManagedAuth] Failed to set default account:", e);
       setError(e instanceof Error ? e.message : String(e));
+      if (authProvider === "agy_oauth") {
+        toast.error(e instanceof Error ? e.message : String(e));
+      }
+    },
+    onSettled: async () => {
+      // 切号失败也可能已写了一半：成败都重读 agy 的实际登录，以及没绑账号、跟着它的卡片额度
+      if (authProvider === "agy_oauth") {
+        await invalidateAgyLoginCaches(queryClient);
+      }
     },
   });
 

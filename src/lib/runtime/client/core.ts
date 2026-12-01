@@ -564,6 +564,7 @@ export async function invoke<T>(
         args?.cwd as string | undefined,
         args?.skipPermissions as boolean | undefined,
         args?.extraArgs as string | undefined,
+        args?.agyUseCurrentLogin as boolean | undefined,
       )) as T;
     case "get_universal_providers":
       return (await getWebUniversalProviders()) as T;

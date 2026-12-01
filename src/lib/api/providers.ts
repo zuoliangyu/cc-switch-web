@@ -46,6 +46,8 @@ export interface OpenTerminalOptions {
   skipPermissions?: boolean;
   /** 接在生成的参数后面的附加参数 */
   extraArgs?: string;
+  /** Antigravity 官方卡：本次启动用 agy 当前的登录，不切到卡上绑定的账号 */
+  agyUseCurrentLogin?: boolean;
 }
 
 export const providersApi = {
@@ -193,13 +195,15 @@ export const providersApi = {
     appId: AppId,
     options?: OpenTerminalOptions,
   ): Promise<boolean> {
-    const { cwd, skipPermissions, extraArgs } = options ?? {};
+    const { cwd, skipPermissions, extraArgs, agyUseCurrentLogin } =
+      options ?? {};
     return await invoke("open_provider_terminal", {
       providerId,
       app: appId,
       cwd,
       skipPermissions,
       extraArgs,
+      agyUseCurrentLogin,
     });
   },
 

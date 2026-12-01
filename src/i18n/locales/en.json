@@ -241,7 +241,7 @@
         "account": "Account",
         "accountFollow": "Follow agy's current sign-in",
         "accountMissing": "An account not on this computer",
-        "accountHelp": "With an account selected, Open Terminal first switches agy's sign-in to it (this applies globally: agy sessions started afterwards use it). Add accounts in the Auth Center.",
+        "accountHelp": "Saving a new account binding switches the sign-in for new agy sessions. Opening a terminal from this card also switches to its bound account. Add accounts in the Auth Center.",
         "configJson": "Model configuration (CC Switch format)",
         "configJsonHint": "Only model settings are supported here. Change other Antigravity options in agy; manage MCP in the MCP panel.",
         "endpointHelp": "Leave empty for Google's default API. Third-party endpoints must support the Gemini API and agy's built-in Gemini models.",
@@ -269,6 +269,8 @@
       "extraArgsPlaceholder": "e.g. --debug --append-system-prompt \"Be brief\"",
       "extraArgsHint": "Added after the launch command, for this terminal only. Separate with spaces; quote values that contain spaces.",
       "agySwitchTitle": "This switches agy's sign-in",
+      "agyBindingMissing": "The Antigravity account bound to this card is missing on this computer. Add it in Auth Center or use agy's current sign-in for this launch.",
+      "agyUseCurrentLogin": "Use agy's current sign-in for this launch",
       "agySwitchBody": "Before opening, agy's sign-in switches to {{account}}, and agy sessions started afterwards use this account.",
       "agySwitchRunning": "agy is running: open agy sessions keep the previous account and may write it back. Quit them first if you can."
     },
@@ -4434,6 +4436,7 @@
     "accountMenu": "More actions for {{login}}",
     "removeAccount": "Delete account",
     "setDefault": "Set as default",
+    "inUseBy": "In use by {{app}}",
     "reauth": "Sign in again",
     "busyHint": "Finish or cancel the sign-in in progress first",
     "default": "Default",
@@ -4469,7 +4472,6 @@
       "reauthed": "Signed in again as {{login}}."
     },
     "quota": {
-      "updating": "Updating…",
       "loading": "Checking quota…",
       "refresh": "Refresh quota",
       "refreshAria": "Refresh quota for {{login}}",

@@ -82,7 +82,11 @@ semver = "1.0"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.52"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Storage_FileSystem", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Security_Credentials", "Win32_Storage_FileSystem", "Win32_System_Threading"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# 切 Antigravity 账号：读写 D-Bus Secret Service 里 agy 的登录（没有会话总线的容器里不启用）
+secret-service = { version = "~5.1.0", features = ["rt-async-io-crypto-rust"] }
 
 [target.'cfg(not(windows))'.dependencies]
 libc = "0.2"

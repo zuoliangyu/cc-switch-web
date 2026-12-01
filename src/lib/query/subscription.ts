@@ -1,5 +1,6 @@
 import { useRef } from "react";
 import {
+  queryOptions,
   useQuery,
   useQueryClient,
   type QueryClient,
@@ -15,6 +16,7 @@ import type {
   SubscriptionQuota,
 } from "@/types/subscription";
 import type { ManagedAuthStatus } from "@/lib/api/auth";
+import { authApi } from "@/lib/api";
 import { resolveManagedAccountId } from "@/lib/authBinding";
 import { PROVIDER_TYPES } from "@/config/constants";
 import { resolveDisplayUsage, type LastGoodSnapshot } from "./usageDisplay";
@@ -26,6 +28,21 @@ export const subscriptionKeys = {
   all: ["subscription"] as const,
   quota: (appId: AppId) => [...subscriptionKeys.all, "quota", appId] as const,
 };
+
+/** 授权中心 Antigravity 组的状态（收录的号与 agy 当前登录）：表单、卡片、打开终端共用一个缓存。 */
+export const agyAuthStatusQuery = queryOptions({
+  queryKey: ["managed-auth-status", "agy_oauth"],
+  queryFn: () => authApi.authGetStatus("agy_oauth"),
+  staleTime: 30_000,
+});
+
+/** agy 的实际登录可能变了（切号、保存绑定、打开终端）：重读登录状态和跟着它的卡片额度。 */
+export async function invalidateAgyLoginCaches(queryClient: QueryClient) {
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: agyAuthStatusQuery.queryKey }),
+    queryClient.invalidateQueries({ queryKey: subscriptionKeys.quota("agy") }),
+  ]);
+}
 
 /**
  * reject 且无可展示值时的失败占位：首次查询就失败（data 为 undefined），或

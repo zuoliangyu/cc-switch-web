@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useMemo, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { CopilotAuthSection } from "@/components/providers/forms/CopilotAuthSection";
 import { CodexOAuthSection } from "@/components/providers/forms/CodexOAuthSection";
@@ -13,6 +13,9 @@ import { ClaudeOfficialSection } from "@/components/providers/forms/ClaudeOffici
 import { Switch } from "@/components/ui/switch";
 import { useAuthOpenBrowser, writeAuthOpenBrowser } from "@/lib/authLoginLink";
 import type { AuthCenterTarget } from "@/lib/api";
+import type { AppId } from "@/lib/api/types";
+import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
+import { useSettingsQuery } from "@/lib/query";
 
 interface AuthCenterPanelProps {
   authScrollTarget?: AuthCenterTarget | null;
@@ -73,9 +76,97 @@ function OpenBrowserToggle() {
   );
 }
 
+interface AuthCard {
+  target: AuthCenterTarget;
+  /**
+   * 用到这个账号的应用。卡片排在其中侧栏最靠前的那个的位置；全部隐藏了才隐藏卡片
+   * （Copilot、ChatGPT、xAI 也能在 Claude Code 等应用里当供应商用，只看一个应用会把还在用的卡藏掉）。
+   */
+  apps: readonly AppId[];
+  render: () => ReactNode;
+  /** 只在服务端支持时显示（目前只有 Antigravity：要服务端能切 agy 的登录） */
+  needsAgySupport?: boolean;
+}
+
+/** 没拖过侧栏顺序时按这张表的顺序排；排在同一位置的卡片之间也按它排 */
+const AUTH_CARDS: readonly AuthCard[] = [
+  {
+    // Claude 官方账号在服务端跑 `claude auth login`：浏览器回不到服务端本机时，登录块里可粘贴代码
+    target: "claude_official",
+    apps: ["claude"],
+    render: () => <ClaudeOfficialSection helpSide="bottom" />,
+  },
+  {
+    target: "github_copilot",
+    apps: ["copilot", "claude", "claude-desktop", "codex"],
+    render: () => <CopilotAuthSection />,
+  },
+  {
+    target: "codex_oauth",
+    apps: ["codex", "claude", "claude-desktop"],
+    render: () => <CodexOAuthSection showAccountQuota />,
+  },
+  {
+    target: "xai_oauth",
+    apps: ["claude", "claude-desktop", "codex"],
+    render: () => <XaiOAuthSection mode="manage" helpSide="top" />,
+  },
+  {
+    target: "kimi_oauth",
+    apps: ["kimi"],
+    render: () => <KimiAccountLogin helpSide="top" />,
+  },
+  {
+    // DeepSeek 账号的登录回调也落在服务端本机：浏览器要和服务端在同一台机器上
+    target: "dsh_account",
+    apps: ["dsh"],
+    render: () => <DshAccountLogin helpSide="top" />,
+  },
+  {
+    // Antigravity 登录回调只监听服务端本机，切号要服务端的钥匙串：服务端支持时才显示
+    target: "agy_oauth",
+    apps: ["agy"],
+    render: () => <AgyOAuthSection helpSide="top" />,
+    needsAgySupport: true,
+  },
+];
+
+/**
+ * 跟侧栏走：按「应用」页拖出来的顺序排，对应的应用全部隐藏的卡片不显示。
+ * 要定位的那张（供应商表单里点「管理账号」进来）总是显示，免得跳过去扑空。
+ */
+function useOrderedAuthCards(
+  pinned: AuthCenterTarget | null | undefined,
+): AuthCard[] {
+  const { data: settings } = useSettingsQuery();
+  const agySupported = useAgyAccountSupported();
+  const appOrder = settings?.appOrder;
+  const visibleApps = settings?.visibleApps;
+  return useMemo(() => {
+    const visible = { ...DEFAULT_VISIBLE_APPS, ...visibleApps };
+    const rank = new Map(orderAppIds(appOrder).map((app, i) => [app, i]));
+    const position = (apps: readonly AppId[]) =>
+      Math.min(...apps.map((app) => rank.get(app) ?? Infinity));
+    return AUTH_CARDS.flatMap((card) => {
+      if (card.needsAgySupport && !agySupported) return [];
+      const shownApps = card.apps.filter((app) => visible[app]);
+      if (shownApps.length === 0 && card.target !== pinned) return [];
+      return [
+        {
+          card,
+          position: position(shownApps.length ? shownApps : card.apps),
+        },
+      ];
+    })
+      .sort((a, b) => a.position - b.position)
+      .map(({ card }) => card);
+  }, [appOrder, visibleApps, pinned, agySupported]);
+}
+
 /**
  * 授权中心：Claude 官方账号、GitHub Copilot、ChatGPT、xAI、Kimi Code、DeepSeek Harness，一组一张卡片；
- * 服务端支持时另有 Antigravity 一组（切 agy 的官方登录，目前只实现了 macOS 钥匙串）。
+ * 服务端支持时另有 Antigravity 一组（切 agy 的官方登录：macOS 钥匙串、Windows 凭据管理器、
+ * Linux Secret Service）。卡片的顺序和显示跟侧栏的应用设置走（见 `useOrderedAuthCards`）。
  * 侧栏的「授权中心」页和供应商表单里「管理账号」打开的全屏页共用。
  */
 export function AuthCenterPanel({
@@ -84,36 +175,15 @@ export function AuthCenterPanel({
 }: AuthCenterPanelProps) {
   const { t } = useTranslation();
   const rootRef = useRef<HTMLDivElement | null>(null);
-  const copilotSectionRef = useRef<HTMLDivElement | null>(null);
-  const codexOauthSectionRef = useRef<HTMLDivElement | null>(null);
-  const xaiOauthSectionRef = useRef<HTMLDivElement | null>(null);
-  const agyOauthSectionRef = useRef<HTMLDivElement | null>(null);
-  const claudeOfficialSectionRef = useRef<HTMLDivElement | null>(null);
-  const kimiOauthSectionRef = useRef<HTMLDivElement | null>(null);
-  const dshAccountSectionRef = useRef<HTMLDivElement | null>(null);
-  const showAgy = useAgyAccountSupported();
+  const sectionRefs = useRef(new Map<AuthCenterTarget, HTMLDivElement>());
+  const cards = useOrderedAuthCards(authScrollTarget);
 
   useEffect(() => {
     if (!authScrollTarget) return;
     const root = rootRef.current;
     if (!root) return;
 
-    const sectionRef =
-      authScrollTarget === "kimi_oauth"
-        ? kimiOauthSectionRef
-        : authScrollTarget === "dsh_account"
-          ? dshAccountSectionRef
-          : authScrollTarget === "claude_official"
-            ? claudeOfficialSectionRef
-            : authScrollTarget === "github_copilot"
-              ? copilotSectionRef
-              : authScrollTarget === "codex_oauth"
-                ? codexOauthSectionRef
-                : authScrollTarget === "agy_oauth"
-                  ? agyOauthSectionRef
-                  : xaiOauthSectionRef;
-
-    const target = sectionRef.current;
+    const target = sectionRefs.current.get(authScrollTarget);
     const container = findScrollContainer(root);
     if (!target || !container) return;
 
@@ -192,32 +262,17 @@ export function AuthCenterPanel({
         </p>
       )}
       <OpenBrowserToggle />
-      {/* Claude 官方账号在服务端跑 `claude auth login`：浏览器回不到服务端本机时，登录块里可粘贴代码 */}
-      <div ref={claudeOfficialSectionRef}>
-        <ClaudeOfficialSection helpSide="bottom" />
-      </div>
-      <div ref={copilotSectionRef}>
-        <CopilotAuthSection />
-      </div>
-      <div ref={codexOauthSectionRef}>
-        <CodexOAuthSection showAccountQuota />
-      </div>
-      <div ref={xaiOauthSectionRef}>
-        <XaiOAuthSection mode="manage" helpSide="top" />
-      </div>
-      <div ref={kimiOauthSectionRef}>
-        <KimiAccountLogin helpSide="top" />
-      </div>
-      {/* DeepSeek 账号的登录回调也落在服务端本机：浏览器要和服务端在同一台机器上 */}
-      <div ref={dshAccountSectionRef}>
-        <DshAccountLogin helpSide="top" />
-      </div>
-      {/* Antigravity 切号只实现了 macOS 钥匙串，登录回调也只监听服务端本机：服务端支持时才显示 */}
-      {showAgy && (
-        <div ref={agyOauthSectionRef}>
-          <AgyOAuthSection helpSide="top" />
+      {cards.map((card) => (
+        <div
+          key={card.target}
+          ref={(element) => {
+            if (element) sectionRefs.current.set(card.target, element);
+            else sectionRefs.current.delete(card.target);
+          }}
+        >
+          {card.render()}
         </div>
-      )}
+      ))}
     </div>
   );
 }

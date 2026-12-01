@@ -2326,8 +2326,16 @@ impl ProviderService {
         if app_type == AppType::Omp {
             return omp::add(state, provider, add_to_live);
         }
-        // Antigravity 的卡只用来打开终端：添加只存行，不写任何文件、不设当前。
+        // Antigravity 的卡只用来打开终端：添加只存行，不写任何文件、不设当前。官方卡绑了账号时
+        // 同步切 agy 的全局登录（复制卡片时 add_to_live 为 false，不切）。
         if app_type == AppType::Agy {
+            if add_to_live {
+                return agy_direct::save_from_editor(
+                    state,
+                    &crate::commands::agy_account_manager(),
+                    provider,
+                );
+            }
             Self::validate_provider_settings(&app_type, &provider)?;
             state.db.save_provider(&app_type, &provider)?;
             return Ok(true);
@@ -2595,16 +2603,18 @@ impl ProviderService {
             }
             return Self::save_gemini(state, provider, None, false);
         }
-        // Antigravity 的卡只用来打开终端：编辑只存行，不写任何文件。
+        // Antigravity 的卡只用来打开终端：编辑只存行，不写任何文件；改了官方卡绑定的账号时同步切 agy 的登录。
         if app_type == AppType::Agy {
             if original_id.is_some_and(|id| id != provider.id) {
                 return Err(AppError::Message(
                     "Antigravity provider ID cannot be changed".into(),
                 ));
             }
-            Self::validate_provider_settings(&app_type, &provider)?;
-            state.db.save_provider(&app_type, &provider)?;
-            return Ok(true);
+            return agy_direct::save_from_editor(
+                state,
+                &crate::commands::agy_account_manager(),
+                provider,
+            );
         }
         if app_type == AppType::Copilot {
             return Self::update_copilot(state, original_id, provider);

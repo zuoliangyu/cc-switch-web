@@ -4,7 +4,11 @@ import { useCodexOauthQuotaByAccountId } from "@/lib/query/subscription";
 
 const useQuery = vi.hoisted(() => vi.fn((options: unknown) => options));
 
-vi.mock("@tanstack/react-query", () => ({ useQuery }));
+// queryOptions 只是原样返回参数（模块顶层的 agyAuthStatusQuery 会用到）
+vi.mock("@tanstack/react-query", () => ({
+  useQuery,
+  queryOptions: (options: unknown) => options,
+}));
 vi.mock("@/lib/api/subscription", () => ({
   subscriptionApi: { getCodexOauthQuota: vi.fn() },
 }));

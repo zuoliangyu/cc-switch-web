@@ -1,6 +1,17 @@
-import { fireEvent, render } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthCenterPanel } from "@/components/settings/AuthCenterPanel";
+import type { Settings } from "@/types";
+import { APP_IDS } from "@/config/appSpecs";
+
+const mocks = vi.hoisted(() => ({
+  settings: undefined as Partial<Settings> | undefined,
+  canSwitchAgy: true,
+}));
+
+vi.mock("@/lib/query", () => ({
+  useSettingsQuery: () => ({ data: mocks.settings }),
+}));
 
 vi.mock("@/components/providers/forms/ClaudeOfficialSection", () => ({
   ClaudeOfficialSection: () => <div data-testid="claude" />,
@@ -14,9 +25,10 @@ vi.mock("@/components/providers/forms/CodexOAuthSection", () => ({
 vi.mock("@/components/providers/forms/XaiOAuthSection", () => ({
   XaiOAuthSection: () => <div data-testid="xai" />,
 }));
+// Web 版：能不能切 agy 账号问服务端（上游看本机平台 canSwitchAgyAccount）
 vi.mock("@/components/providers/forms/AgyOAuthSection", () => ({
   AgyOAuthSection: () => <div data-testid="agy" />,
-  useAgyAccountSupported: () => false,
+  useAgyAccountSupported: () => mocks.canSwitchAgy,
 }));
 vi.mock("@/components/providers/KimiAccountLogin", () => ({
   KimiAccountLogin: () => <div data-testid="kimi" />,
@@ -134,5 +146,79 @@ describe("AuthCenterPanel scroll target", () => {
     expect(container.style.overflowAnchor).toBe("none");
     unmount();
     expect(container.style.overflowAnchor).toBe("");
+  });
+});
+
+const cardOrder = () =>
+  screen
+    .getAllByTestId(/^(claude|copilot|codex|xai|kimi|dsh|agy)$/)
+    .map((card) => card.dataset.testid);
+
+// Web 版没有 WorkBuddy 账号卡（新应用另有批次），上游用例去掉这一张
+describe("AuthCenterPanel card order and visibility", () => {
+  afterEach(() => {
+    mocks.settings = undefined;
+    mocks.canSwitchAgy = true;
+  });
+
+  it("keeps the default order before the sidebar is customized", () => {
+    render(<AuthCenterPanel />);
+    expect(cardOrder()).toEqual([
+      "claude",
+      "copilot",
+      "codex",
+      "xai",
+      "kimi",
+      "dsh",
+      "agy",
+    ]);
+  });
+
+  it("follows the order dragged in the Apps page", () => {
+    // 侧栏里 Antigravity 拖到最前，Claude Code 拖到最后
+    const moved = new Set(["agy", "claude"]);
+    mocks.settings = {
+      appOrder: ["agy", ...APP_IDS.filter((app) => !moved.has(app)), "claude"],
+    };
+    render(<AuthCenterPanel />);
+    // Copilot、ChatGPT、xAI 跟着 Claude Desktop 走；Claude 官方只看 Claude Code
+    expect(cardOrder()).toEqual([
+      "agy",
+      "copilot",
+      "codex",
+      "xai",
+      "kimi",
+      "dsh",
+      "claude",
+    ]);
+  });
+
+  it("hides a card only when every app using that account is hidden", () => {
+    mocks.settings = {
+      visibleApps: {
+        claude: false,
+        "claude-desktop": false,
+        codex: false,
+        kimi: false,
+      } as Settings["visibleApps"],
+    };
+    render(<AuthCenterPanel />);
+    // Copilot CLI 还显示着：Copilot 卡留下，排到 Copilot CLI 的位置；
+    // ChatGPT、xAI、Claude 官方、Kimi 的应用全藏了
+    expect(cardOrder()).toEqual(["dsh", "agy", "copilot"]);
+  });
+
+  it("always shows the card a provider form jumps to", () => {
+    mocks.settings = {
+      visibleApps: { kimi: false } as Settings["visibleApps"],
+    };
+    render(<AuthCenterPanel authScrollTarget="kimi_oauth" />);
+    expect(cardOrder()).toContain("kimi");
+  });
+
+  it("omits Antigravity where account switching is unsupported", () => {
+    mocks.canSwitchAgy = false;
+    render(<AuthCenterPanel />);
+    expect(cardOrder()).not.toContain("agy");
   });
 });

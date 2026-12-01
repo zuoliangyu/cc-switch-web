@@ -47,7 +47,9 @@ import type {
   DeepLinkImportRequest,
 } from "@/lib/deeplink/types";
 import { getAppLabel } from "@/config/appConfig";
+import { appHas } from "@/config/appSpecs";
 import { CODING_PLAN_PROVIDERS } from "@/config/codingPlanProviders";
+import { refreshAdditiveLiveState } from "@/lib/query/additiveLiveState";
 
 const OPEN_EVENT = "cc-switch-open-deeplink-import";
 
@@ -408,17 +410,14 @@ export function DeepLinkImportDialog() {
           queryKey: ["providers"],
           refetchType: "all",
         });
-        // 累加式应用导入后会写进应用配置，「已添加」状态和运行时模型列表都要重新读
+        // 累加式应用导入后会写进应用配置，「已添加」状态要跟着重读（上游 96113d13）
+        if (request.app && appHas(request.app, "additive")) {
+          await refreshAdditiveLiveState(queryClient, request.app);
+        }
+        // OpenCode 的运行时模型列表也要重新读
         if (request.app === "opencode") {
           await queryClient.invalidateQueries({
-            queryKey: ["opencodeLiveProviderIds"],
-          });
-          await queryClient.invalidateQueries({
             queryKey: ["opencode", "runtime-models"],
-          });
-        } else if (request.app === "pi") {
-          await queryClient.invalidateQueries({
-            queryKey: ["piLiveProviderIds"],
           });
         }
         toast.success(t("deeplink.importSuccess"), {
@@ -553,7 +552,7 @@ export function DeepLinkImportDialog() {
                   )}
                   <InfoRow
                     label={t("deeplink.app")}
-                    value={request.app ?? "-"}
+                    value={request.app ? getAppLabel(request.app) : "-"}
                   />
                   <InfoRow
                     label={t("deeplink.providerName")}
@@ -854,7 +853,7 @@ export function DeepLinkImportDialog() {
                   </div>
                   <InfoRow
                     label={t("deeplink.prompt.app")}
-                    value={request.app ?? "-"}
+                    value={request.app ? getAppLabel(request.app) : "-"}
                   />
                   <InfoRow
                     label={t("deeplink.prompt.name")}
@@ -900,9 +899,9 @@ export function DeepLinkImportDialog() {
                         targetApps.map((app) => (
                           <span
                             key={app}
-                            className="rounded-full bg-primary/10 px-2.5 py-1 text-xs capitalize text-primary"
+                            className="rounded-full bg-primary/10 px-2.5 py-1 text-xs text-primary"
                           >
-                            {app}
+                            {getAppLabel(app)}
                           </span>
                         ))
                       ) : (

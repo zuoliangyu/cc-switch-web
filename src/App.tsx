@@ -48,6 +48,7 @@ import {
   useOpenHermesWebUI,
 } from "@/hooks/useHermes";
 import { openclawKeys, useOpenClawHealth } from "@/hooks/useOpenClaw";
+import { refreshAdditiveLiveState as refreshAdditiveLiveStateFor } from "@/lib/query/additiveLiveState";
 import { useProxyStatus } from "@/hooks/useProxyStatus";
 import { useAppServerEvents } from "@/hooks/useAppServerEvents";
 import { useLastValidValue } from "@/hooks/useLastValidValue";
@@ -648,45 +649,8 @@ function App() {
   };
 
   // 累加式应用的「已添加」和「默认」都现读客户端文件，移除前后重读一遍
-  const refreshAdditiveLiveState = async (app: AppId) => {
-    if (app === "opencode") {
-      await Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: ["opencodeLiveProviderIds"],
-        }),
-        queryClient.invalidateQueries({ queryKey: ["opencodeDefaultModel"] }),
-      ]);
-    } else if (app === "openclaw") {
-      await Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: openclawKeys.liveProviderIds,
-        }),
-        queryClient.invalidateQueries({ queryKey: openclawKeys.defaultModel }),
-        queryClient.invalidateQueries({ queryKey: openclawKeys.health }),
-      ]);
-    } else if (app === "hermes") {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: hermesKeys.liveProviderIds }),
-        queryClient.invalidateQueries({ queryKey: hermesKeys.modelConfig }),
-      ]);
-    } else if (app === "pi") {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["piLiveProviderIds"] }),
-        queryClient.invalidateQueries({ queryKey: ["pi", "state"] }),
-      ]);
-    } else if (app === "omp") {
-      await queryClient.invalidateQueries({ queryKey: ["omp", "state"] });
-    } else if (
-      app === "mcode" ||
-      app === "kimi" ||
-      app === "dsh" ||
-      app === "copilot"
-    ) {
-      // MiniMax Code / Kimi Code / DeepSeek Harness / Copilot CLI 的“已添加”状态来自
-      // meta.liveConfigManaged（上游 09c5d39d）。
-      await queryClient.invalidateQueries({ queryKey: ["providers", app] });
-    }
-  };
+  const refreshAdditiveLiveState = (app: AppId) =>
+    refreshAdditiveLiveStateFor(queryClient, app);
 
   const handleConfirmAction = async () => {
     if (!confirmAction) return;

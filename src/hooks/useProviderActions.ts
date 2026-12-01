@@ -26,6 +26,7 @@ import { openclawKeys } from "@/hooks/useOpenClaw";
 import { getRoutingReason } from "@/utils/routingReason";
 import { supportsOfficialProxyTakeover } from "@/utils/providerCapabilities";
 import { codexHistorySplitToastExtras } from "@/utils/codexHistorySplitHint";
+import { appHas } from "@/config/appSpecs";
 
 /**
  * Hook for managing provider actions (add, update, delete, switch)
@@ -277,16 +278,12 @@ export function useProviderActions(
           );
         } else {
           // 普通供应商：显示切换成功
-          // 累加模式应用显示“已添加到配置”而不是“切换成功”
+          // 共存式应用走到这里是「添加」，显示“已添加到配置”；
+          // Hermes、Kimi 用同一个动作设默认，仍算「切换」（上游 ce30437e）
           const isMultiProviderApp =
-            activeApp === "opencode" ||
-            activeApp === "openclaw" ||
-            activeApp === "hermes" ||
-            activeApp === "pi" ||
-            activeApp === "omp" ||
-            activeApp === "mcode" ||
-            activeApp === "kimi" ||
-            activeApp === "dsh";
+            appHas(activeApp, "additive") &&
+            activeApp !== "hermes" &&
+            activeApp !== "kimi";
           const messageKey = isMultiProviderApp
             ? "notifications.addToConfigSuccess"
             : "notifications.switchSuccess";

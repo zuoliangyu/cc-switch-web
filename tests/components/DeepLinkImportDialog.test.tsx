@@ -132,6 +132,30 @@ describe("DeepLinkImportDialog", () => {
     });
   });
 
+  // 上游 96113d13：所有累加式应用导入后都重读「已添加 / 默认」（以前只刷 OpenCode 和 Pi）
+  it.each([
+    ["hermes", ["hermes", "liveProviderIds"]],
+    ["openclaw", ["openclaw", "liveProviderIds"]],
+    ["omp", ["omp", "state"]],
+    ["dsh", ["providers", "dsh"]],
+  ] as const)("%s 导入后重读已添加的供应商", async (app, queryKey) => {
+    importFromDeepLinkMock.mockResolvedValue({ type: "provider", id: "x" });
+    const { invalidate } = renderDialog();
+    await openLink(providerLink(app));
+    await act(async () => {
+      fireEvent.click(screen.getByText("deeplink.import"));
+    });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey });
+  });
+
+  // 上游 42116161：确认框写应用的显示名，不再把 ID 用 CSS 首字母大写（「Dsh」）
+  it("确认框显示目标应用的显示名", async () => {
+    renderDialog();
+    await openLink(providerLink("dsh"));
+    expect(await screen.findByText("DeepSeek Harness")).toBeInTheDocument();
+    expect(screen.queryByText("dsh")).not.toBeInTheDocument();
+  });
+
   it("用量徽章与导入逻辑一致：带脚本或套餐地址默认启用", async () => {
     renderDialog();
     const script = encodeURIComponent(encodeBase64Utf8("({})"));

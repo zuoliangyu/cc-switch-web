@@ -29,6 +29,7 @@ import {
   type PiProviderPreset,
 } from "@/config/piProviderPresets";
 import {
+  OMP_API_FORMATS,
   ompProviderPresets,
   type OmpProviderPreset,
 } from "@/config/ompProviderPresets";
@@ -48,6 +49,7 @@ const PI_API_FORMATS: readonly PiApiFormat[] = [
   "anthropic-messages",
   "google-generative-ai",
   "bedrock-converse-stream",
+  "mistral-conversations",
 ];
 
 // omp 的供应商在 models.yml 的 `providers.<标识>` 下
@@ -181,6 +183,10 @@ export function PiProviderForm({
   const presets: readonly PiFamilyPreset[] = isOmp
     ? ompProviderPresets
     : piProviderPresets;
+  // omp 的 models.yml schema 不认 Pi 独有的协议（如 mistral-conversations），下拉里不给
+  const apiFormats = isOmp
+    ? PI_API_FORMATS.filter((format) => OMP_API_FORMATS.includes(format))
+    : PI_API_FORMATS;
   // 预设交给共用的分组选择器（添加页第 1 步）；id 按预设文件里的位置编，与上游一致
   const presetEntries = useMemo(
     () =>
@@ -534,11 +540,15 @@ export function PiProviderForm({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {PI_API_FORMATS.map((format) => (
+              {apiFormats.map((format) => (
                 <SelectItem key={format} value={format}>
                   {format}
                 </SelectItem>
               ))}
+              {/* 已有配置里列表不再提供的值照样显示，不清空 */}
+              {api && !apiFormats.some((format) => format === api) && (
+                <SelectItem value={api}>{api}</SelectItem>
+              )}
             </SelectContent>
           </Select>
         </div>

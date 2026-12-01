@@ -183,6 +183,45 @@ describe("useProviderActions", () => {
     expect(switchProviderMutateAsync).toHaveBeenCalledWith(provider.id);
   });
 
+  // 上游 ce30437e：按共存式能力判断「已添加到配置」，Hermes、Kimi 设默认仍算切换
+  it.each(["opencode", "mcode", "dsh", "copilot"] as const)(
+    "says added to config when adding a %s provider",
+    async (app) => {
+      switchProviderMutateAsync.mockResolvedValueOnce(undefined);
+      const { wrapper } = createWrapper();
+      const { result } = renderHook(() => useProviderActions(app), {
+        wrapper,
+      });
+      await act(async () => {
+        await result.current.switchProvider(
+          createProvider({ category: "custom" }),
+        );
+      });
+      expect(toastSuccessMock).toHaveBeenCalledWith("已添加到配置", {
+        closeButton: true,
+      });
+    },
+  );
+
+  it.each(["hermes", "kimi"] as const)(
+    "keeps the switch wording when %s sets its default provider",
+    async (app) => {
+      switchProviderMutateAsync.mockResolvedValueOnce(undefined);
+      const { wrapper } = createWrapper();
+      const { result } = renderHook(() => useProviderActions(app), {
+        wrapper,
+      });
+      await act(async () => {
+        await result.current.switchProvider(
+          createProvider({ category: "custom" }),
+        );
+      });
+      expect(toastSuccessMock).toHaveBeenCalledWith("切换成功！", {
+        closeButton: true,
+      });
+    },
+  );
+
   // 上游 5cc94b8d：路由下的切换按后端实际生效的结果提示，客户端文件没改写就不提示重启
   it("routed switches report the applied result without an unconditional restart prompt", async () => {
     const { wrapper } = createWrapper();

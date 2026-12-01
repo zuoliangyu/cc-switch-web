@@ -548,6 +548,31 @@ export const iconMetadata: Record<string, IconMetadata> = {
     keywords: ["stepfun", "step", "jieyue", "阶跃星辰"],
     defaultColor: "#005AFF",
   },
+  fastaitoken: {
+    name: "fastaitoken",
+    displayName: "FastAIToken",
+    category: "ai-provider",
+    keywords: ["fastaitoken", "fastai", "fast ai token", "aggregator"],
+  },
+  apione: {
+    name: "apione",
+    displayName: "APIONE",
+    category: "ai-provider",
+    keywords: ["apione", "api one", "aggregator"],
+  },
+  teleai: {
+    name: "teleai",
+    displayName: "TeleAI",
+    category: "ai-provider",
+    keywords: ["teleai", "天翼", "中国电信", "星辰", "xing", "telechat"],
+  },
+  stringai: {
+    name: "stringai",
+    displayName: "StringAI",
+    category: "ai-provider",
+    shape: "tile",
+    keywords: ["stringai", "string ai", "string.ink", "弦界", "aggregator"],
+  },
   ppio: {
     name: "ppio",
     displayName: "PPIO",
@@ -1156,14 +1181,6 @@ export const iconMetadata: Record<string, IconMetadata> = {
     category: "ai-provider",
     shape: "tile",
     keywords: ["ucloud", "优刻得", "compshare", "优云智算"],
-  },
-  vapi: {
-    name: "vapi",
-    displayName: "V-API",
-    category: "ai-provider",
-    shape: "tile",
-    keywords: ["vapi", "v-api", "gpt.ge", "relay", "aggregator"],
-    defaultColor: "currentColor",
   },
   vllm: {
     name: "vllm",

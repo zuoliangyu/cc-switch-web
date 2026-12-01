@@ -61,7 +61,6 @@ describe("current provider presets", () => {
     ).toBe("https://api.tu-zi.com");
     for (const locale of [zh, en, ja]) {
       expect(locale.providerForm.presets.tuzi).toBeTruthy();
-      expect(locale.providerForm.partnerPromotion["88api"]).toBeTruthy();
     }
   });
 
@@ -75,7 +74,6 @@ describe("current provider presets", () => {
       opencodeProviderPresets,
     ]) {
       expect(presets.find((preset) => preset.name === "A6API")).toMatchObject({
-        partnerPromotionKey: "a6api",
         icon: "a6api",
       });
     }
@@ -125,7 +123,6 @@ describe("current provider presets", () => {
     ).toMatchObject({
       baseURL: "https://api.qnaigc.com/bypass/vertex",
       model: "gemini-3.8-flash",
-      partnerPromotionKey: "qiniu",
       endpointCandidates: [
         "https://api.qnaigc.com/bypass/vertex",
         "https://api.modelink.ai/bypass/vertex",
@@ -133,16 +130,8 @@ describe("current provider presets", () => {
       icon: "qiniu",
     });
     for (const locale of [zh, en, ja]) {
-      expect(locale.providerForm.partnerPromotion.qiniu).toBeTruthy();
-      expect(locale.providerForm.partnerPromotion.apikeyfun).toBeTruthy();
-      expect(locale.providerForm.partnerPromotion.apinebula).toBeTruthy();
-      expect(locale.providerForm.partnerPromotion.etok).toBeTruthy();
-      expect(locale.providerForm.partnerPromotion.subrouter).toBeTruthy();
-      expect(locale.providerForm.partnerPromotion.kimi).toBeTruthy();
-      expect(locale.providerForm.partnerPromotion.xycai).toBeTruthy();
-      expect(
-        locale.providerForm.partnerPromotion.volcengine_codingplan,
-      ).toBeTruthy();
+      // Web 不展示推广文案，整块 providerForm.partnerPromotion 已删除
+      expect(locale.providerForm).not.toHaveProperty("partnerPromotion");
     }
   });
 
@@ -242,10 +231,6 @@ describe("current provider presets", () => {
         (model) => model.id,
       ),
     ).toContain("global.anthropic.claude-opus-5");
-    for (const locale of [zh, en, ja]) {
-      expect(locale.providerForm.partnerPromotion.fenno).toBeTruthy();
-      expect(locale.providerForm.partnerPromotion.opencode_go).toBeTruthy();
-    }
   });
 
   it("matches current OpenClaw provider catalog", () => {
@@ -274,12 +259,6 @@ describe("current provider presets", () => {
       "OpenAI Compatible",
     ]) {
       expect(names).not.toContain(retired);
-    }
-    for (const locale of [zh, en, ja]) {
-      // 上游 242abf78 去掉了 CCSub 的推广文案（预设本身保留）
-      expect(locale.providerForm.partnerPromotion).not.toHaveProperty("ccsub");
-      expect(locale.providerForm.partnerPromotion.sudocode).toBeTruthy();
-      expect(locale.providerForm.partnerPromotion.teamorouter).toBeTruthy();
     }
   });
 

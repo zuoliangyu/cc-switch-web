@@ -613,8 +613,6 @@ export function KimiProviderForm({
                 category={category}
                 shouldShowLink={Boolean(preset?.apiKeyUrl)}
                 websiteUrl={preset?.apiKeyUrl ?? ""}
-                isPartner={preset?.isPartner}
-                partnerPromotionKey={preset?.partnerPromotionKey}
                 required={!config.provider.oauth}
               />
               <EndpointField

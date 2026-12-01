@@ -29,7 +29,7 @@ interface GeminiFormFieldsProps {
   category?: ProviderCategory;
   shouldShowApiKeyLink: boolean;
   websiteUrl: string;
-  isPartner?: boolean;
+  /** 预设识别 key，"google-official" 时显示 OAuth 提示 */
   partnerPromotionKey?: string;
 
   // Base URL
@@ -60,7 +60,6 @@ export function GeminiFormFields({
   category,
   shouldShowApiKeyLink,
   websiteUrl,
-  isPartner,
   partnerPromotionKey,
   shouldShowSpeedTest,
   baseUrl,
@@ -150,8 +149,6 @@ export function GeminiFormFields({
           category={category}
           shouldShowLink={shouldShowApiKeyLink}
           websiteUrl={websiteUrl}
-          isPartner={isPartner}
-          partnerPromotionKey={partnerPromotionKey}
         />
       )}
 

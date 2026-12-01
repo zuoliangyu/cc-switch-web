@@ -65,7 +65,8 @@ describe("kimiProviderPresets", () => {
       "TokenFactory",
     ]) {
       expect(presetGroup(find(name))).toBe("thirdparty");
-      expect(find(name).apiKeyUrl).toBeTruthy();
+      // 邀请注册页已删，「获取 API Key」退回官网
+      expect(find(name).apiKeyUrl || find(name).websiteUrl).toBeTruthy();
     }
     expect(find("Third-party platform")).toBeUndefined();
   });

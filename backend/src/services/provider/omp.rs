@@ -13,7 +13,6 @@ fn prepare(provider: &mut Provider) -> Result<(), AppError> {
     provider.in_failover_queue = false;
     provider.meta = provider.meta.take().map(|meta| ProviderMeta {
         usage_script: meta.usage_script,
-        is_partner: meta.is_partner,
         partner_promotion_key: meta.partner_promotion_key,
         ..Default::default()
     });

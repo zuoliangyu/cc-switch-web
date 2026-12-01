@@ -569,7 +569,6 @@ describe("preset display helpers", () => {
       {
         id: "zulu",
         preset: preset("Zulu Partner", "third_party", "https://zulu.example", {
-          isPartner: true,
           primePartner: true,
         }),
       },

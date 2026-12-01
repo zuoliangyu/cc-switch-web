@@ -36,7 +36,7 @@ describe("供应商费用倍率", () => {
                 ANTHROPIC_BASE_URL: "https://example.com",
               },
             },
-            meta: { billingMultiplier: "0.5", isPartner: true },
+            meta: { billingMultiplier: "0.5", partnerPromotionKey: "relay" },
           }}
           submitLabel="save-provider"
           onSubmit={submit}
@@ -50,7 +50,7 @@ describe("供应商费用倍率", () => {
       expect(submit.mock.calls[0][0].meta.billingMultiplier).toBe(
         value || undefined,
       );
-      expect(submit.mock.calls[0][0].meta.isPartner).toBe(true);
+      expect(submit.mock.calls[0][0].meta.partnerPromotionKey).toBe("relay");
     },
   );
 

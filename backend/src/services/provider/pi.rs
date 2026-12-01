@@ -247,7 +247,6 @@ fn strip_unsupported_metadata(provider: &mut Provider) {
     };
     provider.meta = Some(ProviderMeta {
         usage_script: meta.usage_script,
-        is_partner: meta.is_partner,
         partner_promotion_key: meta.partner_promotion_key,
         ..ProviderMeta::default()
     });

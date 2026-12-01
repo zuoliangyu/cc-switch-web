@@ -73,7 +73,7 @@ describe("GrokBuildProviderForm", () => {
     expect(nameInput?.value).toBe("PatewayAI");
   });
 
-  it("points the get-API-key link at the preset's apiKeyUrl", async () => {
+  it("links get-API-key to the preset website when it has no apiKeyUrl", async () => {
     const user = userEvent.setup();
     const { container } = render(
       <GrokBuildProviderForm
@@ -91,7 +91,7 @@ describe("GrokBuildProviderForm", () => {
     expect(websiteInput?.value).toBe("https://88api.ai");
     expect(screen.getByRole("link", { name: /API Key/ })).toHaveAttribute(
       "href",
-      "https://88api.ai/sign-up?aff=HSGY",
+      "https://88api.ai",
     );
   });
 

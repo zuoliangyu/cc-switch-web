@@ -36,6 +36,9 @@ describe("TokenPlus", () => {
         formBaseUrl: "https://api.tokenplus.cn/v1/",
       }),
     );
-    expect(result.current.partnerPromotionKey).toBe("tokenplus");
+    // 按请求地址反查到 TokenPlus 预设，链接到它的控制台页而不是表单里的官网
+    expect(result.current.websiteUrl).toBe(
+      "https://www.tokenplus.cn/workspace",
+    );
   });
 });

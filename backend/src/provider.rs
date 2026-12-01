@@ -565,10 +565,7 @@ pub struct ProviderMeta {
     /// 请求地址管理：测速后自动选择最佳端点
     #[serde(rename = "endpointAutoSelect", skip_serializing_if = "Option::is_none")]
     pub endpoint_auto_select: Option<bool>,
-    /// 合作伙伴标记（前端使用 isPartner，保持字段名一致）
-    #[serde(rename = "isPartner", skip_serializing_if = "Option::is_none")]
-    pub is_partner: Option<bool>,
-    /// 合作伙伴促销 key，用于识别 PackyCode 等特殊供应商
+    /// 预设识别 key，用于识别 Google 官方、PackyCode 等特殊供应商（Web 不展示推广文案）
     #[serde(
         rename = "partnerPromotionKey",
         skip_serializing_if = "Option::is_none"

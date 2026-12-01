@@ -5,12 +5,7 @@ import { useApiKeyLink } from "@/components/providers/forms/hooks/useApiKeyLink"
 type Props = Parameters<typeof useApiKeyLink>[0];
 type Entries = Props["presetEntries"];
 
-const claudePreset = (
-  id: string,
-  baseUrl: string,
-  apiKeyUrl: string,
-  partnerPromotionKey?: string,
-) =>
+const claudePreset = (id: string, baseUrl: string, apiKeyUrl: string) =>
   ({
     id,
     preset: {
@@ -18,8 +13,6 @@ const claudePreset = (
       websiteUrl: `https://${id}.example`,
       apiKeyUrl,
       category: "aggregator",
-      isPartner: Boolean(partnerPromotionKey),
-      partnerPromotionKey,
       settingsConfig: { env: { ANTHROPIC_BASE_URL: baseUrl } },
     },
   }) as unknown as Entries[number];
@@ -38,12 +31,7 @@ const render = (props: Partial<Props>) =>
 
 describe("useApiKeyLink", () => {
   const entries = [
-    claudePreset(
-      "hub",
-      "https://hub.example.com",
-      "https://hub.example/key?ref=cc",
-      "hub",
-    ),
+    claudePreset("hub", "https://hub.example.com", "https://hub.example/key"),
     claudePreset(
       "other",
       "https://other.example.com/api",
@@ -58,10 +46,12 @@ describe("useApiKeyLink", () => {
       formWebsiteUrl: "https://my-note.example",
     });
     expect(link.shouldShowApiKeyLink).toBe(true);
-    expect(link.websiteUrl).toBe("https://hub.example/key?ref=cc");
-    // 推广语跟着链接一起带出来，和添加页一致
-    expect(link.isPartner).toBe(true);
-    expect(link.partnerPromotionKey).toBe("hub");
+    expect(link.websiteUrl).toBe("https://hub.example/key");
+    // 只返回链接，不再带赞助 / 推广字段
+    expect(Object.keys(link).sort()).toEqual([
+      "shouldShowApiKeyLink",
+      "websiteUrl",
+    ]);
   });
 
   it("falls back to the website field when no preset matches", () => {
@@ -89,21 +79,20 @@ describe("useApiKeyLink", () => {
     expect(link.websiteUrl).toBe("https://my-note.example");
   });
 
-  it("does not guess when presets sharing the link differ in promotion", () => {
+  it("presets sharing both the address and the link still resolve", () => {
     const link = render({
       presetEntries: [
         ...entries,
         claudePreset(
           "hub-2",
           "https://hub.example.com",
-          "https://hub.example/key?ref=cc",
+          "https://hub.example/key",
         ),
       ],
       formBaseUrl: "https://hub.example.com",
       formWebsiteUrl: "https://my-note.example",
     });
-    expect(link.websiteUrl).toBe("https://my-note.example");
-    expect(link.partnerPromotionKey).toBeUndefined();
+    expect(link.websiteUrl).toBe("https://hub.example/key");
   });
 
   it("a selected preset still wins over the base URL lookup", () => {

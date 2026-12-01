@@ -48,8 +48,8 @@ it.each<{
   expect(input).not.toHaveAttribute("required");
 });
 
-it("合作元数据不产生推广内容，仍提供 API Key 获取链接", () => {
-  const { container, rerender } = render(
+it("提供 API Key 获取链接，不带推广内容", () => {
+  render(
     <ApiKeySection
       value=""
       onChange={vi.fn()}
@@ -57,18 +57,7 @@ it("合作元数据不产生推广内容，仍提供 API Key 获取链接", () =
       websiteUrl="https://example.com/keys"
     />,
   );
-  const ordinary = container.innerHTML;
-  rerender(
-    <ApiKeySection
-      value=""
-      onChange={vi.fn()}
-      shouldShowLink
-      websiteUrl="https://example.com/keys"
-      isPartner
-      partnerPromotionKey="providerForm.partnerPromotion"
-    />,
-  );
-  expect(container.innerHTML).toBe(ordinary);
+  expect(screen.getAllByRole("link")).toHaveLength(1);
   expect(screen.getByRole("link")).toHaveAttribute(
     "href",
     "https://example.com/keys",

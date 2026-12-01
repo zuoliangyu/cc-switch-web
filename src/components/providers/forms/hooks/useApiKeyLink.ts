@@ -39,7 +39,7 @@ const LINK_CATEGORIES: ReadonlyArray<ProviderCategory | undefined> = [
   "third_party",
 ];
 
-/** 链接指向：这三类优先用 apiKeyUrl（可能带推广参数），其余用官网 */
+/** 链接指向：这三类优先用 apiKeyUrl（控制台 Key 页），其余用官网 */
 function presetLinkUrl(preset: PresetEntry["preset"]): string {
   if (LINK_CATEGORIES.includes(preset.category)) {
     return preset.apiKeyUrl || preset.websiteUrl || "";
@@ -103,7 +103,7 @@ export function useApiKeyLink({
   }, [selectedPresetId, presetEntries]);
 
   // 没选预设（编辑已有供应商）：供应商不记来源预设，按请求地址反查。
-  // 同一地址的几个预设链接或推广语不一致（如同一家的不同版本）时不猜，退回官网链接。
+  // 同一地址的几个预设链接不一致（如同一家的不同版本）时不猜，退回官网链接。
   const matchedPreset = useMemo(() => {
     if (currentPresetEntry) return undefined;
     const target = normalizeBaseUrl(formBaseUrl);
@@ -116,9 +116,7 @@ export function useApiKeyLink({
     const [first] = matches;
     if (!first || !presetLinkUrl(first)) return undefined;
     const consistent = matches.every(
-      (preset) =>
-        presetLinkUrl(preset) === presetLinkUrl(first) &&
-        preset.partnerPromotionKey === first.partnerPromotionKey,
+      (preset) => presetLinkUrl(preset) === presetLinkUrl(first),
     );
     return consistent ? first : undefined;
   }, [appId, currentPresetEntry, formBaseUrl, presetEntries]);
@@ -130,10 +128,6 @@ export function useApiKeyLink({
     if (linkPreset) return presetLinkUrl(linkPreset);
     return formWebsiteUrl || "";
   }, [linkPreset, formWebsiteUrl]);
-
-  // 提取合作伙伴信息（Web 不展示推广内容，只随链接一起透传）
-  const isPartner = linkPreset?.isPartner ?? false;
-  const partnerPromotionKey = linkPreset?.partnerPromotionKey;
 
   return {
     shouldShowApiKeyLink:
@@ -147,7 +141,5 @@ export function useApiKeyLink({
         ? shouldShowApiKeyLink
         : false,
     websiteUrl: getWebsiteUrl,
-    isPartner,
-    partnerPromotionKey,
   };
 }

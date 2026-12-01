@@ -1014,8 +1014,6 @@ export function CopilotProviderForm({
                 category={category}
                 shouldShowLink={Boolean(preset?.apiKeyUrl)}
                 websiteUrl={preset?.apiKeyUrl ?? ""}
-                isPartner={preset?.isPartner}
-                partnerPromotionKey={preset?.partnerPromotionKey}
                 required={category !== "local" && !provider.bearerToken}
               />
               <EndpointField

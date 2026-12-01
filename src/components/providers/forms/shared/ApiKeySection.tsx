@@ -17,9 +17,6 @@ interface ApiKeySectionProps {
   disabled?: boolean;
   /** 仅在保存时校验 Key 非空的表单启用。 */
   required?: boolean;
-  // 兼容旧预设元数据，不参与界面展示。
-  isPartner?: boolean;
-  partnerPromotionKey?: string;
 }
 
 export function ApiKeySection({

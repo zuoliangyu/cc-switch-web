@@ -50,9 +50,9 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | R | 同源文件的结构重构 / 测试整理 | 70 | 69 | 1 | 0 | 进行中（R1、R2a 完成；R2a-2 做 4 项（`f9e40d4f` 只做了 proxy 标志一段，其余 DAO 待续）；R2c 做 7 项、推迟 5 项；R2d 做 3 项、`cfe78474` 做了代理 / 故障转移一段，`8f465ebd` 未开始；R2e 续做 `f9e40d4f`：settings 配置片段、prompts、failover、proxy 全部改完，只剩 providers；R2e-2 改完 providers，`f9e40d4f` 已迁移；R2b-1 做工具管理 6 项：`3bd8b457`、`57d17960`、`f4ef3eba` 已迁移，`06e7d4d5` 部分迁移，`26831d4e`、`176bb05e` 推迟；R2b-2 做 7 项全部已迁移：`26831d4e`、`176bb05e`、`06e7d4d5`、`0f5c767d`、`01e68a44`、`5fd8300f`、`c8b5481d`（tray 一段不适用）） |
 | A | 代理 / 协议转换 | 53 | 51 | 2 | 0 | 进行中（A1 完成 11 项：已迁移 10、部分迁移 1（`4151bc33`，缺上游 `650905af`）；A2 完成 13 项，全部已迁移） |
-| B | 用量 / 价格 | 43 | 42 | 1 | 0 | 进行中（B1 完成 12 项） |
+| B | 用量 / 价格 | 43 | 42 | 1 | 0 | 进行中（B1 完成 12 项；B2 完成 13 项：已迁移 12、部分迁移 1（`933cba13` 推理档位合并等 `f9b40c01`）） |
 | C | 供应商 / 预设 / 深链 / 配置写入 | 57 | 55 | 2 | 0 | 未开始 |
-| D | 账号与额度 | 40 | 36 | 0 | 4 | 进行中（D1 完成 11 项，另带 R 批的 `8dc7c704` 夹具） |
+| D | 账号与额度 | 40 | 36 | 0 | 4 | 进行中（D1 完成 11 项，另带 R 批的 `8dc7c704` 夹具；D2 做 11 项：已迁移 8，`9431a6bc`、`37e3eabf`、`e809b9fd` 推迟仍待迁移） |
 | E | Skills / MCP / 同步 / 备份 / 安全 | 32 | 31 | 0 | 1 | 未开始 |
 | F | 会话管理 | 16 | 15 | 1 | 0 | 未开始 |
 | G | 应用页 / 工具 / 环境 / 终端 / 设置 | 30 | 28 | 1 | 1 | 未开始 |
@@ -208,7 +208,7 @@
 | `c29bfe59` | v4.0.34 | refactor(sync): one MutexExt::lock_recover instead of hand-written poison recovery (#9577) | R | R2c：新建 `backend/src/sync_utils.rs`，只放 `MutexExt::lock_recover`（上游同文件里的 `resume_after_rollback` / `lock_file_operation` 随 `761b4c02` 等各自的提交再加）。上游补丁对 14 个逐字同源的文件直接 `git apply`（tool_lifecycle_progress、live/engine、openclaw_config、codex_quota_protection、claude_account 六个、codex_official_models、skill、session_manager/search、search_revision），其余按 Web 实际出现处用编辑工具改：codex_history_migration、commands/misc（Web 的发布检查缓存）、mode/state 七处、dsh_account（Web 原为 `.lock().unwrap()`，跟上游改为中毒也取锁）、mcp_connectivity（同上）、codex_client_catalog（含 Web 的 `probe_slot` 两处）、session_usage_codex、session_manager/mod、`proxy/forwarder.rs` 四处（Web 结构）。`search.rs` 私有 `fn lock` 删除后 Web 自有的 `with_index` 两处也改 `lock_recover`。条件变量 `wait()` 那一处与上游一样保留手写。Web 没有的：mode/controller 的 startup_attach_failures、config/lib 的测试锁、claude_direct 的 SCHEDULED、hermes 测试锁（Web 的 Hermes 写锁中毒时报错，是不同写法，随 `761b4c02`）；托盘、app_update、linux_fix、panic_hook、deeplink、workbuddy 不适用 | 已迁移 |
 | `5a629f3e` | v4.0.34 | test(msw): fail the test when a request has no MSW handler (#9578) | R | setupTests 记录未处理请求并在 afterEach 让用例失败，补 13 个命令的默认 handler。Web `tests/setupTests.ts` 仍 `onUnhandledRequest: "warn"`，`tests/msw/handlers.ts` 同源；Web 走 HTTP 路由，需按 Web 路由补 handler 并修掉暴露出来的用例 | 待迁移 |
 | `6eef3531` | v4.0.34 | refactor(provider): compare category "official" in one place (#9581) | R | R2a：`provider.rs` 补丁合入（`is_official_category` / `Provider::has_official_category`），上游列的 10 个同源文件补丁直接合入，其余按 Web 实际出现处改写：Web 共 17 处 `category == Some("official")` 与 `codex_config.rs` 3 处 `category == Some("official")` 全部收口（claude_desktop_config、codex_history_migration、grok_config、mode/controller、proxy/providers/codex、codex_terminal、live、mod、services/proxy）；tray、workbuddy_config 不适用 | 已迁移 |
-| `f9b40c01` | v4.0.34 | refactor(usage): build dashboard WHERE clauses through one UsageFilter (#9583) | R | 用量看板各查询的 WHERE 子句统一由 UsageFilter 构建（−416 行），无行为变化。Web `services/usage_stats.rs` 同源，可跟；注意保留 Web 自有的过滤项 | 待迁移 |
+| `f9b40c01` | v4.0.34 | refactor(usage): build dashboard WHERE clauses through one UsageFilter (#9583) | R | 用量看板各查询的 WHERE 子句统一由 UsageFilter 构建（−416 行），无行为变化。Web `services/usage_stats.rs` 同源，可跟；注意保留 Web 自有的过滤项；B2 的 `933cba13` 推迟的推理档位合并建在它之上，迁完后补做那一段 | 待迁移 |
 | `53f6dc88` | v4.0.34 | refactor(proxy): serve /responses/compact through the /responses handler (#9584) | R | R1：`handlers.rs` 加 `ResponsesEndpoint`（`/responses` 与 `/responses/compact`），Codex 与 Grok Build 的 compact 入口改走 `handle_responses_for_app`，删 `handle_responses_compact_for_app`；V2 压缩补条目只在普通 `/responses` 上做。合并后 compact 出错时也走 Codex 的上下文超长提示（Web 原来只有 `/responses` 有，上游两条路径本就共用错误处理）。迁入上游 `codex_compaction_item_is_added_on_responses_but_not_on_compact`（改用 Web 的 `new_test_proxy`） | 已迁移 |
 | `0a9e1575` | v4.0.34 | refactor(usage): compute session cost columns in one place (#9585) | R | 十个会话用量导入器的五列成本计算收进 `session_usage::cost_columns`，删 `CostCalculator::calculate`。Web session_usage_agy / copilot / dsh / kimi 仍各有私有 `costs`，同源；workbuddy 部分随批次 I | 待迁移 |
 | `7a5e7135` | v4.0.34 | refactor(usage): share the HTTP reply handling of balance and coding plan queries (#9586) | R | 余额与 coding plan 查询共用新 `services/usage_http::send_for_json`，过期 Key 结果与 parse_f64 统一。Web `services/balance.rs`、`coding_plan.rs`（比上游少一半）同源，可跟；Web 没有的供应商分支不补 | 待迁移 |
@@ -749,3 +749,60 @@
   - 含中文的改动文件无 U+FFFD 替换字符。
 - 未做：Docker Linux 检查与浏览器验收（Claude 表单 1M 复选框禁用 / 警告、切换提示没有在浏览器里实际看过）；没有用真实 Copilot / MiniMax / IPv6 环境验证。
 - 协调者合入：在 main 上 `git cherry-pick` 为 `20b385027`；复核脚本 PATH 改为同时去掉 Codex 桌面版 bin 目录。复核：`cargo check --locked --lib --tests` 与 `--bin cc-switch-web` 无警告，`cargo test --locked --lib` 4009 项通过、0 失败、10 项忽略；`pnpm typecheck` 通过，`pnpm test:unit` 275 个文件、2972 个用例全部通过。第 5 节 `f72c3048` 行已补注 `codex_chat_upstream_rejects_reasoning_content` 被 `e580a271` 删掉。
+
+### 2026-11-30 批次 B2（用量 / 价格：请求 ID 复制、GPT-6.2 价格、自定义日期范围界限与逐位输入、OpenCode 混合库、参考成本倍率、回填精度、Flash / Hydrogen tiered 与 Claude thinking 计价、Orchestrator worker 归属、Gemini 4 Neon，13 项）
+
+- 处置：已迁移 12（`e89dc9ea`、`fb453fb5`、`8b2f3432`、`ad22d45a`、`b044f4b0`、`d31eee91`、`6a6ad60e`、`2565321b`、`9331e562`、`6da70837`、`0ed12410`、`56c8945f`），部分迁移 1（`933cba13`：做了 Gemini 4 Neon 种子与 Orchestrator Neon / g1-pro 归属，推迟「单价相同的推理档位在用量统计里并入基础模型行」，见下）。逐项见第 5 节。
+- 接手半成品：本批由前一个分身开工后中断，它在 worktree（当时在 `6d1acbb44`）留下 17 个未提交文件，没有改台账、没写执行记录。接手后逐项对照上游 diff 核对：
+  - 已完整：`e89dc9ea`、`fb453fb5`、`8b2f3432` + `0ed12410`（组件与上游最终版只差 Web 既有样式类名，`UsageDateRangePicker.test.tsx` 与上游逐字相同）、`ad22d45a`（与上游最终文件只差 Web 既有部分）、`d31eee91`（已按 `&AppType` 写）。
+  - 做了一部分：`b044f4b0` 只做了后端（provider / handlers / response_processor / logger / services/provider 与零倍率回填），前端未动；中断时正在给 `log_usage_internal` 的旧用例补 `Decimal::ONE`，核对时已补齐、可编译。
+  - 没动：`6a6ad60e`、`2565321b`、`9331e562`、`6da70837`、`933cba13`、`56c8945f`。
+  - 没有发现改错或越界的改动，半成品全部保留。
+- 起点：`git stash push -u -m b2-wip` → `git merge --ff-only 0983e07d3`（从 `6d1acbb44` 快进，含 A1、D1）→ `git stash pop`。弹回时 `proxy/handlers.rs` 与三语 locale 自动合并，无冲突，stash 已随 pop 删除；没有 reset / rebase，没有动 main。
+- 顺序：核对半成品 → `6a6ad60e` → 按上游顺序套 `2565321b` → `9331e562` → `6da70837` → `56c8945f`，再套 `933cba13` 的 Neon 部分 → 补 `usage_stats` 用例 → `b044f4b0` 前端。
+- 命令行机械操作（用户允许的三类）：
+  - `git apply` 套用上游补丁（`-p2 --directory=backend`）：`usage_stats.rs` 只取 `mod tests` 之前的 hunk（用不进仓库的临时脚本按 hunk 起始行切出补丁文件；`2565321b` 8 个、`9331e562` 2 个、`6da70837` 2 个、`56c8945f` 2 个，加 `-C1`，偏移由 Web 文件长度不同造成，套后逐段读过）；`session_usage_agy.rs` 四个提交的补丁（`6da70837` 连同新增的 `orchestrator_tests.rs` 改动）整份干净套上；`933cba13` 只取 `database/schema.rs`、`database/tests.rs`、`session_usage_agy.rs`、`session_usage_agy/native_models.rs`、`session_usage_agy/orchestrator_tests.rs` 五个文件。
+  - 没有用 rustfmt / Prettier 改文件（只做 `--check`）。
+  - 其余用编辑工具：`6a6ad60e` 主体，`usage_stats/tests.rs` 新增 9 个用例（上游内联测试在 Web 已移到 `usage_stats/tests.rs`，按顶层缩进写入），`session_usage_opencode.rs` 两处 `assert_eq!` 改成单行（半成品把函数名缩短后 rustfmt 要求），`b044f4b0` 前端全部（新 `BillingMultiplierField.tsx`、Claude / Codex / Grok Build / ProviderForm 接入、`types.ts`、三语、新用例），台账。
+- 与上游的差异：
+  - `933cba13` 推迟的一段：上游 `usage_stats.rs` 主体 15 个 hunk 建在 `f9b40c01`（UsageFilter 统一 WHERE，Web 未迁，R 批）之上，`--check` 在 `impl UsageFilter` 处失败；硬套要先重写看板查询，按规则推迟，`f9b40c01` 迁完后补做这一段及其 `usage_stats` 用例。Neon 种子同 B1 的做法只加进种子数组，已有库由每次启动的 `ensure_model_pricing_seeded`（`INSERT OR IGNORE`）补上，`SCHEMA_VERSION` 不变。
+  - `b044f4b0`：Web `handlers.rs` 只有 Claude 转换的两处 `log_usage`（上游多出的 Codex 转换分支在 Web 走 `response_processor`），都已传倍率快照；Web 的 Claude 表单对 Copilot 预设隐藏整组 UA / 请求覆盖，倍率在 Copilot 下单独显示；ProviderForm 的 meta 在 Web 是整体构造，不显示倍率的场景沿用卡上原值（上游是不动该键，效果相同）；Web 的 Grok Build 表单路由默认开着、高级区一开始就展开，用例不点「高级选项」；Web 测试里 `routeOnlySettingsHint` 断言的是键名，上游三个改文案的测试改动不适用。
+  - `e89dc9ea`：Web 没有 `prompts.copyFailed`，失败提示另加 `usage.detail.requestIdCopyFailed`；用例写进 Web 已有的 `RequestDetailPanel.pricingModel.test.tsx`。
+  - `ad22d45a`：保留 Web 的 `sync_from_path` 函数名、`-wal` 路径拼法、未完成用量推迟、`CostCalculator` 成本列（`0a9e1575` 未迁）。
+  - 上游 `docs/user-manual/**` 与 `docs/agy-integration-zh.md`（`2565321b`、`9331e562`、`6da70837`、`933cba13`、`56c8945f`）Web 没有，不适用；locale 只改 zh / en / ja。
+- 验证：
+  - 后端（`-j 4`）：`cargo check --locked --lib --tests` 与 `cargo check --locked --bin cc-switch-web` 均无警告；`cargo test --locked --lib`（PATH 去掉 `~/.bun/bin`）结果见下一条；改动的 13 个 Rust 文件 `rustfmt --check` 干净。
+  - `cargo test` 全量：4009 通过、1 失败、10 忽略（共 4020）；本批新增 / 改动的用例全部通过。失败的是 `commands::tool_management::tool_discovery::tests::build_tool_search_paths_includes_standalone_installer_dirs`，与本批无关的环境性失败：本机 PATH 里有 `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin`，搜索路径会带上进程 PATH，于是用例「gemini 的搜索路径不得含 Codex 安装目录」不成立（与 `~/.bun/bin` 那条同类）；PATH 再去掉这一项后单独重跑通过。
+  - 前端：`npx tsc --noEmit` 通过；`npx vitest run --cache=false --exclude '.claude/**'` 277 个文件、2983 个用例中 1 个失败（新用例 Grok Build 一条：Web 高级区默认展开，点击反而收起），修正用例后单独重跑该文件 16 个用例全部通过，其余 276 个文件、2967 个用例全量通过；改动的 15 个前端文件 `npx prettier --check` 干净；`ProviderForm.presetRows.golden.test.tsx.snap` 只有换行变化，已 `git checkout` 还原。
+  - 含中文的改动文件已检查无 U+FFFD 替换字符。
+- 未做的检查：没有在真实 OpenCode 混合库、真实 Antigravity 会话数据上回放；没有启动 Web 界面目测费用倍率字段、请求 ID 复制与日期范围选择器。
+- 协调者合入：在 main 上 `git cherry-pick` 为 `a83314c7b`（B2 基于 `0983e07d3`，A2 已先合入）；台账第 5 节与 A2 相邻四行冲突，按行保留各自批次的版本；第 5 节 `f9b40c01` 行补注 `933cba13` 的依赖。与 D2 一起复核（见 D2 一段末尾）。
+
+### 2026-11-30 批次 D2（账号与额度：agy Windows / Linux 切号、保存绑定同步切号、切号后重读核验、Google AI 套餐名、额度刷新格、授权中心卡片排序、QuickJS 单次求值，11 项）
+
+- 处置：已迁移 8（`a6f0101b`、`25c2e6b5`、`40f4bc90`、`18883626`、`e7915ecf`、`358da7a3`、`a25e0791`、`112bf52c`）；推迟 3 项仍记待迁移（`9431a6bc` Copilot v1 迁移 875 行、`37e3eabf` 主机匹配 12 个文件、依赖它的 `e809b9fd` MiMo），原因是回合不够，留给下一个账号子批。逐项见第 5 节。
+- 接手半成品：本批由一个分身中途停下、另一个分身接手。前一个分身在 worktree（`ec62ea333` 上）留了 17 个文件的未提交改动，没改台账、没写记录。接手时先 `git stash push -u -m d2-wip`，`git merge --ff-only 0983e07d3` 快进到当时的 main（中间只有台账 / 文档提交），再 `git stash pop`，没有冲突。随后逐项对照上游核对半成品：
+  - 已完整、核对无误：`40f4bc90`（`quota.rs` 的增删行与上游补丁逐行相同）、`a25e0791`（`AccountQuota.tsx`、`index.css`、三语删 key、用例与上游一致）。
+  - 做了一部分：`a6f0101b` / `25c2e6b5` 的后端（`keychain.rs` 的 wincred 与 linux 分支、`keychain/linux.rs`、`read_for_switch`、`mod.rs` 的 `read_live(…, allow_unlock)`、用例）已写，但 `keychain.rs` 调用的 `linux::session_bus_available()` 没有实现（Linux 上编译不过），`25c2e6b5` 的前端与「本次使用当前登录」没做。
+  - 没动：`112bf52c`、`358da7a3`、`18883626`、`e7915ecf`、`9431a6bc`、`37e3eabf`、`e809b9fd`。
+  - 没有越界改动。`Cargo.lock` 用脚本（只读两版锁文件比对）核对过：只新增 43 个包（`secret-service 5.1.0` 及其 zbus / async-io 等传递依赖），没有删包、没有改已有包版本；已有包里只有 `cc-switch-web` 多了 `secret-service`，`inout` 多了 `block-padding`、`uuid` 多了 `serde_core`（新依赖打开的特性统一），都来自本批新增的依赖；`windows-sys` 加特性不影响锁文件。锁文件是前一个分身让 cargo 更新的（不加 `--locked`），接手后所有检查与测试都加 `--locked`，锁文件一致。
+- 做法与 Web 差异：
+  - Linux 没有 D-Bus 会话总线（多数容器）：`keychain::supported()` 在 Linux 上看 `DBUS_SESSION_BUS_ADDRESS` 或 `$XDG_RUNTIME_DIR/bus`（只看环境，不真去连），没有时按不支持处理：授权中心不显示 Antigravity 组，打开终端忽略卡上的绑定，其他功能不受影响；直接调切号接口返回新的 `agy.account.secret_service_unavailable`，说明缺的是会话总线。上游 Linux 恒为支持。
+  - `AgyLoginStore` 加 `available()`（默认跟 `supported()`，测试的内存实现恒为 true），`AgyAccountManager` 里原来的 6 处 `keychain::supported()` 改看它，另加 `switchable()` 给 `agy_direct` 用；这样切号用例在没有 D-Bus 的 Linux CI / 容器里也照常跑。
+  - 前端能不能切号一直问后端（`useAgyAccountSupported`），不跟上游的 `canSwitchAgyAccount()`（看浏览器平台）；所以 `a6f0101b` / `25c2e6b5` 前端那几处放开平台的改动在 Web 不需要。
+  - 「本次使用 agy 当前登录」：上游只在 Linux 上给，Web 浏览器不知道服务端系统，能切号的服务端上都给（只影响这一次启动）；后端 `open-terminal` 请求加 `agyUseCurrentLogin`（`#[serde(default)]`），各平台都生效。
+  - `358da7a3`：Web 没有上游的 `prepare_new_provider` / `keep_row_if_written` / `lock_native_provider_operations`，`save_from_editor` 改为持 agy 切换锁、`validate_provider_settings`、保存，切号失败时手写回滚（恢复旧行或删新行）；同步函数里用 `futures::executor::block_on` 等切号（与 Web 原来的终端启动同一写法），用全局 `agy_account_manager()`。用例自建 tokio 多线程运行时并 `enter()`，代替上游的 `tauri::async_runtime::block_on`。卡片副标题沿用 Web 的 `text-xs text-muted-foreground`，「agy 在用」标签用 Web 的 `CardChip` + `CHIP_TONE.success`；补 `authCenter.inUseBy` 三语。
+  - `18883626`：卡片表去掉 WorkBuddy（Web 还没有），各组 `helpSide` 保留 Web 原值。
+  - `e7915ecf`：保留 Web 的 base_url 校验条件；`usage_script.config_reparse_failed` 随上游不再使用。
+- 命令行机械操作（用户允许的三类）：
+  - `git apply --3way`：`e7915ecf` 的 `usage_script.rs`（`-p2 --directory=backend`，4 处冲突）、`18883626` 的 `AuthCenterPanel.tsx`（4 处冲突）与 `AuthCenterPanel.test.tsx`（干净）。冲突全部用编辑工具解决，之后 `git reset` 清掉索引里的未合并标记（只动索引不动文件）。
+  - Prettier：`tests/components/AuthCenterGroups.test.tsx`（前一个分身加的 a25e0791 用例里 `await import` 的折行）、`tests/components/AuthCenterPanel.test.tsx`（改用例后的折行）。
+  - 起点处理用到的 `git stash push -u` / `git merge --ff-only` / `git stash pop`（不改文件内容）。
+  - 其余全部用编辑工具，含 `Cargo.toml`（前一个分身）、`mod.rs` 里 `keychain::supported()` 的 `replace_all`、台账。
+- 验证：
+  - 后端（`-j 4`）：`cargo check --locked --lib --tests` 与 `cargo check --locked --bin cc-switch-web` 无警告；改动的 Rust 文件（`commands/misc.rs`、`services/agy_account/{keychain,keychain/linux,mod,quota,tests}.rs`、`services/provider/{mod,agy_direct}.rs`、`services/subscription{,_agy}.rs`、`usage_script.rs`、`web_server.rs`，含子模块）`rustfmt --edition 2021 --check` 干净（`misc.rs` 删旧函数后多出的一个空行已用编辑工具去掉）。`cargo test --locked --lib`（PATH 去掉 `~/.bun/bin`）4004 项通过、1 项失败、11 项忽略：失败的是 `commands::tool_management::tool_discovery::tests::build_tool_search_paths_includes_standalone_installer_dirs`，原因是本机 PATH 里现在有 Codex 独立安装目录 `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin`，`gemini` 的搜索路径从 PATH 带上了它；该用例本批未动，PATH 再去掉这个目录后单独重跑通过，判为本机环境问题（合计 4005 项通过）。比 A1 + D1 复核的 3981 多出的主要是 agy `switching` 模块现在 Windows 上也编译（原先只有 macOS），以及本批新增的用例；忽略多 1 项是 Windows 上也编译的真机钥匙串冒烟用例。
+  - 真机：`real_keychain_round_trip_on_a_test_item -- --ignored` 在本机 Windows 实跑通过（凭据管理器里读写测试专用条目 `cc-switch-agy-selftest:probe`，再用 `cmdkey` 删除，事后确认已无残留），即 `a6f0101b` 的 CredReadW / CredWriteW 在 Windows 真机上验证过；没有读写 agy 真实的 `gemini:antigravity`，也没有用真实 agy 验证切号后 agy 能否读到。
+  - 前端：`npx tsc --noEmit` 通过；`npx vitest run --cache=false --exclude '.claude/**'` 275 个文件、2966 个用例全部通过（第一轮 `CodexOAuthSection` 授权中心用例缺 `QueryClientProvider`、`tests/lib/query/subscription.test.ts` 的 react-query 模拟缺 `queryOptions`，均已改用例）；改动的前端文件 `npx prettier --check` 干净；`ProviderForm.presetRows.golden.test.tsx.snap` 只有换行变化，已 `git checkout` 还原。worktree 的 `node_modules` 是指向主仓库的链接，`pnpm typecheck` / `pnpm test:unit` 跑不起来，改用与脚本相同的 `npx` 命令。
+  - 含中文的改动文件已检查无 U+FFFD 替换字符。
+- 未做的检查：Linux 分支（`keychain/linux.rs`、`secret-service` 依赖、会话总线判断、Linux 专属用例）本机 Windows 编译不到，没有在 Linux / Docker 里编译和测试；macOS 分支同样未编译；没有在浏览器里看授权中心排序、卡片「agy 在用」标签和打开终端对话框的新勾选项。
+- 协调者合入：在 main 上 `git cherry-pick` 为 `71e12b9c8`；台账第 5 节 `a6f0101b` / `d5dfa830` 相邻行冲突，按行保留各自批次的版本。B2 + D2 合入后复核：`cargo check --locked --lib --tests` 与 `--bin cc-switch-web` 无警告，`cargo test --locked --lib` 4062 项通过、0 失败、11 项忽略；`pnpm typecheck` 通过，`pnpm test:unit` 277 个文件、3003 个用例全部通过。Linux 分支（`keychain/linux.rs`、`secret-service`）另在 Docker Linux 检查。

@@ -323,6 +323,7 @@ pub fn provider_needs_responses_namespace_flatten(
             }))
 }
 
+/// 原生透传的响应补齐函数调用的身份（结束事件 name / call_id 为空，实测 MiMo）与迟到参数。
 /// 仅在排除 Chat/Anthropic 转换和 xAI 改写后的原生透传分支中使用。
 pub fn provider_needs_responses_late_arguments_repair(provider: &Provider) -> bool {
     !is_codex_official_provider(provider)

@@ -14,8 +14,9 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-/// Responses 历史里工具调用结果的条目类型（上游放在 codex_chat_history；Web 没有该模块，内联在这里）。
-fn is_call_output_item_type(item_type: &str) -> bool {
+/// Responses 历史里工具调用结果的条目类型（上游放在 codex_chat_history；Web 没有该模块，内联在这里，
+/// `transform_codex_responses_reorder` 也用它）。
+pub(crate) fn is_call_output_item_type(item_type: &str) -> bool {
     matches!(
         item_type,
         "function_call_output" | "custom_tool_call_output" | "tool_search_output"

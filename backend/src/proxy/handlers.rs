@@ -1537,7 +1537,8 @@ async fn handle_codex_native_compaction_response(
         })
 }
 
-/// Repair empty tool-call end events on native third-party Responses streams.
+/// Repair tool-call identity (name / call_id) and empty arguments on native third-party
+/// Responses stream end events.
 async fn handle_codex_late_arguments_repair(
     response: super::hyper_client::ProxyResponse,
     ctx: &RequestContext,

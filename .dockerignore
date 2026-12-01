@@ -7,6 +7,9 @@ backend/target
 .github
 .vscode
 .idea
+.claude
+.codegraph
+**/node_modules
 docs
 docs-dev
 release

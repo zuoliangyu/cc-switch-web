@@ -309,6 +309,7 @@ mod tests {
         let db = Database {
             log_count_cache: std::sync::Mutex::new(None),
             conn: Mutex::new(conn),
+            route_revisions: Default::default(),
         };
 
         let expected = crate::services::skill::SkillStore::default().repos.len();

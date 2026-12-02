@@ -6,6 +6,7 @@ use crate::proxy::http_client;
 use crate::store::AppState;
 use serde::Serialize;
 use std::net::{Ipv4Addr, SocketAddrV4, TcpStream};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// 获取全局代理 URL
@@ -48,13 +49,16 @@ pub(crate) fn set_global_proxy_url_internal(state: &AppState, url: String) -> Re
     // 1. 先验证代理配置是否有效（不应用）
     http_client::validate_proxy(url_opt)?;
 
-    // 2. 验证成功后保存到数据库
+    // 2. 保存和应用必须按相同顺序完成（同一把锁内先写库、再应用），避免两个并发
+    //    请求交错后运行态与数据库记录不一致；DB 写失败时不会应用到运行态。
+    static PROXY_UPDATE: Mutex<()> = Mutex::new(());
+    let _update = PROXY_UPDATE
+        .lock()
+        .map_err(|_| "Failed to lock global proxy update".to_string())?;
     state
         .db
         .set_global_proxy_url(url_opt)
         .map_err(|e| e.to_string())?;
-
-    // 3. DB 写入成功后再应用到运行态
     http_client::apply_proxy(url_opt)?;
 
     log::info!(

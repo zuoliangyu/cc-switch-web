@@ -37,10 +37,12 @@ mod tests;
 pub use dao::custom_icons::{CustomIconEntry, CUSTOM_ICONS_KEY};
 pub(crate) use dao::{FailoverQueueItem, Profile};
 
+use crate::app_config::AppType;
 use crate::config::get_app_config_dir;
 use crate::error::AppError;
 use rusqlite::{hooks::Action, Connection};
 use serde::Serialize;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 // DAO 方法通过 impl Database 提供，无需额外导出
@@ -80,6 +82,16 @@ pub(crate) use lock_conn;
 pub struct Database {
     pub(crate) conn: Mutex<Connection>,
     pub(crate) log_count_cache: Mutex<Option<crate::services::usage_stats::LogCountCache>>,
+    /// 每个应用的路由版本号：路由、模式、Stack、故障转移开关变更时加一，见
+    /// [`Database::route_revision`]。只在进程内有效，不落库。
+    pub(crate) route_revisions: [AtomicU64; AppType::ALL.len()],
+}
+
+fn route_revision_slot(app: &AppType) -> usize {
+    AppType::ALL
+        .iter()
+        .position(|candidate| candidate == app)
+        .expect("AppType::ALL lists every app")
 }
 
 fn register_db_change_hook(conn: &Connection) {
@@ -94,6 +106,15 @@ fn register_db_change_hook(conn: &Connection) {
 }
 
 impl Database {
+    /// 请求在读取路由策略之前取这个值，这样与之重叠的策略变更不会让旧的选择带上新版本号。
+    pub(crate) fn route_revision(&self, app: &AppType) -> u64 {
+        self.route_revisions[route_revision_slot(app)].load(Ordering::Acquire)
+    }
+
+    pub(crate) fn advance_route_revision(&self, app: &AppType) {
+        self.route_revisions[route_revision_slot(app)].fetch_add(1, Ordering::AcqRel);
+    }
+
     /// 初始化数据库连接并创建表
     ///
     /// 数据库文件位于 `~/.cc-switch-web/cc-switch.db`
@@ -123,6 +144,7 @@ impl Database {
         let db = Self {
             conn: Mutex::new(conn),
             log_count_cache: Mutex::new(None),
+            route_revisions: Default::default(),
         };
         db.create_tables()?;
 
@@ -172,6 +194,7 @@ impl Database {
         let db = Self {
             conn: Mutex::new(conn),
             log_count_cache: Mutex::new(None),
+            route_revisions: Default::default(),
         };
         db.create_tables()?;
         db.ensure_model_pricing_seeded()?;

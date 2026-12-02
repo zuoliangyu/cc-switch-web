@@ -4840,6 +4840,24 @@ async fn set_auto_failover_enabled(
         None
     };
 
+    // 「切到 P1，再写开关」都在这个应用的切换锁内完成，避免与路由切换 / 故障转移写回交错。
+    // 开启时先切到 P1，切换成功后才写 auto_failover_enabled=true，免得 P1 不可切换（例如
+    // 官方供应商）时留下「开关已开但目标未切」的脏状态。
+    let guard = crate::mode::controller::lock_settled(state.app_state.as_ref(), &app_type)
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+
+    if let Some(provider_id) = p1_provider_id.as_deref() {
+        state
+            .app_state
+            .proxy_service
+            .switch_proxy_target_locked(app_type_str, provider_id)
+            .await
+            .map_err(|e| {
+                ApiError::internal(format!("failed to switch proxy target for failover: {e}"))
+            })?;
+    }
+
     let mut config = state
         .app_state
         .db
@@ -4853,16 +4871,9 @@ async fn set_auto_failover_enabled(
         .update_proxy_config_for_app(config)
         .await
         .map_err(|e| ApiError::internal(format!("failed to update auto failover config: {e}")))?;
+    drop(guard);
 
     if let Some(provider_id) = p1_provider_id {
-        state
-            .app_state
-            .proxy_service
-            .switch_proxy_target(app_type_str, &provider_id)
-            .await
-            .map_err(|e| {
-                ApiError::internal(format!("failed to switch proxy target for failover: {e}"))
-            })?;
         // 开启故障转移会把路由切到队列第一家：通知其他打开的页面刷新当前供应商
         crate::events::emit(
             "provider-switched",
@@ -5138,6 +5149,26 @@ fn spawn_periodic_maintenance(db: Arc<Database>) {
     });
 }
 
+/// 启动时按数据库里保存的全局出站代理初始化 HTTP 客户端（与上游 `lib.rs` 启动流程一致）。
+/// 保存的配置无效时清掉并改用直连，免得每次启动都失败。
+fn init_global_outbound_proxy(db: &Database) {
+    let proxy_url = db.get_global_proxy_url().ok().flatten();
+    if let Err(e) = crate::proxy::http_client::init(proxy_url.as_deref()) {
+        log::error!("[GlobalProxy] [GP-005] Failed to initialize with saved config: {e}");
+        if proxy_url.is_some() {
+            log::warn!("[GlobalProxy] [GP-006] Clearing invalid proxy config from database");
+            if let Err(clear_err) = db.set_global_proxy_url(None) {
+                log::error!("[GlobalProxy] [GP-007] Failed to clear invalid config: {clear_err}");
+            }
+        }
+        if let Err(fallback_err) = crate::proxy::http_client::init(None) {
+            log::error!(
+                "[GlobalProxy] [GP-008] Failed to initialize direct connection: {fallback_err}"
+            );
+        }
+    }
+}
+
 pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<(), String> {
     #[cfg(unix)]
     raise_open_file_limit();
@@ -5154,6 +5185,7 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
         }
     }
     let app_state = Arc::new(AppState::new(db));
+    init_global_outbound_proxy(app_state.db.as_ref());
     crate::events::init();
     spawn_periodic_maintenance(app_state.db.clone());
     if let Err(err) = crate::services::provider::ProviderService::scrub_leaked_gemini_common_config(

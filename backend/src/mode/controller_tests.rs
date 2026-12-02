@@ -433,8 +433,16 @@ async fn failover_updates_route_only_and_late_results_cannot_replace_aggregation
     global.listen_port = 0;
     state.db.update_global_proxy_config(global).await.unwrap();
     enter(state, &AppType::Claude, Some("a")).await.unwrap();
+    let app = AppType::Claude;
+    let mut config = state.db.get_proxy_config_for_app(&app).await.unwrap();
+    config.auto_failover_enabled = true;
+    state.db.update_proxy_config_for_app(config).await.unwrap();
+    let revision = state.db.route_revision(&app);
     let manager = crate::proxy::failover_switch::FailoverSwitchManager::new(state.db.clone());
-    assert!(manager.try_switch("claude", "b", "b").await.unwrap());
+    assert!(manager
+        .try_switch("claude", "b", "b", revision)
+        .await
+        .unwrap());
     assert_eq!(
         state
             .db
@@ -456,7 +464,11 @@ async fn failover_updates_route_only_and_late_results_cannot_replace_aggregation
     enter_mode(state, &AppType::Claude, Some("a"), true)
         .await
         .unwrap();
-    assert!(!manager.try_switch("claude", "b", "b").await.unwrap());
+    let revision = state.db.route_revision(&app);
+    assert!(!manager
+        .try_switch("claude", "b", "b", revision)
+        .await
+        .unwrap());
     assert_eq!(
         stored_mode(&AppType::Claude)
             .unwrap()
@@ -465,7 +477,65 @@ async fn failover_updates_route_only_and_late_results_cannot_replace_aggregation
         Some("a")
     );
     exit(state, &AppType::Claude).await.unwrap();
-    assert!(!manager.try_switch("claude", "b", "b").await.unwrap());
+    let revision = state.db.route_revision(&app);
+    assert!(!manager
+        .try_switch("claude", "b", "b", revision)
+        .await
+        .unwrap());
+}
+
+/// 上游 e8eb86d3：请求开始后路由被手动改过、或故障转移被关掉，旧请求的故障转移结果
+/// 不再覆盖手选路由；新请求（新版本号、故障转移开着）仍能写回。
+#[tokio::test]
+#[serial]
+async fn stale_failover_results_cannot_override_a_manual_route_or_a_disabled_toggle() {
+    let f = setup();
+    let state = &f.state;
+    let mut global = state.db.get_global_proxy_config().await.unwrap();
+    global.listen_port = 0;
+    state.db.update_global_proxy_config(global).await.unwrap();
+    let app = AppType::Claude;
+    state.db.save_provider(&app, &row("c")).unwrap();
+    enter(state, &app, Some("a")).await.unwrap();
+    let mut config = state.db.get_proxy_config_for_app(&app).await.unwrap();
+    config.auto_failover_enabled = true;
+    state.db.update_proxy_config_for_app(config).await.unwrap();
+    let manager = crate::proxy::failover_switch::FailoverSwitchManager::new(state.db.clone());
+    let route = || stored_mode(&AppType::Claude).unwrap().proxy_route;
+
+    // 旧请求开始之后手动换了路由：它的结果作废，路由保持手选的那家
+    let stale = state.db.route_revision(&app);
+    set_route(state, &app, "c").await.unwrap();
+    let before = state.db.route_revision(&app);
+    assert_ne!(before, stale);
+    assert_eq!(route().as_deref(), Some("c"));
+    assert!(!manager.try_switch("claude", "b", "b", stale).await.unwrap());
+    assert_eq!(route().as_deref(), Some("c"));
+
+    // 关掉故障转移：开关变化本身让版本号前进，旧结果作废；新取的版本号也因开关已关而不写回
+    let mut config = state.db.get_proxy_config_for_app(&app).await.unwrap();
+    config.auto_failover_enabled = false;
+    state.db.update_proxy_config_for_app(config).await.unwrap();
+    assert_ne!(state.db.route_revision(&app), before);
+    assert!(!manager
+        .try_switch("claude", "b", "b", before)
+        .await
+        .unwrap());
+    let current = state.db.route_revision(&app);
+    assert!(!manager
+        .try_switch("claude", "b", "b", current)
+        .await
+        .unwrap());
+    assert_eq!(route().as_deref(), Some("c"));
+
+    // 重新打开后，新请求的结果照常写回
+    let mut config = state.db.get_proxy_config_for_app(&app).await.unwrap();
+    config.auto_failover_enabled = true;
+    state.db.update_proxy_config_for_app(config).await.unwrap();
+    let fresh = state.db.route_revision(&app);
+    assert!(manager.try_switch("claude", "b", "b", fresh).await.unwrap());
+    assert_eq!(route().as_deref(), Some("b"));
+    exit(state, &app).await.unwrap();
 }
 
 #[tokio::test]

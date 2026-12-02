@@ -110,6 +110,8 @@ pub struct RequestForwarder {
     xai_oauth_state: Arc<RwLock<XaiOAuthManager>>,
     /// 请求开始时的"当前供应商 ID"（用于判断是否需要同步前端状态）
     current_provider_id_at_start: String,
+    /// 请求开始时的应用路由版本号；None 表示不写回故障转移结果
+    route_revision: Option<u64>,
     /// 代理会话 ID（用于 Gemini Native shadow replay）
     session_id: String,
     /// Session ID 是否由客户端提供；生成值不能作为上游缓存身份。
@@ -122,13 +124,33 @@ pub struct RequestForwarder {
     non_streaming_timeout: std::time::Duration,
     /// 流式首包超时。Claude 转 Responses 的流在重试循环里等首个有效事件时，每读一块都按它计时
     /// （0 表示不限）；带密文状态的流压住等首个事件时，最多按它与 10 秒中较小的一个计时；
-    /// 其余流式首包超时仍由客户端链路负责。
+    /// 流式请求等上游响应头（reqwest 与 hyper 两条路径）也按它计时，见
+    /// [`upstream_header_timeout`]。
     streaming_first_byte_timeout: std::time::Duration,
     /// 最近一次 `forward` 实际选用的 Codex 上游格式（每个请求一个转发器实例）
     last_codex_upstream_format: std::sync::Mutex<Option<CodexUpstreamFormat>>,
     last_outbound_model: std::sync::Mutex<Option<String>>,
     /// 隐私过滤配置。在 [`Self::forward`] 里对定稿的上游请求体执行，每次尝试都会执行。
     privacy_filter: PrivacyFilterConfig,
+}
+
+/// 等上游响应头的超时。非流式按非流式超时（0 表示默认 600 秒）；流式只约束「等响应头」
+/// 这一段，用首包超时（0 表示沿用非流式超时），body 交给 response_processor 的静默期超时。
+fn upstream_header_timeout(
+    non_streaming_timeout: std::time::Duration,
+    streaming_first_byte_timeout: std::time::Duration,
+    request_is_streaming: bool,
+) -> std::time::Duration {
+    let timeout = if non_streaming_timeout.is_zero() {
+        std::time::Duration::from_secs(600) // 默认 600 秒
+    } else {
+        non_streaming_timeout
+    };
+    if request_is_streaming && !streaming_first_byte_timeout.is_zero() {
+        streaming_first_byte_timeout
+    } else {
+        timeout
+    }
 }
 
 impl RequestForwarder {
@@ -157,6 +179,53 @@ impl RequestForwarder {
     pub fn failover_chain(mut self, failover_chain: bool) -> Self {
         self.failover_chain = failover_chain;
         self
+    }
+
+    /// 请求开始（读路由策略之前）时取到的应用路由版本号，见 [`Database::route_revision`]。
+    ///
+    /// [`Database::route_revision`]: crate::database::Database::route_revision
+    pub(crate) fn route_revision(mut self, route_revision: u64) -> Self {
+        self.route_revision = Some(route_revision);
+        self
+    }
+
+    /// 记下这个应用实际用的供应商（界面「当前目标」显示用）。路由在请求途中被改过时，
+    /// 旧请求的上游不再覆盖显示。
+    async fn note_active_provider(
+        &self,
+        app_type: &AppType,
+        app_type_str: &str,
+        provider: &Provider,
+    ) {
+        if !self.routing_state_enabled() {
+            return;
+        }
+        if self
+            .route_revision
+            .is_some_and(|revision| revision != self.router.route_revision(app_type))
+        {
+            return;
+        }
+        let mut current_providers = self.current_providers.write().await;
+        current_providers.insert(
+            app_type_str.to_string(),
+            (provider.id.clone(), provider.name.clone()),
+        );
+    }
+
+    /// 故障转移换到别家成功后，后台把路由写回成这一家。只有走故障转移队列、并带着路由
+    /// 版本号的请求才写回；写回时版本号变了或故障转移已关就作废（见 `record_failover`）。
+    fn spawn_failover_writeback(&self, app_type_str: &str, provider: &Provider) {
+        let Some(revision) = self.route_revision.filter(|_| self.failover_chain) else {
+            return;
+        };
+        let fm = self.failover_manager.clone();
+        let pid = provider.id.clone();
+        let pname = provider.name.clone();
+        let at = app_type_str.to_string();
+        tokio::spawn(async move {
+            let _ = fm.try_switch(&at, &pid, &pname, revision).await;
+        });
     }
 
     /// 设置隐私过滤配置
@@ -280,6 +349,7 @@ impl RequestForwarder {
             codex_oauth_state,
             xai_oauth_state,
             current_provider_id_at_start,
+            route_revision: None,
             session_id,
             session_client_provided,
             rectifier_config,
@@ -626,13 +696,8 @@ impl RequestForwarder {
                     }
 
                     // 更新当前应用类型使用的 provider
-                    if self.routing_state_enabled() {
-                        let mut current_providers = self.current_providers.write().await;
-                        current_providers.insert(
-                            app_type_str.to_string(),
-                            (provider.id.clone(), provider.name.clone()),
-                        );
-                    }
+                    self.note_active_provider(app_type, app_type_str, provider)
+                        .await;
 
                     // 更新成功统计
                     if self.routing_state_enabled() {
@@ -645,14 +710,7 @@ impl RequestForwarder {
                             status.failover_count += 1;
 
                             // 异步触发供应商切换，并把“当前供应商”同步为实际使用的 provider
-                            let fm = self.failover_manager.clone();
-                            let pid = provider.id.clone();
-                            let pname = provider.name.clone();
-                            let at = app_type_str.to_string();
-
-                            tokio::spawn(async move {
-                                let _ = fm.try_switch(&at, &pid, &pname).await;
-                            });
+                            self.spawn_failover_writeback(app_type_str, provider);
                         }
                         // 重新计算成功率
                         if status.total_requests > 0 {
@@ -825,14 +883,8 @@ impl RequestForwarder {
                                         }
 
                                         // 更新当前应用类型使用的 provider
-                                        if self.routing_state_enabled() {
-                                            let mut current_providers =
-                                                self.current_providers.write().await;
-                                            current_providers.insert(
-                                                app_type_str.to_string(),
-                                                (provider.id.clone(), provider.name.clone()),
-                                            );
-                                        }
+                                        self.note_active_provider(app_type, app_type_str, provider)
+                                            .await;
 
                                         // 更新成功统计
                                         if self.routing_state_enabled() {
@@ -846,14 +898,10 @@ impl RequestForwarder {
                                                 status.failover_count += 1;
 
                                                 // 异步触发供应商切换，更新当前供应商状态
-                                                let fm = self.failover_manager.clone();
-                                                let pid = provider.id.clone();
-                                                let pname = provider.name.clone();
-                                                let at = app_type_str.to_string();
-
-                                                tokio::spawn(async move {
-                                                    let _ = fm.try_switch(&at, &pid, &pname).await;
-                                                });
+                                                self.spawn_failover_writeback(
+                                                    app_type_str,
+                                                    provider,
+                                                );
                                             }
                                             if status.total_requests > 0 {
                                                 status.success_rate = (status.success_requests
@@ -1031,14 +1079,8 @@ impl RequestForwarder {
                                             .await;
                                     }
 
-                                    if self.routing_state_enabled() {
-                                        let mut current_providers =
-                                            self.current_providers.write().await;
-                                        current_providers.insert(
-                                            app_type_str.to_string(),
-                                            (provider.id.clone(), provider.name.clone()),
-                                        );
-                                    }
+                                    self.note_active_provider(app_type, app_type_str, provider)
+                                        .await;
 
                                     if self.routing_state_enabled() {
                                         let mut status = self.status.write().await;
@@ -1049,13 +1091,7 @@ impl RequestForwarder {
                                                 != provider.id.as_str();
                                         if should_switch {
                                             status.failover_count += 1;
-                                            let fm = self.failover_manager.clone();
-                                            let pid = provider.id.clone();
-                                            let pname = provider.name.clone();
-                                            let at = app_type_str.to_string();
-                                            tokio::spawn(async move {
-                                                let _ = fm.try_switch(&at, &pid, &pname).await;
-                                            });
+                                            self.spawn_failover_writeback(app_type_str, provider);
                                         }
                                         if status.total_requests > 0 {
                                             status.success_rate = (status.success_requests as f32
@@ -2361,20 +2397,28 @@ impl RequestForwarder {
             );
         }
 
-        // 确定超时
-        let timeout = if self.non_streaming_timeout.is_zero() {
-            std::time::Duration::from_secs(600) // 默认 600 秒
-        } else {
-            self.non_streaming_timeout
-        };
+        // 流式请求只约束「等响应头」这一段，用首包超时；body 交给 response_processor
+        // 的静默期超时。两条传输路径必须用同一个值，否则 Claude（hyper）会按非流式
+        // 超时等 10 分钟，故障转移迟迟不触发。
+        let header_timeout = upstream_header_timeout(
+            self.non_streaming_timeout,
+            self.streaming_first_byte_timeout,
+            request_is_streaming,
+        );
 
-        // 解析上游代理 URL（供应商单独代理 > 全局代理 > 无）
+        // 解析上游代理 URL（供应商单独代理 > 全局代理 > 无）。全局代理的 URL 与客户端从
+        // 同一份快照取出，避免切换代理时拿到「新 URL + 旧客户端」；上游是本机地址时直连。
         let proxy_config = provider.meta.as_ref().and_then(|m| m.proxy_config.as_ref());
-        let upstream_proxy_url: Option<String> = proxy_config
+        let (upstream_proxy_url, global_client) = match proxy_config
             .filter(|c| c.enabled)
             .and_then(super::http_client::build_proxy_url_from_config)
-            // 上游是本机地址时不送进全局代理
-            .or_else(|| super::http_client::proxy_url_for(&url));
+        {
+            Some(provider_proxy_url) => (Some(provider_proxy_url), None),
+            None => {
+                let (proxy_url, client) = super::http_client::upstream_for_url(&url);
+                (proxy_url, Some(client))
+            }
+        };
 
         // SOCKS5 代理不支持 CONNECT 隧道，需要用 reqwest
         let is_socks_proxy = upstream_proxy_url
@@ -2390,15 +2434,33 @@ impl RequestForwarder {
         let response = if is_socks_proxy || provider.is_xai_oauth() {
             // xAI 使用标准 header 编码；SOCKS5 代理也只能走 reqwest。
             log::debug!("[Forwarder] Using reqwest without exact header case preservation");
-            let client = super::http_client::get_for_provider_url(proxy_config, &url);
+            let client = global_client
+                .unwrap_or_else(|| super::http_client::get_for_provider_url(proxy_config, &url));
             let mut request = client.post(&url);
-            if !self.non_streaming_timeout.is_zero() {
+            if request_is_streaming {
+                // reqwest 的 timeout 是整请求超时；流式请求交给 response_processor
+                // 的首包/静默期超时控制，避免长流被总时长误杀。
+                request = request.timeout(std::time::Duration::from_secs(24 * 60 * 60));
+            } else if !self.non_streaming_timeout.is_zero() {
                 request = request.timeout(self.non_streaming_timeout);
             }
             for (key, value) in &ordered_headers {
                 request = request.header(key, value);
             }
-            let reqwest_resp = request.body(body_bytes).send().await.map_err(|e| {
+            let send = request.body(body_bytes).send();
+            let send_result = if request_is_streaming {
+                tokio::time::timeout(header_timeout, send)
+                    .await
+                    .map_err(|_| {
+                        ProxyError::Timeout(format!(
+                            "流式响应首包超时: {}s（上游未返回响应头）",
+                            header_timeout.as_secs()
+                        ))
+                    })?
+            } else {
+                send.await
+            };
+            let reqwest_resp = send_result.map_err(|e| {
                 let is_timeout = e.is_timeout();
                 let is_connect = e.is_connect();
                 // 去掉 URL（查询参数里可能有 Key）并展开原因链
@@ -2421,7 +2483,7 @@ impl RequestForwarder {
                 ordered_headers,
                 extensions.clone(),
                 body_bytes,
-                timeout,
+                header_timeout,
                 upstream_proxy_url.as_deref(),
             )
             .await?

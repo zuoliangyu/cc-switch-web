@@ -1922,3 +1922,74 @@ fn copilot_request_detection_ignores_legacy_env_url() {
         ));
     }
 }
+
+#[test]
+fn upstream_header_timeout_uses_first_byte_timeout_only_for_streaming() {
+    use std::time::Duration;
+    let ten = Duration::from_secs(10);
+    let first_byte = Duration::from_millis(300);
+    assert_eq!(upstream_header_timeout(ten, first_byte, true), first_byte);
+    assert_eq!(upstream_header_timeout(ten, first_byte, false), ten);
+    // 首包超时为 0：流式沿用非流式超时；非流式超时为 0：默认 600 秒
+    assert_eq!(upstream_header_timeout(ten, Duration::ZERO, true), ten);
+    assert_eq!(
+        upstream_header_timeout(Duration::ZERO, Duration::ZERO, true),
+        Duration::from_secs(600)
+    );
+    assert_eq!(
+        upstream_header_timeout(Duration::ZERO, first_byte, false),
+        Duration::from_secs(600)
+    );
+}
+
+/// 流式请求在 hyper 路径上必须用 `streaming_first_byte_timeout` 等响应头，
+/// 不能沿用非流式超时：否则 Claude 供应商会卡到 10 分钟才触发故障转移。
+/// （上游 43a825fc 的同名用例经 `send_upstream` 驱动；Web 的发送逻辑在 `forward()`
+/// 里，这里用同一个超时值直接驱动 hyper 路径。）
+#[tokio::test]
+async fn streaming_header_wait_uses_first_byte_timeout_on_hyper_path() {
+    use std::time::Duration;
+    // 接受连接、读完请求后一直不写响应头，直到客户端超时断开。
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let server = std::thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut buf = [0u8; 2048];
+            let _ = std::io::Read::read(&mut stream, &mut buf);
+            // 不写响应头，并且保持连接超过非流式超时，确保「拿不到响应头」时只能由
+            // 首包超时结束，而不是服务端主动断开。有界等待后退出。
+            std::thread::sleep(Duration::from_secs(15));
+        }
+    });
+
+    let header_timeout =
+        upstream_header_timeout(Duration::from_secs(10), Duration::from_millis(300), true);
+    let started = std::time::Instant::now();
+    let error = tokio::time::timeout(
+        Duration::from_secs(12),
+        crate::proxy::hyper_client::send_request(
+            format!("http://{addr}/v1/messages").parse().unwrap(),
+            http::Method::POST,
+            http::HeaderMap::new(),
+            http::Extensions::new(),
+            b"{}".to_vec(),
+            header_timeout,
+            None,
+        ),
+    )
+    .await
+    .expect("send_request must not hang")
+    .err()
+    .expect("stalled upstream must time out");
+    assert!(
+        matches!(error, ProxyError::Timeout(_)),
+        "expected timeout, got {error:?}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "streaming header wait should use the 300ms first-byte timeout, took {:?}",
+        started.elapsed()
+    );
+    // 不 join：服务端连接可能仍被客户端连接池保活，有界等待结束后线程自行退出。
+    drop(server);
+}

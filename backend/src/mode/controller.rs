@@ -1438,11 +1438,14 @@ fn ensure_desktop_official_row(state: &AppState) -> Result<(), AppError> {
 }
 
 /// 新模式的故障转移只记代理路由；None 表示尚未迁移的旧设备状态。
-/// 服务锁使迟到的转移结果在进入聚合或退出代理之后失效。
+/// 服务锁使迟到的转移结果在进入聚合或退出代理之后失效；`route_revision` 是请求开始时
+/// 取的路由版本号，之后路由 / 模式 / Stack / 故障转移开关变过，或故障转移已关，都不写回，
+/// 免得旧请求的结果覆盖手选路由。
 pub async fn record_failover(
     db: &crate::database::Database,
     app: &AppType,
     id: &str,
+    route_revision: u64,
 ) -> Result<Option<bool>, AppError> {
     let _service = SERVICE_LOCK.lock().await;
     operation::settle(db, app.as_str())?;
@@ -1454,6 +1457,14 @@ pub async fn record_failover(
         || !mode.attached
         || mode.proxy_route.as_deref() == Some(id)
         || state::stack(&DeviceStore::for_device(), app.as_str())?.enabled
+    {
+        return Ok(Some(false));
+    }
+    if db.route_revision(app) != route_revision
+        || !db
+            .get_proxy_config_for_app(app)
+            .await?
+            .auto_failover_enabled
     {
         return Ok(Some(false));
     }

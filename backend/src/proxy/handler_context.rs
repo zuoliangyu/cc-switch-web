@@ -65,6 +65,8 @@ pub struct RequestContext {
     /// 隐私过滤器配置
     pub privacy_filter_config: PrivacyFilterConfig,
     pub is_stack: bool,
+    /// 请求开始时（读路由策略之前）的应用路由版本号
+    pub route_revision: u64,
 }
 
 impl RequestContext {
@@ -90,6 +92,8 @@ impl RequestContext {
         stack: Option<crate::mode::stack::StackTarget>,
     ) -> Result<Self, ProxyError> {
         let start_time = Instant::now();
+        // 先取路由版本号，再读路由策略：与之重叠的策略变更不会让旧的选择带上新版本号
+        let route_revision = state.db.route_revision(&app_type);
 
         // 从数据库读取应用级代理配置（per-app）
         let mut app_config = state
@@ -193,6 +197,7 @@ impl RequestContext {
             optimizer_config,
             privacy_filter_config,
             is_stack,
+            route_revision,
         })
     }
 
@@ -273,6 +278,7 @@ impl RequestContext {
         )
         .stack_request(self.is_stack)
         .failover_chain(self.app_config.auto_failover_enabled)
+        .route_revision(self.route_revision)
         .privacy_filter(self.privacy_filter_config.clone())
     }
 

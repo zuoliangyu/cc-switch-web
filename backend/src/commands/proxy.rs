@@ -108,6 +108,15 @@ pub(crate) async fn update_proxy_config_for_app_internal(
     config: AppProxyConfig,
 ) -> Result<(), String> {
     let db = &state.db;
+    // 与路由切换 / 故障转移写回串行：开关在这里改时，旧请求的写回按版本号作废
+    let _guard = match config.app_type.parse::<AppType>() {
+        Ok(app) => Some(
+            crate::mode::controller::lock_settled(state, &app)
+                .await
+                .map_err(|e| e.to_string())?,
+        ),
+        Err(_) => None,
+    };
     db.update_proxy_config_for_app(config)
         .await
         .map_err(|e| e.to_string())
@@ -228,7 +237,12 @@ pub(crate) async fn reset_circuit_breaker_internal(
                     let switch_manager =
                         crate::proxy::failover_switch::FailoverSwitchManager::new(db.clone());
                     if let Err(e) = switch_manager
-                        .try_switch(app.as_str(), &provider_id, &provider_name)
+                        .try_switch(
+                            app.as_str(),
+                            &provider_id,
+                            &provider_name,
+                            db.route_revision(app),
+                        )
                         .await
                     {
                         log::error!("[Recovery] 自动切换失败: {e}");

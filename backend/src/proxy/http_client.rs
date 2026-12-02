@@ -10,14 +10,25 @@ use std::net::IpAddr;
 use std::sync::{OnceLock, RwLock};
 use std::time::Duration;
 
-/// 全局 HTTP 客户端实例
-static GLOBAL_CLIENT: OnceLock<RwLock<Client>> = OnceLock::new();
+/// 全局代理 URL、主客户端和辅助客户端缓存共享同一把锁：转发时从同一份快照取代理 URL
+/// 与客户端，切换代理时整体替换，不会出现「新 URL + 旧客户端」的中间态。
+struct ProxyHttpState {
+    proxy_url: Option<String>,
+    client: Option<Client>,
+    /// 单调代际：每次应用代理加一，懒建辅助客户端时据此丢弃按旧配置建好的实例
+    generation: u64,
+    no_redirect: Option<Client>,
+}
+
+static PROXY_STATE: RwLock<ProxyHttpState> = RwLock::new(ProxyHttpState {
+    proxy_url: None,
+    client: None,
+    generation: 0,
+    no_redirect: None,
+});
 
 /// 不走任何代理的客户端：上游是本机地址（Ollama、LM Studio 等）时使用
 static DIRECT_CLIENT: OnceLock<Client> = OnceLock::new();
-
-/// 当前代理 URL（用于日志和状态查询）
-static CURRENT_PROXY_URL: OnceLock<RwLock<Option<String>>> = OnceLock::new();
 
 /// CC Switch 代理服务器当前监听的端口
 static CC_SWITCH_PROXY_PORT: OnceLock<RwLock<u16>> = OnceLock::new();
@@ -54,32 +65,7 @@ fn get_proxy_port() -> u16 {
 /// * `proxy_url` - 代理 URL，如 `http://127.0.0.1:7890` 或 `socks5://127.0.0.1:1080`
 ///   传入 None 或空字符串表示直连
 pub fn init(proxy_url: Option<&str>) -> Result<(), String> {
-    let effective_url = proxy_url.filter(|s| !s.trim().is_empty());
-    let client = build_client(effective_url)?;
-
-    // 尝试初始化全局客户端，如果已存在则记录警告并使用 apply_proxy 更新
-    if GLOBAL_CLIENT.set(RwLock::new(client.clone())).is_err() {
-        log::warn!(
-            "[GlobalProxy] [GP-003] Already initialized, updating instead: {}",
-            effective_url
-                .map(mask_url)
-                .unwrap_or_else(|| "direct connection".to_string())
-        );
-        // 已初始化，改用 apply_proxy 更新
-        return apply_proxy(proxy_url);
-    }
-
-    // 初始化代理 URL 记录
-    let _ = CURRENT_PROXY_URL.set(RwLock::new(effective_url.map(|s| s.to_string())));
-
-    log::info!(
-        "[GlobalProxy] Initialized: {}",
-        effective_url
-            .map(mask_url)
-            .unwrap_or_else(|| "direct connection".to_string())
-    );
-
-    Ok(())
+    apply_proxy(proxy_url)
 }
 
 /// 验证代理配置（不应用）
@@ -108,28 +94,20 @@ pub fn validate_proxy(proxy_url: Option<&str>) -> Result<(), String> {
 /// * `proxy_url` - 代理 URL，None 或空字符串表示直连
 pub fn apply_proxy(proxy_url: Option<&str>) -> Result<(), String> {
     let effective_url = proxy_url.filter(|s| !s.trim().is_empty());
-    let new_client = build_client(effective_url)?;
-
-    // 更新客户端
-    if let Some(lock) = GLOBAL_CLIENT.get() {
-        let mut client = lock.write().map_err(|e| {
-            log::error!("[GlobalProxy] [GP-001] Failed to acquire write lock: {e}");
-            "Failed to update proxy: lock poisoned".to_string()
-        })?;
-        *client = new_client;
-    } else {
-        // 如果还没初始化，则初始化
-        return init(proxy_url);
-    }
-
-    // 更新代理 URL 记录
-    if let Some(lock) = CURRENT_PROXY_URL.get() {
-        let mut url = lock.write().map_err(|e| {
-            log::error!("[GlobalProxy] [GP-002] Failed to acquire URL write lock: {e}");
-            "Failed to update proxy URL record: lock poisoned".to_string()
-        })?;
-        *url = effective_url.map(|s| s.to_string());
-    }
+    let client = build_client(effective_url)?;
+    let mut state = PROXY_STATE.write().map_err(|e| {
+        log::error!("[GlobalProxy] [GP-001] Failed to acquire write lock: {e}");
+        "Failed to update proxy: lock poisoned".to_string()
+    })?;
+    let next = ProxyHttpState {
+        proxy_url: effective_url.map(str::to_owned),
+        client: Some(client),
+        generation: state.generation.wrapping_add(1),
+        no_redirect: None,
+    };
+    let previous = std::mem::replace(&mut *state, next);
+    drop(state);
+    drop(previous);
 
     log::info!(
         "[GlobalProxy] Applied: {}",
@@ -141,18 +119,18 @@ pub fn apply_proxy(proxy_url: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
-/// 获取全局 HTTP 客户端
-///
-/// 返回配置了代理的客户端（如果已配置代理），否则返回跟随系统代理的客户端。
+fn fallback_client() -> Client {
+    log::warn!("[GlobalProxy] [GP-004] Client not initialized, using fallback");
+    build_client(None).unwrap_or_default()
+}
+
+/// 获取配置了代理的客户端。未设置代理时，客户端跟随系统代理。
 pub fn get() -> Client {
-    GLOBAL_CLIENT
-        .get()
-        .and_then(|lock| lock.read().ok())
-        .map(|c| c.clone())
-        .unwrap_or_else(|| {
-            log::warn!("[GlobalProxy] [GP-004] Client not initialized, using fallback");
-            build_client(None).unwrap_or_default()
-        })
+    PROXY_STATE
+        .read()
+        .ok()
+        .and_then(|state| state.client.clone())
+        .unwrap_or_else(fallback_client)
 }
 
 /// 按目标地址取客户端：本机地址直连，其余同 [`get`]
@@ -168,17 +146,16 @@ pub fn get_for_url(url: &str) -> Client {
     }
 }
 
-/// 发往 `url` 时应使用的上游代理：本机地址返回 None（直连），其余返回当前全局代理
-pub fn proxy_url_for(url: &str) -> Option<String> {
-    upstream_proxy_for(url, get_current_proxy_url())
-}
-
-fn upstream_proxy_for(url: &str, current: Option<String>) -> Option<String> {
+/// 从同一份配置读取转发所需的代理 URL 和客户端。本机地址使用直连客户端。
+pub(crate) fn upstream_for_url(url: &str) -> (Option<String>, Client) {
     if is_loopback_url(url) {
-        None
-    } else {
-        current
+        return (None, direct_client());
     }
+    PROXY_STATE
+        .read()
+        .ok()
+        .and_then(|state| Some((state.proxy_url.clone(), state.client.clone()?)))
+        .unwrap_or_else(|| (None, fallback_client()))
 }
 
 fn direct_client() -> Client {
@@ -223,10 +200,10 @@ fn host_is_loopback(host: &str) -> bool {
 ///
 /// 返回当前配置的代理 URL，None 表示直连。
 pub fn get_current_proxy_url() -> Option<String> {
-    CURRENT_PROXY_URL
-        .get()
-        .and_then(|lock| lock.read().ok())
-        .and_then(|url| url.clone())
+    PROXY_STATE
+        .read()
+        .ok()
+        .and_then(|state| state.proxy_url.clone())
 }
 
 /// 全局客户端与直连客户端共用的参数
@@ -243,13 +220,40 @@ fn base_builder() -> reqwest::ClientBuilder {
         .no_deflate()
 }
 
-/// 不跟随重定向的客户端，代理设置与全局客户端一致。带自定义凭据请求头（如 `x-dsh-auth-token`）
-/// 的请求用它：reqwest 跨主机重定向时只剥掉标准认证头，自定义头会被带到新主机。
-pub fn no_redirect() -> Result<Client, String> {
+fn build_no_redirect_client(proxy_url: Option<&str>) -> Result<Client, String> {
     build_client_from(
         base_builder().redirect(reqwest::redirect::Policy::none()),
-        get_current_proxy_url().as_deref(),
+        proxy_url,
     )
+}
+
+/// 不跟随重定向的客户端，代理设置与全局客户端一致。带自定义凭据请求头（如 `x-dsh-auth-token`）
+/// 的请求用它：reqwest 跨主机重定向时只剥掉标准认证头，自定义头会被带到新主机。
+///
+/// 按当前代理配置懒建并缓存（随代理切换失效），避免高频请求反复重建连接池。
+pub fn no_redirect() -> Result<Client, String> {
+    loop {
+        let (generation, proxy_url) = {
+            let state = PROXY_STATE
+                .read()
+                .map_err(|_| "Failed to read HTTP client state: lock poisoned".to_string())?;
+            if let Some(client) = state.no_redirect.as_ref() {
+                return Ok(client.clone());
+            }
+            (state.generation, state.proxy_url.clone())
+        };
+
+        let client = build_no_redirect_client(proxy_url.as_deref())?;
+
+        let mut state = PROXY_STATE
+            .write()
+            .map_err(|_| "Failed to update HTTP client state: lock poisoned".to_string())?;
+        if state.generation != generation {
+            // 构建期间代理配置已变更：丢弃旧实例并按新配置重试，避免暴露过期客户端或覆写新代际
+            continue;
+        }
+        return Ok(state.no_redirect.get_or_insert(client).clone());
+    }
 }
 
 /// A one-off no-redirect client for an explicit proxy (`None` follows the system
@@ -554,24 +558,11 @@ mod tests {
     }
 
     #[test]
-    fn test_upstream_proxy_for_skips_loopback() {
-        let current = Some("http://127.0.0.1:7890".to_string());
-        assert_eq!(
-            upstream_proxy_for("http://localhost:11434/v1/messages", current.clone()),
-            None
-        );
-        assert_eq!(
-            upstream_proxy_for("http://127.0.0.1:1234/v1/chat/completions", current.clone()),
-            None
-        );
-        assert_eq!(
-            upstream_proxy_for("https://api.example.com/v1/messages", current.clone()),
-            current
-        );
-        assert_eq!(
-            upstream_proxy_for("https://api.example.com/v1/messages", None),
-            None
-        );
+    fn test_no_redirect_client_is_cached_until_proxy_changes() {
+        no_redirect().expect("no_redirect client builds");
+        let state = PROXY_STATE.read().unwrap();
+        // 懒建后缓存在共享状态里，后续调用复用同一连接池；apply_proxy 换代时清空
+        assert!(state.no_redirect.is_some());
     }
 
     /// 起一个只回 200 的一次性本机 HTTP 服务，返回它的地址
@@ -605,7 +596,9 @@ mod tests {
             .is_err());
         // 本机地址选到的直连客户端不受代理影响
         assert!(is_loopback_url(&url));
-        let resp = direct_client()
+        let (proxy_url, client) = upstream_for_url(&url);
+        assert!(proxy_url.is_none());
+        let resp = client
             .get(&url)
             .timeout(Duration::from_secs(5))
             .send()

@@ -2086,19 +2086,34 @@ impl ProxyService {
         Ok(Some(account_id))
     }
 
-    /// 代理模式下切换供应商（热切换，不写 Live）
+    /// 代理模式下切换供应商（热切换，不写 Live），自己拿这个应用的切换锁。
+    /// 运行时入口（开启故障转移切到 P1）要把「切换 + 写开关」放在同一把锁里，改用
+    /// [`Self::switch_proxy_target_locked`]；这里只留给测试。
+    #[cfg(test)]
     pub async fn switch_proxy_target(
         &self,
         app_type: &str,
         provider_id: &str,
     ) -> Result<(), String> {
-        // 代理模式切换供应商（热切换）：
-        // - 更新 SSOT（数据库 is_current）
-        // - 同步本地 settings（设备级 current_provider_*）
-        // - 若该应用正处于接管模式，则同步更新 Live 备份（用于停止代理时恢复）
         let app_type_enum =
             AppType::from_str(app_type).map_err(|_| format!("无效的应用类型: {app_type}"))?;
         let _guard = self.switch_locks.lock_for_app(app_type_enum.as_str()).await;
+        self.switch_proxy_target_locked(app_type, provider_id).await
+    }
+
+    /// 代理模式下切换供应商（热切换，不写 Live）。调用方已持有这个应用的切换锁
+    /// （[`crate::mode::controller::lock_settled`]）。
+    ///
+    /// - 更新 SSOT（数据库 is_current）
+    /// - 同步本地 settings（设备级 current_provider_*）
+    /// - 若该应用正处于接管模式，则同步更新 Live 备份（用于停止代理时恢复）
+    pub(crate) async fn switch_proxy_target_locked(
+        &self,
+        app_type: &str,
+        provider_id: &str,
+    ) -> Result<(), String> {
+        let app_type_enum =
+            AppType::from_str(app_type).map_err(|_| format!("无效的应用类型: {app_type}"))?;
 
         let provider = self
             .db
@@ -2117,6 +2132,8 @@ impl ProxyService {
         self.db
             .set_current_provider(&app_type_enum, provider_id)
             .map_err(|e| format!("更新当前供应商失败: {e}"))?;
+        // 手动换了目标：此前开始的请求的故障转移结果作废，不覆盖这次选择
+        self.db.advance_route_revision(&app_type_enum);
 
         // 同步本地 settings（设备级优先）
         crate::settings::set_current_provider(&app_type_enum, Some(provider_id))

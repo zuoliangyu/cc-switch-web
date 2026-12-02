@@ -2,16 +2,18 @@
  * Coding Plan 供应商的 base_url 路由表（上游 cc-switch 270a4ff3 的 Web 适配）。
  *
  * 与后端 `backend/src/services/coding_plan.rs::detect_provider` 保持一致：
- * 后端靠 `url.contains(...)` 做子串判断（MiniMax 例外，按 host 标签匹配），
- * 前端这里用 RegExp 做同效匹配，两边对同一组地址的识别结果由
+ * 都按 host 标签边界匹配（同后端 `codex_url_host_matches_any`），有的再要求路径前缀；
+ * 出现在中转站路径或查询串里的域名、`api.z.ai.example.com` 这类伪造后缀都不认。
+ * 前端这里用 RegExp 做同效匹配（见 `urlHostPattern`），两边对同一组地址的识别结果由
  * tests/config/backendConstants.test.ts 校验。Web 后端目前支持 Kimi / 智谱 / MiniMax /
- * OpenCode Go / Command Code / Ollama Cloud 六类，新增供应商时改这一处即可（UsageScriptModal 下拉 +
- * useProviderActions 新建自动注入复用）。
+ * OpenCode Go / Command Code / Ollama Cloud / 小米 MiMo Token Plan 七类，新增供应商时改这一处即可
+ * （UsageScriptModal 下拉 + useProviderActions 新建自动注入复用）。
  */
 import type { UsageScript } from "@/types";
 import { TEMPLATE_TYPES } from "@/config/constants";
 import { extractCodexBaseUrl } from "@/utils/providerConfigUtils";
 import { extractGrokBuildBaseUrl } from "@/utils/grokBuildConfig";
+import { urlHostPattern } from "@/utils/urlHostPattern";
 
 export interface CodingPlanProviderEntry {
   /** 与 `meta.usage_script.codingPlanProvider` 取值对齐 */
@@ -21,7 +23,8 @@ export interface CodingPlanProviderEntry {
     | "minimax"
     | "opencode_go"
     | "command_code"
-    | "ollama_cloud";
+    | "ollama_cloud"
+    | "mimo";
   /** UsageScriptModal 下拉显示用 */
   label: string;
   /** base_url 匹配规则 */
@@ -29,19 +32,26 @@ export interface CodingPlanProviderEntry {
 }
 
 export const CODING_PLAN_PROVIDERS: readonly CodingPlanProviderEntry[] = [
-  { id: "kimi", label: "Kimi For Coding", pattern: /api\.kimi\.com\/coding/i },
+  // Kimi For Coding 分国内站（kimi.com / api.kimi.com）与海外站（kimi.ai /
+  // api.kimi.ai，「Kimi For Coding Global」预设），两套账号体系不互通，
+  // 额度端点各自在所属区域的 {host}/coding/v1 下，两个 host 都要认。
+  {
+    id: "kimi",
+    label: "Kimi For Coding",
+    pattern: urlHostPattern(String.raw`api\.kimi\.(?:com|ai)`, "/coding"),
+  },
   {
     id: "zhipu",
     label: "Zhipu GLM (智谱)",
-    pattern: /bigmodel\.cn|api\.z\.ai/i,
+    pattern: urlHostPattern(String.raw`(?:bigmodel\.cn|api\.z\.ai)`),
   },
   {
+    // 国内新推理域名 api.minimax.cn 与旧域名 api.minimaxi.com、国际站 api.minimax.io
     id: "minimax",
     label: "MiniMax",
-    // 与后端 host 标签匹配同效：国内新推理域名 api.minimax.cn 与旧域名
-    // api.minimaxi.com、国际站 api.minimax.io；不命中 *.example.com 之类后缀伪装
-    pattern:
-      /^(?:https?:\/\/)?(?:[^/?#@]*@)?(?:[\w-]+\.)*api\.(?:minimaxi\.com|minimax\.(?:io|cn))(?=[:/?#]|$)/i,
+    pattern: urlHostPattern(
+      String.raw`api\.(?:minimaxi\.com|minimax\.(?:io|cn))`,
+    ),
   },
   {
     // OpenCode Go（$10/月订阅，三时间窗口美元额度）。用量端点只认
@@ -51,20 +61,30 @@ export const CODING_PLAN_PROVIDERS: readonly CodingPlanProviderEntry[] = [
     // Zen 按量版（/zen/v1）没有用量 API，刻意不命中。
     id: "opencode_go",
     label: "OpenCode Go",
-    pattern: /opencode\.ai\/(?:zen|inference)\/go/i,
+    pattern: urlHostPattern(String.raw`opencode\.ai`, "/(?:zen|inference)/go"),
   },
   {
+    // Claude 使用 /provider，Codex 使用 /provider/v1。
     id: "command_code",
     label: "Command Code",
-    pattern: /api\.commandcode\.ai\/provider(?:[/?#]|$)/i,
+    pattern: urlHostPattern(
+      String.raw`api\.commandcode\.ai`,
+      "/provider(?:[/?#]|\\s*$)",
+    ),
   },
   {
-    // Ollama Cloud（GET https://ollama.com/api/balance，Bearer Key）。按 host
-    // 标签匹配（同后端 codex_url_host_matches_any），本地 localhost:11434 不命中。
+    // Ollama Cloud（GET https://ollama.com/api/balance，Bearer Key）。
+    // 本地 localhost:11434 不命中。
     id: "ollama_cloud",
     label: "Ollama Cloud",
-    pattern:
-      /^(?:https?:\/\/)?(?:[^/?#@]*@)?(?:[\w-]+\.)*ollama\.com(?=[:/?#]|$)/i,
+    pattern: urlHostPattern(String.raw`ollama\.com`),
+  },
+  {
+    // 小米 MiMo Token Plan（GET /v1/platform/token_plan，tp- 专属 Key）。
+    // 按量付费的 api.xiaomimimo.com 走余额查询，不在此命中。
+    id: "mimo",
+    label: "Xiaomi MiMo Token Plan",
+    pattern: urlHostPattern(String.raw`token-plan-cn\.xiaomimimo\.com`),
   },
 ] as const;
 
@@ -113,6 +133,7 @@ export function extractBaseUrlForUsageDetection(
       break;
     case "opencode":
     case "mcode":
+    case "dsh":
       raw = settingsConfig.options?.baseURL;
       break;
     case "pi":

@@ -76,6 +76,8 @@ function OpenBrowserToggle() {
   );
 }
 
+type HelpSide = "top" | "bottom";
+
 interface AuthCard {
   target: AuthCenterTarget;
   /**
@@ -83,7 +85,8 @@ interface AuthCard {
    * （Copilot、ChatGPT、xAI 也能在 Claude Code 等应用里当供应商用，只看一个应用会把还在用的卡藏掉）。
    */
   apps: readonly AppId[];
-  render: () => ReactNode;
+  /** helpSide：说明卡弹出方向，由卡片在列表里的位置决定（最后一张向上，其余向下） */
+  render: (helpSide: HelpSide) => ReactNode;
   /** 只在服务端支持时显示（目前只有 Antigravity：要服务端能切 agy 的登录） */
   needsAgySupport?: boolean;
 }
@@ -94,39 +97,41 @@ const AUTH_CARDS: readonly AuthCard[] = [
     // Claude 官方账号在服务端跑 `claude auth login`：浏览器回不到服务端本机时，登录块里可粘贴代码
     target: "claude_official",
     apps: ["claude"],
-    render: () => <ClaudeOfficialSection helpSide="bottom" />,
+    render: (helpSide) => <ClaudeOfficialSection helpSide={helpSide} />,
   },
   {
     target: "github_copilot",
     apps: ["copilot", "claude", "claude-desktop", "codex"],
-    render: () => <CopilotAuthSection />,
+    render: (helpSide) => <CopilotAuthSection helpSide={helpSide} />,
   },
   {
     target: "codex_oauth",
     apps: ["codex", "claude", "claude-desktop"],
-    render: () => <CodexOAuthSection showAccountQuota />,
+    render: (helpSide) => (
+      <CodexOAuthSection showAccountQuota helpSide={helpSide} />
+    ),
   },
   {
     target: "xai_oauth",
     apps: ["claude", "claude-desktop", "codex"],
-    render: () => <XaiOAuthSection mode="manage" helpSide="top" />,
+    render: (helpSide) => <XaiOAuthSection mode="manage" helpSide={helpSide} />,
   },
   {
     target: "kimi_oauth",
     apps: ["kimi"],
-    render: () => <KimiAccountLogin helpSide="top" />,
+    render: (helpSide) => <KimiAccountLogin helpSide={helpSide} />,
   },
   {
     // DeepSeek 账号的登录回调也落在服务端本机：浏览器要和服务端在同一台机器上
     target: "dsh_account",
     apps: ["dsh"],
-    render: () => <DshAccountLogin helpSide="top" />,
+    render: (helpSide) => <DshAccountLogin helpSide={helpSide} />,
   },
   {
-    // Antigravity 登录回调只监听服务端本机，切号要服务端的钥匙串：服务端支持时才显示
+    // 切号要服务端的钥匙串：服务端支持时才显示
     target: "agy_oauth",
     apps: ["agy"],
-    render: () => <AgyOAuthSection helpSide="top" />,
+    render: (helpSide) => <AgyOAuthSection helpSide={helpSide} />,
     needsAgySupport: true,
   },
 ];
@@ -262,17 +267,22 @@ export function AuthCenterPanel({
         </p>
       )}
       <OpenBrowserToggle />
-      {cards.map((card) => (
-        <div
-          key={card.target}
-          ref={(element) => {
-            if (element) sectionRefs.current.set(card.target, element);
-            else sectionRefs.current.delete(card.target);
-          }}
-        >
-          {card.render()}
-        </div>
-      ))}
+      {cards.map((card, index) => {
+        // 多张卡片时，最后一张贴近底部，说明卡向上弹；只有一张时贴近顶部，照常向下弹
+        const helpSide: HelpSide =
+          cards.length > 1 && index === cards.length - 1 ? "top" : "bottom";
+        return (
+          <div
+            key={card.target}
+            ref={(element) => {
+              if (element) sectionRefs.current.set(card.target, element);
+              else sectionRefs.current.delete(card.target);
+            }}
+          >
+            {card.render(helpSide)}
+          </div>
+        );
+      })}
     </div>
   );
 }

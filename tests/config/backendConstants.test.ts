@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { TIER_I18N_KEYS } from "@/components/SubscriptionQuotaFooter";
+import { detectBalanceProvider } from "@/config/balanceProviders";
 import { detectCodingPlanProvider } from "@/config/codingPlanProviders";
 import { COPILOT_REASONING_EFFORTS } from "@/config/copilotConfig";
 import {
@@ -39,4 +41,19 @@ describe("frontend copies of backend constants", () => {
       expect(detectCodingPlanProvider(url)).toBe(id);
     },
   );
+
+  it.each(Object.entries(backend.balanceProviderByUrl))(
+    "detects the same balance provider for %s",
+    (url, id) => {
+      expect(detectBalanceProvider(url)?.id ?? null).toBe(id);
+    },
+  );
+
+  it("displays both Kimi monthly tiers emitted by the backend", () => {
+    expect(
+      Object.keys(TIER_I18N_KEYS).filter((name) =>
+        name.startsWith("kimi_monthly_"),
+      ),
+    ).toEqual(backend.kimiMonthlyTiers);
+  });
 });

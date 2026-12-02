@@ -14,27 +14,41 @@ vi.mock("@/lib/query", () => ({
 }));
 
 vi.mock("@/components/providers/forms/ClaudeOfficialSection", () => ({
-  ClaudeOfficialSection: () => <div data-testid="claude" />,
+  ClaudeOfficialSection: ({ helpSide }: { helpSide?: string }) => (
+    <div data-testid="claude" data-help-side={helpSide} />
+  ),
 }));
 vi.mock("@/components/providers/forms/CopilotAuthSection", () => ({
-  CopilotAuthSection: () => <div data-testid="copilot" />,
+  CopilotAuthSection: ({ helpSide }: { helpSide?: string }) => (
+    <div data-testid="copilot" data-help-side={helpSide} />
+  ),
 }));
 vi.mock("@/components/providers/forms/CodexOAuthSection", () => ({
-  CodexOAuthSection: () => <div data-testid="codex" />,
+  CodexOAuthSection: ({ helpSide }: { helpSide?: string }) => (
+    <div data-testid="codex" data-help-side={helpSide} />
+  ),
 }));
 vi.mock("@/components/providers/forms/XaiOAuthSection", () => ({
-  XaiOAuthSection: () => <div data-testid="xai" />,
+  XaiOAuthSection: ({ helpSide }: { helpSide?: string }) => (
+    <div data-testid="xai" data-help-side={helpSide} />
+  ),
 }));
 // Web 版：能不能切 agy 账号问服务端（上游看本机平台 canSwitchAgyAccount）
 vi.mock("@/components/providers/forms/AgyOAuthSection", () => ({
-  AgyOAuthSection: () => <div data-testid="agy" />,
+  AgyOAuthSection: ({ helpSide }: { helpSide?: string }) => (
+    <div data-testid="agy" data-help-side={helpSide} />
+  ),
   useAgyAccountSupported: () => mocks.canSwitchAgy,
 }));
 vi.mock("@/components/providers/KimiAccountLogin", () => ({
-  KimiAccountLogin: () => <div data-testid="kimi" />,
+  KimiAccountLogin: ({ helpSide }: { helpSide?: string }) => (
+    <div data-testid="kimi" data-help-side={helpSide} />
+  ),
 }));
 vi.mock("@/components/providers/DshAccount", () => ({
-  DshAccountLogin: () => <div data-testid="dsh" />,
+  DshAccountLogin: ({ helpSide }: { helpSide?: string }) => (
+    <div data-testid="dsh" data-help-side={helpSide} />
+  ),
 }));
 
 let resizeCallbacks: Array<() => void> = [];
@@ -149,10 +163,23 @@ describe("AuthCenterPanel scroll target", () => {
   });
 });
 
-const cardOrder = () =>
-  screen
-    .getAllByTestId(/^(claude|copilot|codex|xai|kimi|dsh|agy)$/)
-    .map((card) => card.dataset.testid);
+const CARD_TEST_ID = /^(claude|copilot|codex|xai|kimi|dsh|agy)$/;
+
+const renderedCards = () => screen.queryAllByTestId(CARD_TEST_ID);
+
+const cardOrder = () => renderedCards().map((card) => card.dataset.testid);
+
+const cardHelpSides = () =>
+  renderedCards().map((card) => [card.dataset.testid, card.dataset.helpSide]);
+
+const onlyVisibleApps = (
+  ...shown: (typeof APP_IDS)[number][]
+): Settings["visibleApps"] => {
+  const shownSet = new Set<string>(shown);
+  return Object.fromEntries(
+    APP_IDS.map((app) => [app, shownSet.has(app)]),
+  ) as Settings["visibleApps"];
+};
 
 // Web 版没有 WorkBuddy 账号卡（新应用另有批次），上游用例去掉这一张
 describe("AuthCenterPanel card order and visibility", () => {
@@ -212,13 +239,75 @@ describe("AuthCenterPanel card order and visibility", () => {
     mocks.settings = {
       visibleApps: { kimi: false } as Settings["visibleApps"],
     };
-    render(<AuthCenterPanel authScrollTarget="kimi_oauth" />);
+    const { rerender } = render(
+      <AuthCenterPanel authScrollTarget="kimi_oauth" />,
+    );
     expect(cardOrder()).toContain("kimi");
+
+    // 全部应用都隐藏时，从表单跳转进来的单张卡片依然渲染且说明卡向下弹
+    mocks.settings = {
+      visibleApps: onlyVisibleApps(),
+    };
+    rerender(<AuthCenterPanel authScrollTarget="xai_oauth" />);
+    expect(cardHelpSides()).toEqual([["xai", "bottom"]]);
   });
 
   it("omits Antigravity where account switching is unsupported", () => {
     mocks.canSwitchAgy = false;
-    render(<AuthCenterPanel />);
+    const { rerender } = render(<AuthCenterPanel />);
     expect(cardOrder()).not.toContain("agy");
+
+    // 过滤掉不可用的 agy 后只剩 1 张卡片，说明卡按实际渲染数量改为向下弹
+    mocks.settings = {
+      visibleApps: onlyVisibleApps("agy", "dsh"),
+    };
+    rerender(<AuthCenterPanel />);
+    expect(cardHelpSides()).toEqual([["dsh", "bottom"]]);
+  });
+
+  it("sets helpSide to top only for the last card when multiple cards render", () => {
+    const { rerender } = render(<AuthCenterPanel />);
+    expect(cardHelpSides()).toEqual([
+      ["claude", "bottom"],
+      ["copilot", "bottom"],
+      ["codex", "bottom"],
+      ["xai", "bottom"],
+      ["kimi", "bottom"],
+      ["dsh", "bottom"],
+      ["agy", "top"],
+    ]);
+
+    // 拖拽排序后：Antigravity 排在最前改为向下弹，Claude 排在最后改为向上弹
+    const moved = new Set(["agy", "claude"]);
+    mocks.settings = {
+      appOrder: ["agy", ...APP_IDS.filter((app) => !moved.has(app)), "claude"],
+    };
+    rerender(<AuthCenterPanel />);
+    expect(cardHelpSides()[0]).toEqual(["agy", "bottom"]);
+    expect(cardHelpSides().at(-1)).toEqual(["claude", "top"]);
+
+    // GitHub Copilot 成为多卡里的最后一张时同样向上弹
+    mocks.settings = {
+      visibleApps: onlyVisibleApps("dsh", "copilot"),
+    };
+    rerender(<AuthCenterPanel />);
+    expect(cardHelpSides()).toEqual([
+      ["dsh", "bottom"],
+      ["copilot", "top"],
+    ]);
+
+    // 只剩一张卡片（即使是原本垫底的 Antigravity）时贴近顶部，向下弹
+    mocks.settings = {
+      visibleApps: onlyVisibleApps("agy"),
+    };
+    rerender(<AuthCenterPanel />);
+    expect(cardHelpSides()).toEqual([["agy", "bottom"]]);
+
+    // 所有应用都隐藏时不渲染任何卡片
+    mocks.settings = {
+      visibleApps: onlyVisibleApps(),
+    };
+    rerender(<AuthCenterPanel />);
+    expect(cardOrder()).toEqual([]);
   });
 });

@@ -1142,3 +1142,36 @@ fn copilot_namespace_compat_uses_only_the_outbound_grok_model() {
         Some("grok-4.7")
     ));
 }
+
+/// API-key Grok 卡按 base_url 的 host 认 xAI；中转站地址里带着 api.x.ai 不算。
+#[test]
+fn xai_namespace_flatten_follows_the_base_url_host() {
+    let responses_card = |base_url: &str| {
+        create_provider(json!({
+            "auth": { "OPENAI_API_KEY": "sk-x" },
+            "config": format!(
+                "model_provider = \"custom\"\n[model_providers.custom]\nbase_url = \"{base_url}\"\nwire_api = \"responses\"\n"
+            )
+        }))
+    };
+    for url in [
+        "https://api.x.ai/v1",
+        "https://API.X.AI:443/v1",
+        "https://api.x.ai./v1",
+    ] {
+        assert!(
+            provider_needs_responses_namespace_flatten(&responses_card(url), None),
+            "{url}"
+        );
+    }
+    for url in [
+        "https://relay.example.com/api.x.ai/v1",
+        "https://relay.example.com/v1?upstream=https://api.x.ai/v1",
+        "https://api.x.ai.relay.example.com/v1",
+    ] {
+        assert!(
+            !provider_needs_responses_namespace_flatten(&responses_card(url), None),
+            "{url}"
+        );
+    }
+}

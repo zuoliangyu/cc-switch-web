@@ -165,6 +165,78 @@ type TestProvider = {
   meta?: Record<string, any>;
 };
 
+describe("detectCodingPlanProvider (Xiaomi MiMo)", () => {
+  it.each([
+    "https://token-plan-cn.xiaomimimo.com/anthropic",
+    "https://token-plan-cn.xiaomimimo.com/v1",
+  ])("recognizes the MiMo Token Plan for %s", (baseUrl) => {
+    expect(detectCodingPlanProvider(baseUrl)).toBe("mimo");
+  });
+
+  it.each([
+    "https://api.xiaomimimo.com/anthropic",
+    "https://relay.example.com/token-plan-cn.xiaomimimo.com/v1",
+  ])("ignores pay-as-you-go and relay URLs such as %s", (baseUrl) => {
+    expect(detectCodingPlanProvider(baseUrl)).toBeNull();
+  });
+});
+
+describe("injectCodingPlanUsageScript (Kimi For Coding Global)", () => {
+  it("injects Kimi for the global (kimi.ai) host in every shape", () => {
+    // 「Kimi For Coding Global」预设的海外端点；Claude Code 式写法带尾斜杠、
+    // 不带 /v1，kimi app 预设带 /v1，都要认出同一个套餐供应商
+    for (const baseUrl of [
+      "https://api.kimi.ai/coding",
+      "https://api.kimi.ai/coding/",
+      "https://api.kimi.ai/coding/v1",
+    ]) {
+      expect(
+        injectCodingPlanUsageScript("claude", {
+          settingsConfig: { env: { ANTHROPIC_BASE_URL: baseUrl } },
+        } as TestProvider).meta?.usage_script,
+      ).toMatchObject({ enabled: true, codingPlanProvider: "kimi" });
+    }
+    expect(
+      injectCodingPlanUsageScript("kimi", {
+        settingsConfig: {
+          provider: { type: "kimi", base_url: "https://api.kimi.ai/coding/v1" },
+        },
+      } as TestProvider).meta?.usage_script,
+    ).toMatchObject({ enabled: true, codingPlanProvider: "kimi" });
+    // 近似 host 不注入
+    expect(
+      injectCodingPlanUsageScript("claude", {
+        settingsConfig: {
+          env: {
+            ANTHROPIC_BASE_URL: "https://api.kimi.ai.evil.example/coding",
+          },
+        },
+      } as TestProvider).meta?.usage_script,
+    ).toBeUndefined();
+  });
+});
+
+// 上游同一用例还测 ZCode；Web 还没有 ZCode 应用（随批次 K），只收 DeepSeek Harness
+describe("options.baseURL apps", () => {
+  it("reads DeepSeek Harness cards like OpenCode", () => {
+    expect(
+      extractBaseUrlForUsageDetection("dsh", {
+        options: { baseURL: "https://open.bigmodel.cn/api/anthropic" },
+      }),
+    ).toBe("https://open.bigmodel.cn/api/anthropic");
+    const dsh = injectCodingPlanUsageScript("dsh", {
+      settingsConfig: {
+        options: { baseURL: "https://open.bigmodel.cn/api/anthropic" },
+      },
+    }) as TestProvider;
+    expect(dsh.meta?.usage_script).toMatchObject({
+      enabled: true,
+      templateType: "token_plan",
+      codingPlanProvider: "zhipu",
+    });
+  });
+});
+
 describe("injectCodingPlanUsageScript", () => {
   const inject = (appId: string, provider: TestProvider) =>
     injectCodingPlanUsageScript(appId, provider);

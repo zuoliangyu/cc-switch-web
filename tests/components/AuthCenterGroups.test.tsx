@@ -224,6 +224,39 @@ describe("Auth Center account groups", () => {
     expect(screen.getByRole("combobox")).toBeInTheDocument();
     expect(screen.queryByTestId("xai-quota")).not.toBeInTheDocument();
   });
+
+  // Web 版 Grok Build 官方卡还没绑定 xAI 账号（随 77592e14），xAI 说明不提 Grok Build
+  it("forwards helpSide and updated help copy to HelpTip", async () => {
+    mocks.useCopilotAuth.mockReturnValue(baseAuth());
+    mocks.useCodexOauth.mockReturnValue(baseAuth());
+    mocks.useXaiOauth.mockReturnValue(baseAuth());
+    const user = userEvent.setup();
+    const { rerender } = render(<CopilotAuthSection helpSide="top" />);
+
+    await user.click(
+      screen.getByRole("button", { name: "GitHub Copilot 账号怎么用" }),
+    );
+    const copilotTip = await screen.findByRole("tooltip");
+    expect(copilotTip).toHaveAttribute("data-side", "top");
+    expect(copilotTip).toHaveTextContent(/Codex/);
+    expect(copilotTip).toHaveTextContent(/Copilot CLI/);
+
+    rerender(<CodexOAuthSection showAccountQuota helpSide="top" />);
+    await user.click(
+      screen.getByRole("button", { name: "ChatGPT 账号怎么用" }),
+    );
+    expect(await screen.findByRole("tooltip")).toHaveAttribute(
+      "data-side",
+      "top",
+    );
+
+    rerender(<XaiOAuthSection mode="manage" helpSide="bottom" />);
+    await user.click(screen.getByRole("button", { name: "xAI 账号怎么用" }));
+    expect(await screen.findByRole("tooltip")).toHaveAttribute(
+      "data-side",
+      "bottom",
+    );
+  });
 });
 
 describe("subscriptionQuotaState", () => {
@@ -397,6 +430,33 @@ describe("AccountQuotaColumn", () => {
       "whitespace-nowrap",
     );
     expect(valueCell).not.toHaveClass("truncate");
+  });
+
+  it("keeps long note text within the static column and exposes it via title", async () => {
+    const { AccountQuotaColumn } =
+      await import("@/components/settings/auth/AccountQuota");
+    const longNote = "Wechsle zu diesem Konto, um sein Kontingent abzufragen";
+    const { container } = render(
+      <AccountQuotaColumn
+        login="me@example.com"
+        loading={false}
+        onRefresh={vi.fn()}
+        state={{ kind: "note", text: longNote }}
+      />,
+    );
+
+    expect(container.querySelector(".auth-quota-col")).toHaveClass(
+      "auth-quota-col-static",
+    );
+    const note = screen.getByText(longNote);
+    expect(note).toHaveAttribute("title", longNote);
+    expect(note).toHaveClass(
+      "me-[calc(var(--auth-quota-reset)+var(--auth-quota-gap))]",
+      "max-w-[calc(100%-var(--auth-quota-reset)-var(--auth-quota-gap))]",
+      "truncate",
+      "self-end",
+    );
+    expect(note).not.toHaveClass("max-w-full");
   });
 
   it("keeps the last-updated text while refreshing so the quota bar does not shift", async () => {

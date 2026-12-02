@@ -268,6 +268,9 @@ const CLAUDE_KNOWN_TIERS: &[&str] = &[
 
 pub(crate) const TIER_WEEKLY_LIMIT: &str = "weekly_limit";
 pub(crate) const TIER_MONTHLY: &str = "monthly";
+/// Kimi 新套餐的月总额度与月编程额度，分别展示，不能合并或当作周额度。
+pub(crate) const TIER_KIMI_MONTHLY_TOTAL: &str = "kimi_monthly_total";
+pub(crate) const TIER_KIMI_MONTHLY_CODE: &str = "kimi_monthly_code";
 pub(crate) const TIER_CREDITS: &str = "credits";
 
 fn now_millis() -> i64 {

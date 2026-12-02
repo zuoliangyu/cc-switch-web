@@ -11,6 +11,12 @@ use serde_json::{json, Map, Value};
 const CODING_PLAN_URLS: &[&str] = &[
     "https://api.kimi.com/coding/",
     "HTTPS://API.KIMI.COM/CODING/v1",
+    // 海外/Global 变体（api.kimi.ai）：Kimi For Coding Global 预设，形态同国内
+    "https://api.kimi.ai/coding",
+    "https://api.kimi.ai/coding/",
+    "HTTPS://API.KIMI.AI/CODING/v1",
+    // 近似 host 出现在路径或子域里不算数（前端 regex 同样不命中）
+    "https://api.kimi.ai.evil.example/coding",
     "https://open.bigmodel.cn/api/anthropic",
     "https://api.z.ai/api/anthropic",
     "https://api.minimaxi.com/anthropic",
@@ -32,6 +38,49 @@ const CODING_PLAN_URLS: &[&str] = &[
     "http://localhost:11434",
     "https://ollama.com.example.com/v1",
     "https://proxy.example.com/ollama.com/v1",
+    "https://token-plan-cn.xiaomimimo.com/anthropic",
+    "https://token-plan-cn.xiaomimimo.com/v1",
+    // MiMo pay-as-you-go uses a different key and is a balance provider, not a plan.
+    "https://api.xiaomimimo.com/anthropic",
+    "https://api.openai.com/v1",
+    // Hosts are matched on label boundaries (port and trailing dot allowed);
+    // a plan host inside a relay's path or query, or a look-alike suffix, is not.
+    // Web has no ZenMux / Volcengine plans, so upstream's samples for them are left out.
+    "https://api.kimi.com:443/coding/v1",
+    "https://opencode.ai./zen/go",
+    "https://relay.example.com/api.kimi.com/coding/v1",
+    "https://relay.example.com/v1?upstream=https://open.bigmodel.cn",
+    "https://api.z.ai.relay.example.com/api/anthropic",
+    "https://relay.example.com/api.commandcode.ai/provider",
+    // A schemeless URL carrying a plan URL in its query is the relay, not the plan.
+    "relay.example.com/v1?upstream=https://api.kimi.com/coding",
+    "api.kimi.com/v1?next=https://relay.example.com/coding",
+];
+
+/// Base URLs whose balance-provider detection both sides must agree on.
+const BALANCE_URLS: &[&str] = &[
+    "https://api.deepseek.com",
+    "https://api.deepseek.com/v1",
+    "https://api.stepfun.ai/v1",
+    "https://api.stepfun.com/v1",
+    "https://api.siliconflow.cn/v1",
+    "https://api.siliconflow.com/v1",
+    "https://openrouter.ai/api/v1",
+    "https://api.novita.ai/openai",
+    "https://api.xiaomimimo.com/anthropic",
+    "https://api.xiaomimimo.com/v1",
+    // The MiMo Token Plan host takes a tp- key that cannot read the account balance.
+    "https://token-plan-cn.xiaomimimo.com/v1",
+    "HTTPS://API.DEEPSEEK.COM:443/v1",
+    "https://api.deepseek.com./v1",
+    // A balance host inside a relay's path or query, or a look-alike suffix, is the relay.
+    "https://relay.example.com/openrouter.ai/api/v1",
+    "https://relay.example.com/v1?upstream=https://api.novita.ai",
+    "https://api.deepseek.com.relay.example.com/v1",
+    "https://notopenrouter.ai/api/v1",
+    "relay.example.com/v1?upstream=https://api.stepfun.ai",
+    // Any URL scheme is stripped, not only http(s).
+    "wss://api.deepseek.com/v1",
     "https://api.openai.com/v1",
 ];
 
@@ -46,6 +95,13 @@ fn backend_constants_match_shared_fixture() {
             (url.to_string(), json!(id))
         })
         .collect();
+    let balance: Map<String, Value> = BALANCE_URLS
+        .iter()
+        .map(|url| {
+            let id = crate::services::balance::detect_provider_id(url);
+            (url.to_string(), json!(id))
+        })
+        .collect();
     let constants = json!({
         "copilotReasoningEfforts": crate::copilot_config::REASONING_EFFORTS,
         "codexReservedModelProviderIds": crate::codex_config::CODEX_RESERVED_MODEL_PROVIDER_IDS,
@@ -55,6 +111,11 @@ fn backend_constants_match_shared_fixture() {
             "dict": crate::hermes_config::PROVIDER_SOURCE_DICT,
         },
         "codingPlanProviderByUrl": coding_plan,
+        "balanceProviderByUrl": balance,
+        "kimiMonthlyTiers": [
+            crate::services::subscription::TIER_KIMI_MONTHLY_TOTAL,
+            crate::services::subscription::TIER_KIMI_MONTHLY_CODE,
+        ],
     });
     let expected = serde_json::to_string_pretty(&constants).unwrap() + "\n";
     if std::env::var_os("CC_SWITCH_UPDATE_GOLDEN").is_some() {

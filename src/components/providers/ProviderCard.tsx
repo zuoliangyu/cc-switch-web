@@ -352,6 +352,28 @@ export function ProviderCard({
     copilotAccount?.login && provider.name.includes(copilotAccount.login),
   );
   const isXaiOauth = provider.meta?.providerType === PROVIDER_TYPES.XAI_OAUTH;
+  // xAI OAuth 卡的副标题同 Copilot / Codex OAuth 写账号
+  const xaiAccountId = isXaiOauth
+    ? resolveManagedAccountId(
+        provider.meta,
+        PROVIDER_TYPES.XAI_OAUTH,
+      )?.trim() || undefined
+    : undefined;
+  const { data: xaiAuthStatus, isSuccess: isXaiAuthStatusSuccess } = useQuery({
+    queryKey: ["managed-auth-status", "xai_oauth"],
+    queryFn: () => authApi.authGetStatus("xai_oauth"),
+    enabled: isXaiOauth,
+    staleTime: 30_000,
+    // 代理那边可能让账号失效、换掉默认账号，不经授权中心：打开期间定时同步副标题和重新登录提示
+    refetchInterval: 15_000,
+  });
+  const xaiAccount = xaiAuthStatus?.accounts.find(
+    (account) =>
+      account.id === (xaiAccountId ?? xaiAuthStatus?.default_account_id),
+  );
+  const providerNameIncludesXaiLogin = Boolean(
+    xaiAccount?.login && provider.name.includes(xaiAccount.login),
+  );
   // Antigravity 官方卡绑了授权中心的账号：额度查绑定的号（服务端不支持切号时忽略绑定），
   // 与 AgyOfficialQuotaFooter 一致
   const agySupported = useAgyAccountSupported();
@@ -633,6 +655,36 @@ export function ProviderCard({
               {quotaPlan && <PlanSuffix plan={quotaPlan} />}
             </div>
           ) : isCopilot && copilotAccountId && isCopilotAuthStatusSuccess ? (
+            <div className="mt-0.5 flex min-w-0 items-center gap-1 text-xs text-amber-600 dark:text-amber-400">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+              <span className="min-w-0 truncate">
+                {t("copilot.statusUnavailable", {
+                  defaultValue: "状态不可用",
+                })}
+              </span>
+            </div>
+          ) : isXaiOauth && xaiAccount ? (
+            <div className="mt-0.5 flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+              <span
+                className="min-w-0 truncate"
+                title={manualNote ?? xaiAccount.login}
+              >
+                {manualNote ??
+                  (providerNameIncludesXaiLogin
+                    ? t("xaiOauth.account", { defaultValue: "xAI 账号" })
+                    : xaiAccount.login)}
+              </span>
+              {quotaPlan && <PlanSuffix plan={quotaPlan} />}
+              {xaiAccount.requires_reauth && (
+                <span className="inline-flex shrink-0 items-center gap-1 text-amber-600 dark:text-amber-400">
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                  {t("xaiOauth.reauthRequired", {
+                    defaultValue: "需要重新登录",
+                  })}
+                </span>
+              )}
+            </div>
+          ) : isXaiOauth && xaiAccountId && isXaiAuthStatusSuccess ? (
             <div className="mt-0.5 flex min-w-0 items-center gap-1 text-xs text-amber-600 dark:text-amber-400">
               <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
               <span className="min-w-0 truncate">

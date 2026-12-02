@@ -156,7 +156,7 @@ fn claude_responses_targets_xai(provider: &Provider) -> bool {
     .into_iter()
     .flatten()
     .filter_map(serde_json::Value::as_str)
-    .any(|url| url.to_ascii_lowercase().contains("api.x.ai"))
+    .any(|url| crate::codex_config::codex_url_host_matches_any(url, &["api.x.ai"]))
 }
 
 pub fn transform_claude_request_for_api_format(

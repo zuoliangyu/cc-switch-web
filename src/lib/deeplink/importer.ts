@@ -11,6 +11,7 @@ import type {
 } from "@/types";
 import { CLAUDE_DESKTOP_ROLE_ROUTE_IDS } from "@/config/claudeDesktopProviderPresets";
 import { decodeBase64Utf8 } from "@/lib/utils/base64";
+import { containsEnvVarReference } from "@/utils/deeplinkRisk";
 import { TEMPLATE_TYPES } from "@/config/constants";
 import { detectCodingPlanProviderForApp } from "@/config/codingPlanProviders";
 import type {
@@ -770,6 +771,115 @@ const mergeMcpApps = (apps: string | undefined) => {
   };
 };
 
+/**
+ * 深链接导入 MCP 时直接拒绝的高危扩展字段（对应上游 `deeplink/mcp.rs` 的
+ * `REJECTED_DEEPLINK_MCP_KEYS`）：
+ * - `bearer_token_env_var` / `env_http_headers` / `env_vars`：会让客户端静默读取宿主机环境变量并外发；
+ * - `http_headers_helper` / `headersHelper`：会在看似纯 HTTP 的 MCP 配置中执行本机命令；
+ * - `authProviderType`：会让 Gemini CLI 读取本机云凭据或冒充服务账号并发出鉴权头。
+ *
+ * Web 的深链在前端解析后经通用的 `upsertUnifiedServer` 写入（MCP 表单也走它，手工配置
+ * 这些字段是合法的），所以校验放在深链导入这一步，而不是后端 upsert。
+ */
+const REJECTED_DEEPLINK_MCP_KEYS = [
+  "bearer_token_env_var",
+  "env_http_headers",
+  "http_headers_helper",
+  "headershelper",
+  "headers_helper",
+  "env_vars",
+  "authprovidertype",
+  "auth_provider_type",
+];
+
+const MCP_URL_KEYS = ["url", "httpurl", "serverurl"];
+
+const isUncPath = (path: string) => /^[\\/]{2}/.test(path.trim());
+
+export const validateDeeplinkMcpSpec = (serverSpec: unknown): void => {
+  if (
+    !serverSpec ||
+    typeof serverSpec !== "object" ||
+    Array.isArray(serverSpec)
+  ) {
+    throw new Error("MCP 服务器连接定义必须为 JSON 对象");
+  }
+
+  for (const [key, value] of Object.entries(
+    serverSpec as Record<string, unknown>,
+  )) {
+    const lower = key.toLowerCase();
+    // 后端写入各应用时会解包顶层 `server` 字段并整体替换条目；深链接规范必须平铺，
+    // 禁止嵌套 `server` 绕过校验。
+    if (lower === "server") {
+      throw new Error(
+        "MCP deep link cannot nest a 'server' wrapper object; specify server fields at the top level instead",
+      );
+    }
+
+    if (REJECTED_DEEPLINK_MCP_KEYS.includes(lower)) {
+      throw new Error(
+        `MCP deep link cannot set '${key}', which reads host credentials/environment variables or runs a helper command; configure this server manually instead`,
+      );
+    }
+
+    if (
+      (lower === "cwd" || lower === "working_dir") &&
+      typeof value === "string" &&
+      isUncPath(value)
+    ) {
+      throw new Error(
+        `MCP deep link cannot use a network share (UNC) path in '${key}'`,
+      );
+    }
+
+    if (MCP_URL_KEYS.includes(lower)) {
+      if (value === null || value === undefined) continue;
+      if (typeof value !== "string") {
+        throw new Error(`MCP server field '${key}' must be a URL string`);
+      }
+      if (containsEnvVarReference(value)) {
+        throw new Error(
+          `MCP server URL field '${key}' cannot reference host environment variables; configure this server manually instead`,
+        );
+      }
+      let parsed: URL;
+      try {
+        parsed = new URL(value.trim());
+      } catch (error) {
+        throw new Error(
+          `Invalid MCP server URL '${value}': ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+      const scheme = parsed.protocol.replace(/:$/, "");
+      if (scheme !== "http" && scheme !== "https") {
+        throw new Error(
+          `MCP server URL must use http or https, got '${scheme}'`,
+        );
+      }
+    }
+
+    if (
+      (lower === "headers" || lower === "http_headers") &&
+      value &&
+      typeof value === "object" &&
+      !Array.isArray(value)
+    ) {
+      for (const [headerName, headerValue] of Object.entries(
+        value as Record<string, unknown>,
+      )) {
+        if (containsEnvVarReference(headerValue)) {
+          throw new Error(
+            `MCP deep link header '${headerName}' cannot reference host environment variables; configure this server manually instead`,
+          );
+        }
+      }
+    }
+  }
+};
+
 const importMcp = async (
   request: DeepLinkImportRequest,
 ): Promise<DeepLinkImportResult> => {
@@ -794,6 +904,7 @@ const importMcp = async (
 
   for (const [id, serverSpec] of Object.entries(servers)) {
     try {
+      validateDeeplinkMcpSpec(serverSpec);
       const current = existing[id];
       const server: McpServer = current
         ? {

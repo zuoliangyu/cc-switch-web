@@ -100,22 +100,37 @@ fn apply_auth(builder: RequestBuilder, auth: &WebDavAuth) -> RequestBuilder {
     }
 }
 
+/// Describe a WebDAV transport failure as `(zh, en)`: a short category plus
+/// the reqwest cause chain (URL stripped).
+///
+/// `is_request()` means the request was built but failed while being sent
+/// (connection reset or closed mid-body, TLS / HTTP-2 errors…); only
+/// `is_builder()` is a request build failure. Labelling the former "request
+/// build failed" and dropping the cause left users with nothing to act on (#9559).
+pub(crate) fn transport_failure_reason(err: reqwest::Error) -> (String, String) {
+    let (zh, en) = if err.is_timeout() {
+        ("请求超时", "request timed out")
+    } else if err.is_connect() {
+        ("连接失败", "connection failed")
+    } else if err.is_builder() {
+        ("请求构造失败", "request build failed")
+    } else if err.is_request() {
+        ("发送失败", "failed to send")
+    } else {
+        ("网络请求失败", "network request failed")
+    };
+    let detail = crate::proxy::error::describe_reqwest_error(err);
+    (format!("{zh}: {detail}"), format!("{en}: {detail}"))
+}
+
 fn webdav_transport_error(
     key: &'static str,
     op_zh: &str,
     op_en: &str,
     target_url: &str,
-    err: &reqwest::Error,
+    err: reqwest::Error,
 ) -> AppError {
-    let (zh_reason, en_reason) = if err.is_timeout() {
-        ("请求超时", "request timed out")
-    } else if err.is_connect() {
-        ("连接失败", "connection failed")
-    } else if err.is_request() {
-        ("请求构造失败", "request build failed")
-    } else {
-        ("网络请求失败", "network request failed")
-    };
+    let (zh_reason, en_reason) = transport_failure_reason(err);
 
     let safe_url = redact_url(target_url);
     AppError::localized(
@@ -157,7 +172,7 @@ pub async fn test_connection(base_url: &str, auth: &WebDavAuth) -> Result<(), Ap
             "连接",
             "connection",
             base_url,
-            &e,
+            e,
         )
     })?;
 
@@ -204,7 +219,7 @@ pub async fn ensure_remote_directories(
                 "MKCOL 请求",
                 "MKCOL request",
                 &dir_url,
-                &e,
+                e,
             )
         })?;
 
@@ -213,9 +228,15 @@ pub async fn ensure_remote_directories(
             s if s == StatusCode::CREATED || s.is_success() => {
                 log::info!("[WebDAV] MKCOL ok: {}", redact_url(&dir_url));
             }
-            // Ambiguous — verify directory actually exists via PROPFIND
+            // Ambiguous — verify directory actually exists via PROPFIND.
+            // Some servers (e.g. several NAS WebDAV implementations) return
+            // `400 Bad Request` when MKCOL targets a path that already exists
+            // (e.g. an existing shared folder root) instead of the standard
+            // `405 Method Not Allowed`. Treat it as ambiguous and confirm with
+            // PROPFIND rather than failing outright.
             s if s == StatusCode::METHOD_NOT_ALLOWED
                 || s == StatusCode::CONFLICT
+                || s == StatusCode::BAD_REQUEST
                 || s.is_redirection() =>
             {
                 if !propfind_exists(&client, &dir_url, auth).await? {
@@ -248,7 +269,7 @@ pub async fn put_bytes(
     )
     .send()
     .await
-    .map_err(|e| webdav_transport_error("webdav.put_failed", "PUT 请求", "PUT request", url, &e))?;
+    .map_err(|e| webdav_transport_error("webdav.put_failed", "PUT 请求", "PUT request", url, e))?;
 
     if resp.status().is_success() {
         return Ok(());
@@ -273,7 +294,7 @@ pub async fn get_bytes(
         .await
         .map_err(|_| webdav_stalled_error("webdav.get_failed", "GET 请求", "GET request", url))?
         .map_err(|e| {
-            webdav_transport_error("webdav.get_failed", "GET 请求", "GET request", url, &e)
+            webdav_transport_error("webdav.get_failed", "GET 请求", "GET request", url, e)
         })?;
 
     if resp.status() == StatusCode::NOT_FOUND {
@@ -330,7 +351,7 @@ pub async fn head_etag(url: &str, auth: &WebDavAuth) -> Result<Option<String>, A
     .send()
     .await
     .map_err(|e| {
-        webdav_transport_error("webdav.head_failed", "HEAD 请求", "HEAD request", url, &e)
+        webdav_transport_error("webdav.head_failed", "HEAD 请求", "HEAD request", url, e)
     })?;
 
     if resp.status() == StatusCode::NOT_FOUND {
@@ -492,6 +513,40 @@ fn ensure_content_length_within_limit(
 mod tests {
     use super::*;
     use reqwest::header::{HeaderMap, HeaderValue, CONTENT_LENGTH};
+
+    #[tokio::test]
+    async fn transport_failure_reason_reports_send_failure_with_cause() {
+        // #9559: a server dropping the connection mid-PUT is a send failure, not a
+        // request build failure, and the cause must survive into the message.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            if let Ok((socket, _)) = listener.accept().await {
+                drop(socket);
+            }
+        });
+
+        let err = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .put(format!(
+                "http://127.0.0.1:{port}/dav/db.sql?token=secret-token"
+            ))
+            .body(vec![0u8; 64 * 1024])
+            .send()
+            .await
+            .expect_err("connection is dropped before a response");
+        assert!(err.is_request() && !err.is_connect() && !err.is_builder());
+
+        let (zh, en) = transport_failure_reason(err);
+        assert!(zh.starts_with("发送失败: error sending request"), "{zh}");
+        assert!(
+            en.starts_with("failed to send: error sending request: "),
+            "{en}"
+        );
+        assert!(!en.contains("secret-token"), "{en}");
+    }
 
     #[test]
     fn build_remote_url_encodes_path_segments() {

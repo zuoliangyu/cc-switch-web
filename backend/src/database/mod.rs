@@ -43,7 +43,7 @@ use crate::error::AppError;
 use rusqlite::{hooks::Action, Connection};
 use serde::Serialize;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 
 // DAO 方法通过 impl Database 提供，无需额外导出
 
@@ -63,17 +63,62 @@ pub(crate) fn to_json_string<T: Serialize>(value: &T) -> Result<String, AppError
         .map_err(|e| AppError::Config(format!("JSON serialization failed: {e}")))
 }
 
-/// 安全地获取 Mutex 锁，避免 unwrap panic
+/// 获取数据库的锁，锁中毒时清理后继续使用，见 [`lock_recovering`]。
 macro_rules! lock_conn {
     ($mutex:expr) => {
-        $mutex
-            .lock()
-            .map_err(|e| AppError::Database(format!("Mutex lock failed: {}", e)))?
+        $crate::database::lock_recovering(&$mutex)?
     };
 }
 
 // 导出宏供子模块使用
 pub(crate) use lock_conn;
+
+/// 持锁的任务 panic 后 `Mutex` 会中毒，之后每次 `lock()` 都失败。整个服务共用一条
+/// 数据库连接，中毒后供应商切换、代理开关、停服时写回直连全都失败，只能重启进程。
+/// 这里取回锁内的值，清理成功后清除中毒标记照常返回；清理失败则保持中毒并报错。
+pub(crate) fn lock_recovering<T: RecoverPoisoned>(
+    mutex: &Mutex<T>,
+) -> Result<MutexGuard<'_, T>, AppError> {
+    mutex.lock().or_else(|poisoned| {
+        let mut guard = poisoned.into_inner();
+        guard.recover_poisoned()?;
+        mutex.clear_poison();
+        log::warn!("数据库锁因持锁任务 panic 而中毒，已清理后继续使用");
+        Ok(guard)
+    })
+}
+
+/// 锁中毒后、继续使用锁内的值之前要做的清理。
+pub(crate) trait RecoverPoisoned {
+    fn recover_poisoned(&mut self) -> Result<(), AppError>;
+}
+
+impl RecoverPoisoned for Connection {
+    /// rusqlite 的 `Transaction` 在 panic 展开时会自己回滚；这里兜底手写 `BEGIN` 等还停在
+    /// 事务里的情况，否则之后的写入都会落进一个永远不会提交的事务。
+    fn recover_poisoned(&mut self) -> Result<(), AppError> {
+        if !self.is_autocommit() {
+            if let Err(e) = self.execute_batch("ROLLBACK") {
+                log::error!("数据库锁中毒后回滚未完成的事务失败: {e}");
+            }
+        }
+        if self.is_autocommit() {
+            Ok(())
+        } else {
+            Err(AppError::Database(
+                "Mutex lock failed: connection is still in a transaction after poisoning".into(),
+            ))
+        }
+    }
+}
+
+impl RecoverPoisoned for Option<crate::services::usage_stats::LogCountCache> {
+    /// 只是加速用的缓存，清空后下次查询重新统计。
+    fn recover_poisoned(&mut self) -> Result<(), AppError> {
+        *self = None;
+        Ok(())
+    }
+}
 
 /// 数据库连接封装
 ///
@@ -129,6 +174,20 @@ impl Database {
         }
 
         let conn = Connection::open(&db_path).map_err(|e| AppError::Database(e.to_string()))?;
+
+        // 数据库包含供应商 API Key 与账号凭据，在 Unix 上始终收紧为仅属主可读写（0600）。
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if let Err(e) =
+                std::fs::set_permissions(&db_path, std::fs::Permissions::from_mode(0o600))
+            {
+                log::warn!(
+                    "Failed to restrict permissions on {}: {e}",
+                    db_path.display()
+                );
+            }
+        }
 
         // 启用外键约束
         conn.execute("PRAGMA foreign_keys = ON;", [])
@@ -290,5 +349,30 @@ impl Database {
         }
 
         Ok(rebuilt)
+    }
+}
+
+#[cfg(all(test, unix))]
+mod permission_tests {
+    use super::Database;
+    use crate::test_support::TempUserHome;
+    use serial_test::serial;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    #[serial]
+    fn database_init_restricts_db_file_to_0600_on_unix() {
+        let _home = TempUserHome::new();
+        let _db = Database::init().expect("Database::init");
+        let db_path = crate::config::get_app_config_dir().join("cc-switch.db");
+        let mode = std::fs::metadata(&db_path)
+            .expect("db metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(
+            mode, 0o600,
+            "cc-switch.db contains credentials and must be 0600 on Unix, got {mode:o}"
+        );
     }
 }

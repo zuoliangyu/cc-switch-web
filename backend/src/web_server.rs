@@ -5963,6 +5963,11 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
         );
     }
     println!("cc-switch web service listening on http://{bind_addr}");
+    // 用量脚本不能请求 Web 服务自身（会带着用户会话之外的凭据回打本服务的接口与路由）
+    let _web_listener_guard = crate::proxy::http_client::register_active_proxy_listener(
+        bind_addr.ip().to_string(),
+        bind_addr.port(),
+    );
 
     crate::mode::controller::startup(&app_state).await;
     crate::commands::claude_account_startup(app_state.db.clone());

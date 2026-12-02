@@ -42,7 +42,7 @@ pub(crate) mod thinking_optimizer;
 pub(crate) mod thinking_rectifier;
 pub(crate) mod tool_media;
 pub(crate) mod types;
-mod upstream_guard;
+pub(crate) mod upstream_guard;
 pub(crate) mod usage;
 
 // 公开导出给外部使用（commands, services等模块需要）

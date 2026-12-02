@@ -616,6 +616,9 @@
       "safetyBackupId": "安全バックアップID",
       "intervalLabel": "自動バックアップ間隔",
       "retainLabel": "バックアップ保持数",
+      "maxTotalLabel": "バックアップ合計サイズ上限",
+      "maxTotalUnlimited": "無制限",
+      "maxTotalHint": "既定では無制限です。設定すると、バックアップフォルダーがこのサイズを超えたときに、古いバックアップから削除します。最新のバックアップと復元で使用中のバックアップは常に保持するため、1 つのバックアップが上限より大きい場合は、フォルダーが上限を超えたままになることがあります。次回のバックアップ時または毎日のメンテナンス時に適用されます。",
       "intervalDisabled": "無効",
       "intervalHours": "{{hours}} 時間",
       "intervalDays": "{{days}} 日",
@@ -4008,7 +4011,8 @@
     "risk": {
       "envHijack": "プロセスの動作を変更できる環境変数が含まれています。内容を確認してください。",
       "privateEndpoint": "ローカル、プライベートネットワーク、またはクラウドメタデータのアドレスが含まれています。意図した接続先か確認してください。",
-      "shellCommand": "シェルで解釈されるコマンド引数が含まれています。コードの提供元を確認してください。"
+      "shellCommand": "シェルで解釈されるコマンド引数が含まれています。コードの提供元を確認してください。",
+      "mcpDangerousField": "この MCP 設定には、ホストの環境変数の読み取り（bearer_token_env_var、env_http_headers、env_vars など）、ヘルパーコマンドの実行（http_headers_helper）、または作業ディレクトリの変更（cwd）を行える高リスク項目が含まれています。完全に信頼できる提供元の場合のみインポートしてください。"
     },
     "prompt": {
       "title": "プロンプト情報",
@@ -4027,6 +4031,9 @@
       "command": "コマンド",
       "args": "引数",
       "url": "URL",
+      "type": "タイプ",
+      "cwd": "作業ディレクトリ",
+      "headers": "ヘッダー",
       "env": "環境変数",
       "rawPayload": "解析できない元のペイロード",
       "enabledWarning": "インポート後、指定したすべてのアプリに即座に書き込まれます"
@@ -4277,7 +4284,7 @@
       "failedTitle": "読み込めなかったアプリがあります",
       "filesTitle": "読み込んだファイル",
       "claudeNote": "（トップレベルの mcpServers）",
-      "dshNote": "（初期化済みのすべての profile に書き込みます：web、desktop、headless、acp）",
+      "dshNote": "（初期化済みのすべての profile に書き込みます：web、desktop、headless、acp。ホームレベルの ~/.dsh/cordis.patch.yml は読み書きしません。そこにある MCP はそのファイルで管理してください）",
       "ok": "OK"
     },
     "templateLabels": {

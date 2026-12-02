@@ -267,7 +267,7 @@ async fn batches_skip_empty_selections_limit_concurrency_and_cancel_queued_check
     let (url, task) = mock_http(state.clone()).await;
     let spec = http_spec(&format!("{url}/mcp"), "http");
     let disabled = start_checks(vec![], |_| panic!("empty selection checked"));
-    wait_until(|| !BATCHES.lock().unwrap().contains_key(&disabled)).await;
+    wait_until(|| !BATCHES.lock_recover().contains_key(&disabled)).await;
     assert_eq!(state.started.load(Ordering::SeqCst), 0);
     let batch = start_checks(
         (0..8).map(|id| server(id, spec.clone(), true)).collect(),
@@ -277,7 +277,38 @@ async fn batches_skip_empty_selections_limit_concurrency_and_cancel_queued_check
     cancel_checks(&batch);
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(state.started.load(Ordering::SeqCst), MAX_CONCURRENT_CHECKS);
-    assert!(!BATCHES.lock().unwrap().contains_key(&batch));
+    assert!(!BATCHES.lock_recover().contains_key(&batch));
+    task.abort();
+}
+
+// Web 的 BATCHES 在 R2c 已全部改走 `lock_recover`。上游这条用例要求在独立进程里跑
+// （`in_isolated_process`），因为毒化的是全局表；Web 的生产代码与本文件的用例都按恢复
+// 方式取锁，毒化标记留着不影响其他用例，所以直接跑。
+#[tokio::test]
+#[serial(mcp_check_permits)]
+async fn checks_still_start_and_cancel_after_a_panic_while_the_batch_registry_was_held() {
+    assert!(std::panic::catch_unwind(|| {
+        let _registry = BATCHES.lock_recover();
+        panic!("interrupted while holding the batch registry");
+    })
+    .is_err());
+    let state = MockServer {
+        hang: true,
+        ..Default::default()
+    };
+    let (url, task) = mock_http(state.clone()).await;
+    let spec = http_spec(&format!("{url}/mcp"), "http");
+    let batch = start_checks(
+        (0..MAX_CONCURRENT_CHECKS + 1)
+            .map(|id| server(id, spec.clone(), true))
+            .collect(),
+        |_| true,
+    );
+    wait_until(|| state.started.load(Ordering::SeqCst) == MAX_CONCURRENT_CHECKS).await;
+    cancel_checks(&batch);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    // Cancelling still reached the batch: the queued check never started.
+    assert_eq!(state.started.load(Ordering::SeqCst), MAX_CONCURRENT_CHECKS);
     task.abort();
 }
 

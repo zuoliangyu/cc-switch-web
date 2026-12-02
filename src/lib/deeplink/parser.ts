@@ -587,6 +587,10 @@ export const parseDeepLinkUrl = (urlString: string): DeepLinkImportRequest => {
         );
       }
       if (request.homepage) ensureHttpUrl(request.homepage, "homepage");
+      // 用量查询地址会被用量脚本当作 {{baseUrl}} 请求，非 HTTP(S) 一律拒绝
+      if (request.usageBaseUrl?.trim()) {
+        ensureHttpUrl(request.usageBaseUrl.trim(), "usageBaseUrl");
+      }
       if (request.endpoint) {
         request.endpoint
           .split(",")

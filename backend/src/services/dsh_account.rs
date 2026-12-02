@@ -691,6 +691,21 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    // 上游在独立进程里跑（`in_isolated_process`）；Web 的 PENDING 只经 `lock_recover`
+    // 取用，毒化标记留着不影响其他用例。
+    #[test]
+    fn sign_in_polling_and_cancel_still_answer_after_a_panic_while_the_pending_login_was_held() {
+        assert!(std::panic::catch_unwind(|| {
+            let _pending = PENDING.lock_recover();
+            panic!("interrupted while holding the pending sign-in");
+        })
+        .is_err());
+        assert!(poll_login("no-such-flow")
+            .unwrap_err()
+            .contains("This DeepSeek sign-in has ended"));
+        cancel_login("no-such-flow");
+    }
+
     #[test]
     fn credential_issuer_must_match_the_configured_platform() {
         for issuer in [PLATFORM_ORIGIN, "https://platform.deepseek.com/"] {

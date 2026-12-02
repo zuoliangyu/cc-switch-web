@@ -145,6 +145,38 @@ describe("useImportExport Hook", () => {
     expect(toastWarningMock).toHaveBeenCalledTimes(1);
   });
 
+  it("后端返回的后置同步警告保留为 errorMessage，并带上 backupId", async () => {
+    const warning =
+      "后置同步状态失败: 部分导入后同步失败: prompts: Permission denied";
+    const file = makeFile();
+    importConfigFromUploadMock.mockResolvedValue({
+      success: true,
+      message: "SQL imported successfully",
+      backupId: "backup-warn-1",
+      warning,
+    });
+    const onImportSuccess = vi.fn();
+
+    const { result } = renderHook(() => useImportExport({ onImportSuccess }));
+
+    act(() => {
+      result.current.selectImportUpload(file);
+    });
+    await act(async () => {
+      await result.current.importConfig();
+    });
+
+    expect(result.current.status).toBe("partial-success");
+    expect(result.current.backupId).toBe("backup-warn-1");
+    expect(result.current.errorMessage).toBe(warning);
+    expect(onImportSuccess).toHaveBeenCalledTimes(1);
+    expect(toastSuccessMock).not.toHaveBeenCalled();
+    expect(toastWarningMock).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ description: warning, closeButton: true }),
+    );
+  });
+
   it("导入抛异常时捕获并设置 errorMessage、错误 toast 含异常信息", async () => {
     const file = makeFile();
     importConfigFromUploadMock.mockRejectedValue(new Error("Import failed"));

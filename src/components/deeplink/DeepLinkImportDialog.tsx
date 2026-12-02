@@ -21,6 +21,8 @@ import {
   classifyCommand,
   classifyEndpoint,
   classifyEnvKey,
+  classifyMcpField,
+  containsEnvVarReference,
   decodeDeeplinkPayload,
   maskValue,
   riskI18nKey,
@@ -87,6 +89,62 @@ type ProviderConfigPreview =
     }
   | { kind: "gemini"; env: Record<string, unknown> }
   | { kind: "generic"; raw: Record<string, unknown> };
+
+/** MCP 预览里单独成行的字段；其余字段一律作为扩展字段原样列出，不静默丢弃。 */
+const KNOWN_MCP_FIELDS = new Set([
+  "type",
+  "command",
+  "args",
+  "cwd",
+  "url",
+  "headers",
+  "http_headers",
+  "env",
+]);
+
+const MCP_URL_FIELDS = new Set(["url", "httpurl", "serverurl"]);
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const classifyMcpUrlValue = (value: unknown): RiskKind | null =>
+  containsEnvVarReference(value)
+    ? "mcpDangerousField"
+    : classifyEndpoint(value);
+
+/** 收集一条 MCP 服务器配置命中的全部风险。 */
+const collectMcpServerRisks = (spec: Record<string, unknown>) => {
+  const found = new Set<RiskKind>();
+  const commandRisk = classifyCommand(spec.command, spec.args);
+  if (commandRisk) found.add(commandRisk);
+  if (isPlainObject(spec.env)) {
+    for (const key of Object.keys(spec.env)) {
+      const risk = classifyEnvKey(key);
+      if (risk) found.add(risk);
+    }
+  }
+  for (const [key, value] of Object.entries(spec)) {
+    const lower = key.toLowerCase();
+    const fieldRisk = classifyMcpField(key);
+    if (fieldRisk) found.add(fieldRisk);
+    if (MCP_URL_FIELDS.has(lower)) {
+      const endpointRisk = classifyEndpoint(value);
+      if (endpointRisk) found.add(endpointRisk);
+      if (containsEnvVarReference(value)) found.add("mcpDangerousField");
+    }
+    if (
+      (lower === "headers" || lower === "http_headers") &&
+      isPlainObject(value)
+    ) {
+      for (const headerValue of Object.values(value)) {
+        if (containsEnvVarReference(headerValue)) {
+          found.add("mcpDangerousField");
+        }
+      }
+    }
+  }
+  return found;
+};
 
 const formatPreviewValue = (value: unknown) => {
   if (typeof value === "string") {
@@ -340,18 +398,8 @@ export function DeepLinkImportDialog() {
   const mcpRisks = useMemo(() => {
     const found = new Set<RiskKind>();
     for (const spec of Object.values(mcpServers)) {
-      if (!spec || typeof spec !== "object" || Array.isArray(spec)) continue;
-      const server = spec as Record<string, unknown>;
-      const commandRisk = classifyCommand(server.command, server.args);
-      const endpointRisk = classifyEndpoint(server.url);
-      if (commandRisk) found.add(commandRisk);
-      if (endpointRisk) found.add(endpointRisk);
-      if (server.env && typeof server.env === "object") {
-        for (const key of Object.keys(server.env)) {
-          const risk = classifyEnvKey(key);
-          if (risk) found.add(risk);
-        }
-      }
+      if (!isPlainObject(spec)) continue;
+      for (const risk of collectMcpServerRisks(spec)) found.add(risk);
     }
     return [...found];
   }, [mcpServers]);
@@ -780,12 +828,16 @@ export function DeepLinkImportDialog() {
                               mono
                             />
                           )}
-                        {request.usageBaseUrl &&
-                          request.usageBaseUrl !== request.endpoint && (
+                        {request.usageBaseUrl?.trim() &&
+                          request.usageBaseUrl.trim() !==
+                            request.endpoint?.trim() && (
                             <InfoRow
                               label={t("deeplink.usageBaseUrl")}
-                              value={request.usageBaseUrl}
+                              value={request.usageBaseUrl.trim()}
                               mono
+                              risk={classifyEndpoint(
+                                request.usageBaseUrl.trim(),
+                              )}
                             />
                           )}
                         {request.usageAccessToken && (
@@ -935,6 +987,25 @@ export function DeepLinkImportDialog() {
                             server?.command,
                             server?.args,
                           );
+                          const headerGroups: Array<
+                            [string, Array<[string, unknown]>]
+                          > = server
+                            ? (["headers", "http_headers"] as const)
+                                .filter((field) => isPlainObject(server[field]))
+                                .map((field) => [
+                                  field === "headers"
+                                    ? t("deeplink.mcp.headers")
+                                    : "http_headers",
+                                  Object.entries(
+                                    server[field] as Record<string, unknown>,
+                                  ),
+                                ])
+                            : [];
+                          const extraEntries = server
+                            ? Object.entries(server).filter(
+                                ([key]) => !KNOWN_MCP_FIELDS.has(key),
+                              )
+                            : [];
                           return (
                             <div
                               key={id}
@@ -944,6 +1015,12 @@ export function DeepLinkImportDialog() {
                                 {id}
                               </div>
                               <div className="space-y-1">
+                                {server?.type !== undefined && (
+                                  <McpRow
+                                    label={t("deeplink.mcp.type")}
+                                    value={formatPreviewValue(server.type)}
+                                  />
+                                )}
                                 {server?.command !== undefined && (
                                   <McpRow
                                     label={t("deeplink.mcp.command")}
@@ -961,12 +1038,47 @@ export function DeepLinkImportDialog() {
                                     risk={commandRisk}
                                   />
                                 ))}
+                                {server?.args !== undefined &&
+                                  !Array.isArray(server.args) && (
+                                    <McpRow
+                                      label={t("deeplink.mcp.args")}
+                                      value={formatPreviewValue(server.args)}
+                                    />
+                                  )}
+                                {server?.cwd !== undefined && (
+                                  <McpRow
+                                    label={t("deeplink.mcp.cwd")}
+                                    value={formatPreviewValue(server.cwd)}
+                                    risk={classifyMcpField("cwd")}
+                                  />
+                                )}
                                 {server?.url !== undefined && (
                                   <McpRow
                                     label={t("deeplink.mcp.url")}
                                     value={formatPreviewValue(server.url)}
-                                    risk={classifyEndpoint(server.url)}
+                                    risk={classifyMcpUrlValue(server.url)}
                                   />
+                                )}
+                                {headerGroups.map(([groupLabel, entries]) =>
+                                  entries.map(([key, value], index) => {
+                                    const envRefRisk: RiskKind | null =
+                                      containsEnvVarReference(value)
+                                        ? "mcpDangerousField"
+                                        : null;
+                                    const display = formatPreviewValue(value);
+                                    return (
+                                      <McpRow
+                                        key={`${groupLabel}-${key}`}
+                                        label={index === 0 ? groupLabel : ""}
+                                        value={`${key}=${
+                                          envRefRisk
+                                            ? display
+                                            : maskValue(key, display)
+                                        }`}
+                                        risk={envRefRisk}
+                                      />
+                                    );
+                                  }),
                                 )}
                                 {Object.entries(env).map(
                                   ([key, value], index) => (
@@ -983,6 +1095,28 @@ export function DeepLinkImportDialog() {
                                     />
                                   ),
                                 )}
+                                {/* 其余扩展 / 未知字段完整展示，绝不静默丢弃；命中高危字段时原样展示（不脱敏环境变量名）并标红。 */}
+                                {extraEntries.map(([key, value]) => {
+                                  const fieldRisk =
+                                    classifyMcpField(key) ??
+                                    (MCP_URL_FIELDS.has(key.toLowerCase())
+                                      ? classifyMcpUrlValue(value)
+                                      : null);
+                                  const display = formatPreviewValue(value);
+                                  return (
+                                    <McpRow
+                                      key={`extra-${key}`}
+                                      label={key}
+                                      value={
+                                        fieldRisk === "mcpDangerousField" ||
+                                        typeof value !== "string"
+                                          ? display
+                                          : maskValue(key, display)
+                                      }
+                                      risk={fieldRisk}
+                                    />
+                                  );
+                                })}
                                 {!server && (
                                   <McpRow
                                     value={formatPreviewValue(spec)}
@@ -1096,18 +1230,29 @@ function InfoRow({
   label,
   value,
   mono = false,
+  risk = null,
 }: {
   label: string;
   value: string;
   mono?: boolean;
+  risk?: RiskKind | null;
 }) {
+  const { t } = useTranslation();
   return (
     <div className="grid gap-1 sm:grid-cols-[120px_1fr] sm:gap-3">
       <div className="text-sm font-medium text-muted-foreground">{label}</div>
       <div
-        className={mono ? "break-all font-mono text-sm" : "break-words text-sm"}
+        className={`${mono ? "break-all font-mono text-sm" : "break-words text-sm"}${
+          risk ? " font-semibold text-yellow-700 dark:text-yellow-400" : ""
+        }`}
       >
+        {risk && <span aria-hidden="true">⚠ </span>}
         {value}
+        {risk && (
+          <div className="mt-0.5 font-sans text-xs font-normal">
+            {t(riskI18nKey(risk))}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -1158,14 +1303,18 @@ function McpRow({
   value: string;
   risk?: RiskKind | null;
 }) {
+  const riskClass =
+    risk === "mcpDangerousField"
+      ? "font-semibold text-red-600 dark:text-red-400"
+      : risk
+        ? "font-semibold text-yellow-700 dark:text-yellow-400"
+        : "";
   return (
-    <div className="grid grid-cols-[4rem_1fr] gap-2 text-xs">
-      <span className="text-muted-foreground">{label}</span>
-      <span
-        className={`break-all font-mono ${
-          risk ? "font-semibold text-yellow-700 dark:text-yellow-400" : ""
-        }`}
-      >
+    <div className="grid grid-cols-[minmax(4rem,auto)_1fr] gap-2 text-xs">
+      <span className={`break-all ${riskClass || "text-muted-foreground"}`}>
+        {label}
+      </span>
+      <span className={`break-all font-mono ${riskClass}`}>
         {risk && <span aria-hidden="true">⚠ </span>}
         {value}
       </span>

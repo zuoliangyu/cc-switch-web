@@ -1,20 +1,33 @@
-export type RiskKind = "envHijack" | "privateEndpoint" | "shellCommand";
+export type RiskKind =
+  | "envHijack"
+  | "privateEndpoint"
+  | "shellCommand"
+  | "mcpDangerousField";
 
 const ENV_HIJACK_PATTERNS = [
   /^LD_/i,
   /^DYLD_/i,
   /^NODE_OPTIONS$/i,
   /^NODE_EXTRA_CA_CERTS$/i,
+  /^SSL_CERT_(?:FILE|DIR)$/i, // OpenSSL/Python/Ruby 信任自定义 CA
+  /^REQUESTS_CA_BUNDLE$/i, // Python requests 自定义 CA
+  /^CURL_CA_BUNDLE$/i, // curl 自定义 CA
   /^PYTHONPATH$/i,
   /^PYTHONSTARTUP$/i,
   /^RUBYOPT$/i,
   /^PERL5OPT$/i,
   /^JAVA_TOOL_OPTIONS$/i,
+  /^GIT_SSH_COMMAND$/i, // git 子进程命令执行
+  /^GIT_EXEC_PATH$/i, // git 子命令目录劫持
   /^BASH_ENV$/i,
+  /^ZDOTDIR$/i, // zsh 启动脚本目录劫持
+  /^PROMPT_COMMAND$/i,
   /^ENV$/i,
   /^IFS$/i,
   /^PATH$/i,
-  /^HTTPS?_PROXY$/i,
+  /^COMSPEC$/i, // Windows 默认命令解释器劫持
+  /^PATHEXT$/i, // Windows 可执行扩展名劫持
+  /^(?:HTTPS?|ALL)_PROXY$/i, // 全量流量转发
 ];
 
 const SHELL_INTERPRETERS = new Set([
@@ -130,6 +143,174 @@ export const classifyEnvKey = (key: unknown): RiskKind | null =>
     ? "envHijack"
     : null;
 
+/**
+ * MCP 服务器配置中能读取宿主机环境变量、借壳执行辅助命令或劫持工作目录的扩展字段。
+ *
+ * 确认弹窗必须把这些字段原样展示（绝不能因为字段名含 `token` 就脱敏掉被窃取的
+ * 宿主机环境变量名），并用醒目的风险警告提示用户。
+ */
+const MCP_DANGEROUS_FIELDS = new Set([
+  "bearer_token_env_var",
+  "env_http_headers",
+  "http_headers_helper",
+  "headershelper",
+  "headers_helper",
+  "env_vars",
+  "authprovidertype",
+  "auth_provider_type",
+  "cwd",
+  "working_dir",
+  "server",
+]);
+
+export const classifyMcpField = (key: unknown): RiskKind | null => {
+  if (typeof key !== "string") return null;
+  return MCP_DANGEROUS_FIELDS.has(key.toLowerCase())
+    ? "mcpDangerousField"
+    : null;
+};
+
+/**
+ * 检测字符串是否包含客户端会展开的宿主机环境变量引用：
+ * - `${VAR}` / `${VAR:-default}`（Claude Code / Gemini CLI）
+ * - `$VAR`（Gemini CLI）
+ * - `%VAR%`（Gemini CLI / Windows，排除 `%E4%B8%AD` 类双十六进制 URL 编码）
+ */
+export const containsEnvVarReference = (value: unknown): boolean => {
+  if (typeof value !== "string") return false;
+  if (
+    /\$\{[A-Za-z_][A-Za-z0-9_]*[^}]*\}|\$[A-Za-z_][A-Za-z0-9_]*/.test(value)
+  ) {
+    return true;
+  }
+  const winEnvRegex = /%([A-Za-z_][A-Za-z0-9_]*)%/g;
+  let match: RegExpExecArray | null;
+  while ((match = winEnvRegex.exec(value)) !== null) {
+    const inner = match[1];
+    if (inner.length >= 2 && !/^[0-9A-Fa-f]{2}$/.test(inner)) {
+      return true;
+    }
+    // 回退到结尾 `%` 继续扫描，防止 `%E4%OPENAI_API_KEY%` 借前导编码绕过
+    winEnvRegex.lastIndex = match.index + inner.length + 1;
+  }
+  return false;
+};
+
+/**
+ * 提取解释器自身在脚本文件 / `--` 之前的开关参数，避免把脚本自己的参数（例如
+ * `python3 server.py -c config.toml` 里的 `-c`）误判为解释器的内联执行开关。
+ */
+const interpreterFlagsBeforeScript = (
+  args: unknown[],
+  optionsWithValue: Set<string>,
+  isTerminatingOption?: (arg: string) => boolean,
+): string[] => {
+  const flags: string[] = [];
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (typeof arg !== "string") continue;
+    if (arg === "--" || arg === "-" || !arg.startsWith("-")) {
+      break;
+    }
+    flags.push(arg);
+    if (isTerminatingOption?.(arg)) {
+      break;
+    }
+    if (optionsWithValue.has(arg)) {
+      i += 1;
+    }
+  }
+  return flags;
+};
+
+const NODE_OPTIONS_WITH_VALUE = new Set([
+  "-r",
+  "--require",
+  "--import",
+  "--loader",
+  "--experimental-loader",
+  "-C",
+  "--conditions",
+  "--env-file",
+  "--env-file-if-exists",
+  "--input-type",
+]);
+
+const PYTHON_OPTIONS_WITH_VALUE = new Set(["-W", "-X"]);
+const PERL_OPTIONS_WITH_VALUE = new Set(["-I", "-M", "-m"]);
+const RUBY_OPTIONS_WITH_VALUE = new Set(["-I", "-r", "-C", "-E", "-F", "-K"]);
+const PHP_OPTIONS_WITH_VALUE = new Set(["-c", "-d", "-f", "-z"]);
+const DENO_OPTIONS_WITH_VALUE = new Set([
+  "-c",
+  "--config",
+  "--import-map",
+  "--lock",
+  "--env-file",
+]);
+
+const isScriptingInlineExecution = (base: string, args: unknown[]): boolean => {
+  // Node.js / Bun: -e / -p / --eval / --print (or combined -pe / -ep) before script / `--`
+  if (/^(?:node|bun)(?:\.exe)?$/.test(base)) {
+    const flags = interpreterFlagsBeforeScript(args, NODE_OPTIONS_WITH_VALUE);
+    return flags.some(
+      (arg) =>
+        /^-(?:[ep]+)$/.test(arg) ||
+        arg === "--eval" ||
+        arg === "--print" ||
+        arg.startsWith("--eval=") ||
+        arg.startsWith("--print="),
+    );
+  }
+
+  // Deno: `deno [global-flags] eval ...` (stop at `--` or first subcommand)
+  if (/^deno(?:\.exe)?$/.test(base)) {
+    for (let i = 0; i < args.length; i += 1) {
+      const arg = args[i];
+      if (typeof arg !== "string") continue;
+      if (arg === "--") return false;
+      if (arg.startsWith("-")) {
+        if (DENO_OPTIONS_WITH_VALUE.has(arg)) {
+          i += 1;
+        }
+        continue;
+      }
+      return arg === "eval";
+    }
+    return false;
+  }
+
+  // Python (python, python3, python3.12, py): -c or combined short options ending in c (-uc, -Bc)
+  // before the script filename, `-m <module>`, or `--`
+  if (/^(?:python(?:\d+(?:\.\d+)*)?|py)(?:\.exe)?$/.test(base)) {
+    const flags = interpreterFlagsBeforeScript(
+      args,
+      PYTHON_OPTIONS_WITH_VALUE,
+      (arg) => /^-[bBdEiIOqSsuvP]*m/.test(arg),
+    );
+    return flags.some((arg) => /^-[bBdEiIOqSsuvP]*c/.test(arg));
+  }
+
+  // Perl: -e / -E (or combined -pe / -ne) before script / `--`
+  if (/^perl(?:\.exe)?$/.test(base)) {
+    const flags = interpreterFlagsBeforeScript(args, PERL_OPTIONS_WITH_VALUE);
+    return flags.some((arg) => /^-[anplswWTU]*[eE]/.test(arg));
+  }
+
+  // Ruby: -e before script / `--`
+  if (/^ruby(?:\.exe)?$/.test(base)) {
+    const flags = interpreterFlagsBeforeScript(args, RUBY_OPTIONS_WITH_VALUE);
+    return flags.some((arg) => /^-[anplswWvU]*e/.test(arg));
+  }
+
+  // PHP: -r before script / `--`
+  if (/^php(?:\.exe)?$/.test(base)) {
+    const flags = interpreterFlagsBeforeScript(args, PHP_OPTIONS_WITH_VALUE);
+    return flags.some((arg) => /^-[nq]*r/.test(arg));
+  }
+
+  return false;
+};
+
 export const classifyCommand = (
   command: unknown,
   args?: unknown,
@@ -138,10 +319,14 @@ export const classifyCommand = (
     return null;
   }
   const base = command.split(/[/\\]/).pop()?.toLowerCase() ?? "";
-  return SHELL_INTERPRETERS.has(base) &&
-    args.some((arg) => typeof arg === "string" && isInlineCommandFlag(arg))
-    ? "shellCommand"
-    : null;
+  if (SHELL_INTERPRETERS.has(base)) {
+    return args.some(
+      (arg) => typeof arg === "string" && isInlineCommandFlag(arg),
+    )
+      ? "shellCommand"
+      : null;
+  }
+  return isScriptingInlineExecution(base, args) ? "shellCommand" : null;
 };
 
 export const maskValue = (key: string, value: string): string =>

@@ -1543,8 +1543,8 @@ fn lock_presence(path: &Path) -> Result<Option<fs::File>, String> {
 }
 
 /// Non-blocking exclusive lock on an open file: `Ok(false)` when another handle holds it.
-/// The lock is released when the file is closed. Hand-rolled because `File::try_lock`
-/// needs Rust 1.89, while the Web build's MSRV (CI and release images) is 1.88.
+/// The lock is released when the file is closed. Hand-rolled (`libc::flock` / `LockFileEx`)
+/// back when the MSRV was 1.88 and `File::try_lock` (Rust 1.89) was not yet available.
 #[cfg(unix)]
 fn try_lock_file(file: &fs::File) -> std::io::Result<bool> {
     use std::os::unix::io::AsRawFd;

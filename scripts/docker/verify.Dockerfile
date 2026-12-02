@@ -13,7 +13,7 @@
 
 FROM node:20-bookworm AS node
 
-FROM rust:1.88-bookworm AS verify
+FROM rust:1.96.1-bookworm AS verify
 
 # 与 CI（actions/setup-node@v4 node 20 + corepack）保持一致
 COPY --from=node /usr/local/bin/node /usr/local/bin/node

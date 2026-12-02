@@ -65,7 +65,7 @@ jobs:
         if: runner.os != 'Linux'
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.88.0
+          toolchain: 1.96.1
 
       - name: Add macOS Rust targets
         if: runner.os == 'macOS'

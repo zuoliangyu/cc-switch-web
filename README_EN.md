@@ -150,7 +150,7 @@ Script entry layout:
 - `scripts/*.ps1` provides thin Windows-local wrappers for PowerShell usage
 - `scripts/lib/process.mjs` and `scripts/lib/entry.ps1` hold the shared Node / PowerShell execution helpers to avoid duplicated scripting logic
 - The root `menu.ps1` / `menu.sh` present the common commands as a numbered menu; pass a number to run one directly, e.g. `./menu.sh 8`
-- `pnpm verify:docker` copies the sources into a container (no host bind mount) and, with the same Rust 1.88 / Node 20 as CI, runs in strict mode (warnings are errors) `pnpm check`, `vite build`, vitest, `cargo check` (native Linux + Windows cross-check), and `cargo test`, then Linux x64/arm64 packaging and an image `/api/health` smoke check; run only `verify`, `package`, or `smoke` if needed
+- `pnpm verify:docker` copies the sources into a container (no host bind mount) and, with the same Rust 1.96 / Node 20 as CI, runs in strict mode (warnings are errors) `pnpm check`, `vite build`, vitest, `cargo check` (native Linux + Windows cross-check), and `cargo test`, then Linux x64/arm64 packaging and an image `/api/health` smoke check; run only `verify`, `package`, or `smoke` if needed
 
 ### Local Development
 
@@ -160,7 +160,7 @@ Script entry layout:
    pnpm install --frozen-lockfile
    ```
 
-   Rust `1.88+` is required for the backend build and check steps.
+   Rust `1.96+` is required for the backend build and check steps.
 
 2. Start development mode:
 

@@ -11,7 +11,7 @@ COPY . .
 RUN pnpm exec vite build
 
 
-FROM rust:1.88-alpine3.20 AS service-builder
+FROM rust:1.96.1-alpine3.23 AS service-builder
 
 # Populated automatically by Docker BuildKit/buildx from --platform.
 # Empty when an old builder is used -> default to amd64 (x86_64).
@@ -87,7 +87,7 @@ RUN set -eux; \
     tar -czf "/out/$pkg.tar.gz" "$pkg"
 
 
-FROM alpine:3.20
+FROM alpine:3.23
 
 WORKDIR /app
 

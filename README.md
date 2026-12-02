@@ -150,7 +150,7 @@ MCP 编辑器支持结构化字段、密文掩码和多服务器粘贴；MCP/Ski
 - `scripts/*.ps1` 负责 Windows 本地入口包装，便于 PowerShell 使用
 - `scripts/lib/process.mjs` 与 `scripts/lib/entry.ps1` 分别承载 Node / PowerShell 的共享执行逻辑，避免重复维护
 - 根目录 `menu.ps1` / `menu.sh` 以编号菜单汇总常用命令，也可直接传编号执行，例如 `./menu.sh 8`
-- `pnpm verify:docker` 把源码复制进容器（不挂载宿主目录），用与 CI 相同的 Rust 1.88 / Node 20 以严格模式（警告即错误）依次执行 `pnpm check`、`vite build`、vitest、`cargo check`（Linux 原生 + Windows 交叉检查）、`cargo test`，再做 Linux x64/arm64 打包与镜像 `/api/health` 冒烟；可只跑 `verify`、`package` 或 `smoke`
+- `pnpm verify:docker` 把源码复制进容器（不挂载宿主目录），用与 CI 相同的 Rust 1.96 / Node 20 以严格模式（警告即错误）依次执行 `pnpm check`、`vite build`、vitest、`cargo check`（Linux 原生 + Windows 交叉检查）、`cargo test`，再做 Linux x64/arm64 打包与镜像 `/api/health` 冒烟；可只跑 `verify`、`package` 或 `smoke`
 
 ### 本地开发
 
@@ -160,7 +160,7 @@ MCP 编辑器支持结构化字段、密文掩码和多服务器粘贴；MCP/Ski
    pnpm install --frozen-lockfile
    ```
 
-   后端构建与检查需要 Rust `1.88+`。
+   后端构建与检查需要 Rust `1.96+`。
 
 2. 启动开发模式：
 

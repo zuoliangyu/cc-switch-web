@@ -150,7 +150,7 @@ MCP エディターは構造化項目、秘密情報のマスク、複数サー�
 - `scripts/*.ps1` は PowerShell 向けの Windows ローカル入口ラッパー
 - `scripts/lib/process.mjs` と `scripts/lib/entry.ps1` は Node / PowerShell 側の共通実行処理をまとめ、重複実装を避けるための共有レイヤー
 - ルートの `menu.ps1` / `menu.sh` は主要コマンドを番号付きメニューで提供し、番号を渡して直接実行することもできます（例：`./menu.sh 8`）
-- `pnpm verify:docker` はソースをコンテナにコピーし（ホストディレクトリはマウントしない）、CI と同じ Rust 1.88 / Node 20 で、厳格モード（警告はエラー扱い）により `pnpm check`、`vite build`、vitest、`cargo check`（Linux ネイティブ + Windows クロスチェック）、`cargo test` を順に実行し、続いて Linux x64/arm64 パッケージングとイメージの `/api/health` スモークチェックを行います。`verify`、`package`、`smoke` のみの実行も可能です
+- `pnpm verify:docker` はソースをコンテナにコピーし（ホストディレクトリはマウントしない）、CI と同じ Rust 1.96 / Node 20 で、厳格モード（警告はエラー扱い）により `pnpm check`、`vite build`、vitest、`cargo check`（Linux ネイティブ + Windows クロスチェック）、`cargo test` を順に実行し、続いて Linux x64/arm64 パッケージングとイメージの `/api/health` スモークチェックを行います。`verify`、`package`、`smoke` のみの実行も可能です
 
 ### ローカル開発
 
@@ -160,7 +160,7 @@ MCP エディターは構造化項目、秘密情報のマスク、複数サー�
    pnpm install --frozen-lockfile
    ```
 
-   バックエンドのビルドとチェックには Rust `1.88+` が必要です。
+   バックエンドのビルドとチェックには Rust `1.96+` が必要です。
 
 2. 開発モードを起動します。
 

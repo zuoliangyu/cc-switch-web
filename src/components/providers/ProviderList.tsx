@@ -49,7 +49,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { HelpTip } from "@/components/ui/help-tip";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { isHermesReadOnlyProvider } from "@/config/hermesProviderPresets";
+import { isHermesReadOnlyProvider } from "@/config/hermesProviderMeta";
 import { invalidatePiProviderCaches, usePiCurrentState } from "@/lib/query/pi";
 
 /** 切换式应用（Claude Code / Claude Desktop / Codex / Gemini CLI / Grok Build）由模式面板算好的模式状态与操作 */
@@ -428,8 +428,13 @@ export function ProviderList({
           .map((model) => ({ id: model.id, name: model.name }));
       },
       hermesCurrentId: hermesModelConfig?.provider ?? null,
+      // Hermes 删掉的 dict 条目不再归它管（导入不会清理，只读就删不掉）；
+      // 读不到 Hermes 配置时无从判断，仍按托管处理
       isHermesManaged: (provider) =>
-        isHermesReadOnlyProvider(provider.settingsConfig),
+        isHermesReadOnlyProvider(provider.settingsConfig) &&
+        (!hermesLiveIds ||
+          !!hermesLiveIdsError ||
+          hermesLiveIds.includes(provider.id)),
       kimiCurrentId: currentProviderId,
       copilotDefaultId: appId === "copilot" ? currentProviderId : null,
       extraAdded: showDshAccountCard ? 1 : 0,
@@ -460,6 +465,8 @@ export function ProviderList({
     isInConfig,
     currentOmoId,
     currentOmoSlimId,
+    hermesLiveIds,
+    hermesLiveIdsError,
     hermesModelConfig?.provider,
     currentProviderId,
     showDshAccountCard,

@@ -420,3 +420,205 @@ fn opencode_raw_fields_survive_import_edit_and_full_config_write() {
     super::live::write_live_snapshot(&AppType::OpenCode, &saved).unwrap();
     assert_eq!(opencode_config::get_providers().unwrap()["raw"], expected);
 }
+
+// 以下三条迁自上游 b989bd6e：全量 / 单应用同步时某家写失败要点名上报，其余照写。
+
+fn opencode_provider(id: &str) -> Provider {
+    let mut provider = Provider::with_id(
+        id.to_string(),
+        format!("Provider {id}"),
+        json!({
+            "npm": "@ai-sdk/openai-compatible",
+            "name": format!("Provider {id}"),
+            "options": {
+                "baseURL": "https://api.example.com/v1",
+                "apiKey": "test-key"
+            },
+            "models": { "gpt-4o": { "name": "GPT-4o" } }
+        }),
+        None,
+    );
+    provider.category = Some("custom".to_string());
+    provider.sort_index = Some(0);
+    provider
+}
+
+/// 一个新 OpenCode 标识缺 npm/models：在新机器上导入备份时 live 里没有同名条目，写不进去。
+fn opencode_row_without_definition(id: &str) -> Provider {
+    let mut provider = opencode_provider(id);
+    provider.settings_config = json!({
+        "name": format!("Provider {id}"),
+        "options": {"baseURL": "https://api.example.com/v1", "apiKey": "test-key"}
+    });
+    provider
+}
+
+fn opencode_omo_provider(id: &str, category: &str) -> Provider {
+    let mut settings = json!({
+        "agents": { "writer": { "model": "gpt-4o-mini" } },
+        "otherFields": { "theme": "dark" }
+    });
+    if category == "omo" {
+        settings["categories"] = json!({ "default": ["writer"] });
+    }
+    let mut provider = Provider::with_id(id.to_string(), format!("Provider {id}"), settings, None);
+    provider.category = Some(category.to_string());
+    provider
+}
+
+#[test]
+#[serial]
+fn full_live_sync_reports_failed_additive_provider_and_still_writes_the_rest() {
+    let fixture = Fixture::new();
+    let state = &fixture.state;
+    // 排序在前的那家写失败，后面那家照样要写进 live。
+    let bad = opencode_row_without_definition("a-bad");
+    let mut good = opencode_provider("z-good");
+    good.sort_index = Some(1);
+    state.db.save_provider(&AppType::OpenCode, &bad).unwrap();
+    state.db.save_provider(&AppType::OpenCode, &good).unwrap();
+
+    let error = ProviderService::sync_current_to_live(state)
+        .expect_err("a provider that could not be written must not be reported as synced")
+        .to_string();
+    assert!(error.contains("provider/opencode"), "{error}");
+    assert!(error.contains("a-bad"), "{error}");
+    assert!(!error.contains("z-good"), "{error}");
+
+    let live = opencode_config::get_providers().unwrap();
+    assert!(live.contains_key("z-good"), "{live:?}");
+    assert!(!live.contains_key("a-bad"), "{live:?}");
+}
+
+#[test]
+#[serial]
+fn additive_app_sync_reports_failed_provider_and_still_projects_mcp() {
+    let fixture = Fixture::new();
+    let state = &fixture.state;
+    state
+        .db
+        .save_provider(
+            &AppType::OpenCode,
+            &opencode_row_without_definition("a-bad"),
+        )
+        .unwrap();
+    state
+        .db
+        .save_mcp_server(&crate::app_config::McpServer {
+            id: "ctx".into(),
+            name: "ctx".into(),
+            server: json!({"type": "stdio", "command": "ctx-server"}),
+            apps: crate::app_config::McpApps {
+                opencode: true,
+                ..Default::default()
+            },
+            description: None,
+            homepage: None,
+            docs: None,
+            tags: vec![],
+        })
+        .unwrap();
+
+    let error = ProviderService::sync_current_provider_for_app(state, AppType::OpenCode)
+        .expect_err("failed provider must be reported")
+        .to_string();
+    assert!(error.contains("a-bad"), "{error}");
+    assert!(
+        opencode_config::get_mcp_servers()
+            .unwrap()
+            .contains_key("ctx"),
+        "MCP must still be projected after a provider failure"
+    );
+}
+
+#[test]
+#[serial]
+fn syncing_opencode_succeeds_with_omo_presets_and_leaves_them_out_of_opencode_json() {
+    let fixture = Fixture::new();
+    let state = &fixture.state;
+    // OMO / OMO Slim 预设由 OmoService 写自己的文件，不进 opencode.json；
+    // 导入的不带 meta，在界面里添加的带 live_config_managed = true。
+    let omo = opencode_omo_provider("omo-imported", "omo");
+    let mut slim = opencode_omo_provider("omo-slim-added", "omo-slim");
+    slim.meta = Some(crate::provider::ProviderMeta {
+        live_config_managed: Some(true),
+        ..Default::default()
+    });
+    let good = opencode_provider("z-good");
+    for provider in [&omo, &slim, &good] {
+        state
+            .db
+            .save_provider(&AppType::OpenCode, provider)
+            .unwrap();
+    }
+
+    ProviderService::sync_current_provider_for_app(state, AppType::OpenCode)
+        .expect("OMO presets are not opencode.json providers");
+
+    let live = opencode_config::get_providers().unwrap();
+    assert!(live.contains_key("z-good"), "{live:?}");
+    assert!(!live.contains_key("omo-imported"), "{live:?}");
+    assert!(!live.contains_key("omo-slim-added"), "{live:?}");
+}
+
+// 以下两条迁自上游 eaa1fffa（补切换副作用的用例）。
+
+#[test]
+#[serial]
+fn switching_an_omo_provider_makes_it_the_current_one_of_its_variant() {
+    let fixture = Fixture::new();
+    let state = &fixture.state;
+    for id in ["omo-a", "omo-b"] {
+        ProviderService::add(
+            state,
+            AppType::OpenCode,
+            opencode_omo_provider(id, "omo"),
+            false,
+        )
+        .unwrap();
+    }
+    let is_current = |id: &str| {
+        state
+            .db
+            .is_omo_provider_current(&AppType::OpenCode, id, "omo")
+            .unwrap()
+    };
+
+    ProviderService::switch(state, AppType::OpenCode, "omo-a").unwrap();
+    assert!(is_current("omo-a"));
+
+    ProviderService::switch(state, AppType::OpenCode, "omo-b").unwrap();
+    assert!(is_current("omo-b"));
+    assert!(!is_current("omo-a"));
+}
+
+/// Hermes 是累加式应用：切换不覆盖 live，而是把顶层 `model:` 指向这家和它声明的第一个
+/// 模型，否则 Hermes 仍按原来的 `model.provider` 发请求。
+#[test]
+#[serial]
+fn switching_hermes_points_the_model_section_at_the_new_provider() {
+    let fixture = Fixture::new();
+    let state = &fixture.state;
+    let mut provider = Provider::with_id(
+        "hermes-b".to_string(),
+        "Provider hermes-b".to_string(),
+        json!({
+            "name": "Provider hermes-b",
+            "api": "openai-chat",
+            "base_url": "https://api.example.com/v1",
+            "api_key": "test-key",
+            "models": [{ "id": "model-b" }]
+        }),
+        None,
+    );
+    provider.category = Some("custom".to_string());
+    ProviderService::add(state, AppType::Hermes, provider, true).unwrap();
+
+    ProviderService::switch(state, AppType::Hermes, "hermes-b").unwrap();
+
+    let model = crate::hermes_config::get_model_config()
+        .unwrap()
+        .expect("model section written");
+    assert_eq!(model.provider.as_deref(), Some("hermes-b"));
+    assert_eq!(model.default.as_deref(), Some("model-b"));
+}

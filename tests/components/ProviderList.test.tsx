@@ -7,6 +7,7 @@ import {
   ProviderList,
   type SwitchModeProps,
 } from "@/components/providers/ProviderList";
+import { hermesKeys } from "@/hooks/useHermes";
 
 const providerCardRenderSpy = vi.fn();
 const getClaudeDesktopStatusMock = vi.hoisted(() => vi.fn());
@@ -634,5 +635,94 @@ describe("ProviderList live config read failures", () => {
     expect(
       screen.getByText(/Failed to parse Hermes config as YAML/),
     ).toBeInTheDocument();
+  });
+});
+
+describe("Hermes providers from the providers: dict", () => {
+  const dictProvider = createProvider({
+    id: "dict-provider",
+    name: "Dict Provider",
+    settingsConfig: { _cc_source: "providers_dict" },
+  });
+  const latestPresentation = () =>
+    providerCardRenderSpy.mock.calls
+      .map(([props]) => props)
+      .filter((props) => props.provider.id === dictProvider.id)
+      .at(-1)?.presentation;
+
+  function renderHermes() {
+    return renderWithQueryClient(
+      <ProviderList
+        providers={{ [dictProvider.id]: dictProvider }}
+        currentProviderId=""
+        appId="hermes"
+        onSwitch={vi.fn()}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onDuplicate={vi.fn()}
+        onOpenWebsite={vi.fn()}
+      />,
+    );
+  }
+
+  it("can be deleted once Hermes no longer defines them", async () => {
+    getHermesLiveProviderIdsMock.mockResolvedValue([]);
+    renderHermes();
+
+    await waitFor(() =>
+      expect(latestPresentation()).toMatchObject({
+        editDisabledReason: undefined,
+        deleteDisabledReason: undefined,
+      }),
+    );
+  });
+
+  it("stay read-only while Hermes still defines them", async () => {
+    getHermesLiveProviderIdsMock.mockResolvedValue([dictProvider.id]);
+    renderHermes();
+
+    await waitFor(() =>
+      expect(latestPresentation()?.deleteDisabledReason).toBe(
+        "provider.managedByHermesHint",
+      ),
+    );
+  });
+
+  it("stay read-only when the Hermes config cannot be read", async () => {
+    getHermesLiveProviderIdsMock.mockRejectedValue(
+      new Error("Failed to parse Hermes config as YAML"),
+    );
+    renderHermes();
+
+    await screen.findByText("无法读取 apps.hermes 配置文件");
+    await waitFor(() =>
+      expect(latestPresentation()?.deleteDisabledReason).toBe(
+        "provider.managedByHermesHint",
+      ),
+    );
+  });
+
+  it("lock again when re-reading the Hermes config fails", async () => {
+    getHermesLiveProviderIdsMock.mockResolvedValue([]);
+    const { queryClient } = renderHermes();
+    await waitFor(() =>
+      expect(latestPresentation()).toMatchObject({
+        deleteDisabledReason: undefined,
+      }),
+    );
+
+    // 刷新失败时 React Query 保留旧的 []，不能据此继续放开
+    getHermesLiveProviderIdsMock.mockRejectedValue(
+      new Error("Failed to parse Hermes config as YAML"),
+    );
+    await queryClient.invalidateQueries({
+      queryKey: hermesKeys.liveProviderIds,
+    });
+
+    await waitFor(() =>
+      expect(latestPresentation()?.deleteDisabledReason).toBe(
+        "provider.managedByHermesHint",
+      ),
+    );
   });
 });

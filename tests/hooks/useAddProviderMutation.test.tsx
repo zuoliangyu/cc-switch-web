@@ -19,8 +19,11 @@ vi.mock("@/lib/api", () => ({
   },
 }));
 
+const toastSuccessMock = vi.hoisted(() => vi.fn());
+const toastInfoMock = vi.hoisted(() => vi.fn());
+
 vi.mock("sonner", () => ({
-  toast: { success: vi.fn(), error: vi.fn() },
+  toast: { success: toastSuccessMock, info: toastInfoMock, error: vi.fn() },
 }));
 
 vi.mock("react-i18next", () => ({
@@ -65,9 +68,16 @@ describe("useAddProviderMutation", () => {
     });
     addMock.mockReset();
     updateMock.mockReset().mockResolvedValue(true);
+    toastSuccessMock.mockReset();
+    toastInfoMock.mockReset();
   });
 
   it("官方 Grok 预设复用 import-default seed，不创建随机 Provider", async () => {
+    // 导入前还没有官方卡：真的加了一张
+    getAllMock
+      .mockReset()
+      .mockResolvedValueOnce({})
+      .mockResolvedValue({ "grokbuild-official": officialProvider });
     const queryClient = new QueryClient({
       defaultOptions: { mutations: { retry: false } },
     });
@@ -80,7 +90,41 @@ describe("useAddProviderMutation", () => {
 
     let created: Provider | undefined;
     await act(async () => {
-      created = await result.current.mutateAsync({
+      created = (
+        await result.current.mutateAsync({
+          name: "Grok Official",
+          category: "official",
+          settingsConfig: { config: "" },
+          ensureGrokBuildOfficialSeed: true,
+        })
+      ).provider;
+    });
+
+    expect(importDefaultMock).toHaveBeenCalledWith("grokbuild");
+    expect(getAllMock).toHaveBeenCalledWith("grokbuild");
+    expect(addMock).not.toHaveBeenCalled();
+    expect(created).toEqual(officialProvider);
+    expect(toastSuccessMock).toHaveBeenCalledWith(
+      "notifications.providerAdded",
+      expect.anything(),
+    );
+    expect(toastInfoMock).not.toHaveBeenCalled();
+  });
+
+  it("re-adding an already-seeded official Grok provider reports it exists, not added", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { mutations: { retry: false } },
+    });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useAddProviderMutation("grokbuild"), {
+      wrapper,
+    });
+
+    let outcome: { provider: Provider; alreadyExisted: boolean } | undefined;
+    await act(async () => {
+      outcome = await result.current.mutateAsync({
         name: "Grok Official",
         category: "official",
         settingsConfig: { config: "" },
@@ -88,10 +132,15 @@ describe("useAddProviderMutation", () => {
       });
     });
 
-    expect(importDefaultMock).toHaveBeenCalledWith("grokbuild");
-    expect(getAllMock).toHaveBeenCalledWith("grokbuild");
-    expect(addMock).not.toHaveBeenCalled();
-    expect(created).toEqual(officialProvider);
+    expect(outcome).toEqual({
+      provider: officialProvider,
+      alreadyExisted: true,
+    });
+    expect(toastInfoMock).toHaveBeenCalledWith(
+      "notifications.officialProviderExists",
+      expect.anything(),
+    );
+    expect(toastSuccessMock).not.toHaveBeenCalled();
   });
 
   it("official Grok creation saves global edits with the resolved stable row", async () => {
@@ -222,12 +271,14 @@ describe("useAddProviderMutation", () => {
 
       let returned: Provider | undefined;
       await act(async () => {
-        returned = await result.current.mutateAsync({
-          name: "Claude Desktop Official",
-          category: "official",
-          settingsConfig: { env: {} },
-          ensureClaudeDesktopOfficialSeed: true,
-        });
+        returned = (
+          await result.current.mutateAsync({
+            name: "Claude Desktop Official",
+            category: "official",
+            settingsConfig: { env: {} },
+            ensureClaudeDesktopOfficialSeed: true,
+          })
+        ).provider;
       });
 
       expect(returned?.id).toBe("claude-desktop-official");
@@ -237,8 +288,18 @@ describe("useAddProviderMutation", () => {
           "claude-desktop",
           undefined,
         );
+        expect(toastSuccessMock).toHaveBeenCalledWith(
+          "notifications.providerAdded",
+          expect.anything(),
+        );
+        expect(toastInfoMock).not.toHaveBeenCalled();
       } else {
         expect(addMock).not.toHaveBeenCalled();
+        expect(toastInfoMock).toHaveBeenCalledWith(
+          "notifications.officialProviderExists",
+          expect.anything(),
+        );
+        expect(toastSuccessMock).not.toHaveBeenCalled();
       }
     },
   );

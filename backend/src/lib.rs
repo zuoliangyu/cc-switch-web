@@ -16,6 +16,7 @@ mod codex_state_db;
 mod commands;
 mod config;
 mod copilot_config;
+mod copilot_vscode;
 mod database;
 mod dsh_config;
 mod error;

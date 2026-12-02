@@ -51,6 +51,10 @@ export const useAddProviderMutation = (appId: AppId) => {
       } = providerInput;
 
       if (appId === "grokbuild" && ensureGrokBuildOfficialSeed) {
+        // 导入前就有官方卡：这次「添加」什么都没加（带了全局设置改动时照样保存，算更新）
+        const existedBefore = Boolean(
+          (await providersApi.getAll(appId))[GROKBUILD_OFFICIAL_PROVIDER_ID],
+        );
         await providersApi.importDefault(appId);
         const officialProvider = (await providersApi.getAll(appId))[
           GROKBUILD_OFFICIAL_PROVIDER_ID
@@ -66,7 +70,10 @@ export const useAddProviderMutation = (appId: AppId) => {
             editorSave,
           );
         }
-        return officialProvider;
+        return {
+          provider: officialProvider,
+          alreadyExisted: existedBefore && !editorSave,
+        };
       }
 
       if (appId === "claude-desktop" && ensureClaudeDesktopOfficialSeed) {
@@ -74,7 +81,7 @@ export const useAddProviderMutation = (appId: AppId) => {
         const existing = (await providersApi.getAll(appId))[
           CLAUDE_DESKTOP_OFFICIAL_PROVIDER_ID
         ];
-        if (existing) return existing;
+        if (existing) return { provider: existing, alreadyExisted: true };
       }
 
       let id: string;
@@ -128,9 +135,9 @@ export const useAddProviderMutation = (appId: AppId) => {
       if (editorSave)
         await providersApi.add(newProvider, appId, liveTarget, editorSave);
       else await providersApi.add(newProvider, appId, liveTarget);
-      return newProvider;
+      return { provider: newProvider, alreadyExisted: false };
     },
-    onSuccess: async () => {
+    onSuccess: async (result) => {
       await queryClient.invalidateQueries({ queryKey: ["providers", appId] });
 
       if (appId === "opencode") {
@@ -161,14 +168,27 @@ export const useAddProviderMutation = (appId: AppId) => {
         await invalidatePiProviderCaches(queryClient, appId);
       }
 
-      toast.success(
-        t("notifications.providerAdded", {
-          defaultValue: "供应商已添加",
-        }),
-        {
-          closeButton: true,
-        },
-      );
+      // 官方卡每个数据库只播一次：重新「添加」已有的官方卡（Claude Desktop / Grok Build）
+      // 什么都没加，不能提示「已添加」
+      if (result.alreadyExisted) {
+        toast.info(
+          t("notifications.officialProviderExists", {
+            defaultValue: "该官方供应商已存在，无需重复添加",
+          }),
+          {
+            closeButton: true,
+          },
+        );
+      } else {
+        toast.success(
+          t("notifications.providerAdded", {
+            defaultValue: "供应商已添加",
+          }),
+          {
+            closeButton: true,
+          },
+        );
+      }
     },
     onError: (error: Error) => {
       if (parseProviderEditorConflict(error)) return;

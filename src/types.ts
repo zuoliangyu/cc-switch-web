@@ -426,6 +426,8 @@ export interface Settings {
   commonConfigConfirmed?: boolean;
   // Sync Claude Code plugin config when switching providers
   enableClaudePluginIntegration?: boolean;
+  // Copilot CLI 自带模型卡同步到服务端本机 VS Code Copilot 插件（默认关）
+  copilotVscode?: { enabled: boolean; targets: string[] };
   // Launch CC Switch Web local service on system startup
   launchOnStartup?: boolean;
   // Skip Claude Code first-run confirmation

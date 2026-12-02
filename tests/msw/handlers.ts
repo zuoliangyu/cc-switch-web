@@ -286,6 +286,13 @@ export const handlers = [
   }),
 
   http.post(`${RUNTIME_ENDPOINT}/get_settings`, () => success(getSettings())),
+  http.post(`${RUNTIME_ENDPOINT}/get_copilot_vscode_targets`, () =>
+    success([]),
+  ),
+  http.post(`${RUNTIME_ENDPOINT}/sync_copilot_vscode`, () => success(null)),
+  http.post(`${RUNTIME_ENDPOINT}/get_copilot_vscode_sync_status`, () =>
+    success({ pending: false, error: null }),
+  ),
 
   http.post(`${RUNTIME_ENDPOINT}/get_privacy_filter_config`, () =>
     success({ enabled: false, filterToolResults: false }),

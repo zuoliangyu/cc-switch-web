@@ -43,7 +43,16 @@ pub fn save_settings_internal(
         != existing.preserve_codex_official_auth_on_switch;
     let content_search_disabled =
         existing.session_content_search_enabled && !merged.session_content_search_enabled;
-    crate::settings::update_settings(merged).map_err(|e| e.to_string())?;
+    // 「应用到 VS Code Copilot 插件」开关或目标变了：先按新设置投影 VS Code 的
+    // chatLanguageModels.json，投影成功才保存设置（上游 0d7f6e37）。
+    let next_copilot_vscode = merged.copilot_vscode.clone();
+    let previous_copilot_vscode = existing.copilot_vscode.clone();
+    crate::copilot_config::save_vscode_settings(
+        &previous_copilot_vscode,
+        &next_copilot_vscode,
+        || crate::settings::update_settings(merged),
+    )
+    .map_err(|e| e.to_string())?;
     // 关掉「搜索消息正文」就删索引文件：网页在保存后还会单独调一次清理，
     // 这里兜住绕过网页、直接 PUT 设置的情况（重复清理没有副作用）
     if content_search_disabled {

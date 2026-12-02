@@ -39,6 +39,7 @@ import { hermesApi, providersApi, settingsApi, type AppId } from "@/lib/api";
 import { piApi } from "@/lib/api/pi";
 import { checkAllEnvConflicts, checkEnvConflicts } from "@/lib/api/env";
 import { useProviderActions } from "@/hooks/useProviderActions";
+import { useCopilotVscodeSyncNotifications } from "@/hooks/useCopilotVscodeSyncStatus";
 import { orderAppIds } from "@/config/appConfig";
 import { APP_IDS, appHas } from "@/config/appSpecs";
 import { OpenTerminalDialog } from "@/components/providers/OpenTerminalDialog";
@@ -314,6 +315,7 @@ function App() {
   }, [currentView]);
 
   const { data: settingsData } = useSettingsQuery();
+  useCopilotVscodeSyncNotifications(settingsData?.copilotVscode);
   // 首屏语言来自 localStorage 缓存；拿到后端保存的语言后再校正一次
   useEffect(() => {
     void syncLanguageFromSettings(settingsData?.language).catch((error) =>

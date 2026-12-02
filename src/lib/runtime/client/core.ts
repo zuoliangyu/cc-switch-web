@@ -143,6 +143,9 @@ import {
   hasWebCodexUnifyHistoryBackup,
   scanWebLocalProxies,
   diagnoseWebIp,
+  getWebCopilotVscodeTargets,
+  getWebCopilotVscodeSyncStatus,
+  syncWebCopilotVscode,
   getWebRectifierConfig,
   setWebAutoFailoverEnabled,
   setWebAppConfigDirOverride,
@@ -787,6 +790,12 @@ export async function invoke<T>(
       )) as T;
     case "copilot_cli_signed_in_account":
       return (await getWebCopilotCliSignedInAccount()) as T;
+    case "get_copilot_vscode_targets":
+      return (await getWebCopilotVscodeTargets()) as T;
+    case "get_copilot_vscode_sync_status":
+      return (await getWebCopilotVscodeSyncStatus()) as T;
+    case "sync_copilot_vscode":
+      return (await syncWebCopilotVscode()) as T;
     case "get_subscription_quota":
       return (await getWebSubscriptionQuota(args?.tool as string)) as T;
     case "get_codex_oauth_quota":

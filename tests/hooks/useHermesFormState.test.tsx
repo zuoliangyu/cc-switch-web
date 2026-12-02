@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { isHermesReadOnlyProvider } from "@/config/hermesProviderPresets";
+import { isHermesReadOnlyProvider } from "@/config/hermesProviderMeta";
 import { useHermesFormState } from "@/components/providers/forms/hooks/useHermesFormState";
 
 vi.mock("@/lib/query/queries", () => ({

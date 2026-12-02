@@ -1035,6 +1035,8 @@ fn sync_all_providers_to_live(state: &AppState, app_type: &AppType) -> Result<()
     }
     let providers = state.db.get_all_providers(app_type)?;
     let mut synced_count = 0usize;
+    // 一家写失败不拦其余各家（逐家写入是幂等的），但失败要报给调用方，不能当成功。
+    let mut failures = Vec::new();
 
     for provider in providers.values() {
         if provider
@@ -1045,6 +1047,13 @@ fn sync_all_providers_to_live(state: &AppState, app_type: &AppType) -> Result<()
         {
             continue;
         }
+        if matches!(app_type, AppType::OpenCode)
+            && matches!(provider.category.as_deref(), Some("omo") | Some("omo-slim"))
+        {
+            // OMO / OMO Slim 预设不是 opencode.json 里的供应商：OmoService 把正在用的那份写进
+            // 它自己的文件（切换、编辑各自处理），全量同步这里没有要写的。
+            continue;
+        }
 
         if let Err(e) = write_live_with_common_config(state.db.as_ref(), app_type, provider) {
             log::warn!(
@@ -1052,14 +1061,18 @@ fn sync_all_providers_to_live(state: &AppState, app_type: &AppType) -> Result<()
                 app_type,
                 provider.id
             );
-            // Continue syncing other providers, don't abort
+            failures.push(format!("{}: {e}", provider.id));
             continue;
         }
         synced_count += 1;
     }
 
     log::info!("Synced {synced_count} {app_type:?} providers to live config");
-    Ok(())
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(AppError::Message(failures.join("; ")))
+    }
 }
 
 pub(crate) fn sync_current_provider_for_app_to_live(
@@ -1070,7 +1083,16 @@ pub(crate) fn sync_current_provider_for_app_to_live(
         return Ok(());
     }
     if app_type.spec().additive {
-        sync_all_providers_to_live(state, app_type)?;
+        // 某家供应商写失败也照常重投影 MCP，两边的失败一起上抛（上游 b989bd6e）。
+        let providers = sync_all_providers_to_live(state, app_type);
+        let mcp = McpService::sync_enabled_for_app(state, app_type);
+        return match (providers, mcp) {
+            (Ok(()), Ok(())) => Ok(()),
+            (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
+            (Err(providers), Err(mcp)) => {
+                Err(AppError::Message(format!("{providers}; mcp: {mcp}")))
+            }
+        };
     } else {
         let current_id = match crate::settings::get_effective_current_provider(&state.db, app_type)?
         {
@@ -1126,6 +1148,7 @@ pub fn sync_current_to_live(state: &AppState) -> Result<(), AppError> {
     // DSH 的 profile 由它自己的配置文件维护：全量同步只给新出现的 profile 补上
     // 已管理的供应商与 MCP，失败不阻断其余应用，最后一并上报（同上游）。
     let dsh_result = initialize_dsh_profiles(state);
+    let mut provider_failures = Vec::new();
     // Sync providers based on mode
     for app_type in AppType::all() {
         // MiniMax Code / Kimi Code 的原生配置由各自维护，不做全量回写（上游 06082e18、e4873bc8）；
@@ -1145,8 +1168,11 @@ pub fn sync_current_to_live(state: &AppState) -> Result<(), AppError> {
             continue;
         }
         if app_type.spec().additive {
-            // Additive mode: sync ALL providers
-            sync_all_providers_to_live(state, &app_type)?;
+            // Additive mode: sync ALL providers。某家写失败不拦其余应用与 MCP，最后一并上报
+            // （上游 b989bd6e）。
+            if let Err(error) = sync_all_providers_to_live(state, &app_type) {
+                provider_failures.push(format!("provider/{}: {error}", app_type.as_str()));
+            }
         } else {
             // Switch mode: sync only current provider
             let current_id =
@@ -1180,6 +1206,12 @@ pub fn sync_current_to_live(state: &AppState) -> Result<(), AppError> {
         }
     }
 
+    if !provider_failures.is_empty() {
+        if let Err(error) = mcp_result {
+            provider_failures.push(format!("mcp: {error}"));
+        }
+        return Err(AppError::Message(provider_failures.join("; ")));
+    }
     mcp_result
 }
 

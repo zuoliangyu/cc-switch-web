@@ -288,6 +288,7 @@
   },
   "notifications": {
     "providerAdded": "Provider added",
+    "officialProviderExists": "This official provider already exists — no need to add it again",
     "providerSaved": "Provider configuration saved",
     "providerDeleted": "Provider deleted successfully",
     "switchSuccess": "Switch successful!",
@@ -452,6 +453,14 @@
     "launchOnStartup": "Launch on Startup",
     "launchOnStartupDescription": "Automatically run the CC Switch Web local service when the system starts",
     "autoLaunchFailed": "Failed to set auto-launch",
+    "copilotVscode": {
+      "enable": "Apply to VS Code Copilot extension",
+      "description": "Automatically apply the CLI's added models and API keys to all VS Code profiles detected on the machine running the CC Switch server. Provider changes sync automatically.",
+      "pending": "VS Code model sync pending",
+      "pendingDescription": "VS Code may still use the previous configuration. Retry to sync the latest changes.",
+      "noTargets": "No VS Code configuration found on the server machine. Start VS Code there once, then try again.",
+      "failed": "Failed to sync VS Code Copilot"
+    },
     "enableClaudePluginIntegration": "Apply to Claude Code extension",
     "enableClaudePluginIntegrationDescription": "When enabled, switching Claude providers also syncs the VS Code Claude Code extension",
     "skipClaudeOnboarding": "Skip Claude Code first-run confirmation",
@@ -1701,12 +1710,7 @@
     "automaticFormat": "Selected automatically by routing",
     "automaticFormatHint": "Routing selects the Copilot upstream format per model; manual format settings are ignored.",
     "defaultCannotRemove": "Copilot's default model belongs to this provider, so it can't be removed or deleted. Pick another provider's model with /model in copilot first.",
-    "terminalNeedsAdd": "Add this provider to Copilot first so the terminal can select its model.",
-    "section": {
-      "official": "Official sign-in · {{count}}",
-      "officialHelpTitle": "Official sign-in",
-      "officialHelp": "Uses Copilot CLI's own GitHub sign-in and writes no files. Open Terminal starts copilot with the card's model and bound account."
-    }
+    "terminalNeedsAdd": "Add this provider to Copilot first so the terminal can select its model."
   },
   "endpointTest": {
     "title": "API Endpoint Management",

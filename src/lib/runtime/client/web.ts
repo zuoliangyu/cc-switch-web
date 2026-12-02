@@ -717,6 +717,23 @@ export async function getWebCopilotCliSignedInAccount(): Promise<
   >("/api/copilot/cli-signed-in-account");
 }
 
+/** 服务端这台机器上的 VS Code Profile（Copilot CLI 模型同步目标）。 */
+export async function getWebCopilotVscodeTargets(): Promise<string[]> {
+  return requestJson<string[]>("/api/copilot/vscode/targets");
+}
+
+export async function getWebCopilotVscodeSyncStatus(): Promise<
+  import("@/lib/api/copilotVscode").CopilotVscodeSyncStatus
+> {
+  return requestJson<import("@/lib/api/copilotVscode").CopilotVscodeSyncStatus>(
+    "/api/copilot/vscode/sync-status",
+  );
+}
+
+export async function syncWebCopilotVscode(): Promise<void> {
+  await requestWithBody<null>("/api/copilot/vscode/sync", "POST", {});
+}
+
 export async function getWebSubscriptionQuota(
   tool: string,
 ): Promise<import("@/types/subscription").SubscriptionQuota> {

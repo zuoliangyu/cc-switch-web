@@ -288,6 +288,7 @@
   },
   "notifications": {
     "providerAdded": "プロバイダーを追加しました",
+    "officialProviderExists": "この公式プロバイダーは既に存在します。再度追加する必要はありません",
     "providerSaved": "プロバイダー設定を保存しました",
     "providerDeleted": "プロバイダーを削除しました",
     "switchSuccess": "切り替え成功！",
@@ -452,6 +453,14 @@
     "launchOnStartup": "起動時に自動実行",
     "launchOnStartupDescription": "システム起動時に CC Switch Web のローカルサービスを自動起動します",
     "autoLaunchFailed": "自動起動の設定に失敗しました",
+    "copilotVscode": {
+      "enable": "VS Code Copilot 拡張機能に適用",
+      "description": "CLI に追加したモデルと API キーを、CC Switch サーバーが動いているマシンで検出したすべての VS Code プロファイルに自動で適用します。プロバイダーの変更も自動で同期されます。",
+      "pending": "VS Code モデルの同期待ち",
+      "pendingDescription": "VS Code は前の設定を使用している可能性があります。再試行して最新の変更を同期してください。",
+      "noTargets": "サーバーのマシンで VS Code の設定が見つかりません。そのマシンで VS Code を一度起動してから再試行してください。",
+      "failed": "VS Code Copilot への同期に失敗しました"
+    },
     "enableClaudePluginIntegration": "Claude Code 拡張に適用",
     "enableClaudePluginIntegrationDescription": "有効にすると Claude プロバイダー切替時に VS Code の Claude Code 拡張も同期します",
     "skipClaudeOnboarding": "Claude Code の初回確認をスキップ",
@@ -1701,12 +1710,7 @@
     "automaticFormat": "モデルに応じてルーティングが自動選択",
     "automaticFormatHint": "Copilot の上流形式はモデルに応じてルーティングが自動選択し、手動設定は適用されません。",
     "defaultCannotRemove": "Copilot の既定モデルがこのプロバイダーのものなので、削除できません。先に copilot の /model でほかのプロバイダーのモデルに切り替えてください。",
-    "terminalNeedsAdd": "ターミナルでモデルを選べるよう、先にこのプロバイダーを Copilot に追加してください。",
-    "section": {
-      "official": "公式ログイン · {{count}}",
-      "officialHelpTitle": "公式ログイン",
-      "officialHelp": "Copilot CLI 自身の GitHub ログインを使い、ファイルには何も書き込みません。「ターミナルを開く」はカードのモデルと紐付けたアカウントで copilot を起動します。"
-    }
+    "terminalNeedsAdd": "ターミナルでモデルを選べるよう、先にこのプロバイダーを Copilot に追加してください。"
   },
   "endpointTest": {
     "title": "API エンドポイント管理",

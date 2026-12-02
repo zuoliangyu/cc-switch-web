@@ -654,6 +654,42 @@ async fn provider_switch_in_proxy_mode_changes_route_without_replacing_direct() 
     exit(state, &AppType::Claude).await.unwrap();
 }
 
+/// 代理模式下不能切到官方供应商：经代理访问官方 API 可能导致账号被封。拒绝时路由和
+/// 客户端文件都保持原样（迁自上游 eaa1fffa）。
+#[tokio::test]
+#[serial]
+async fn proxy_mode_refuses_an_official_provider_and_keeps_the_route() {
+    let f = setup();
+    let state = &f.state;
+    let mut official = row("official");
+    official.category = Some("official".to_string());
+    state.db.save_provider(&AppType::Claude, &official).unwrap();
+    let mut global = state.db.get_global_proxy_config().await.unwrap();
+    global.listen_port = 0;
+    state.db.update_global_proxy_config(global).await.unwrap();
+    enter(state, &AppType::Claude, Some("a")).await.unwrap();
+    crate::services::provider::claude_direct::settle_tombstones();
+    let path = crate::config::get_claude_settings_path();
+    let before = std::fs::read(&path).unwrap();
+
+    let err =
+        crate::services::provider::ProviderService::switch(state, AppType::Claude, "official")
+            .expect_err("an official provider is refused in proxy mode");
+
+    // Web 的路由模式由模式控制器拒绝（`该官方供应商不支持本地路由`），上游是
+    // `switch.official_blocked_by_proxy`；要守的是拒绝本身和路由、文件不变。
+    assert!(err.to_string().contains("官方供应商"), "{err:?}");
+    assert_eq!(
+        stored_mode(&AppType::Claude)
+            .unwrap()
+            .proxy_route
+            .as_deref(),
+        Some("a")
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    exit(state, &AppType::Claude).await.unwrap();
+}
+
 #[tokio::test]
 #[serial]
 async fn codex_member_editor_conflict_keeps_catalog_and_success_republishes_member() {

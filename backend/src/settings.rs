@@ -483,6 +483,10 @@ pub struct AppSettings {
     /// Sync Claude Code plugin config when switching providers
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enable_claude_plugin_integration: Option<bool>,
+    /// Device-local destinations for the Copilot CLI to VS Code model projection.
+    /// 默认关（用户 2026-11-30 定）；VS Code 要和 CC Switch Web 服务端在同一台机器上。
+    #[serde(default)]
+    pub copilot_vscode: crate::copilot_vscode::SyncSettings,
     /// Launch CC Switch Web local service on system startup
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launch_on_startup: Option<bool>,
@@ -620,6 +624,7 @@ impl Default for AppSettings {
             first_run_notice_confirmed: None,
             common_config_confirmed: None,
             enable_claude_plugin_integration: None,
+            copilot_vscode: Default::default(),
             launch_on_startup: None,
             skip_claude_onboarding: None,
             language: None,

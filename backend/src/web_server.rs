@@ -3845,6 +3845,31 @@ async fn get_copilot_usage_for_account(
     Ok(Json(usage))
 }
 
+/// 服务端这台机器上的 VS Code Stable / Insiders Profile（Copilot CLI 模型同步的目标）。
+async fn get_copilot_vscode_targets() -> Result<Json<Vec<String>>, ApiError> {
+    tokio::task::spawn_blocking(crate::copilot_vscode::discover_vscode_targets)
+        .await
+        .map(Json)
+        .map_err(|e| ApiError::internal(format!("VS Code profile discovery task failed: {e}")))
+}
+
+async fn get_copilot_vscode_sync_status(
+) -> Result<Json<crate::copilot_vscode::SyncStatus>, ApiError> {
+    tokio::task::spawn_blocking(crate::copilot_config::vscode_sync_status)
+        .await
+        .map_err(|e| ApiError::internal(format!("VS Code sync status task failed: {e}")))?
+        .map(Json)
+        .map_err(|e| ApiError::internal(e.to_string()))
+}
+
+async fn sync_copilot_vscode() -> Result<Json<()>, ApiError> {
+    tokio::task::spawn_blocking(crate::copilot_config::sync_vscode)
+        .await
+        .map_err(|e| ApiError::internal(format!("VS Code synchronization task failed: {e}")))?
+        .map(Json)
+        .map_err(|e| ApiError::internal(e.to_string()))
+}
+
 /// Copilot CLI 当前登录的账号（`~/.copilot/config.json` 的 `lastLoggedInUser`），以及授权中心里
 /// 按用户名和域名对上的账号 ID。官方 Copilot CLI 卡没绑账号时，额度跟着它查。没登录时为 `null`。
 async fn get_copilot_cli_signed_in_account(
@@ -5446,6 +5471,15 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
             "/api/copilot/cli-signed-in-account",
             get(get_copilot_cli_signed_in_account),
         )
+        .route(
+            "/api/copilot/vscode/targets",
+            get(get_copilot_vscode_targets),
+        )
+        .route(
+            "/api/copilot/vscode/sync-status",
+            get(get_copilot_vscode_sync_status),
+        )
+        .route("/api/copilot/vscode/sync", post(sync_copilot_vscode))
         .route("/api/subscription/codex-oauth", get(get_codex_oauth_quota))
         .route("/api/subscription/xai-oauth", get(get_xai_oauth_quota))
         .route("/api/subscription/coding-plan", post(get_coding_plan_quota))

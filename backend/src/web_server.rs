@@ -4611,6 +4611,17 @@ async fn scan_local_proxies() -> Json<Vec<crate::commands::DetectedProxy>> {
     Json(crate::commands::scan_local_proxies_internal().await)
 }
 
+/// 设置 › 网络的 IP 诊断：经已保存的全局代理（空值跟随系统代理）或临时代理查看出口 IP，
+/// 不保存也不改动代理设置；显式代理失败不回落直连。
+async fn diagnose_ip(
+    Json(payload): Json<ValueRequest>,
+) -> Result<Json<crate::services::ip_diagnostics::IpReport>, ApiError> {
+    let report = crate::services::ip_diagnostics::diagnose(&payload.value)
+        .await
+        .map_err(ApiError::bad_request)?;
+    Ok(Json(report))
+}
+
 async fn update_proxy_config_for_app(
     State(state): State<WebApiState>,
     Path(app): Path<String>,
@@ -5803,6 +5814,7 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
         )
         .route("/api/proxy/test", post(test_proxy_url))
         .route("/api/proxy/scan-local", get(scan_local_proxies))
+        .route("/api/proxy/diagnose-ip", post(diagnose_ip))
         .route(
             "/api/proxy/apps/:app/config",
             get(get_proxy_config_for_app).put(update_proxy_config_for_app),

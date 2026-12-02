@@ -9,6 +9,7 @@ import type { AppId } from "@/lib/api/types";
 import { Button } from "@/components/ui/button";
 import { HelpTip } from "@/components/ui/help-tip";
 import { HoverTip } from "@/components/ui/hover-tip";
+import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { AppGlyph, APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import { SearchField } from "@/components/ui/search-field";
 import { cn } from "@/lib/utils";
@@ -247,14 +248,14 @@ export function MatrixColumnHeader({
   };
 
   return (
-    <PopoverPrimitive.Root open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={setOpen}>
       <span
         className="relative flex w-9 shrink-0 justify-center"
         data-column={app}
         {...tracking}
       >
         <HoverTip content={title} side="top">
-          <PopoverPrimitive.Trigger asChild>
+          <PopoverTrigger asChild>
             <button
               type="button"
               disabled={disabled}
@@ -286,7 +287,7 @@ export function MatrixColumnHeader({
                 {enabledCount}
               </span>
             </button>
-          </PopoverPrimitive.Trigger>
+          </PopoverTrigger>
         </HoverTip>
         {showName && (
           // 名字已在列头的无障碍名称里，这里只给眼睛看
@@ -389,7 +390,7 @@ export function MatrixColumnHeader({
           </span>
         </PopoverPrimitive.Content>
       </PopoverPrimitive.Portal>
-    </PopoverPrimitive.Root>
+    </Popover>
   );
 }
 

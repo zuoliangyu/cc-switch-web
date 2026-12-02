@@ -7,6 +7,7 @@ pub(crate) mod dsh_account;
 pub(crate) mod env_checker;
 pub(crate) mod env_manager;
 pub(crate) mod exchange_rates;
+pub(crate) mod ip_diagnostics;
 pub(crate) mod kimi_oauth;
 pub(crate) mod mcp;
 pub(crate) mod mcp_connectivity;

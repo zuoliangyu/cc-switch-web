@@ -1191,11 +1191,10 @@ fn launch_macos_command_terminal(command: &str, cwd: Option<&Path>) -> Result<()
     result
 }
 
+/// Linux 终端候选：首选终端在前（未知终端用 `-e`），其余按默认顺序兜底；
+/// 末尾是发行版的系统终端启动器 `x-terminal-emulator` 与 `xdg-terminal-exec`。
 #[cfg(target_os = "linux")]
-fn launch_linux_command_terminal(command: &str, cwd: Option<&Path>) -> Result<(), String> {
-    use std::process::Command;
-
-    let preferred = crate::settings::get_preferred_terminal();
+fn linux_terminal_candidates(preferred: Option<&str>) -> Vec<(String, Vec<&'static str>)> {
     let default_terminals = [
         ("gnome-terminal", vec!["--"]),
         ("konsole", vec!["-e"]),
@@ -1205,7 +1204,37 @@ fn launch_linux_command_terminal(command: &str, cwd: Option<&Path>) -> Result<()
         ("alacritty", vec!["-e"]),
         ("kitty", vec!["-e"]),
         ("ghostty", vec!["-e"]),
+        ("x-terminal-emulator", vec!["-e"]),
+        ("xdg-terminal-exec", vec!["--"]),
     ];
+
+    if let Some(preferred) = preferred {
+        let pref_args = default_terminals
+            .iter()
+            .find(|(name, _)| *name == preferred)
+            .map(|(_, args)| args.to_vec())
+            .unwrap_or_else(|| vec!["-e"]);
+
+        let mut list = vec![(preferred.to_string(), pref_args)];
+        for (name, args) in &default_terminals {
+            if *name != preferred {
+                list.push(((*name).to_string(), args.to_vec()));
+            }
+        }
+        list
+    } else {
+        default_terminals
+            .iter()
+            .map(|(name, args)| ((*name).to_string(), args.to_vec()))
+            .collect()
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn launch_linux_command_terminal(command: &str, cwd: Option<&Path>) -> Result<(), String> {
+    use std::process::Command;
+
+    let preferred = crate::settings::get_preferred_terminal();
 
     let temp_dir = std::env::temp_dir();
     let script_file = temp_dir.join(format!(
@@ -1214,26 +1243,7 @@ fn launch_linux_command_terminal(command: &str, cwd: Option<&Path>) -> Result<()
     ));
     write_shell_launcher_script(&script_file, command, cwd)?;
 
-    let terminals_to_try: Vec<(&str, Vec<&str>)> = if let Some(ref pref) = preferred {
-        let pref_args = default_terminals
-            .iter()
-            .find(|(name, _)| *name == pref.as_str())
-            .map(|(_, args)| args.to_vec())
-            .unwrap_or_else(|| vec!["-e"]);
-
-        let mut list = vec![(pref.as_str(), pref_args)];
-        for (name, args) in &default_terminals {
-            if *name != pref.as_str() {
-                list.push((*name, args.to_vec()));
-            }
-        }
-        list
-    } else {
-        default_terminals
-            .iter()
-            .map(|(name, args)| (*name, args.to_vec()))
-            .collect()
-    };
+    let terminals_to_try = linux_terminal_candidates(preferred.as_deref());
 
     let mut last_error = String::from("未找到可用的终端");
 
@@ -1241,13 +1251,13 @@ fn launch_linux_command_terminal(command: &str, cwd: Option<&Path>) -> Result<()
         let terminal_exists = Path::new(&format!("/usr/bin/{terminal}")).exists()
             || Path::new(&format!("/bin/{terminal}")).exists()
             || Path::new(&format!("/usr/local/bin/{terminal}")).exists()
-            || which_command(terminal);
+            || which_command(&terminal);
 
         if !terminal_exists {
             continue;
         }
 
-        match Command::new(terminal)
+        match Command::new(&terminal)
             .args(args)
             .arg("bash")
             .arg(script_file.to_string_lossy().as_ref())
@@ -1421,17 +1431,6 @@ fn launch_linux_terminal(
 
     let preferred = crate::settings::get_preferred_terminal();
 
-    let default_terminals = [
-        ("gnome-terminal", vec!["--"]),
-        ("konsole", vec!["-e"]),
-        ("xfce4-terminal", vec!["-e"]),
-        ("mate-terminal", vec!["--"]),
-        ("lxterminal", vec!["-e"]),
-        ("alacritty", vec!["-e"]),
-        ("kitty", vec!["-e"]),
-        ("ghostty", vec!["-e"]),
-    ];
-
     let temp_dir = std::env::temp_dir();
     let script_file = temp_dir.join(format!("cc_switch_launcher_{}.sh", std::process::id()));
     let config_path = config_file.to_string_lossy();
@@ -1456,26 +1455,7 @@ exec bash --norc --noprofile
     std::fs::set_permissions(&script_file, std::fs::Permissions::from_mode(0o755))
         .map_err(|e| format!("设置脚本权限失败: {e}"))?;
 
-    let terminals_to_try: Vec<(&str, Vec<&str>)> = if let Some(ref pref) = preferred {
-        let pref_args = default_terminals
-            .iter()
-            .find(|(name, _)| *name == pref.as_str())
-            .map(|(_, args)| args.to_vec())
-            .unwrap_or_else(|| vec!["-e"]);
-
-        let mut list = vec![(pref.as_str(), pref_args)];
-        for (name, args) in &default_terminals {
-            if *name != pref.as_str() {
-                list.push((*name, args.to_vec()));
-            }
-        }
-        list
-    } else {
-        default_terminals
-            .iter()
-            .map(|(name, args)| (*name, args.to_vec()))
-            .collect()
-    };
+    let terminals_to_try = linux_terminal_candidates(preferred.as_deref());
 
     let mut last_error = String::from("未找到可用的终端");
 
@@ -1483,13 +1463,13 @@ exec bash --norc --noprofile
         let terminal_exists = Path::new(&format!("/usr/bin/{terminal}")).exists()
             || Path::new(&format!("/bin/{terminal}")).exists()
             || Path::new(&format!("/usr/local/bin/{terminal}")).exists()
-            || which_command(terminal);
+            || which_command(&terminal);
 
         if !terminal_exists {
             continue;
         }
 
-        match Command::new(terminal)
+        match Command::new(&terminal)
             .args(args)
             .arg("bash")
             .arg(script_file.to_string_lossy().as_ref())
@@ -1909,6 +1889,28 @@ fn run_windows_start_command_with_env(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_terminal_candidates_include_system_launchers() {
+        let candidates = super::linux_terminal_candidates(None);
+
+        assert!(candidates
+            .iter()
+            .any(|(name, args)| { name == "x-terminal-emulator" && args == &["-e"] }));
+        assert!(candidates
+            .iter()
+            .any(|(name, args)| { name == "xdg-terminal-exec" && args == &["--"] }));
+
+        let preferred = super::linux_terminal_candidates(Some("konsole"));
+        assert_eq!(preferred[0], ("konsole".to_string(), vec!["-e"]));
+        assert!(preferred
+            .iter()
+            .any(|(name, _)| name == "x-terminal-emulator"));
+        assert!(preferred
+            .iter()
+            .any(|(name, _)| name == "xdg-terminal-exec"));
+    }
+
     #[test]
     fn split_launch_args_keeps_quoted_words_together() {
         assert_eq!(

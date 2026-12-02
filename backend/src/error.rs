@@ -48,6 +48,12 @@ pub enum AppError {
     Message(String),
     #[error("HTTP {status}: {body}")]
     HttpStatus { status: u16, body: String },
+    /// 请求没拿到 HTTP 响应（连不上）；`kind` 是按错误链判断的原因，给界面挑提示
+    #[error("{message}")]
+    Network {
+        message: String,
+        kind: crate::proxy::error::NetworkErrorKind,
+    },
     #[error("{zh} ({en})")]
     Localized {
         key: &'static str,

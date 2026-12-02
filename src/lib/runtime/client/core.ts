@@ -142,6 +142,7 @@ import {
   saveWebSettings,
   hasWebCodexUnifyHistoryBackup,
   scanWebLocalProxies,
+  diagnoseWebIp,
   getWebRectifierConfig,
   setWebAutoFailoverEnabled,
   setWebAppConfigDirOverride,
@@ -1208,6 +1209,10 @@ export async function invoke<T>(
       )) as T;
     case "scan_local_proxies":
       return (await scanWebLocalProxies()) as T;
+    case "diagnose_ip":
+      return (await diagnoseWebIp(
+        (args?.url as string | undefined) ?? "",
+      )) as T;
     case "get_global_proxy_config":
       return (await getWebGlobalProxyConfig()) as T;
     case "update_global_proxy_config":

@@ -3,10 +3,25 @@ import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
 import {
   streamCheckProvider,
+  type NetworkErrorKind,
   type StreamCheckResult,
 } from "@/lib/api/model-test";
 import type { AppId } from "@/lib/api";
 import { useResetCircuitBreaker } from "@/lib/query/failover";
+
+/** 连不上时按原因挑一句能照着做的提示；认不出原因时不给提示。 */
+function unreachableHintKey(kind?: NetworkErrorKind): string | null {
+  switch (kind) {
+    case "blocked":
+    case "refused":
+    case "timeout":
+    case "dns":
+    case "tls":
+      return `streamCheck.hint.${kind}`;
+    default:
+      return null;
+  }
+}
 
 export function useStreamCheck(appId: AppId) {
   const { t } = useTranslation();
@@ -79,7 +94,7 @@ export function useStreamCheck(appId: AppId) {
           const httpStatus = result.httpStatus;
           const hintKey = httpStatus
             ? `streamCheck.httpHint.${httpStatus >= 500 ? "5xx" : httpStatus}`
-            : null;
+            : unreachableHintKey(result.errorKind);
           const description =
             (hintKey ? t(hintKey, { defaultValue: "" }) : "") || undefined;
           const isProbeRejection =

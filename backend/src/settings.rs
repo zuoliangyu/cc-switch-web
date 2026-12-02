@@ -1379,6 +1379,25 @@ mod tests {
     use serial_test::serial;
 
     #[test]
+    #[serial]
+    fn override_paths_honor_test_home_override() {
+        use crate::test_support::EnvVars;
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let _guard = EnvVars::new().set("CC_SWITCH_TEST_HOME", temp.path());
+
+        assert_eq!(resolve_override_path("~"), temp.path());
+        assert_eq!(
+            resolve_override_path("~/pi/agent"),
+            temp.path().join("pi").join("agent")
+        );
+        assert_eq!(
+            resolve_override_path(r"~\pi\agent"),
+            temp.path().join(r"pi\agent")
+        );
+    }
+
+    #[test]
     fn every_directory_override_is_trimmed_and_a_blank_one_is_cleared() {
         let keys = [
             "claudeConfigDir",

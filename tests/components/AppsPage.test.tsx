@@ -21,6 +21,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { DndContextProps, DragEndEvent } from "@dnd-kit/core";
 import { APP_IDS } from "@/config/appSpecs";
 import { emitRuntimeEvent } from "../msw/runtimeMocks";
+import { waitForOverlayTransition } from "../utils/overlayTransition";
 import type {
   settingsApi,
   ToolInstallationReport,
@@ -348,6 +349,7 @@ describe("AppsPage concurrent CLI upgrades", () => {
     await user.click(dialog.getByRole("button", { name: "common.close" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
+    await waitForOverlayTransition();
     await user.click(
       screen.getByRole("button", { name: "appsPage.moreActions" }),
     );
@@ -980,6 +982,7 @@ describe("AppsPage concurrent CLI upgrades", () => {
       }),
     );
     expect(mocks.runToolLifecycleAction).not.toHaveBeenCalled();
+    await waitForOverlayTransition();
     await openUninstall("Claude Code");
     fireEvent.click(
       await within(screen.getByRole("dialog")).findByRole("button", {

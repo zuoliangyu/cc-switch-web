@@ -12,6 +12,7 @@ use std::time::Instant;
 use crate::app_config::AppType;
 use crate::error::AppError;
 use crate::provider::Provider;
+use crate::proxy::error::NetworkErrorKind;
 use crate::proxy::gemini_url::{normalize_gemini_model_id, resolve_gemini_native_url};
 use crate::proxy::providers::copilot_auth;
 use crate::proxy::providers::transform::anthropic_to_openai_with_reasoning_content;
@@ -80,6 +81,9 @@ pub struct StreamCheckResult {
     pub retry_count: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error_category: Option<String>,
+    /// 连不上时的原因分类，前端据此挑提示；连上了或不是网络错误时为空
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_kind: Option<NetworkErrorKind>,
 }
 
 /// 流式健康检查服务
@@ -121,7 +125,7 @@ impl StreamCheckService {
                 }
                 Ok(r) => {
                     // 失败但非异常，判断是否重试
-                    if Self::should_retry(&r.message) && attempt < effective_config.max_retries {
+                    if Self::should_retry(r) && attempt < effective_config.max_retries {
                         last_result = Some(r.clone());
                         continue;
                     }
@@ -131,7 +135,8 @@ impl StreamCheckService {
                     });
                 }
                 Err(e) => {
-                    if Self::should_retry(&e.to_string()) && attempt < effective_config.max_retries
+                    if Self::is_timeout_message(&e.to_string())
+                        && attempt < effective_config.max_retries
                     {
                         continue;
                     }
@@ -150,6 +155,7 @@ impl StreamCheckService {
             tested_at: chrono::Utc::now().timestamp(),
             retry_count: effective_config.max_retries,
             error_category: None,
+            error_kind: None,
         }))
     }
 
@@ -828,18 +834,23 @@ impl StreamCheckService {
                 tested_at,
                 retry_count: 0,
                 error_category: None,
+                error_kind: None,
             },
             Err(e) => {
-                let (http_status, message, error_category) = match &e {
+                let (http_status, message, error_category, error_kind) = match &e {
                     AppError::HttpStatus { status, body } => {
                         let category = Self::detect_error_category(*status, body);
                         (
                             Some(*status),
                             Self::classify_http_status(*status).to_string(),
                             category.map(str::to_string),
+                            None,
                         )
                     }
-                    _ => (None, e.to_string(), None),
+                    AppError::Network { message, kind } => {
+                        (None, message.clone(), None, Some(*kind))
+                    }
+                    _ => (None, e.to_string(), None, None),
                 };
 
                 StreamCheckResult {
@@ -852,6 +863,7 @@ impl StreamCheckService {
                     tested_at,
                     retry_count: 0,
                     error_category,
+                    error_kind,
                 }
             }
         }
@@ -1416,19 +1428,31 @@ impl StreamCheckService {
         (model.to_string(), None)
     }
 
-    fn should_retry(msg: &str) -> bool {
+    fn should_retry(result: &StreamCheckResult) -> bool {
+        result.error_kind == Some(NetworkErrorKind::Timeout)
+            || Self::is_timeout_message(&result.message)
+    }
+
+    fn is_timeout_message(msg: &str) -> bool {
         let lower = msg.to_lowercase();
         lower.contains("timeout") || lower.contains("abort") || lower.contains("timed out")
     }
 
+    /// 消息带上原因链（「error sending request」本身看不出是被拦、被拒还是解析失败），
+    /// 并去掉 URL（查询参数里可能有 Key）；没拿到 HTTP 响应时附带原因分类。
     fn map_request_error(e: reqwest::Error) -> AppError {
-        if e.is_timeout() {
-            AppError::Message("Request timeout".to_string())
+        let kind = crate::proxy::error::classify_reqwest_error(&e);
+        let message = if e.is_timeout() {
+            "Request timeout".to_string()
         } else if e.is_connect() {
-            AppError::Message(format!("Connection failed: {e}"))
+            format!(
+                "Connection failed: {}",
+                crate::proxy::error::describe_reqwest_error(e)
+            )
         } else {
-            AppError::Message(e.to_string())
-        }
+            crate::proxy::error::describe_reqwest_error(e)
+        };
+        AppError::Network { message, kind }
     }
 
     fn http_status_error(status: u16, body: String) -> AppError {
@@ -1826,10 +1850,50 @@ mod tests {
 
     #[test]
     fn test_should_retry() {
-        assert!(StreamCheckService::should_retry("Request timeout"));
-        assert!(StreamCheckService::should_retry("request timed out"));
-        assert!(StreamCheckService::should_retry("connection abort"));
-        assert!(!StreamCheckService::should_retry("API Key invalid"));
+        assert!(StreamCheckService::is_timeout_message("Request timeout"));
+        assert!(StreamCheckService::is_timeout_message("request timed out"));
+        assert!(StreamCheckService::is_timeout_message("connection abort"));
+        assert!(!StreamCheckService::is_timeout_message("API Key invalid"));
+        // 连接被拒 / DNS 失败不重试
+        assert!(!StreamCheckService::is_timeout_message(
+            "Connection failed: dns error"
+        ));
+    }
+
+    #[test]
+    fn test_should_retry_os_timeout_with_localized_text() {
+        // 中文 Windows 上连接超时的系统文本不含 timeout 字样，靠分类重试
+        let r = StreamCheckService::build_stream_check_result(
+            Err(AppError::Network {
+                message: "Connection failed: 由于连接方在一段时间后没有正确答复".to_string(),
+                kind: NetworkErrorKind::Timeout,
+            }),
+            8000,
+            1500,
+            "model",
+        );
+        assert!(StreamCheckService::should_retry(&r));
+    }
+
+    #[test]
+    fn test_build_result_network_error_carries_kind() {
+        let r = StreamCheckService::build_stream_check_result(
+            Err(AppError::Network {
+                message: "Connection failed: refused".to_string(),
+                kind: NetworkErrorKind::Refused,
+            }),
+            5,
+            1500,
+            "model",
+        );
+        assert!(!r.success);
+        assert_eq!(r.status, HealthStatus::Failed);
+        assert!(r.http_status.is_none());
+        assert_eq!(r.message, "Connection failed: refused");
+        assert_eq!(r.error_kind, Some(NetworkErrorKind::Refused));
+        assert!(!StreamCheckService::should_retry(&r));
+        let json = serde_json::to_value(&r).unwrap();
+        assert_eq!(json["errorKind"], "refused");
     }
 
     #[test]

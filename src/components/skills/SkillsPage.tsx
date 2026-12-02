@@ -17,6 +17,7 @@ import { HelpTip } from "@/components/ui/help-tip";
 import { Notice } from "@/components/ui/notice";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { HoverTip } from "@/components/ui/hover-tip";
+import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { AppGlyph, APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import {
   useAddSkillRepo,
@@ -905,8 +906,8 @@ function InstallToPopover({
   const { t } = useTranslation();
   const apps = APP_IDS_WITH.skills.filter((app) => visibleAppIds.includes(app));
   return (
-    <PopoverPrimitive.Root>
-      <PopoverPrimitive.Trigger asChild>
+    <Popover>
+      <PopoverTrigger asChild>
         <Button
           type="button"
           variant="outline"
@@ -920,7 +921,7 @@ function InstallToPopover({
           </span>
           <ChevronDown className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
         </Button>
-      </PopoverPrimitive.Trigger>
+      </PopoverTrigger>
       <PopoverPrimitive.Portal>
         <PopoverPrimitive.Content
           align="end"
@@ -964,7 +965,7 @@ function InstallToPopover({
           </div>
         </PopoverPrimitive.Content>
       </PopoverPrimitive.Portal>
-    </PopoverPrimitive.Root>
+    </Popover>
   );
 }
 
@@ -996,8 +997,8 @@ function RepoPopover({
           total: repos.length,
         });
   return (
-    <PopoverPrimitive.Root open={open} onOpenChange={setOpen}>
-      <PopoverPrimitive.Trigger asChild>
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
         <Button
           type="button"
           variant="ghost"
@@ -1007,7 +1008,7 @@ function RepoPopover({
           {label}
           <ChevronDown className="h-3.5 w-3.5" strokeWidth={2} />
         </Button>
-      </PopoverPrimitive.Trigger>
+      </PopoverTrigger>
       <PopoverPrimitive.Portal>
         <PopoverPrimitive.Content
           align="start"
@@ -1073,6 +1074,6 @@ function RepoPopover({
           </button>
         </PopoverPrimitive.Content>
       </PopoverPrimitive.Portal>
-    </PopoverPrimitive.Root>
+    </Popover>
   );
 }

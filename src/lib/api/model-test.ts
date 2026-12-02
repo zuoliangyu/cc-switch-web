@@ -5,6 +5,15 @@ import type { AppId } from "./types";
 
 export type HealthStatus = "operational" | "degraded" | "failed";
 
+/** 连不上的原因（后端 `proxy::error::NetworkErrorKind`） */
+export type NetworkErrorKind =
+  | "blocked"
+  | "refused"
+  | "timeout"
+  | "dns"
+  | "tls"
+  | "other";
+
 export interface StreamCheckConfig {
   timeoutSecs: number;
   maxRetries: number;
@@ -25,6 +34,8 @@ export interface StreamCheckResult {
   testedAt: number;
   retryCount: number;
   errorCategory?: string;
+  /** 没拿到 HTTP 响应时按错误链判断的原因 */
+  errorKind?: NetworkErrorKind;
 }
 
 // ===== 流式健康检查 API =====

@@ -13,9 +13,13 @@ configure({ asyncUtilTimeout: 5000 });
 
 beforeAll(async () => {
   server.listen({ onUnhandledRequest: "warn" });
+  // 用空语言包初始化，用例里的 t() 稳定返回键名。应用的 i18n 模块（`@/i18n`）按需加载
+  // 语言包：这里显式关掉 partialBundledLanguages（init 会沿用上一次的选项），切换语言时
+  // 就不会经 backend 把真实语言包加载回来；`ensureLocaleLoaded` 见到已有的空资源包也不加载。
   await i18n.use(initReactI18next).init({
     lng: "zh",
     fallbackLng: "zh",
+    partialBundledLanguages: false,
     resources: {
       zh: { translation: {} },
       en: { translation: {} },

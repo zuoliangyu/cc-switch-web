@@ -316,7 +316,9 @@ function App() {
   const { data: settingsData } = useSettingsQuery();
   // 首屏语言来自 localStorage 缓存；拿到后端保存的语言后再校正一次
   useEffect(() => {
-    syncLanguageFromSettings(settingsData?.language);
+    void syncLanguageFromSettings(settingsData?.language).catch((error) =>
+      console.warn("[i18n] Failed to load the saved language", error),
+    );
   }, [settingsData?.language]);
   const visibleApps: VisibleApps = settingsData?.visibleApps ?? {
     claude: true,

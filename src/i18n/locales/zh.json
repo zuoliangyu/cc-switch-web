@@ -1006,6 +1006,46 @@
     },
     "data": {
       "location": "存储位置"
+    },
+    "ipDiagnostics": {
+      "title": "IP 检测",
+      "scope": "检查所选网络路径的出口信息。采样不能验证 DNS 或浏览器隔离，也不能预测账号限制。",
+      "exitScope": "这里测的是 CC Switch 服务端经所选线路访问检测服务时的出口，不一定等于其他应用的出口：直连模式下，Claude Code、Codex 等客户端使用各自的代理设置；代理工具按域名分流时，访问 AI 服务和访问检测服务也可能走不同节点。",
+      "route": "检测网络",
+      "saved": "已保存的全局代理",
+      "custom": "临时代理",
+      "proxyUrl": "临时代理地址",
+      "explicitRoute": "检测由服务端通过此代理发送，不修改已保存的配置。代理失败时不会回退到直连。",
+      "systemRoute": "未指定代理：遵循 CC Switch 服务端的系统代理行为，可能通过系统代理或直连。",
+      "settingsError": "无法读取已保存的代理，请重试或选择临时代理。",
+      "privacy": "仅点击检测后运行。由服务端请求 icanhazip.com 和 ipify.org，再将测得的 IP 提交给 ipwho.is 查询位置及网络信息。",
+      "run": "检测 IP",
+      "running": "检测中…",
+      "invalidProxy": "代理地址无效，请使用 HTTP、HTTPS、SOCKS5 或 SOCKS5H。",
+      "failed": "无法运行检测，请重试。",
+      "unknown": "未知",
+      "checkedAt": "检测时间",
+      "incomplete": "出口采样不完整。检测失败不能证明网络路径安全。",
+      "consistent": "两个服务测得相同的出口 IP，此结果仅代表本次请求。",
+      "different": "两个服务测得不同的 IP，可能由分流规则或动态代理造成，请检查代理配置。",
+      "locationError": "位置查询失败",
+      "locationIp": "查询的 IP",
+      "country": "国家或地区",
+      "region": "州或省",
+      "city": "城市",
+      "asn": "ASN",
+      "isp": "运营商",
+      "organization": "组织",
+      "exitTimezone": "IP 所在时区",
+      "utcOffset": "UTC 偏移",
+      "localTimezone": "浏览器时区",
+      "locationSource": "位置与网络数据来自 ipwho.is，数据库估算可能存在误差。",
+      "errors": {
+        "network": "连接失败或超时",
+        "http": "服务返回 HTTP 错误",
+        "invalidResponse": "服务返回无效数据",
+        "unavailable": "服务无法提供数据"
+      }
     }
   },
   "apps": {
@@ -3359,6 +3399,21 @@
     "stoppedWithRestore": "代理服务已关闭，已恢复所有路由配置",
     "stopWithRestoreFailed": "停止失败: {{detail}}"
   },
+  "backgroundTask": {
+    "updateCheckFailed": {
+      "title": "检查 CC Switch Web 更新失败",
+      "description": "打开页面时，CC Switch 服务会访问 api.github.com 查询有没有新版本，这次没有成功：{{detail}}。不影响其他功能；如果是网络或防火墙拦截了，可以忽略。"
+    },
+    "modelsDevSyncFailed": {
+      "title": "同步模型定价失败",
+      "description": "CC Switch 会定期从 models.dev 拉取模型价格，用来计算用量费用，这次没有成功：{{detail}}。不影响其他功能。"
+    },
+    "networkError": "连不上服务器",
+    "mute": "不再提示",
+    "disableModelsDevSync": "关闭自动同步",
+    "modelsDevSyncDisabled": "已关闭模型定价自动同步，可以在「使用统计 → 模型定价」里重新开启。",
+    "disableFailed": "关闭失败：{{error}}"
+  },
   "streamCheck": {
     "configSaved": "健康检查配置已保存",
     "configSaveFailed": "保存失败",
@@ -3376,6 +3431,13 @@
     "failed": "{{providerName}} 检查失败: {{message}}",
     "rejected": "{{providerName}} 检查被拒: {{message}}",
     "error": "{{providerName}} 检查出错: {{error}}",
+    "hint": {
+      "blocked": "系统拒绝了这次连接，通常是防火墙或安全软件拦截了 CC Switch 服务。请在防火墙里允许它联网，连接局域网地址也需要放行。",
+      "refused": "地址可以到达，但这个端口上没有服务在运行。请确认服务已经启动、端口填写正确。",
+      "timeout": "连接超时。请检查网络和地址是否正确；也可能是防火墙或安全软件拦截了连接但没有回应。",
+      "dns": "域名解析失败。请检查地址里的域名有没有写错，或者网络、DNS 是否正常。",
+      "tls": "HTTPS 连接失败（证书或握手出错）。请检查地址该用 http 还是 https，以及服务端证书是否有效。"
+    },
     "modelNotFound": "{{providerName}} 测试模型 {{model}} 不存在或已下架",
     "modelNotFoundHint": "该模型可能已被供应商弃用。请在\"模型测试配置\"中更新默认测试模型。",
     "quotaExceeded": "{{providerName}} Coding Plan 额度已用尽",

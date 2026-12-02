@@ -179,7 +179,7 @@ static TOOLS: [ToolSpec; 14] = [
         .official_update("upgrade"),
     ToolSpec::npm("openclaw", "OpenClaw", "openclaw").official_update("update --yes"),
     ToolSpec::not_on_npm("hermes", "Hermes").official_update("update"),
-    ToolSpec::npm("pi", "Pi", "@earendil-works/pi-coding-agent"),
+    ToolSpec::npm("pi", "Pi", "@earendil-works/pi-coding-agent").official_update("update"),
     ToolSpec::npm("mcode", "MiniMax Code", "@minimax-ai/code").npm_install_args(
         " --ignore-scripts=false --include=optional \"--allow-scripts=@minimax-ai/code,better-sqlite3\"",
     ),
@@ -799,7 +799,7 @@ pub(super) fn effective_path_string() -> String {
         .unwrap_or_default();
     let fnm = fnm_default_alias_dir_candidates(
         std::env::var_os("FNM_DIR"),
-        &dirs::home_dir().unwrap_or_default(),
+        &crate::config::get_home_dir(),
         dirs::data_dir(),
     )
     .into_iter()

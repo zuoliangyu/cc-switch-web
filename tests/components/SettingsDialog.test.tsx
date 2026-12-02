@@ -226,6 +226,18 @@ describe("SettingsPage", () => {
     expect(props.onSectionChange).toHaveBeenCalledWith("routing");
   });
 
+  it("places IP diagnostics under Network, after the global proxy", () => {
+    renderSettingsPage({ section: "network" });
+    const proxy = screen.getByText("global-proxy-settings");
+    const diagnostics = screen.getByRole("heading", {
+      name: "settings.ipDiagnostics.title",
+    });
+    expect(
+      proxy.compareDocumentPosition(diagnostics) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
   it("saves general switches immediately and links to the Apps page", async () => {
     const { props } = renderSettingsPage();
 

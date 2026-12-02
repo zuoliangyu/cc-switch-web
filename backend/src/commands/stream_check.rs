@@ -128,6 +128,7 @@ pub async fn stream_check_all_providers_internal(
                 tested_at: chrono::Utc::now().timestamp(),
                 retry_count: 0,
                 error_category: None,
+                error_kind: None,
             }
         });
 

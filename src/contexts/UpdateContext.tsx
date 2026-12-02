@@ -9,6 +9,7 @@ import {
 import type { LatestReleaseInfo } from "@/lib/api/settings";
 import { settingsApi } from "@/lib/api";
 import { getVersion } from "@/lib/runtime/client/app";
+import { notifyBackgroundTaskFailed } from "@/lib/backgroundTaskNotice";
 
 interface UpdateContextValue {
   hasUpdate: boolean;
@@ -58,9 +59,11 @@ export function UpdateProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      // 打开页面时的自动检查：离线、被 GitHub 限流都很常见，只记一条警告，不算页面出错
+      // 打开页面时的自动检查：离线、被 GitHub 限流都很常见，不算页面出错；
+      // 但要说一次是哪个请求失败了（每次打开最多一次，可选不再提示）
       checkUpdate().catch((err) => {
         console.warn("[UpdateContext] Initial update check failed", err);
+        notifyBackgroundTaskFailed("updateCheck", err);
       });
     }, 1000);
 

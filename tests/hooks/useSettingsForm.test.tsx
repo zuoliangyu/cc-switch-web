@@ -1,4 +1,5 @@
 import { renderHook, act, waitFor } from "@testing-library/react";
+import { useLayoutEffect } from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import i18n from "i18next";
 import { useSettingsForm } from "@/hooks/useSettingsForm";
@@ -44,9 +45,10 @@ afterEach(() => {
 });
 
 describe("useSettingsForm Hook", () => {
-  it("should normalize settings and sync language on initialization", async () => {
+  it("renders normalized cached settings on the first commit", () => {
     useSettingsQueryMock.mockReturnValue({
       data: {
+        enableClaudePluginIntegration: undefined,
         claudeConfigDir: "  /Users/demo  ",
         codexConfigDir: "   ",
         language: "en",
@@ -54,18 +56,25 @@ describe("useSettingsForm Hook", () => {
       isLoading: false,
     });
 
-    const { result } = renderHook(() => useSettingsForm());
-
-    await waitFor(() => {
-      expect(result.current.settings).not.toBeNull();
+    const onCommit = vi.fn();
+    renderHook(() => {
+      const { settings, initialLanguage } = useSettingsForm();
+      useLayoutEffect(() => {
+        onCommit(settings, initialLanguage);
+      }, [settings, initialLanguage]);
     });
 
-    const settings = result.current.settings!;
-    expect(settings.claudeConfigDir).toBe("/Users/demo");
-    expect(settings.codexConfigDir).toBeUndefined();
-    expect(settings.language).toBe("en");
-    expect(settings.preserveCodexOfficialAuthOnSwitch).toBe(false);
-    expect(result.current.initialLanguage).toBe("en");
+    expect(onCommit).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        enableClaudePluginIntegration: false,
+        claudeConfigDir: "/Users/demo",
+        codexConfigDir: undefined,
+        language: "en",
+        preserveCodexOfficialAuthOnSwitch: false,
+      }),
+      "en",
+    );
     expect(changeLanguageSpy).toHaveBeenCalledWith("en");
   });
 
@@ -83,6 +92,24 @@ describe("useSettingsForm Hook", () => {
     expect(result.current.settings!.preserveCodexOfficialAuthOnSwitch).toBe(
       true,
     );
+  });
+
+  it("waits for the query when the settings cache is empty", () => {
+    useSettingsQueryMock.mockReturnValue({ data: undefined, isLoading: true });
+    const { result, rerender } = renderHook(() => useSettingsForm());
+    expect(result.current.isLoading).toBe(true);
+    expect(result.current.settings).toBeNull();
+
+    useSettingsQueryMock.mockReturnValue({
+      data: { skipClaudeOnboarding: true, language: "en" },
+      isLoading: false,
+    });
+    rerender();
+    expect(result.current.isLoading).toBe(false);
+    expect(result.current.settings).toMatchObject({
+      skipClaudeOnboarding: true,
+      language: "en",
+    });
   });
 
   it("should support japanese language preference from server data", async () => {

@@ -1006,6 +1006,46 @@
     },
     "data": {
       "location": "Location"
+    },
+    "ipDiagnostics": {
+      "title": "IP diagnostics",
+      "scope": "Inspect the selected outbound route. These samples do not verify DNS or browser isolation and do not predict account restrictions.",
+      "exitScope": "This shows the exit the CC Switch service uses to reach the check services over the selected route, which may differ from other apps: in Direct mode, clients such as Claude Code and Codex use their own proxy settings, and a proxy tool with domain-based rules may send AI services and these check services through different nodes.",
+      "route": "Network route",
+      "saved": "Saved global proxy",
+      "custom": "Temporary proxy",
+      "proxyUrl": "Temporary proxy URL",
+      "explicitRoute": "The service sends the checks through this proxy without changing the saved configuration. A failed proxy does not fall back to a direct connection.",
+      "systemRoute": "No explicit proxy: follow the CC Switch service's system proxy behavior. This may use a system proxy or a direct connection.",
+      "settingsError": "Could not load the saved proxy. Retry or choose a temporary proxy.",
+      "privacy": "Only runs when you click Check. The service sends requests to icanhazip.com and ipify.org, then submits the observed IP to ipwho.is for location and network details.",
+      "run": "Check IP",
+      "running": "Checking…",
+      "invalidProxy": "Invalid proxy URL. Use HTTP, HTTPS, SOCKS5 or SOCKS5H.",
+      "failed": "Could not run the checks. Please retry.",
+      "unknown": "Unknown",
+      "checkedAt": "Checked at",
+      "incomplete": "Exit sampling is incomplete. Failed checks are not evidence of a safe route.",
+      "consistent": "Both services observed the same exit IP. This only describes these requests.",
+      "different": "The services observed different IPs. Routing rules or a rotating proxy may explain this; check your proxy configuration.",
+      "locationError": "Location lookup failed",
+      "locationIp": "Location queried for",
+      "country": "Country / region",
+      "region": "State / province",
+      "city": "City",
+      "asn": "ASN",
+      "isp": "ISP",
+      "organization": "Organization",
+      "exitTimezone": "IP timezone",
+      "utcOffset": "UTC offset",
+      "localTimezone": "Browser timezone",
+      "locationSource": "Location and network data: ipwho.is. Database estimates can be inaccurate.",
+      "errors": {
+        "network": "Connection failed or timed out",
+        "http": "Service returned an HTTP error",
+        "invalidResponse": "Service returned invalid data",
+        "unavailable": "Service could not provide data"
+      }
     }
   },
   "apps": {
@@ -3359,6 +3399,21 @@
     "stoppedWithRestore": "Proxy service stopped, all routed configs restored",
     "stopWithRestoreFailed": "Stop failed: {{detail}}"
   },
+  "backgroundTask": {
+    "updateCheckFailed": {
+      "title": "Couldn't check for CC Switch Web updates",
+      "description": "When the page opens, the CC Switch service asks api.github.com whether a new version is available. This time it failed: {{detail}}. Everything else still works; if the network or a firewall blocked it, you can ignore this."
+    },
+    "modelsDevSyncFailed": {
+      "title": "Couldn't sync model pricing",
+      "description": "CC Switch periodically fetches model prices from models.dev to calculate usage costs. This time it failed: {{detail}}. Everything else still works."
+    },
+    "networkError": "couldn't reach the server",
+    "mute": "Don't show again",
+    "disableModelsDevSync": "Turn off auto sync",
+    "modelsDevSyncDisabled": "Model pricing auto sync is off. You can turn it back on under Usage → Model Pricing.",
+    "disableFailed": "Couldn't turn it off: {{error}}"
+  },
   "streamCheck": {
     "configSaved": "Health check config saved",
     "configSaveFailed": "Save failed",
@@ -3376,6 +3431,13 @@
     "failed": "{{providerName}} check failed: {{message}}",
     "rejected": "{{providerName}} check rejected: {{message}}",
     "error": "{{providerName}} check error: {{error}}",
+    "hint": {
+      "blocked": "The system refused the connection, usually because a firewall or security software is blocking the CC Switch service. Allow it network access in the firewall, including for local network addresses.",
+      "refused": "The address is reachable, but nothing is listening on this port. Make sure the service is running and the port is correct.",
+      "timeout": "The connection timed out. Check your network and the address; a firewall or security software may also be dropping the connection silently.",
+      "dns": "The domain name could not be resolved. Check the domain in the address for typos, and your network or DNS.",
+      "tls": "The HTTPS connection failed (certificate or handshake error). Check whether the address should use http or https, and that the server's certificate is valid."
+    },
     "modelNotFound": "{{providerName}} test model {{model}} does not exist or has been deprecated",
     "modelNotFoundHint": "This model may have been retired by the provider. Update the default test model in \"Model Test Config\".",
     "quotaExceeded": "{{providerName}} Coding Plan quota has been exceeded",

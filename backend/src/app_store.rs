@@ -117,6 +117,22 @@ mod tests {
 
     #[test]
     #[serial]
+    fn resolve_path_honors_test_home_override() {
+        use crate::test_support::EnvVars;
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let _guard = EnvVars::new().set("CC_SWITCH_TEST_HOME", temp.path());
+
+        assert_eq!(resolve_path("~"), temp.path());
+        assert_eq!(resolve_path("~/custom/dir"), temp.path().join("custom/dir"));
+        assert_eq!(
+            resolve_path(r"~\custom\dir"),
+            temp.path().join(r"custom\dir")
+        );
+    }
+
+    #[test]
+    #[serial]
     fn app_store_lives_in_web_directory_and_rejects_desktop_source() {
         let home = tempfile::tempdir().unwrap();
         let previous = std::env::var_os("CC_SWITCH_TEST_HOME");

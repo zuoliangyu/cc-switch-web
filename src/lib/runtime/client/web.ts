@@ -1243,6 +1243,16 @@ export async function scanWebLocalProxies(): Promise<
   );
 }
 
+export async function diagnoseWebIp(
+  url: string,
+): Promise<import("@/lib/api/globalProxy").IpReport> {
+  return requestWithBody<import("@/lib/api/globalProxy").IpReport>(
+    "/api/proxy/diagnose-ip",
+    "POST",
+    { value: url },
+  );
+}
+
 export async function getWebProxyConfigForApp(
   appId: AppId,
 ): Promise<AppProxyConfig> {

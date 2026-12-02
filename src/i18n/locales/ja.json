@@ -1006,6 +1006,46 @@
     },
     "data": {
       "location": "保存場所"
+    },
+    "ipDiagnostics": {
+      "title": "IP 診断",
+      "scope": "選択した通信経路の出口情報を確認します。DNS やブラウザーの隔離を検証したり、アカウント制限を予測したりするものではありません。",
+      "exitScope": "表示されるのは、CC Switch サービスが選択した経路で検査サービスに接続したときの出口で、他のアプリの出口と同じとは限りません。直接接続モードでは、Claude Code や Codex などのクライアントは各自のプロキシ設定を使います。また、プロキシツールがドメインごとに振り分けている場合、AI サービスと検査サービスで異なるノードを通ることがあります。",
+      "route": "通信経路",
+      "saved": "保存済みのグローバルプロキシ",
+      "custom": "一時プロキシ",
+      "proxyUrl": "一時プロキシの URL",
+      "explicitRoute": "保存済みの設定を変更せず、サービスがこのプロキシで検査します。プロキシが失敗しても直接接続には切り替えません。",
+      "systemRoute": "プロキシ未指定：CC Switch サービスのシステムプロキシ動作に従います。システムプロキシまたは直接接続を使用します。",
+      "settingsError": "保存済みのプロキシを読み込めません。再試行するか、一時プロキシを選択してください。",
+      "privacy": "検査ボタンを押したときだけ実行します。サービスが icanhazip.com と ipify.org に接続し、観測した IP を ipwho.is に送信して位置とネットワーク情報を取得します。",
+      "run": "IP を検査",
+      "running": "検査中…",
+      "invalidProxy": "無効なプロキシ URL です。HTTP、HTTPS、SOCKS5、SOCKS5H を使用してください。",
+      "failed": "検査を実行できませんでした。再試行してください。",
+      "unknown": "不明",
+      "checkedAt": "検査日時",
+      "incomplete": "出口の観測が不完全です。検査の失敗は経路の安全性を証明しません。",
+      "consistent": "両サービスで同じ出口 IP を観測しました。今回のリクエストのみの結果です。",
+      "different": "異なる IP を観測しました。経路ルールや動的プロキシが原因の可能性があります。プロキシ設定を確認してください。",
+      "locationError": "位置の照会に失敗",
+      "locationIp": "照会対象 IP",
+      "country": "国・地域",
+      "region": "州・省",
+      "city": "都市",
+      "asn": "ASN",
+      "isp": "ISP",
+      "organization": "組織",
+      "exitTimezone": "IP のタイムゾーン",
+      "utcOffset": "UTC オフセット",
+      "localTimezone": "ブラウザーのタイムゾーン",
+      "locationSource": "位置とネットワーク情報：ipwho.is。データベースの推定には誤差があります。",
+      "errors": {
+        "network": "接続失敗またはタイムアウト",
+        "http": "サービスが HTTP エラーを返しました",
+        "invalidResponse": "サービスが無効なデータを返しました",
+        "unavailable": "サービスからデータを取得できません"
+      }
     }
   },
   "apps": {
@@ -3359,6 +3399,21 @@
     "stoppedWithRestore": "プロキシサービスが停止し、すべてのルーティング設定が復元されました",
     "stopWithRestoreFailed": "停止に失敗しました: {{detail}}"
   },
+  "backgroundTask": {
+    "updateCheckFailed": {
+      "title": "CC Switch Web の更新を確認できませんでした",
+      "description": "ページを開くと、CC Switch サービスが api.github.com に新しいバージョンがあるか問い合わせます。今回は失敗しました：{{detail}}。ほかの機能には影響しません。ネットワークやファイアウォールによるブロックであれば無視して構いません。"
+    },
+    "modelsDevSyncFailed": {
+      "title": "モデル料金を同期できませんでした",
+      "description": "CC Switch は使用量の費用計算のため、models.dev から定期的にモデル料金を取得します。今回は失敗しました：{{detail}}。ほかの機能には影響しません。"
+    },
+    "networkError": "サーバーに接続できません",
+    "mute": "今後表示しない",
+    "disableModelsDevSync": "自動同期をオフにする",
+    "modelsDevSyncDisabled": "モデル料金の自動同期をオフにしました。「使用統計 → モデル料金」で再びオンにできます。",
+    "disableFailed": "オフにできませんでした：{{error}}"
+  },
   "streamCheck": {
     "configSaved": "ヘルスチェック設定を保存しました",
     "configSaveFailed": "保存に失敗しました",
@@ -3376,6 +3431,13 @@
     "failed": "{{providerName}} のチェックに失敗しました: {{message}}",
     "rejected": "{{providerName}} のチェックが拒否されました: {{message}}",
     "error": "{{providerName}} のチェックでエラーが発生しました: {{error}}",
+    "hint": {
+      "blocked": "システムが接続を拒否しました。多くの場合、ファイアウォールやセキュリティソフトが CC Switch サービスをブロックしています。ファイアウォールで通信を許可してください（ローカルネットワークのアドレスへの接続も含みます）。",
+      "refused": "アドレスには到達できますが、このポートで動いているサービスがありません。サービスが起動していること、ポートが正しいことを確認してください。",
+      "timeout": "接続がタイムアウトしました。ネットワークとアドレスを確認してください。ファイアウォールやセキュリティソフトが応答なしで接続を遮断している可能性もあります。",
+      "dns": "ドメイン名を解決できませんでした。アドレスのドメインに誤りがないか、ネットワークや DNS が正常かを確認してください。",
+      "tls": "HTTPS 接続に失敗しました（証明書またはハンドシェイクのエラー）。アドレスが http と https のどちらを使うべきか、サーバー証明書が有効かを確認してください。"
+    },
     "modelNotFound": "{{providerName}} のテストモデル {{model}} は存在しないか廃止されています",
     "modelNotFoundHint": "このモデルはプロバイダーにより廃止された可能性があります。「モデルテスト設定」でデフォルトのテストモデルを更新してください。",
     "quotaExceeded": "{{providerName}} の Coding Plan 利用枠を超過しました",

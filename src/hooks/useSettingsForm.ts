@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSettingsQuery } from "@/lib/query";
 import type { Settings } from "@/types";
@@ -15,6 +15,24 @@ const normalizeLanguage = (lang?: string | null): Language => {
   const normalized = lang.toLowerCase();
   return normalized === "en" || normalized === "ja" ? normalized : "zh";
 };
+
+function normalizeSettings(
+  data: Settings,
+  readPersistedLanguage: () => Language,
+): SettingsFormState {
+  return {
+    ...data,
+    enableClaudePluginIntegration: data.enableClaudePluginIntegration ?? false,
+    launchOnStartup: data.launchOnStartup ?? false,
+    skipClaudeOnboarding: data.skipClaudeOnboarding ?? false,
+    preserveCodexOfficialAuthOnSwitch:
+      data.preserveCodexOfficialAuthOnSwitch ?? false,
+    unifyCodexSessionHistory: data.unifyCodexSessionHistory ?? false,
+    unifyCodexMigrateExisting: data.unifyCodexMigrateExisting ?? false,
+    ...sanitizeDirectoryFields(data),
+    language: normalizeLanguage(data.language ?? readPersistedLanguage()),
+  };
+}
 
 export interface UseSettingsFormResult {
   settings: SettingsFormState | null;
@@ -38,12 +56,6 @@ export function useSettingsForm(): UseSettingsFormResult {
   const { i18n } = useTranslation();
   const { data, isLoading } = useSettingsQuery();
 
-  const [settingsState, setSettingsState] = useState<SettingsFormState | null>(
-    null,
-  );
-
-  const initialLanguageRef = useRef<Language>("zh");
-
   const readPersistedLanguage = useCallback((): Language => {
     if (typeof window !== "undefined") {
       const stored = window.localStorage.getItem("language");
@@ -53,6 +65,14 @@ export function useSettingsForm(): UseSettingsFormResult {
     }
     return normalizeLanguage(i18n.language);
   }, [i18n]);
+
+  // 查询缓存里已有设置时首帧就直接用，重开设置不再闪「加载中」。
+  const savedSettings = useMemo(
+    () => (data ? normalizeSettings(data, readPersistedLanguage) : null),
+    [data, readPersistedLanguage],
+  );
+  const [settingsState, setSettingsState] = useState(savedSettings);
+  const initialLanguageRef = useRef<Language>(savedSettings?.language ?? "zh");
 
   const syncLanguage = useCallback(
     (lang: Language) => {
@@ -64,32 +84,13 @@ export function useSettingsForm(): UseSettingsFormResult {
     [i18n],
   );
 
-  // 初始化设置数据
+  // 后续查询返回新设置时同步表单。
   useEffect(() => {
-    if (!data) return;
-
-    const normalizedLanguage = normalizeLanguage(
-      data.language ?? readPersistedLanguage(),
-    );
-
-    const normalized: SettingsFormState = {
-      ...data,
-      enableClaudePluginIntegration:
-        data.enableClaudePluginIntegration ?? false,
-      launchOnStartup: data.launchOnStartup ?? false,
-      skipClaudeOnboarding: data.skipClaudeOnboarding ?? false,
-      preserveCodexOfficialAuthOnSwitch:
-        data.preserveCodexOfficialAuthOnSwitch ?? false,
-      unifyCodexSessionHistory: data.unifyCodexSessionHistory ?? false,
-      unifyCodexMigrateExisting: data.unifyCodexMigrateExisting ?? false,
-      ...sanitizeDirectoryFields(data),
-      language: normalizedLanguage,
-    };
-
-    setSettingsState(normalized);
-    initialLanguageRef.current = normalizedLanguage;
-    syncLanguage(normalizedLanguage);
-  }, [data, readPersistedLanguage, syncLanguage]);
+    if (!savedSettings) return;
+    setSettingsState(savedSettings);
+    initialLanguageRef.current = savedSettings.language;
+    syncLanguage(savedSettings.language);
+  }, [savedSettings, syncLanguage]);
 
   const updateSettings = useCallback(
     (updates: Partial<SettingsFormState>) => {
@@ -127,26 +128,7 @@ export function useSettingsForm(): UseSettingsFormResult {
     (serverData: Settings | null) => {
       if (!serverData) return;
 
-      const normalizedLanguage = normalizeLanguage(
-        serverData.language ?? readPersistedLanguage(),
-      );
-
-      const normalized: SettingsFormState = {
-        ...serverData,
-        enableClaudePluginIntegration:
-          serverData.enableClaudePluginIntegration ?? false,
-        launchOnStartup: serverData.launchOnStartup ?? false,
-        skipClaudeOnboarding: serverData.skipClaudeOnboarding ?? false,
-        preserveCodexOfficialAuthOnSwitch:
-          serverData.preserveCodexOfficialAuthOnSwitch ?? false,
-        unifyCodexSessionHistory: serverData.unifyCodexSessionHistory ?? false,
-        unifyCodexMigrateExisting:
-          serverData.unifyCodexMigrateExisting ?? false,
-        ...sanitizeDirectoryFields(serverData),
-        language: normalizedLanguage,
-      };
-
-      setSettingsState(normalized);
+      setSettingsState(normalizeSettings(serverData, readPersistedLanguage));
       syncLanguage(initialLanguageRef.current);
     },
     [readPersistedLanguage, syncLanguage],

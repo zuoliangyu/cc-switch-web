@@ -329,7 +329,7 @@ docker run -d --name cc-switch-web \
    CC_SWITCH_WEB_ACCESS_KEY='replace-with-a-long-random-key' docker compose up -d
    ```
 
-4. 打开 [http://localhost:8890](http://localhost:8890) 或你自定义的端口。容器内前端和 API 也是共用同一个端口；Docker 模式默认固定 `CC_SWITCH_WEB_PORT_SCAN_COUNT=1`，避免容器内自动换端口后导致宿主机映射失效。持久化数据默认保存在 `cc-switch-web-data` volume 中。
+4. 打开 [http://localhost:8890](http://localhost:8890) 或你自定义的端口。容器内前端和 API 也是共用同一个端口；Docker 模式默认固定 `CC_SWITCH_WEB_PORT_SCAN_COUNT=1`，避免容器内自动换端口后导致宿主机映射失效。持久化数据默认保存在 `cc-switch-web-data` volume 中。「插件」页通过各应用的官方 CLI 管理插件，CLI 要装在运行 CC Switch Web 服务的那台机器上；官方镜像里没有这些 CLI，容器部署时插件页会显示「未安装」，需要时请自建镜像装上对应 CLI，或改用 Release 包直接在宿主机运行。
 
 5. 如果你希望容器内服务直接管理宿主机上的 CLI 配置目录，先复制示例文件：
 

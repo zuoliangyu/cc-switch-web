@@ -329,7 +329,7 @@ Version tags also publish matching `vX.Y.Z`, `X.Y.Z`, and `X.Y` image tags. The 
    CC_SWITCH_WEB_ACCESS_KEY='replace-with-a-long-random-key' docker compose up -d
    ```
 
-4. Open [http://localhost:8890](http://localhost:8890) or your overridden port. The container serves the embedded frontend and API on the same port. Docker mode keeps `CC_SWITCH_WEB_PORT_SCAN_COUNT=1` by default so that published port mappings stay stable. Persistent data is stored in the `cc-switch-web-data` volume.
+4. Open [http://localhost:8890](http://localhost:8890) or your overridden port. The container serves the embedded frontend and API on the same port. Docker mode keeps `CC_SWITCH_WEB_PORT_SCAN_COUNT=1` by default so that published port mappings stay stable. Persistent data is stored in the `cc-switch-web-data` volume. The Plugins page manages plugins through each app's official CLI, which must be installed on the machine that runs the CC Switch Web service; the official image does not include these CLIs, so in a container deployment the Plugins page shows them as not installed. If you need it, build your own image with the CLIs installed, or run the Release package directly on the host.
 
 5. If you want the containerized service to manage host-side CLI config directories directly, first copy the example file:
 

@@ -329,7 +329,7 @@ docker run -d --name cc-switch-web \
    CC_SWITCH_WEB_ACCESS_KEY='replace-with-a-long-random-key' docker compose up -d
    ```
 
-4. [http://localhost:8890](http://localhost:8890) または指定したポートを開きます。コンテナ内でもフロントエンドと API は同じポートを共有します。Docker モードでは、公開ポートの対応を固定するために `CC_SWITCH_WEB_PORT_SCAN_COUNT=1` をデフォルトにしています。永続データは `cc-switch-web-data` volume に保存されます。
+4. [http://localhost:8890](http://localhost:8890) または指定したポートを開きます。コンテナ内でもフロントエンドと API は同じポートを共有します。Docker モードでは、公開ポートの対応を固定するために `CC_SWITCH_WEB_PORT_SCAN_COUNT=1` をデフォルトにしています。永続データは `cc-switch-web-data` volume に保存されます。「プラグイン」ページは各アプリの公式 CLI を通じてプラグインを管理するため、CLI は CC Switch Web サービスを実行するマシンにインストールされている必要があります。公式イメージにはこれらの CLI が含まれていないため、コンテナ運用ではプラグインページに「未インストール」と表示されます。必要な場合は CLI を入れた独自イメージを作成するか、Release パッケージをホスト上で直接実行してください。
 
 5. コンテナ内のサービスからホスト側の CLI 設定ディレクトリを直接管理したい場合は、まずサンプルファイルをコピーします。
 

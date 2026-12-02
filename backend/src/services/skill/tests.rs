@@ -1147,6 +1147,14 @@ fn migrate_storage_reports_skills_an_app_could_not_relink() {
     // Claude 的 skills 目录只读：旧链接摘不掉，也建不了新链接。
     let claude_dir = SkillService::get_app_skills_dir(&AppType::Claude).unwrap();
     fs::set_permissions(&claude_dir, fs::Permissions::from_mode(0o555)).unwrap();
+    // root（如 Docker 里跑测试）不受目录权限限制，造不出「重链失败」，跳过。
+    let probe = claude_dir.join(".write-probe");
+    if fs::write(&probe, b"").is_ok() {
+        let _ = fs::remove_file(&probe);
+        fs::set_permissions(&claude_dir, fs::Permissions::from_mode(0o755)).unwrap();
+        eprintln!("skipped: directory permissions are not enforced for this user (root?)");
+        return;
+    }
     let result = SkillService::migrate_storage(&db, SkillStorageLocation::Unified);
     fs::set_permissions(&claude_dir, fs::Permissions::from_mode(0o755)).unwrap();
     let result = result.expect("migration itself completes");

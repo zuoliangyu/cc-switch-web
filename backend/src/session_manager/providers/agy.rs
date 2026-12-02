@@ -1523,9 +1523,6 @@ pub fn delete_session(root: &Path, path: &Path, session_id: &str) -> Result<bool
     Ok(true)
 }
 
-// `rust-version` in Cargo.toml is stale (dependencies already need 1.88); the pinned
-// toolchain (rust-toolchain.toml) has `File::try_lock`.
-#[allow(clippy::incompatible_msrv)]
 fn lock_presence(path: &Path) -> Result<Option<fs::File>, String> {
     let file = match fs::OpenOptions::new().read(true).write(true).open(path) {
         Ok(file) => file,
@@ -1536,14 +1533,63 @@ fn lock_presence(path: &Path) -> Result<Option<fs::File>, String> {
             ))
         }
     };
-    match file.try_lock() {
-        Ok(()) => Ok(Some(file)),
-        Err(fs::TryLockError::WouldBlock) => {
-            Err("This conversation is open in agy. Close it there before deleting".into())
-        }
-        Err(fs::TryLockError::Error(e)) => Err(format!(
+    match try_lock_file(&file) {
+        Ok(true) => Ok(Some(file)),
+        Ok(false) => Err("This conversation is open in agy. Close it there before deleting".into()),
+        Err(e) => Err(format!(
             "Cannot check whether agy is using this session: {e}"
         )),
+    }
+}
+
+/// Non-blocking exclusive lock on an open file: `Ok(false)` when another handle holds it.
+/// The lock is released when the file is closed. Hand-rolled because `File::try_lock`
+/// needs Rust 1.89, while the Web build's MSRV (CI and release images) is 1.88.
+#[cfg(unix)]
+fn try_lock_file(file: &fs::File) -> std::io::Result<bool> {
+    use std::os::unix::io::AsRawFd;
+    // SAFETY: the descriptor stays valid for the whole call because `file` is borrowed.
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+        return Ok(true);
+    }
+    let err = std::io::Error::last_os_error();
+    if err.kind() == std::io::ErrorKind::WouldBlock {
+        Ok(false)
+    } else {
+        Err(err)
+    }
+}
+
+#[cfg(windows)]
+fn try_lock_file(file: &fs::File) -> std::io::Result<bool> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::{ERROR_IO_PENDING, ERROR_LOCK_VIOLATION};
+    use windows_sys::Win32::Storage::FileSystem::{
+        LockFileEx, LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY,
+    };
+    use windows_sys::Win32::System::IO::OVERLAPPED;
+    // SAFETY: OVERLAPPED is plain data (all-zero is the documented "offset 0" value), and the
+    // handle stays valid for the whole call because `file` is borrowed.
+    let locked = unsafe {
+        let mut overlapped: OVERLAPPED = std::mem::zeroed();
+        LockFileEx(
+            file.as_raw_handle() as _,
+            LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
+            0,
+            u32::MAX,
+            u32::MAX,
+            &mut overlapped,
+        )
+    };
+    if locked != 0 {
+        return Ok(true);
+    }
+    let err = std::io::Error::last_os_error();
+    match err.raw_os_error() {
+        Some(code) if code == ERROR_LOCK_VIOLATION as i32 || code == ERROR_IO_PENDING as i32 => {
+            Ok(false)
+        }
+        _ => Err(err),
     }
 }
 
@@ -2933,14 +2979,13 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::incompatible_msrv)]
     fn agy_delete_refuses_open_ide_and_unrecognized_conversations_without_changes() {
         if crate::config::sqlite_unsupported_in_temp_dir() {
             return;
         }
         let fixture = AgyFixture::new("antigravity-cli", &["aaa-1"]);
         let held = fs::File::open(fixture.app.join("presence/aaa-1.lock")).unwrap();
-        held.lock().unwrap();
+        assert!(try_lock_file(&held).unwrap());
         assert!(fixture.delete("aaa-1").unwrap_err().contains("open in agy"));
         drop(held);
         assert_eq!(fixture.traces("aaa-1").len(), 4);

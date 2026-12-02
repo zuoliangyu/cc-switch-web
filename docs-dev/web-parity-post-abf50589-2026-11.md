@@ -52,11 +52,11 @@
 | A | 代理 / 协议转换 | 53 | 51 | 2 | 0 | 进行中（A1 完成 11 项，`4151bc33` 经补迁 A-650（上游 `650905af`）后已迁移；A2 完成 13 项、A3 完成 12 项，全部已迁移；A4 做 15 项：已迁移 10，推迟 5（`fcff029c`、`4e10bd85`、`83a3161f`、`6da092fa`、`c18f4b0a`，各自单独成批）） |
 | B | 用量 / 价格 | 43 | 42 | 1 | 0 | 完成（B1 完成 12 项；B2 完成 13 项：已迁移 12、部分迁移 1（`933cba13` 推理档位合并等 `f9b40c01`）；B3 做 17 项：已迁移 16（含合并时改判的 `aaf6ee96`）、部分迁移 1（`3b08b116` 余项等 `f9b40c01`）） |
 | C | 供应商 / 预设 / 深链 / 配置写入 | 57 | 55 | 2 | 0 | 进行中（C1 完成 15 项预设 / 深链 / 文案，全部已迁移；C2 做 14 项 Codex / Claude 配置写入：已迁移 11、部分迁移 2，`9bc68243` 推迟仍待迁移；C3 完成 10 项，全部已迁移；C4 完成 `9bc68243`；C5 做 16 项：已迁移 10、部分迁移 1（`eaa1fffa` 只补用例）、推迟 5（`d0e47b2d` + `49e82664`、`761b4c02`、`fca6b1bb` + `52497306`，各自单独成批）；另有不对应上游的 S1 / S2（删除赞助标记、邀请与注册页链接换官网）） |
-| D | 账号与额度 | 40 | 36 | 0 | 4 | 进行中（D1 完成 11 项，另带 R 批的 `8dc7c704` 夹具；D2 做 11 项：已迁移 8，`9431a6bc`、`37e3eabf`、`e809b9fd` 推迟仍待迁移） |
+| D | 账号与额度 | 40 | 36 | 0 | 4 | 进行中（D1 完成 11 项，另带 R 批的 `8dc7c704` 夹具；D2 做 11 项：已迁移 8，`9431a6bc`、`37e3eabf`、`e809b9fd` 推迟仍待迁移；D3 做 17 项：已迁移 7（含 D2 推迟的 `37e3eabf`、`e809b9fd`）、部分迁移 2（`b4647848`、`f4aac4c5`）、推迟 8（agy 一组 `9f387c2e` / `12602ddf` / `b825b1b9` / `a34b8b71` 转 D4；Grok 账号绑定 `77592e14` + `3b8e5f3f`；`9d464634`；`9431a6bc`）） |
 | E | Skills / MCP / 同步 / 备份 / 安全 | 32 | 31 | 0 | 1 | 进行中（E1 做 13 项：已迁移 11、改判已有 1（`bdbc9604`），`df5069cf` 推迟到 GitLab / Gitea / 私有仓库令牌之后；顺带修了 Web 自 `9b5091003` 起「更新仓库 Skill 清空文件」的回归；E3 做 19 项：已迁移 13、部分迁移 1（`a02c3a16`）、改判已有 1（`9a9b9c03`）、推迟 4（GitLab / Gitea / 私有令牌 / 发现优化，单独成批）） |
 | F | 会话管理 | 16 | 15 | 1 | 0 | 完成（F1 做 15 项，全部已迁移；另 1 项原判已有） |
 | G | 应用页 / 工具 / 环境 / 终端 / 设置 | 30 | 28 | 1 | 1 | 完成（G1 完成 16 项应用页工具探测 / 升级 / 环境变量 / 终端，全部已迁移；G2 做 12 项：已迁移 9、部分迁移 2（`3b7a7ed9`、`3cf5865c`，余下部分随 C5 / H）、改判已有 1（`65cd7ac8`）） |
-| H | Plugins 页 | 9 | 9 | 0 | 0 | 未开始 |
+| H | Plugins 页 | 9 | 9 | 0 | 0 | 完成（H1 做 9 项全部已迁移，另补齐 G 批 `3cf5865c` 的 Pi 插件列表校验） |
 | I | WorkBuddy | 10 | 10 | 0 | 0 | 未开始 |
 | J | CodeBuddy | 5 | 5 | 0 | 0 | 未开始 |
 | K | ZCode | 8 | 8 | 0 | 0 | 未开始 |
@@ -1386,3 +1386,57 @@ S1、C2、G1、F1 四批合入 main 后跑 `pnpm verify:docker -- verify`（`rus
 - 合并时改判：`aaf6ee96` 的 `proxy/http_client.rs` 一段已随 A4 的 `bf4cc69f` 做完（`no_redirect` 客户端按代际懒建），连同 B3 的 `MedianKey` 改判已迁移。
 - 复核（`CARGO_JOBS=6`，三个分身同时在编译）：A4 + B3 合入后 `cargo test --locked --lib` 4307 通过 / 0 失败 / 13 忽略，vitest 295 个文件 / 3188 个用例全过；C4 + C5 合入后 4370 / 0 / 13，297 个文件 / 3207 个用例；E3 合入后 4398 / 0 / 13，298 个文件 / 3248 个用例。`cargo check` lib / tests / bin 每次都无警告，`pnpm typecheck` 通过。
 - 五批执行记录由分身写在 `%TEMP%\ccparity\records\`，协调者原样追加到本节（命令行追加，用户允许的机械操作）。
+
+### 2026-12-02 批次 H1（Plugins 页：`81b84221`、`b2b6e784`、`140128cf`、`dcba4bb0`、`9b8de59a`、`f14d142b`、`d32c4736`、`005f893d`、`f985a04d`，外加 `3cf5865c` 的 `plugin_manager/pi.rs` 部分，10 项）
+
+- 起点：worktree `agent-a85ef71ba51f6afc4`，分支 `batch-H1`，建在 `95f6318ea`（含 G2、A4、B3 的 main）。没有用 `git stash`。
+- 处置：已迁移 10（H 批 9 项全部；`3cf5865c` 由部分迁移改判已迁移，工具部分 G2 已做）。无推迟、无跳过：H 批插件代码里没有 WorkBuddy / CodeBuddy / ZCode 分支。
+- 做法：
+  - 先核对上游 `abf50589..5eeac32c` 里改过插件文件的提交只有本批 9 项与 `3cf5865c`，外加 `2a750c3f`（删 PluginsPage 的默认导出）和 `03e93b71`（Prettier 格式化 tests/），`f985a04d` 与 `5eeac32c` 的插件文件无差别。所以插件相关文件按上游终态一次迁入，各项不再逐个套补丁。
+  - 后端：`services/plugin_manager/{mod,agy,grok,mcode,openclaw,pi,cli_fixtures}.rs` 与 `fixtures/**`（含 `.gitattributes` 的 `eol=lf`）照上游；只改了一处：Antigravity / Pi 目录的 `tauri::async_runtime::block_on` 改为 `mod.rs` 新增的 `block_on`（在 `spawn_blocking` 线程里用当前 tokio 运行时，单测没有运行时就临时建一个）。`commands/plugin_manager.rs` 重写为不带 Tauri 的 `pub(crate) async fn`（`uninstall` / `set_enabled` / `update` 收 `Arc<Database>`），加 1 条路由路径段解析用例。上游 `tool_process.rs` 的两次改动落在 Web `commands/tool_management.rs`：`is_safe_tool_command_arg`、`locate_detected_tool`、三处子进程 `stdin(Stdio::null())`、WSL 环境变量多换 6 个配置目录变量，上游 2 条用例迁入；`commands/mod.rs` 再导出这两个函数。
+  - HTTP（`web_server.rs`，接在 `/api/proxy/diagnose-ip` 之后）：`GET /api/plugins/:app/{installed,catalog,marketplaces}`，`POST /api/plugins/:app/{marketplaces,marketplaces/remove,marketplaces/refresh,install,uninstall,enabled,update}`；`:app` 直接反序列化成 `PluginApp`（前端应用 id，`grokbuild` 对应 Grok），不认识的应用 400；服务端错误（含 `PLUGIN_CLI_NOT_INSTALLED` 等错误码）以 400 的 `error` 文本返回，前端照上游按消息比对。
+  - 前端：`components/plugins/PluginsPage.tsx`、`hooks/usePlugins.ts`、`lib/api/plugins.ts`（`invoke` 改从运行时客户端导入）、`tests/components/PluginsPage.test.tsx` 照上游；运行时客户端 `web.ts` 新增 `invokeWebPlugins`，`core.ts` 把 10 个命令名转给它；新增 `src/lib/localCache.ts`（上游早先提交的文件，原样）；`appSpecs.ts` 加 `plugins` 能力（claude / codex / grokbuild / openclaw / pi / mcode / agy 为 true，与上游一致）。
+  - 接线（保持最小）：`App.tsx` 加 lazy `PluginsPage`、`plugins` 视图（进 `VALID_VIEWS` 与自带页头集合）、`APP_IDS_WITH` 导入；`WebSidebar.tsx` 在 Skills 之后加「插件」项（`Puzzle` 图标）与 `GlobalView` 成员；`services/mod.rs` 加模块；`live/patch/toml.rs` 去掉 `TomlPatch` 一组的 `#[cfg(test)]`（Codex 启停要用；改后与上游该文件一致，注释说明用途）；`tests/setupTests.ts` 每个用例后也清 `cc-switch-cache:` 开头的本地缓存（照上游，否则 PluginsPage 用例互相串数据，44 条里 6 条失败）。
+  - 文案：zh / en / ja 加 `nav.plugins` 与 `pluginsPage.*`（照上游终态）。
+- 与上游的差异：
+  - CLI 在 CC Switch 服务端所在的机器上运行（Docker 镜像里没有这些 CLI 时显示「未安装」）；三语帮助说明、`addMarketplaceBody`（本地文件夹指服务端机器上的）、`installNeedsTerminal` / `authRequired`（去服务端所在机器的终端）相应改写。页面没有「打开目录」入口，无需改。
+  - toast 用 `sonner`（Web 没有上游 `lib/toast.ts`）；Web 的 Button 没有 v8 的 `solid` / `neutral` / `quiet` 变体，分别换成 `default` / `outline` / `ghost`；`Switch` 去掉 Web 不支持的 `size="sm"`；v8 样式类换成 Web 已有类（`text-fg-1/2/3` → `text-foreground` / `text-muted-foreground` / `text-muted-foreground/80`，`text-caption` → `text-xs`，`text-body` → `text-sm`，`text-section` → `text-base font-semibold`，`bg-subtle` → `bg-muted`，`bg-surface` → `bg-card`，`rounded-panel` / `rounded-control` → `rounded-xl` / `rounded-md`，`text-danger-text` → `text-destructive`，`shadow-v7-md` → `shadow-md`）。
+  - `block_on` 见上。`2a750c3f` 里 PluginsPage 去默认导出已随终态带上（该行不在本批，留给协调者处理）。
+- 命令行机械操作（用户允许的三类）：
+  - `git apply`：以「空树 → 上游 5eeac32c」导出两份补丁（`%TEMP%\ccparity\h1\backend.patch`：`src-tauri/src/services/plugin_manager/**` 与 `commands/plugin_manager.rs`，用 `git apply -p2 --directory=backend` 新建；`frontend.patch`：PluginsPage、usePlugins、`api/plugins.ts`、`PluginsPage.test.tsx`，直接 `git apply`）。之后 `commands/plugin_manager.rs` 用 Write 整体重写。
+  - Prettier：`npx prettier --write` 格式化 `src/components/plugins/PluginsPage.tsx`（换样式类后的折行）与新用例 `tests/utils/webRuntimeClient.plugins.test.ts`。
+  - rustfmt：`rustfmt --edition 2021 backend/src/services/plugin_manager/mod.rs`（新加的 `block_on` 签名折行；格式化后核对插件文件与上游只差 `block_on` 及三处调用）。
+  - 其余全部用编辑工具（含 PluginsPage 的变体 / 样式类用 `replace_all`、三语 locale、appSpecs 15 项、`toml.rs` 去 cfg、`localCache.ts` 新建）。
+- 验证（快检查）：
+  - 后端（`backend`，`-j 4`）：`cargo check --locked --lib --tests` 与 `cargo check --locked --bin cc-switch-web` 无警告；`cargo test --locked --lib`（PATH 去掉 `~/.bun/bin` 与 `Programs/OpenAI/Codex/bin`）过滤 `plugin_manager` 76 通过（服务 75 + 路由 1）、`commands::tool_management` 187 通过（含新加 2 条中本机能编译的 `tool_command_args_allow_plugin_ids_and_reject_shell_syntax` 与 Windows 限定的 `wsl_env_translates_codex_and_claude_config_dirs`）、`live::patch` 21 通过、`codex_config` 159 通过，均 0 失败；改动的 Rust 文件（`commands/{plugin_manager,mod,tool_management}.rs`、`live/patch/toml.rs`、`services/mod.rs`、`web_server.rs`、`services/plugin_manager/**`）`rustfmt --check --edition 2021` 干净。
+  - 前端：`pnpm typecheck` 通过；`npx vitest run --cache=false` 跑 `tests/components/PluginsPage.test.tsx`（44）、`tests/utils/webRuntimeClient.plugins.test.ts`（新增 3）、`tests/config/appSpecs.test.ts`、`tests/config/jsxUiText.test.ts`、`tests/config/managementListLocales.test.ts`、`tests/components/WebSidebar.test.tsx`、`tests/components/WebSidebarToday.test.tsx`、`tests/utils/webRuntimeClient.skills.test.ts`、`tests/utils/webRuntimeClient.baseUrl.test.ts` 共 9 个文件 96 项全部通过；`tests/integration/App.test.tsx` 11 项通过；改动的 15 个前端文件 `npx prettier --check` 干净；`ProviderForm.presetRows` 快照未动。
+  - 台账 `ledger_check.py`：`bad rows: 0`；第 5 节只改了本批 9 行与 `3cf5865c` 行。
+  - 含中文的改动文件与本记录无 U+FFFD。
+- 未做的检查：没跑全量 `cargo test` / `pnpm test:unit`（按并行规则留给协调者）；浏览器验收（侧栏入口、插件页各视图、真实 CLI 的安装 / 启停 / 市场操作）没做，本机也没有逐个装齐 7 个 CLI 实测；`#[cfg(unix)]` 限定的插件用例本机编译不到；Antigravity / Pi 目录的联网请求在服务端运行时路径（`Handle::block_on`）没有实测；Docker Linux 检查未做。
+
+### 2026-12-02 批次 D3（账号与额度剩余 17 项：主机标签匹配、MiMo、Kimi Global、授权中心 helpSide / 备注宽度、账号文件读不了时保留、agy 子进程全局代理、xAI 卡账号副标题、dsh 额度识别；agy 不冒充官方客户端一组推迟）
+
+- worktree：`E:/zuolan_lib/AI_Hub/cc-switch-web/.claude/worktrees/agent-a1c3a21ca70b5cb70`，分支 `batch-D3`，起点 `30bef7ae2`。
+- 处置：已迁移 7（`cc325d98`、`536eb802`、`2212741f`、`4590893b`、`37e3eabf`、`e809b9fd`、`fea70d7b`）；部分迁移 2（`b4647848`：xAI 卡 grokbuild 与 Grok Build 文案随 `77592e14`；`f4aac4c5`：只迁 dsh，ZCode 随 K）；推迟 8 项仍记待迁移（`9f387c2e`、`12602ddf`、`b825b1b9`、`a34b8b71` 一组 agy；`77592e14`、`3b8e5f3f` Grok 官方卡绑定；`9d464634` 自动查询额度开关；`9431a6bc` Copilot v1 迁移）。逐项见第 5 节。
+- 做法与 Web 差异：
+  - `37e3eabf` + `e809b9fd` + `4590893b` 一起做（都改 `coding_plan::detect_provider` 与夹具）：后端 `codex_config::url_after_scheme`，Claude / Codex 的 xAI 判断、余额检测、套餐检测、智谱两处 host 判断改为按 host 标签；套餐检测新增 `url_path`，Command Code 原来的 `is_command_code_provider_url` 换成上游的 host + 路径写法。Web 没有 ZenMux / 火山方舟套餐与 `usage_http::send_for_json`：上游这两组夹具样本、`query_zenmux` 用例改写不收；MiMo 两个查询按 Web 现有的 reqwest 写法实现（401 / 403 → 余额 `make_auth_error`，套餐标 Expired）。Web 的 `QuotaTier` 没有 `used_value_usd` / `max_value_usd`，不写。夹具 `backendConstants.json` 手写（由后端 `backend_constants_match_shared_fixture` 校验通过），没用 `CC_SWITCH_UPDATE_GOLDEN=1`；Web 夹具没有 `quotaWarnBelowPercent` 等上游键，只加 `balanceProviderByUrl`、`kimiMonthlyTiers` 与新样本。前端新增 `src/utils/urlHostPattern.ts`、`src/config/balanceProviders.ts`；`UsageScriptModal.tsx` 删掉内联的余额表改用它。Kimi 月额度：`tierLabel` / `tierShortLabel` 加 `inline`、`collapseInlineGroups` 导出，`UsageFooter` 的 token_plan 合并行折叠两档月额度并给下拉明细；zh-TW 用例不收。
+  - `b4647848`：helpSide 规则与 Copilot 文案照迁；台账原判「Web 不按应用过滤」有误（Web 的 `useOrderedAuthCards` 也按应用过滤），但 Web 的 Grok Build 官方卡还不绑定 xAI 账号，xAI 卡 `apps` 加 grokbuild 与 xAI 文案补 Grok Build 都随 `77592e14`。Antigravity 卡注释里「登录回调只监听服务端本机」一句改为只说切号要服务端钥匙串（`9f387c2e` 之后也不再有回调）。
+  - `cc325d98`：上游用例后半段测 `idle`（`9d464634` 的手动查询状态），Web 没有，只收 note 部分。
+  - `536eb802`：agy 用例同上游放在 `#[cfg(any(macos, windows, linux))]` 的顶层；WorkBuddy / CodeBuddy 两个管理器 Web 还没有。
+  - `fea70d7b`：只迁 ProviderCard 副标题与 `xaiOauth.account`；`t("xaiOauth.reauthRequired")` 补了 defaultValue（用例环境没有 i18n 资源）。托盘、后端 auth 模块的托盘辅助函数不适用。
+  - `2212741f`：`get_current_proxy_url` 已在 A4 之后的 `http_client` 里，补丁直接套上。
+  - `9f387c2e` 一组：先试了 `git apply --3way`（agy 的 `mod.rs`、`tests.rs` 有冲突，`oauth.rs`、`quota.rs` 套不上），解了 `mod.rs` 的一半后判断回合不够把命令层、授权登录流、前端和用例做完整，于是撤回：`git rm --cached` + 删除新加的 `identity.rs`、`code_assist_plan.rs`，`git checkout HEAD --` 还原 `agy_account/{mod,tests,keychain}.rs`，再用编辑工具重做 `536eb802` 在 agy `mod.rs` / `tests.rs` 的改动。agy 目录最终只有 `536eb802` 的改动。
+- 命令行机械操作（用户允许的三类及其撤回）：
+  - `git apply -p2 --directory=backend --3way`：`2212741f` 两个文件干净套上（之后 `git reset` 清索引）；`9f387c2e` 的 agy 文件（见上，已撤回）。
+  - 撤回 `9f387c2e` 半成品用的 `git rm --cached`、`rm`（两个新文件）、`git checkout HEAD --`（三个文件），只恢复到起点内容。
+  - 没有用 rustfmt / Prettier 改写文件（只做 `--check`）。其余全部用编辑工具。
+- 验证（快检查）：
+  - 后端（`-j 4`）：`cargo check --locked --lib --tests`、`cargo check --locked --bin cc-switch-web` 均无警告。`cargo test --locked --lib`（PATH 去掉 `~/.bun/bin` 与 `Programs/OpenAI/Codex/bin`）按过滤分别跑：`services::coding_plan` 46、`services::balance` 12、`frontend_parity` 1、`services::claude_account` 71、`services::agy_account` 51 通过 1 忽略、`agy_config` 2、`proxy::providers::claude::tests` 44、`proxy::providers::codex::tests` 52、`codex_config` 159、`test_support` 3，全部通过、0 失败。改动的 Rust 文件 `rustfmt --check --edition 2021` 干净。
+  - 前端：`npx tsc --noEmit` 通过（worktree 的 `node_modules` 是链接，`pnpm` 跑不起来，命令同脚本）。`npx vitest run --cache=false`：`AuthCenterGroups`、`AuthCenterPanel` 21 条；`SubscriptionQuotaFooter`、`backendConstants`、`codingPlanProviders`、`UsageScriptModal` 140 条；`ProviderCard.xaiAccount`、`ProviderCard.copilotAccount`、`ProviderCard.codexAccount` 28 条（第一次 xAI 用例 1 条因缺 defaultValue 失败，补后重跑）；`ProviderCard.xaiAccount` + `ProviderCard.usageExpansion` 11 条；全部通过。改动 / 新增的前端文件 `npx prettier --check` 除 `tests/config/backendConstants.json` 外都干净：该夹具由后端 `serde_json::to_string_pretty` 生成、按字节比对，新加的 `kimiMonthlyTiers` 两项数组 Prettier 会折成一行；它不在 `format:check`（只查 `src/**`）范围内，上游同样如此，保持后端格式。
+  - 含中文的改动文件没有 U+FFFD。
+- 未做的检查：全量 `cargo test --lib` 与全量 vitest（按并行规则由协调者在 main 上跑）；Linux / macOS 分支未编译；授权中心说明弹层方向、xAI 卡副标题、Kimi 月额度合并行没有在浏览器里实际看过；MiMo / Kimi Global 没有用真实 Key 查询过。
+
+### 2026-12-03 H1、D3 合入（协调者）
+
+- H1：分支 `batch-H1`（起点 `95f6318ea`）的 `e2657bdb3`，`git cherry-pick` 为 main `e7220db45`；台账一处相邻行冲突用 `ledger_merge.py` 按行解；合并时在 `2a750c3f` 行注明 PluginsPage 去默认导出那部分已随 H1 带上。复核（`CARGO_JOBS=6`）：`cargo check` lib / tests / bin 无警告，`cargo test --locked --lib` 4476 通过 / 0 失败 / 13 忽略，`pnpm typecheck` 通过，vitest 300 个文件 / 3295 个用例全过。用户同意后在三语 README「Docker 运行」第 4 步补了插件页依赖服务端机器上官方 CLI 的说明（`c63ad6aa4`）。
+- D3：分支 `batch-D3`（起点 `30bef7ae2`）的 `2365a7bcc`，`git cherry-pick` 为 main `d7775ff02`；台账一处相邻行冲突用 `ledger_merge.py` 按行解，核对 468 行、顺序一致、`bad rows: 0`。**复核没跑完**：`cargo check` lib / tests / bin 已通过、无警告，`cargo test` 进行中时用户叫停（2026-12-03 00:30），全量 `cargo test` 与 vitest 待续做时补跑。D3 提出的 `tests/config/backendConstants.json` 与 Prettier 格式不一致：项目 `format:check` 只查 `src/**`，不加 `.prettierignore`。

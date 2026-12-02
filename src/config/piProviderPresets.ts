@@ -41,7 +41,6 @@ export interface PiProviderPreset extends PresetFamilyFields {
     models: PiPresetModel[];
   };
   category?: ProviderCategory;
-  primePartner?: boolean;
   partnerPromotionKey?: string;
   theme?: PresetTheme;
   icon?: string;
@@ -198,7 +197,6 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
       ],
     },
     category: "cn_official",
-    primePartner: true,
     icon: "kimi",
     iconColor: "#6366F1",
   },
@@ -279,7 +277,6 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
       ],
     },
     category: "cn_official",
-    primePartner: true,
     icon: "kimi",
     iconColor: "#6366F1",
   },
@@ -514,7 +511,6 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     nameKey: "providerForm.presets.tokenfactory",
     providerKey: "cc-switch-tokenfactory",
     websiteUrl: "https://tokenfactory.cn",
-    apiKeyUrl: "https://console.tokenfactory.cn/login",
     settingsConfig: {
       name: "TokenFactory",
       // 官方 Pi 文档（docs.tokenfactory.cn/tools/pi，2026-10-15 核对）；
@@ -908,8 +904,8 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     family: "volcengine",
     planKey: "agentPlan",
     providerKey: "cc-switch-agentplan",
-    websiteUrl: "https://www.volcengine.com/activity/agentplan?ac=MMAP8JTTCAQ2",
-    apiKeyUrl: "https://www.volcengine.com/activity/agentplan?ac=MMAP8JTTCAQ2",
+    websiteUrl: "https://www.volcengine.com/activity/agentplan",
+    apiKeyUrl: "https://www.volcengine.com/activity/agentplan",
     settingsConfig: {
       name: "火山 Agent Plan",
       baseUrl: "https://ark.cn-beijing.volces.com/api/plan/v3",
@@ -930,9 +926,8 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     family: "volcengine",
     planKey: "codingPlan",
     providerKey: "cc-switch-codingplan",
-    websiteUrl:
-      "https://www.volcengine.com/activity/codingplan?ac=MMAP8JTTCAQ2",
-    apiKeyUrl: "https://www.volcengine.com/activity/codingplan?ac=MMAP8JTTCAQ2",
+    websiteUrl: "https://www.volcengine.com/activity/codingplan",
+    apiKeyUrl: "https://www.volcengine.com/activity/codingplan",
     settingsConfig: {
       name: "火山 Coding Plan",
       baseUrl: "https://ark.cn-beijing.volces.com/api/coding/v3",
@@ -1255,7 +1250,6 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     name: "AllTokens",
     providerKey: "cc-switch-alltokens",
     websiteUrl: "https://alltokens.cc",
-    apiKeyUrl: "https://alltokens.cc/register",
     // Sub2API 网关：Key 绑定单个分组，须用 GPT 分组的 Key；GPT 账号池原生走
     // Responses（分组与模型见 alltokens.cc/api/v1/model-plaza，2026-10-17 核对）
     settingsConfig: {
@@ -1276,8 +1270,6 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     name: "AllTokens SI",
     providerKey: "cc-switch-alltokens-si",
     websiteUrl: "https://alltokens.si",
-    // 站点关闭了个人注册（/api/status 的 register_enabled=false），只能企业注册
-    apiKeyUrl: "https://alltokens.si/enterprise-register",
     // new-api 网关，目录见 alltokens.si/api/pricing（2026-10-19 核对）：GPT 分组
     // 只声明 Chat Completions，窗口按中转口径封顶 272K
     settingsConfig: {
@@ -2734,7 +2726,6 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     name: "AICodeWith",
     providerKey: "cc-switch-aicode-with",
     websiteUrl: "https://aicodewith.ai",
-    apiKeyUrl: "https://aicodewith.ai/login?tab=register",
     settingsConfig: {
       name: "AICodeWith",
       baseUrl: "https://api.aicodewith.ai/v1",

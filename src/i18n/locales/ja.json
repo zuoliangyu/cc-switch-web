@@ -91,7 +91,9 @@
   "apiKeyInput": {
     "placeholder": "API Key を入力",
     "show": "API Key を表示",
-    "hide": "API Key を隠す"
+    "hide": "API Key を隠す",
+    "copied": "API Key をコピーしました",
+    "copyFailed": "API Key のコピーに失敗しました"
   },
   "jsonEditor": {
     "mustBeObject": "設定はオブジェクト形式の JSON で入力してください（配列や他の型は不可）",
@@ -387,6 +389,8 @@
   },
   "settings": {
     "title": "設定",
+    "preserveCodexOfficialAuthOnSwitch": "直接切替時に公式ログインを保持",
+    "preserveCodexOfficialAuthOnSwitchDescription": "ローカルルーティングが無効な場合のサードパーティ切替を制御します。ルーティング接管中は常に Codex の公式ログインを保持します。",
     "unifyCodexSessionHistory": "Codex セッション履歴を統合",
     "unifyCodexSessionHistoryDescription": "公式サブスクリプションもサードパーティと同じ custom プロバイダー ID で動作し、公式とサードパーティのセッションが同じグループにまとまります。新しい Codex（デスクトップ版 26.1103・CLI 0.167 以降）は現在のプロバイダーと同じグループのセッションしか再開できず、別グループは閲覧のみになります。CLI の resume 一覧も現在のグループだけを表示します。公式とサードパーティを切り替えて使う場合はオンを推奨します。公式グループのセッションの移行も選択でき（移行前に自動バックアップ）、オフにする際はバックアップから復元できます。注意：プロバイダーをまたいで古いセッションを再開すると、encrypted_content の推論内容を相手のバックエンドが復号できず、再開に失敗する場合があります。",
     "codexSessionCompression": "Codex の古いセッションを圧縮",
@@ -1785,7 +1789,7 @@
     "autoReviewModelMainDefault": "メインモデル自身が承認（既定）",
     "autoReviewModelNoList": "このカードにはモデル一覧がありません。Codex は公式の codex-auto-review で承認しますが、これを受け付けるのは ChatGPT アカウントへ転送する一部の中継だけで、それ以外では 404 になります。上のモデル一覧にモデルを追加すると選べます。",
     "officialSpeedTiersLabel": "公式の Fast ティアを残す",
-    "officialSpeedTiersHint": "モデル一覧の GPT モデルに公式の Fast 速度ティアを残します。Codex で Fast を選ぶと service_tier=priority が送られます。受け付けるのは公式 ChatGPT アカウントへ転送する中継（CPA など）だけで、利用枠の消費も速くなります。それ以外の上流ではエラーになったり、より高い料金で課金されたりすることがあります。Codex デスクトップ版は ChatGPT にサインインしているときだけ Fast を表示します。デスクトップ版でサインインしてルーティングモードを使えば使え、リクエストは引き続きこのカードに送られます。サインインしていない場合は CLI 版（/fast）でのみ使えます。オンにすると、公式カードで選んだ Fast がこのプロバイダーですぐに有効になります。集約モードでは使われません。変更後は Codex を再起動してください。",
+    "officialSpeedTiersHint": "モデル一覧の GPT モデルに公式の Fast 速度ティアを残します。Codex で Fast を選ぶと service_tier=priority が送られます。受け付けるのは公式 ChatGPT アカウントへ転送する中継（CPA など）だけで、利用枠の消費も速くなります。それ以外の上流ではエラーになったり、より高い料金で課金されたりすることがあります。Codex デスクトップ版は ChatGPT にサインインしているときだけ Fast を表示します。デスクトップ版でサインインし、設定の「直接切替時に公式ログインを保持」をオンにすれば（またはルーティングモードを使えば）使え、リクエストは引き続きこのカードに送られます。サインインしていない場合は CLI 版（/fast）でのみ使えます。オンにすると、公式カードで選んだ Fast がこのプロバイダーですぐに有効になります。集約モードでは使われません。変更後は Codex を再起動してください。",
     "officialSpeedTiersNoList": "このカードにはモデル一覧がありません。Fast ティアはモデル一覧の GPT モデルにだけ付くため、今はオンにできません。上のモデル一覧に GPT モデルを追加するとオンにできます。",
     "reasoningLevelsNotSet": "未設定",
     "defaultReasoningLevelTip": "デフォルトレベル：{{level}}",

@@ -78,6 +78,8 @@ export function useSettingsForm(): UseSettingsFormResult {
         data.enableClaudePluginIntegration ?? false,
       launchOnStartup: data.launchOnStartup ?? false,
       skipClaudeOnboarding: data.skipClaudeOnboarding ?? false,
+      preserveCodexOfficialAuthOnSwitch:
+        data.preserveCodexOfficialAuthOnSwitch ?? false,
       unifyCodexSessionHistory: data.unifyCodexSessionHistory ?? false,
       unifyCodexMigrateExisting: data.unifyCodexMigrateExisting ?? false,
       ...sanitizeDirectoryFields(data),
@@ -98,6 +100,7 @@ export function useSettingsForm(): UseSettingsFormResult {
             enableClaudePluginIntegration: false,
             launchOnStartup: false,
             skipClaudeOnboarding: false,
+            preserveCodexOfficialAuthOnSwitch: false,
             unifyCodexSessionHistory: false,
             unifyCodexMigrateExisting: false,
             language: readPersistedLanguage(),
@@ -134,6 +137,8 @@ export function useSettingsForm(): UseSettingsFormResult {
           serverData.enableClaudePluginIntegration ?? false,
         launchOnStartup: serverData.launchOnStartup ?? false,
         skipClaudeOnboarding: serverData.skipClaudeOnboarding ?? false,
+        preserveCodexOfficialAuthOnSwitch:
+          serverData.preserveCodexOfficialAuthOnSwitch ?? false,
         unifyCodexSessionHistory: serverData.unifyCodexSessionHistory ?? false,
         unifyCodexMigrateExisting:
           serverData.unifyCodexMigrateExisting ?? false,

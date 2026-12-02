@@ -56,6 +56,7 @@ vi.mock("@/lib/query", () => ({
 const providersApiUpdateMock = vi.fn();
 const providersApiSetOpenCodeDefaultModelMock = vi.fn();
 const openclawApiGetModelCatalogMock = vi.fn();
+const openclawApiSetModelCatalogMock = vi.fn();
 const openclawApiGetDefaultModelMock = vi.fn();
 const openclawApiSetDefaultModelMock = vi.fn();
 
@@ -68,6 +69,8 @@ vi.mock("@/lib/api", () => ({
   openclawApi: {
     getModelCatalog: (...args: unknown[]) =>
       openclawApiGetModelCatalogMock(...args),
+    setModelCatalog: (...args: unknown[]) =>
+      openclawApiSetModelCatalogMock(...args),
     getDefaultModel: (...args: unknown[]) =>
       openclawApiGetDefaultModelMock(...args),
     setDefaultModel: (...args: unknown[]) =>
@@ -107,6 +110,7 @@ beforeEach(() => {
   providersApiUpdateMock.mockReset();
   providersApiSetOpenCodeDefaultModelMock.mockReset();
   openclawApiGetModelCatalogMock.mockReset();
+  openclawApiSetModelCatalogMock.mockReset();
   openclawApiGetDefaultModelMock.mockReset();
   openclawApiSetDefaultModelMock.mockReset();
   toastSuccessMock.mockReset();
@@ -550,6 +554,37 @@ describe("useProviderActions", () => {
     });
 
     expect(result.current.isLoading).toBe(true);
+  });
+
+  // 上游 add1c5ab
+  it("keeps existing OpenClaw catalog entries when registering a new provider's models", async () => {
+    openclawApiGetModelCatalogMock.mockResolvedValueOnce({
+      "my-or/kept": { alias: "Mine" },
+      "my-or/preset": { alias: "Old" },
+    });
+    const { wrapper } = createWrapper();
+    const { result } = renderHook(() => useProviderActions("openclaw"), {
+      wrapper,
+    });
+
+    await act(async () => {
+      await result.current.addProvider({
+        ...createProvider(),
+        suggestedDefaults: {
+          modelCatalog: {
+            "my-or/kept": {},
+            "my-or/preset": { alias: "Opus" },
+            "my-or/new": {},
+          },
+        },
+      });
+    });
+
+    expect(openclawApiSetModelCatalogMock).toHaveBeenCalledWith({
+      "my-or/kept": { alias: "Mine" },
+      "my-or/preset": { alias: "Opus" },
+      "my-or/new": {},
+    });
   });
 
   it("does not show backup details when setting OpenClaw default model", async () => {

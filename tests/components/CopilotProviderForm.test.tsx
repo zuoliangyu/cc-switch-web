@@ -2,6 +2,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { CopilotProviderForm } from "@/components/providers/forms/CopilotProviderForm";
+import { copilotProviderPresets } from "@/config/copilotProviderPresets";
 import type { ProviderCategory, ProviderMeta } from "@/types";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
@@ -85,6 +86,34 @@ const save = async (submit: ReturnType<typeof vi.fn>) => {
 };
 
 describe("CopilotProviderForm", () => {
+  it("links Get API Key to the website when a preset has no apiKeyUrl", async () => {
+    const selected = copilotProviderPresets.find(
+      (preset) => preset.name === "AllTokens",
+    )!;
+    expect(selected.apiKeyUrl).toBeUndefined();
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <CopilotProviderForm
+          appId="copilot"
+          submitLabel="Save"
+          onSubmit={vi.fn()}
+          onCancel={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+    const button = screen
+      .getAllByRole("button")
+      .find(
+        (candidate) =>
+          candidate.querySelector("span.truncate")?.textContent?.trim() ===
+          "AllTokens",
+      );
+    fireEvent.click(button!);
+    const link = await screen.findByRole("link", {
+      name: "获取 API Key",
+    });
+    expect(link).toHaveAttribute("href", selected.websiteUrl);
+  });
   it("saves BYOK cards as a providers.json entry keyed by the card id", async () => {
     const submit = setup(byok);
     fireEvent.change(

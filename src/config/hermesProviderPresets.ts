@@ -111,7 +111,6 @@ export interface HermesProviderPreset extends PresetFamilyFields {
   apiKeyUrl?: string;
   settingsConfig: HermesProviderSettingsConfig;
   isOfficial?: boolean;
-  primePartner?: boolean; // 上游兼容元数据；Web 不展示标识或优先排序
   partnerPromotionKey?: string;
   category?: ProviderCategory;
   templateValues?: Record<string, TemplateValueConfig>;
@@ -170,7 +169,6 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     family: "kimi",
     planKey: "payg",
     regionKey: "cn",
-    primePartner: true,
     websiteUrl: "https://platform.kimi.com",
     settingsConfig: {
       name: "kimi",
@@ -244,7 +242,6 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     family: "kimi",
     planKey: "coding",
     regionKey: "cn",
-    primePartner: true,
     websiteUrl: "https://www.kimi.com/code/",
     settingsConfig: {
       name: "kimi_coding",
@@ -568,7 +565,6 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     name: "TokenFactory",
     nameKey: "providerForm.presets.tokenfactory",
     websiteUrl: "https://tokenfactory.cn",
-    apiKeyUrl: "https://console.tokenfactory.cn/login",
     settingsConfig: {
       name: "tokenfactory",
       // 官方 Hermes 文档（docs.tokenfactory.cn/tools/hermes，2026-10-15 核对）
@@ -1074,8 +1070,8 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     name: "火山 Agent Plan",
     family: "volcengine",
     planKey: "agentPlan",
-    websiteUrl: "https://www.volcengine.com/activity/agentplan?ac=MMAP8JTTCAQ2",
-    apiKeyUrl: "https://www.volcengine.com/activity/agentplan?ac=MMAP8JTTCAQ2",
+    websiteUrl: "https://www.volcengine.com/activity/agentplan",
+    apiKeyUrl: "https://www.volcengine.com/activity/agentplan",
     settingsConfig: {
       name: "ark_agentplan",
       base_url: "https://ark.cn-beijing.volces.com/api/plan",
@@ -1102,9 +1098,8 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     name: "火山 Coding Plan",
     family: "volcengine",
     planKey: "codingPlan",
-    websiteUrl:
-      "https://www.volcengine.com/activity/codingplan?ac=MMAP8JTTCAQ2",
-    apiKeyUrl: "https://www.volcengine.com/activity/codingplan?ac=MMAP8JTTCAQ2",
+    websiteUrl: "https://www.volcengine.com/activity/codingplan",
+    apiKeyUrl: "https://www.volcengine.com/activity/codingplan",
     settingsConfig: {
       name: "ark_codingplan",
       base_url: "https://ark.cn-beijing.volces.com/api/coding",
@@ -1652,7 +1647,6 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
   {
     name: "AllTokens",
     websiteUrl: "https://alltokens.cc",
-    apiKeyUrl: "https://alltokens.cc/register",
     settingsConfig: {
       name: "alltokens",
       // Sub2API 网关：Key 绑定单个分组，须用 GPT 分组的 Key；GPT 账号池原生走
@@ -1675,8 +1669,6 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
   {
     name: "AllTokens SI",
     websiteUrl: "https://alltokens.si",
-    // 站点关闭了个人注册（/api/status 的 register_enabled=false），只能企业注册
-    apiKeyUrl: "https://alltokens.si/enterprise-register",
     settingsConfig: {
       name: "alltokens_si",
       // new-api 网关，目录见 alltokens.si/api/pricing（2026-10-19 核对）：GPT 分组
@@ -3710,7 +3702,6 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
   {
     name: "AICodeWith",
     websiteUrl: "https://aicodewith.ai",
-    apiKeyUrl: "https://aicodewith.ai/login?tab=register",
     settingsConfig: {
       name: "aicodewith",
       base_url: "https://api.aicodewith.ai/v1",

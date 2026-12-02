@@ -47,6 +47,27 @@ function presetLinkUrl(preset: PresetEntry["preset"]): string {
   return preset.websiteUrl || "";
 }
 
+/**
+ * Kimi / MCode / DeepSeek TUI / Copilot 等独立表单的「获取 API Key」链接：
+ * 有 apiKeyUrl 用它；没有时国产官方、聚合、第三方三类退回官网（与 useApiKeyLink 一致），
+ * 本地等其他类别不显示。
+ */
+export function presetApiKeyLinkUrl(
+  preset:
+    | {
+        category?: ProviderCategory;
+        apiKeyUrl?: string;
+        websiteUrl?: string;
+      }
+    | undefined,
+): string {
+  if (!preset) return "";
+  if (preset.apiKeyUrl) return preset.apiKeyUrl;
+  return LINK_CATEGORIES.includes(preset.category)
+    ? preset.websiteUrl || ""
+    : "";
+}
+
 function normalizeBaseUrl(url: string | null | undefined): string {
   return (url ?? "").trim().toLowerCase().replace(/\/+$/, "");
 }

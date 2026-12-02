@@ -1,6 +1,8 @@
 import React, { useState } from "react";
-import { Eye, EyeOff } from "lucide-react";
+import { Copy, Eye, EyeOff } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
+import { copyText } from "@/lib/clipboard";
 
 interface ApiKeyInputProps {
   value: string;
@@ -28,6 +30,19 @@ const ApiKeyInput: React.FC<ApiKeyInputProps> = ({
     setShowKey(!showKey);
   };
 
+  // 复制和显示条件都按 trim 后判断，与表单「是否已填」的校验保持一致
+  const trimmedValue = value.trim();
+
+  const handleCopy = async () => {
+    try {
+      // 非 HTTPS 访问时 navigator.clipboard 不可用，copyText 会退回 execCommand
+      await copyText(trimmedValue);
+      toast.success(t("apiKeyInput.copied"));
+    } catch {
+      toast.error(t("apiKeyInput.copyFailed"));
+    }
+  };
+
   const inputClass = `w-full px-3 py-2 pr-10 border rounded-lg text-sm transition-colors ${
     disabled
       ? "bg-muted border-border-default text-muted-foreground cursor-not-allowed"
@@ -36,9 +51,24 @@ const ApiKeyInput: React.FC<ApiKeyInputProps> = ({
 
   return (
     <div className="space-y-2">
-      <label htmlFor={id} className="block text-sm font-medium text-foreground">
-        {label} {required && "*"}
-      </label>
+      <div className="flex items-center justify-between gap-3">
+        <label
+          htmlFor={id}
+          className="block text-sm font-medium text-foreground"
+        >
+          {label} {required && "*"}
+        </label>
+        {!disabled && trimmedValue && (
+          <button
+            type="button"
+            onClick={handleCopy}
+            className="flex items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
+          >
+            <Copy className="h-3.5 w-3.5" />
+            {t("common.copy")}
+          </button>
+        )}
+      </div>
       <div className="relative">
         <input
           type={showKey ? "text" : "password"}

@@ -417,6 +417,29 @@ describe("KimiProviderForm", () => {
     );
   });
 
+  it("links Get API Key to the website when a preset has no apiKeyUrl", async () => {
+    const user = userEvent.setup();
+    const selected = kimiProviderPresets.find(
+      (preset) => preset.name === "AllTokens",
+    )!;
+    expect(selected.apiKeyUrl).toBeUndefined();
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <KimiProviderForm
+          appId="kimi"
+          submitLabel="Save"
+          onSubmit={vi.fn()}
+          onCancel={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+    await user.click(presetButton("AllTokens"));
+    const link = await screen.findByRole("link", {
+      name: "获取 API Key",
+    });
+    expect(link).toHaveAttribute("href", selected.websiteUrl);
+  });
+
   it("shows this provider's tables in config.toml layout", () => {
     setup();
     const text = (

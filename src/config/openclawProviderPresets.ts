@@ -28,7 +28,6 @@ export interface OpenClawProviderPreset extends PresetFamilyFields {
   /** OpenClaw settings_config structure */
   settingsConfig: OpenClawProviderConfig;
   isOfficial?: boolean;
-  primePartner?: boolean; // 上游兼容元数据；Web 不展示标识或优先排序
   partnerPromotionKey?: string;
   category?: ProviderCategory;
   /** Template variable definitions */
@@ -52,6 +51,16 @@ function rebaseOpenClawModelRef(modelRef: string, providerKey: string): string {
     : `${providerKey}${modelRef.slice(slashIndex)}`;
 }
 
+/** 表单最终保存的模型 id：跳过空行；JSON 里没有模型列表时为空。 */
+export function savedOpenClawModelIds(settingsConfig: string): string[] {
+  const models = JSON.parse(settingsConfig)?.models;
+  return Array.isArray(models)
+    ? models
+        .map((model) => model?.id)
+        .filter((id): id is string => typeof id === "string" && !!id.trim())
+    : [];
+}
+
 /**
  * OpenClaw default model refs are stored as "<provider-key>/<model-id>".
  * Presets carry stable built-in keys for display/tests, but the real key is
@@ -60,9 +69,36 @@ function rebaseOpenClawModelRef(modelRef: string, providerKey: string): string {
 export function rebaseOpenClawSuggestedDefaults(
   defaults: OpenClawSuggestedDefaults,
   providerKey: string,
+  modelIds?: string[],
 ): OpenClawSuggestedDefaults {
   const key = providerKey.trim();
   if (!key) return defaults;
+
+  // 表单里删改过模型时，只登记最终保存的模型：预设里有的沿用条目（保留别名），
+  // 新加的补空条目；默认模型被删掉时改用第一个保存的模型
+  if (modelIds) {
+    const rebased = rebaseOpenClawSuggestedDefaults(defaults, key);
+    const refs = modelIds.map((id) => `${key}/${id}`);
+    const kept = rebased.model && refs.includes(rebased.model.primary);
+    const primary = kept ? rebased.model!.primary : refs[0];
+    return {
+      model:
+        rebased.model && primary
+          ? {
+              ...rebased.model,
+              primary,
+              fallbacks: rebased.model.fallbacks?.filter(
+                (ref) => ref !== primary && refs.includes(ref),
+              ),
+            }
+          : undefined,
+      modelCatalog: rebased.modelCatalog
+        ? Object.fromEntries(
+            refs.map((ref) => [ref, rebased.modelCatalog![ref] ?? {}]),
+          )
+        : undefined,
+    };
+  }
 
   return {
     model: defaults.model
@@ -128,7 +164,6 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     family: "kimi",
     planKey: "payg",
     regionKey: "cn",
-    primePartner: true,
     websiteUrl: "https://platform.kimi.com",
     apiKeyUrl: "https://platform.kimi.com/console/api-keys",
     settingsConfig: {
@@ -282,7 +317,6 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     family: "kimi",
     planKey: "coding",
     regionKey: "cn",
-    primePartner: true,
     websiteUrl: "https://www.kimi.com/code/",
     apiKeyUrl: "https://platform.kimi.com/console/api-keys",
     settingsConfig: {
@@ -848,7 +882,6 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     name: "TokenFactory",
     nameKey: "providerForm.presets.tokenfactory",
     websiteUrl: "https://tokenfactory.cn",
-    apiKeyUrl: "https://console.tokenfactory.cn/login",
     // 官方 OpenClaw 文档（docs.tokenfactory.cn/tools/openclaw，2026-10-15
     // 核对）：base 为 /v1、api 用 openai-completions。maxTokens 取平台模型
     // 文档的「当前入口最大输出」，Kimi K3 取原厂默认 131072
@@ -1889,8 +1922,8 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     name: "火山 Agent Plan",
     family: "volcengine",
     planKey: "agentPlan",
-    websiteUrl: "https://www.volcengine.com/activity/agentplan?ac=MMAP8JTTCAQ2",
-    apiKeyUrl: "https://www.volcengine.com/activity/agentplan?ac=MMAP8JTTCAQ2",
+    websiteUrl: "https://www.volcengine.com/activity/agentplan",
+    apiKeyUrl: "https://www.volcengine.com/activity/agentplan",
     settingsConfig: {
       baseUrl: "https://ark.cn-beijing.volces.com/api/plan/v3",
       apiKey: "",
@@ -1924,9 +1957,8 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     name: "火山 Coding Plan",
     family: "volcengine",
     planKey: "codingPlan",
-    websiteUrl:
-      "https://www.volcengine.com/activity/codingplan?ac=MMAP8JTTCAQ2",
-    apiKeyUrl: "https://www.volcengine.com/activity/codingplan?ac=MMAP8JTTCAQ2",
+    websiteUrl: "https://www.volcengine.com/activity/codingplan",
+    apiKeyUrl: "https://www.volcengine.com/activity/codingplan",
     settingsConfig: {
       baseUrl: "https://ark.cn-beijing.volces.com/api/coding/v3",
       apiKey: "",
@@ -2849,7 +2881,6 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
   {
     name: "AllTokens",
     websiteUrl: "https://alltokens.cc",
-    apiKeyUrl: "https://alltokens.cc/register",
     // Sub2API 网关：Key 绑定单个分组，须用 GPT 分组的 Key；GPT 账号池原生走
     // Responses（分组与模型见 alltokens.cc/api/v1/model-plaza，2026-10-17 核对）
     settingsConfig: {
@@ -2905,8 +2936,6 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
   {
     name: "AllTokens SI",
     websiteUrl: "https://alltokens.si",
-    // 站点关闭了个人注册（/api/status 的 register_enabled=false），只能企业注册
-    apiKeyUrl: "https://alltokens.si/enterprise-register",
     // new-api 网关，目录见 alltokens.si/api/pricing（2026-10-19 核对）：GPT 分组
     // 只声明 Chat Completions，窗口按中转口径封顶 272K
     settingsConfig: {
@@ -6772,7 +6801,6 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
   {
     name: "AICodeWith",
     websiteUrl: "https://aicodewith.ai",
-    apiKeyUrl: "https://aicodewith.ai/login?tab=register",
     settingsConfig: {
       baseUrl: "https://api.aicodewith.ai/v1",
       apiKey: "",

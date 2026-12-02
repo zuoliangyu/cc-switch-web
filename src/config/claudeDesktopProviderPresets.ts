@@ -47,7 +47,6 @@ export interface ClaudeDesktopProviderPreset extends PresetFamilyFields {
   websiteUrl: string;
   apiKeyUrl?: string;
   category?: ProviderCategory;
-  primePartner?: boolean; // 上游兼容元数据；Web 不展示标识或优先排序
   partnerPromotionKey?: string;
 
   baseUrl: string;
@@ -201,7 +200,6 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     family: "kimi",
     planKey: "payg",
     regionKey: "cn",
-    primePartner: true,
     websiteUrl: "https://platform.kimi.com",
     category: "cn_official",
     baseUrl: "https://api.moonshot.cn/anthropic",
@@ -243,7 +241,6 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     family: "kimi",
     planKey: "coding",
     regionKey: "cn",
-    primePartner: true,
     websiteUrl: "https://www.kimi.com/code/",
     category: "cn_official",
     baseUrl: "https://api.kimi.com/coding/",
@@ -417,7 +414,6 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     name: "TokenFactory",
     nameKey: "providerForm.presets.tokenfactory",
     websiteUrl: "https://tokenfactory.cn",
-    apiKeyUrl: "https://console.tokenfactory.cn/login",
     category: "aggregator",
     baseUrl: "https://api.tokenfactory.cn/anthropic",
     // 模型名与 Claude 角色无对应关系，走 proxy + brandedRoutes；角色分配同
@@ -656,8 +652,8 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     name: "火山 Agent Plan",
     family: "volcengine",
     planKey: "agentPlan",
-    websiteUrl: "https://www.volcengine.com/activity/agentplan?ac=MMAP8JTTCAQ2",
-    apiKeyUrl: "https://www.volcengine.com/activity/agentplan?ac=MMAP8JTTCAQ2",
+    websiteUrl: "https://www.volcengine.com/activity/agentplan",
+    apiKeyUrl: "https://www.volcengine.com/activity/agentplan",
     category: "cn_official",
     baseUrl: "https://ark.cn-beijing.volces.com/api/plan",
     mode: "proxy",
@@ -674,9 +670,8 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     name: "火山 Coding Plan",
     family: "volcengine",
     planKey: "codingPlan",
-    websiteUrl:
-      "https://www.volcengine.com/activity/codingplan?ac=MMAP8JTTCAQ2",
-    apiKeyUrl: "https://www.volcengine.com/activity/codingplan?ac=MMAP8JTTCAQ2",
+    websiteUrl: "https://www.volcengine.com/activity/codingplan",
+    apiKeyUrl: "https://www.volcengine.com/activity/codingplan",
     category: "cn_official",
     baseUrl: "https://ark.cn-beijing.volces.com/api/coding",
     mode: "proxy",
@@ -972,7 +967,6 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
   {
     name: "AllTokens",
     websiteUrl: "https://alltokens.cc",
-    apiKeyUrl: "https://alltokens.cc/register",
     category: "aggregator",
     baseUrl: "https://alltokens.cc",
     // Sub2API 网关：Key 绑定单个分组，须用 Claude 分组的 Key（分组与模型见
@@ -986,8 +980,6 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
   {
     name: "AllTokens SI",
     websiteUrl: "https://alltokens.si",
-    // 站点关闭了个人注册（/api/status 的 register_enabled=false），只能企业注册
-    apiKeyUrl: "https://alltokens.si/enterprise-register",
     category: "aggregator",
     baseUrl: "https://alltokens.si",
     // 目录没有 claude-haiku-4-5、Claude ID 用点号（alltokens.si/api/pricing，
@@ -1751,7 +1743,6 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
   {
     name: "RelaxyCode",
     websiteUrl: "https://www.relaxycode.com",
-    apiKeyUrl: "https://www.relaxycode.com/register",
     category: "third_party",
     baseUrl: "https://www.relaxycode.com",
     mode: "direct",
@@ -2325,7 +2316,6 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
   {
     name: "AICodeWith",
     websiteUrl: "https://aicodewith.ai",
-    apiKeyUrl: "https://aicodewith.ai/login?tab=register",
     category: "aggregator",
     baseUrl: "https://api.aicodewith.ai",
     mode: "proxy",

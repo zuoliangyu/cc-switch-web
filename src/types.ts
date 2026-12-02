@@ -386,6 +386,8 @@ export interface Settings {
   codexStackSubagentReasoningEffort?: string;
   // Codex 聚合：自动审批（Auto Review）用的模型（`ccs-<key>/<model>`）；不设时用 Codex 的默认
   codexStackAutoReviewModel?: string;
+  // 未开启路由接管时切换第三方 Codex 供应商仍保留 auth.json 里的 ChatGPT 官方登录（默认关）
+  preserveCodexOfficialAuthOnSwitch?: boolean;
   // Codex 本地路由里官方请求的额度耗尽前保护（默认开；阈值是使用率百分比，1–99）
   codexQuotaProtection?: {
     enabled: boolean;

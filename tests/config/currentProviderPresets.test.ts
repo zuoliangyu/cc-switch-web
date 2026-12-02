@@ -276,4 +276,39 @@ describe("current provider presets", () => {
       expect(names).not.toContain("Unity2.ai");
     }
   });
+
+  // 用户 2026-12-01 / 12-02 定：预设不带赞助标记，链接不带邀请参数、不指向注册 / 登录页
+  it("has no sponsor markers or invite and register links in any preset", () => {
+    const inviteLike =
+      /register|sign-?up|invite|\/login|[?&](aff|ref|invitecode|code|promo|utm_[a-z]+|utm|channel|ch|source|from|ac|rc|track_id)=/i;
+    for (const presets of [
+      providerPresets,
+      claudeDesktopProviderPresets,
+      codexProviderPresets,
+      geminiProviderPresets,
+      grokBuildProviderPresets,
+      opencodeProviderPresets,
+      openclawProviderPresets,
+      hermesProviderPresets,
+      piProviderPresets,
+    ] as unknown as Array<Array<Record<string, unknown>>>) {
+      for (const preset of presets) {
+        const name = String(preset.name);
+        expect(preset, name).not.toHaveProperty("primePartner");
+        expect(preset, name).not.toHaveProperty("isPartner");
+        for (const key of ["apiKeyUrl", "websiteUrl"]) {
+          const url = preset[key];
+          if (typeof url === "string") {
+            expect(url, `${name} ${key}`).not.toMatch(inviteLike);
+          }
+        }
+      }
+    }
+    expect(
+      providerPresets.find((preset) => preset.name === "AllTokens"),
+    ).toMatchObject({ websiteUrl: "https://alltokens.cc" });
+    expect(
+      providerPresets.find((preset) => preset.name === "AllTokens")?.apiKeyUrl,
+    ).toBeUndefined();
+  });
 });

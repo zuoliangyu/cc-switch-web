@@ -11,7 +11,6 @@ import {
   SelectContent,
   SelectItem,
   SelectTrigger,
-  SelectValue,
 } from "@/components/ui/select";
 import {
   Popover,
@@ -287,7 +286,9 @@ export function mergeCustomModelsIntoStore(
       nextEntry.model = custom.model;
       const currentVariant =
         typeof nextEntry.variant === "string" ? nextEntry.variant : "";
-      if (currentVariant) {
+      // Available choices may exclude a saved variant. Only validate it when
+      // the model changes, not when this or another custom entry is renamed.
+      if (currentVariant && sourceEntry?.model !== custom.model) {
         const validVariants = modelVariantsMap[custom.model] || [];
         if (!validVariants.includes(currentVariant)) {
           delete nextEntry.variant;
@@ -477,6 +478,20 @@ export function OmoFormFields({
     const firstIsUnavailable =
       Boolean(currentVariant) &&
       !(modelVariantsMap[currentModel] || []).includes(currentVariant);
+    const defaultVariantLabel = t("omo.defaultWrapped", {
+      defaultValue: "(Default)",
+    });
+    const getVariantLabel = (variant: string, index: number) =>
+      firstIsUnavailable && index === 0
+        ? t("omo.currentValueUnavailable", {
+            value: variant,
+            defaultValue: "{{value}} (current value, unavailable)",
+          })
+        : variant;
+    // 触发器只显示选中项的文字（长了截断，悬停看全称），不可用的旧值也标出来
+    const selectedVariantLabel = currentVariant
+      ? getVariantLabel(currentVariant, 0)
+      : defaultVariantLabel;
 
     return (
       <Select
@@ -485,25 +500,21 @@ export function OmoFormFields({
           onChange(value === EMPTY_VARIANT_VALUE ? "" : value)
         }
       >
-        <SelectTrigger className="w-28 h-8 text-xs shrink-0">
-          <SelectValue
-            placeholder={t("omo.variantPlaceholder", {
-              defaultValue: "variant",
-            })}
-          />
+        <SelectTrigger
+          className="w-28 min-w-0 h-8 overflow-hidden text-xs shrink-0"
+          title={selectedVariantLabel}
+        >
+          <span className="min-w-0 flex-1 truncate text-left">
+            {selectedVariantLabel}
+          </span>
         </SelectTrigger>
         <SelectContent className="max-h-72">
           <SelectItem value={EMPTY_VARIANT_VALUE}>
-            {t("omo.defaultWrapped", { defaultValue: "(Default)" })}
+            {defaultVariantLabel}
           </SelectItem>
           {variantOptions.map((variant, index) => (
             <SelectItem key={`${variant}-${index}`} value={variant}>
-              {firstIsUnavailable && index === 0
-                ? t("omo.currentValueUnavailable", {
-                    value: variant,
-                    defaultValue: "{{value}} (current value, unavailable)",
-                  })
-                : variant}
+              {getVariantLabel(variant, index)}
             </SelectItem>
           ))}
         </SelectContent>
@@ -997,6 +1008,8 @@ export function OmoFormFields({
             variant="ghost"
             size="icon"
             className="h-7 w-7 shrink-0 text-destructive"
+            aria-label={t("common.delete")}
+            title={t("common.delete")}
             onClick={() => {
               const next = customs.filter((_, idx) => idx !== index);
               setCustoms(next);

@@ -67,6 +67,8 @@ import { RequestHeadersEditor } from "./RequestHeadersEditor";
 import { ProviderPresetSelector } from "./ProviderPresetSelector";
 import type { ProviderFormProps } from "./ProviderForm";
 import { usePresetStep } from "./presetStep";
+import { presetApiKeyLinkUrl } from "./hooks/useApiKeyLink";
+import { normalizeProviderKey } from "./helpers/providerKey";
 import { KimiAccountLogin } from "@/components/providers/KimiAccountLogin";
 
 // 新加的行先用这个窗口占位（max_context_size 必填），选中模型后换成查到的值。
@@ -105,9 +107,6 @@ const PRESETS = [
     preset,
   })),
 ];
-
-const normalizeProviderKey = (value: string) =>
-  value.toLowerCase().replace(/[^a-z0-9-]/g, "");
 
 export function KimiProviderForm({
   providerId,
@@ -611,8 +610,8 @@ export function KimiProviderForm({
                 value={config.provider.api_key ?? ""}
                 onChange={(api_key) => updateProvider({ api_key })}
                 category={category}
-                shouldShowLink={Boolean(preset?.apiKeyUrl)}
-                websiteUrl={preset?.apiKeyUrl ?? ""}
+                shouldShowLink={Boolean(presetApiKeyLinkUrl(preset))}
+                websiteUrl={presetApiKeyLinkUrl(preset)}
                 required={!config.provider.oauth}
               />
               <EndpointField

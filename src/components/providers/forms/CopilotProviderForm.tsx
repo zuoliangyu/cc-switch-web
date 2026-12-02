@@ -71,6 +71,7 @@ import {
 import { RequestHeadersEditor } from "./RequestHeadersEditor";
 import { ProviderPresetSelector } from "./ProviderPresetSelector";
 import { CopilotAuthSection } from "./CopilotAuthSection";
+import { presetApiKeyLinkUrl } from "./hooks/useApiKeyLink";
 import type { ProviderFormProps } from "./ProviderForm";
 
 const PRESETS = [
@@ -1012,8 +1013,8 @@ export function CopilotProviderForm({
                 value={apiKey}
                 onChange={(value) => updateProvider({ apiKey: value })}
                 category={category}
-                shouldShowLink={Boolean(preset?.apiKeyUrl)}
-                websiteUrl={preset?.apiKeyUrl ?? ""}
+                shouldShowLink={Boolean(presetApiKeyLinkUrl(preset))}
+                websiteUrl={presetApiKeyLinkUrl(preset)}
                 required={category !== "local" && !provider.bearerToken}
               />
               <EndpointField

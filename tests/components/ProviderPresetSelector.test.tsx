@@ -564,13 +564,11 @@ describe("preset display helpers", () => {
     }
   });
 
-  it("ignores sponsor and partner flags when ordering and shows no badges", async () => {
-    const sponsored: PresetEntry[] = [
+  it("orders presets A–Z inside a section and shows no badges", async () => {
+    const entriesToSort: PresetEntry[] = [
       {
         id: "zulu",
-        preset: preset("Zulu Partner", "third_party", "https://zulu.example", {
-          primePartner: true,
-        }),
+        preset: preset("Zulu Plain", "third_party", "https://zulu.example"),
       },
       {
         id: "alpha",
@@ -578,12 +576,12 @@ describe("preset display helpers", () => {
       },
     ];
     expect(
-      getVisiblePresetEntries(sponsored, { query: "", t }).map(
+      getVisiblePresetEntries(entriesToSort, { query: "", t }).map(
         (entry) => entry.id,
       ),
     ).toEqual(["alpha", "zulu"]);
 
-    render(<TwoSteps onPresetChange={vi.fn()} presetEntries={sponsored} />);
+    render(<TwoSteps onPresetChange={vi.fn()} presetEntries={entriesToSort} />);
     const host = await screen.findByTestId("host");
     const section = within(host).getByRole("region", {
       name: "providerPreset.group.thirdparty",
@@ -591,12 +589,12 @@ describe("preset display helpers", () => {
     const rows = within(section).getAllByRole("button");
     expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual([
       "Alpha Plain",
-      "Zulu Partner",
+      "Zulu Plain",
     ]);
     expect(rows[0].className).toBe(rows[1].className);
     expect(host.querySelector(".lucide-star, .lucide-heart")).toBeNull();
     expect(
-      within(host).queryByText(/providerPreset\.(partner|primePartner)/),
+      within(host).queryByText(/providerPreset\.partner/),
     ).not.toBeInTheDocument();
   });
 });

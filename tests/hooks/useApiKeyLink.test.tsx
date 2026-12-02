@@ -1,9 +1,53 @@
 import { renderHook } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { useApiKeyLink } from "@/components/providers/forms/hooks/useApiKeyLink";
+import {
+  presetApiKeyLinkUrl,
+  useApiKeyLink,
+} from "@/components/providers/forms/hooks/useApiKeyLink";
 
 type Props = Parameters<typeof useApiKeyLink>[0];
 type Entries = Props["presetEntries"];
+
+describe("presetApiKeyLinkUrl", () => {
+  it("prefers apiKeyUrl and falls back to the website like the main form", () => {
+    expect(
+      presetApiKeyLinkUrl({
+        category: "aggregator",
+        apiKeyUrl: "https://hub.example/key",
+        websiteUrl: "https://hub.example",
+      }),
+    ).toBe("https://hub.example/key");
+    for (const category of ["cn_official", "aggregator", "third_party"]) {
+      expect(
+        presetApiKeyLinkUrl({
+          category: category as "aggregator",
+          websiteUrl: "https://hub.example",
+        }),
+      ).toBe("https://hub.example");
+    }
+    // 云服务商预设仍可用自带的控制台链接；本地、官方没有 apiKeyUrl 时不显示
+    expect(
+      presetApiKeyLinkUrl({
+        category: "cloud_provider",
+        apiKeyUrl: "https://cloud.example/keys",
+        websiteUrl: "https://cloud.example",
+      }),
+    ).toBe("https://cloud.example/keys");
+    expect(
+      presetApiKeyLinkUrl({
+        category: "local",
+        websiteUrl: "https://local.example",
+      }),
+    ).toBe("");
+    expect(
+      presetApiKeyLinkUrl({
+        category: "official",
+        websiteUrl: "https://official.example",
+      }),
+    ).toBe("");
+    expect(presetApiKeyLinkUrl(undefined)).toBe("");
+  });
+});
 
 const claudePreset = (id: string, baseUrl: string, apiKeyUrl: string) =>
   ({

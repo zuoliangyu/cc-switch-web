@@ -132,11 +132,23 @@ export function CodexAuthSettings({
     }
   };
 
-  // 设置 → 应用配置 → Codex 一节里的额度与会话设置（上游 CodexAuthSettings）。
+  // 设置 → 应用配置 → Codex 一节里的认证、额度与会话设置（上游 CodexAuthSettings）。
   // 经典子 agent 开关在 Codex 聚合页签的「聚合设置」里。
   return (
     <>
       <CodexQuotaProtectionSettings settings={settings} onChange={onChange} />
+      <SettingsSwitchRow
+        label={t("settings.preserveCodexOfficialAuthOnSwitch")}
+        help={{
+          title: t("settings.preserveCodexOfficialAuthOnSwitch"),
+          body: t("settings.preserveCodexOfficialAuthOnSwitchDescription"),
+        }}
+        checked={settings.preserveCodexOfficialAuthOnSwitch ?? false}
+        onCheckedChange={(value) =>
+          onChange({ preserveCodexOfficialAuthOnSwitch: value })
+        }
+      />
+
       <SettingsSwitchRow
         label={t("settings.unifyCodexSessionHistory")}
         help={{

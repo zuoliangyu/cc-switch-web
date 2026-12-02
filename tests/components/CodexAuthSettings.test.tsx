@@ -71,6 +71,57 @@ describe("CodexAuthSettings classic sub-agent toggle", () => {
   });
 });
 
+describe("CodexAuthSettings keep official login toggle", () => {
+  const PRESERVE = "settings.preserveCodexOfficialAuthOnSwitch";
+
+  beforeEach(() => {
+    getCompressionMock.mockResolvedValue(false);
+    diskUsageMock.mockResolvedValue(0);
+  });
+
+  it("defaults off and saves the choice through the settings form", async () => {
+    const onChange = vi.fn();
+    await act(async () => {
+      render(
+        <CodexAuthSettings
+          settings={{} as SettingsFormState}
+          onChange={onChange}
+        />,
+      );
+    });
+
+    const toggle = screen.getByRole("switch", { name: PRESERVE });
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(toggle);
+    expect(onChange).toHaveBeenCalledWith({
+      preserveCodexOfficialAuthOnSwitch: true,
+    });
+  });
+
+  it("reflects the saved setting and turns it off", async () => {
+    const onChange = vi.fn();
+    await act(async () => {
+      render(
+        <CodexAuthSettings
+          settings={
+            {
+              preserveCodexOfficialAuthOnSwitch: true,
+            } as SettingsFormState
+          }
+          onChange={onChange}
+        />,
+      );
+    });
+
+    const toggle = screen.getByRole("switch", { name: PRESERVE });
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(toggle);
+    expect(onChange).toHaveBeenCalledWith({
+      preserveCodexOfficialAuthOnSwitch: false,
+    });
+  });
+});
+
 describe("CodexAuthSettings session compression toggle", () => {
   const COMPRESSION = "settings.codexSessionCompression";
 

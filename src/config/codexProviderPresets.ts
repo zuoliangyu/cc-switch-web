@@ -25,7 +25,6 @@ export interface CodexProviderPreset extends PresetFamilyFields {
   auth: Record<string, any>; // 将写入 ~/.codex/auth.json
   config: string; // 将写入 ~/.codex/config.toml（TOML 字符串）
   isOfficial?: boolean; // 标识是否为官方预设
-  primePartner?: boolean; // 上游兼容元数据；Web 不展示标识或优先排序
   partnerPromotionKey?: string; // 预设识别 key（Web 不展示推广文案）
   category?: ProviderCategory; // 新增：分类
   isCustomTemplate?: boolean; // 标识是否为自定义模板
@@ -210,7 +209,6 @@ export const codexProviderPresets: CodexProviderPreset[] = [
     family: "kimi",
     planKey: "payg",
     regionKey: "cn",
-    primePartner: true,
     websiteUrl: "https://platform.kimi.com",
     apiKeyUrl: "https://platform.kimi.com/console/api-keys",
     auth: generateThirdPartyAuth(""),
@@ -310,7 +308,6 @@ export const codexProviderPresets: CodexProviderPreset[] = [
     family: "kimi",
     planKey: "coding",
     regionKey: "cn",
-    primePartner: true,
     websiteUrl: "https://www.kimi.com/code/",
     apiKeyUrl: "https://www.kimi.com/code/",
     auth: generateThirdPartyAuth(""),
@@ -589,7 +586,6 @@ requires_openai_auth = true`,
     name: "TokenFactory",
     nameKey: "providerForm.presets.tokenfactory",
     websiteUrl: "https://tokenfactory.cn",
-    apiKeyUrl: "https://console.tokenfactory.cn/login",
     category: "aggregator",
     auth: generateThirdPartyAuth(""),
     // 官方 Codex 文档（docs.tokenfactory.cn/tools/codex，2026-10-15 核对）：
@@ -949,8 +945,8 @@ requires_openai_auth = true`,
     name: "火山 Agent Plan",
     family: "volcengine",
     planKey: "agentPlan",
-    websiteUrl: "https://www.volcengine.com/activity/agentplan?ac=MMAP8JTTCAQ2",
-    apiKeyUrl: "https://www.volcengine.com/activity/agentplan?ac=MMAP8JTTCAQ2",
+    websiteUrl: "https://www.volcengine.com/activity/agentplan",
+    apiKeyUrl: "https://www.volcengine.com/activity/agentplan",
     auth: generateThirdPartyAuth(""),
     config: generateThirdPartyConfig(
       "ark_agentplan",
@@ -984,9 +980,8 @@ requires_openai_auth = true`,
     name: "火山 Coding Plan",
     family: "volcengine",
     planKey: "codingPlan",
-    websiteUrl:
-      "https://www.volcengine.com/activity/codingplan?ac=MMAP8JTTCAQ2",
-    apiKeyUrl: "https://www.volcengine.com/activity/codingplan?ac=MMAP8JTTCAQ2",
+    websiteUrl: "https://www.volcengine.com/activity/codingplan",
+    apiKeyUrl: "https://www.volcengine.com/activity/codingplan",
     auth: generateThirdPartyAuth(""),
     config: generateThirdPartyConfig(
       "ark_codingplan",
@@ -1398,7 +1393,6 @@ requires_openai_auth = true`,
   {
     name: "AllTokens",
     websiteUrl: "https://alltokens.cc",
-    apiKeyUrl: "https://alltokens.cc/register",
     category: "aggregator",
     auth: generateThirdPartyAuth(""),
     // Sub2API 网关：Key 绑定单个分组，须用 GPT 分组的 Key（分组与模型见
@@ -1413,8 +1407,6 @@ requires_openai_auth = true`,
   {
     name: "AllTokens SI",
     websiteUrl: "https://alltokens.si",
-    // 站点关闭了个人注册（/api/status 的 register_enabled=false），只能企业注册
-    apiKeyUrl: "https://alltokens.si/enterprise-register",
     category: "aggregator",
     auth: generateThirdPartyAuth(""),
     // GPT 分组（alltokens.si/api/pricing，2026-10-19）。目录只声明 Chat，但
@@ -4595,7 +4587,6 @@ requires_openai_auth = true`,
   {
     name: "RelaxyCode",
     websiteUrl: "https://www.relaxycode.com",
-    apiKeyUrl: "https://www.relaxycode.com/register",
     category: "third_party",
     auth: generateThirdPartyAuth(""),
     config: generateThirdPartyConfig(
@@ -4702,7 +4693,6 @@ base_url = "https://cc-api.pipellm.ai/v1"`,
   {
     name: "AICodeWith",
     websiteUrl: "https://aicodewith.ai",
-    apiKeyUrl: "https://aicodewith.ai/login?tab=register",
     auth: generateThirdPartyAuth(""),
     // 端点经站长确认为 /v1；官方博客写的 /chatgpt/v1 是文档笔误
     config: generateThirdPartyConfig(

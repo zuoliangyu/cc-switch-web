@@ -483,7 +483,6 @@ export const grokBuildProviderPresets: GrokBuildProviderPreset[] = [
   {
     name: "AllTokens",
     websiteUrl: "https://alltokens.cc",
-    apiKeyUrl: "https://alltokens.cc/register",
     auth: grokAuth(),
     // Sub2API 网关：Key 绑定单个分组，须用 Grok 分组的 Key（分组与模型见
     // alltokens.cc/api/v1/model-plaza，2026-10-17 核对）
@@ -494,8 +493,6 @@ export const grokBuildProviderPresets: GrokBuildProviderPreset[] = [
   {
     name: "AllTokens SI",
     websiteUrl: "https://alltokens.si",
-    // 站点关闭了个人注册（/api/status 的 register_enabled=false），只能企业注册
-    apiKeyUrl: "https://alltokens.si/enterprise-register",
     auth: grokAuth(),
     // Grok 分组不在默认自动分组里，须用 Grok 分组的 Key；分组没有 grok-4.5，
     // 取 grok-4.7（alltokens.si/api/pricing，2026-10-19 核对）
@@ -576,7 +573,6 @@ export const grokBuildProviderPresets: GrokBuildProviderPreset[] = [
   {
     name: "RelaxyCode",
     websiteUrl: "https://www.relaxycode.com",
-    apiKeyUrl: "https://www.relaxycode.com/register",
     auth: grokAuth(),
     config: grokPresetConfig("RelaxyCode", "https://www.relaxycode.com/v1"),
     category: "third_party",

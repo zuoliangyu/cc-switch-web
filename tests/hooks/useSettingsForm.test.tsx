@@ -64,8 +64,25 @@ describe("useSettingsForm Hook", () => {
     expect(settings.claudeConfigDir).toBe("/Users/demo");
     expect(settings.codexConfigDir).toBeUndefined();
     expect(settings.language).toBe("en");
+    expect(settings.preserveCodexOfficialAuthOnSwitch).toBe(false);
     expect(result.current.initialLanguage).toBe("en");
     expect(changeLanguageSpy).toHaveBeenCalledWith("en");
+  });
+
+  it("keeps a saved keep-official-login choice for Codex", async () => {
+    useSettingsQueryMock.mockReturnValue({
+      data: { preserveCodexOfficialAuthOnSwitch: true, language: "zh" },
+      isLoading: false,
+    });
+
+    const { result } = renderHook(() => useSettingsForm());
+
+    await waitFor(() => {
+      expect(result.current.settings).not.toBeNull();
+    });
+    expect(result.current.settings!.preserveCodexOfficialAuthOnSwitch).toBe(
+      true,
+    );
   });
 
   it("should support japanese language preference from server data", async () => {

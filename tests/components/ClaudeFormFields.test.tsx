@@ -16,7 +16,10 @@ const modelFetchApiMock = vi.hoisted(() => ({
   showFetchModelsError: vi.fn(),
 }));
 
-vi.mock("@/lib/api/model-fetch", () => ({
+vi.mock("@/lib/api/model-fetch", async (importOriginal) => ({
+  claudeModelFetchApiFormat: (
+    await importOriginal<typeof import("@/lib/api/model-fetch")>()
+  ).claudeModelFetchApiFormat,
   fetchModelsForConfig: modelFetchApiMock.fetchModelsForConfig,
   modelFetchRequestHeaders: () => undefined,
   showFetchModelsError: modelFetchApiMock.showFetchModelsError,
@@ -90,11 +93,13 @@ const renderForm = (overrides: Partial<ClaudeFormFieldsProps> = {}) => {
     ...overrides,
   };
 
-  return render(
+  const view = render(
     <FormShell>
       <ClaudeFormFields {...props} />
     </FormShell>,
   );
+
+  return { ...view, props };
 };
 
 const quickSetButton = () =>
@@ -131,6 +136,63 @@ describe("ClaudeFormFields role-based model mapping", () => {
         { requestHeaders: undefined },
       );
     });
+  });
+
+  // 上游 eb8c190a
+  it("Gemini Native 拉取模型时用 Google 的 API Key 头", async () => {
+    renderForm({
+      category: "custom",
+      shouldShowApiKey: true,
+      apiKey: "AIza-test",
+      baseUrl: "https://generativelanguage.googleapis.com",
+      apiFormat: "gemini_native",
+    });
+
+    fireEvent.click(
+      screen.getAllByRole("button", { name: "providerForm.fetchModels" })[0],
+    );
+
+    await waitFor(() => {
+      expect(modelFetchApiMock.fetchModelsForConfig).toHaveBeenCalledWith(
+        "https://generativelanguage.googleapis.com",
+        "AIza-test",
+        false,
+        undefined,
+        "",
+        { apiFormat: "google-generative-ai", requestHeaders: undefined },
+      );
+    });
+  });
+
+  // 上游 646b3d57（#6308）：显示名多用输入法输入，合成期间父级重渲染不能覆盖候选文本
+  it("keeps model display name composition local until the IME commits", () => {
+    const onModelChange = vi.fn();
+    const { props, rerender } = renderForm({ onModelChange });
+    const displayNameInput = screen.getByDisplayValue("Claude Sonnet");
+
+    fireEvent.compositionStart(displayNameInput);
+    fireEvent.change(displayNameInput, { target: { value: "深度求索 V4" } });
+
+    expect(displayNameInput).toHaveValue("深度求索 V4");
+    expect(onModelChange).not.toHaveBeenCalled();
+
+    rerender(
+      <FormShell>
+        <ClaudeFormFields {...props} />
+      </FormShell>,
+    );
+    expect(displayNameInput).toHaveValue("深度求索 V4");
+
+    fireEvent.compositionEnd(displayNameInput, {
+      data: "深度求索 V4",
+      target: { value: "深度求索 V4" },
+    });
+
+    expect(onModelChange).toHaveBeenCalledTimes(1);
+    expect(onModelChange).toHaveBeenCalledWith(
+      "ANTHROPIC_DEFAULT_SONNET_MODEL_NAME",
+      "深度求索 V4",
+    );
   });
 
   it("一键设置会同时写入 Subagent 模型", () => {

@@ -308,6 +308,33 @@ describe("McodeProviderForm", () => {
     });
   });
 
+  it("links Get API Key to the website when a preset has no apiKeyUrl", async () => {
+    const selected = mcodeProviderPresets.find(
+      (preset) => preset.name === "AllTokens",
+    )!;
+    expect(selected.apiKeyUrl).toBeUndefined();
+    render(
+      <McodeProviderForm
+        appId="mcode"
+        submitLabel="Save"
+        onSubmit={vi.fn()}
+        onCancel={() => {}}
+      />,
+    );
+    const button = screen
+      .getAllByRole("button")
+      .find(
+        (candidate) =>
+          candidate.querySelector("span.truncate")?.textContent?.trim() ===
+          "AllTokens",
+      );
+    fireEvent.click(button!);
+    const link = await screen.findByRole("link", {
+      name: "获取 API Key",
+    });
+    expect(link).toHaveAttribute("href", selected.websiteUrl);
+  });
+
   it("follows the provider key typed for a new provider", () => {
     render(
       <McodeProviderForm

@@ -23,6 +23,8 @@ import { BasicFormFields } from "./BasicFormFields";
 import { OpenCodeFormFields } from "./OpenCodeFormFields";
 import { ProviderPresetSelector } from "./ProviderPresetSelector";
 import { usePresetStep } from "./presetStep";
+import { presetApiKeyLinkUrl } from "./hooks/useApiKeyLink";
+import { normalizeProviderKey } from "./helpers/providerKey";
 import { normalizeRequestHeaders } from "./helpers/requestHeaders";
 import {
   yamlNodeFromText,
@@ -74,8 +76,7 @@ const configSchema = z
   .passthrough();
 type McodeConfig = z.infer<typeof configSchema>;
 const KEY_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-const normalizeKey = (value: string) =>
-  value.toLowerCase().replace(/[^a-z0-9-]/g, "");
+const normalizeKey = normalizeProviderKey;
 // MiniMax Code 的供应商在 config.yaml 的 `custom_provider.<标识>` 下；
 // 编辑器按这个位置显示 YAML。DSH 的补丁结构另说，仍显示 JSON。
 const MCODE_SECTION = "custom_provider";
@@ -354,8 +355,8 @@ export function McodeProviderForm({
             apiKey={config.options?.apiKey ?? ""}
             onApiKeyChange={(apiKey) => updateOptions({ apiKey })}
             category={category}
-            shouldShowApiKeyLink={Boolean(preset?.apiKeyUrl)}
-            websiteUrl={preset?.apiKeyUrl ?? ""}
+            shouldShowApiKeyLink={Boolean(presetApiKeyLinkUrl(preset))}
+            websiteUrl={presetApiKeyLinkUrl(preset)}
             baseUrl={config.options?.baseURL ?? ""}
             onBaseUrlChange={(baseURL) => updateOptions({ baseURL })}
             headers={config.options?.headers ?? {}}

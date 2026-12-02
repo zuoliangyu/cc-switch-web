@@ -14,7 +14,7 @@ import {
   FormItem,
   FormMessage,
 } from "@/components/ui/form";
-import { Input } from "@/components/ui/input";
+import { ImeSafeInput } from "@/components/ui/ime-safe-input";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -29,6 +29,7 @@ import { CopilotAuthSection } from "./CopilotAuthSection";
 import { XaiOAuthSection } from "./XaiOAuthSection";
 import { ApiKeySection } from "./shared/ApiKeySection";
 import { EndpointField } from "./shared/EndpointField";
+import { FullUrlToggle } from "./shared/FullUrlToggle";
 import { ModelDropdown } from "./shared/ModelDropdown";
 import { ProviderPresetSelector } from "./ProviderPresetSelector";
 import { useApiKeyLink } from "./hooks/useApiKeyLink";
@@ -48,6 +49,7 @@ import {
 } from "@/config/claudeDesktopProviderPresets";
 import {
   fetchCodexOauthModels,
+  claudeModelFetchApiFormat,
   fetchModelsForConfig,
   fetchXaiOauthModels,
   showFetchModelsError,
@@ -269,6 +271,9 @@ export function ClaudeDesktopProviderForm({
     useState<ClaudeReasoningEffortChoice>(() =>
       toClaudeReasoningEffortChoice(initialData?.meta?.claudeReasoningEffort),
     );
+  const [isFullUrl, setIsFullUrl] = useState(
+    initialData?.meta?.isFullUrl ?? false,
+  );
   const [baseUrl, setBaseUrl] = useState(
     envString(initialData?.settingsConfig, "ANTHROPIC_BASE_URL"),
   );
@@ -441,6 +446,8 @@ export function ClaudeDesktopProviderForm({
     setApiKeyField(preset.apiKeyField ?? "ANTHROPIC_AUTH_TOKEN");
     setApiFormat(preset.apiFormat ?? "anthropic");
     setReasoningEffort("auto");
+    // 预设不携带完整 URL 标记：切预设时复位，避免上一个供应商的开关状态残留。
+    setIsFullUrl(false);
 
     const presetMode =
       preset.requiresOAuth === true || isOAuthProviderType(preset.providerType)
@@ -490,6 +497,7 @@ export function ClaudeDesktopProviderForm({
       setApiKeyField("ANTHROPIC_AUTH_TOKEN");
       setApiFormat("anthropic");
       setReasoningEffort("auto");
+      setIsFullUrl(false);
       didSeedDefaultProxyRoutes.current = false;
       setMode("direct");
       setDirectRoutes([]);
@@ -543,6 +551,11 @@ export function ClaudeDesktopProviderForm({
   const handleModelMappingChange = (checked: boolean) => {
     if (usesManagedOAuth) return;
     setMode(checked ? "proxy" : "direct");
+    // 完整 URL 只在本地路由下生效；切回直连时清掉标记，避免保存时撞上后端
+    // validate_direct_provider 对 full URL 的拒绝（直连模式无法表达完整 URL）。
+    if (!checked) {
+      setIsFullUrl(false);
+    }
     if (checked) {
       // 切到 proxy：只恢复或初始化映射模式自己的固定四档。
       setProxyRoutes((current) => {
@@ -687,7 +700,14 @@ export function ClaudeDesktopProviderForm({
 
     setIsFetchingModels(true);
     try {
-      const models = await fetchModelsForConfig(baseUrl.trim(), apiKey.trim());
+      const models = await fetchModelsForConfig(
+        baseUrl.trim(),
+        apiKey.trim(),
+        undefined,
+        undefined,
+        undefined,
+        { apiFormat: claudeModelFetchApiFormat(apiFormat) },
+      );
       setFetchedModels(models);
       toast.success(
         t("providerForm.fetchModelsSuccess", {
@@ -905,6 +925,8 @@ export function ClaudeDesktopProviderForm({
           : effectiveMode === "proxy"
             ? savedApiFormat
             : "anthropic",
+      // 仅在开启时写入；托管 OAuth 与直连模式下不留标记（与 ProviderForm 同款惯例）。
+      isFullUrl: isFullUrl || undefined,
     };
 
     meta.claudeDesktopModelRoutes = routeMap;
@@ -942,7 +964,6 @@ export function ClaudeDesktopProviderForm({
               }
             : undefined;
     delete meta.endpointAutoSelect;
-    delete meta.isFullUrl;
 
     await onSubmit({
       ...values,
@@ -1074,6 +1095,16 @@ export function ClaudeDesktopProviderForm({
               }
               showManageButton={false}
             />
+
+            {/* 完整 URL 跟着地址框：只对路由模式下的自定义供应商开放
+                （托管账号地址由后端固定；直连模式无法表达完整 URL）。 */}
+            {!usesManagedOAuth && needsModelMapping && (
+              <FullUrlToggle
+                checked={isFullUrl}
+                onCheckedChange={setIsFullUrl}
+                geminiNative={apiFormat === "gemini_native"}
+              />
+            )}
 
             {!isOAuthProviderType(activeProviderType) &&
               !usesAutomaticCopilotFormat &&
@@ -1295,20 +1326,20 @@ export function ClaudeDesktopProviderForm({
                           <div className="flex h-9 items-center rounded-md border border-input bg-muted px-3 text-sm font-medium text-muted-foreground">
                             {roleLabel}
                           </div>
-                          <Input
+                          <ImeSafeInput
                             value={route.labelOverride}
-                            onChange={(event) =>
+                            onValueChange={(next) =>
                               updateRoute(index, {
-                                labelOverride: event.target.value,
+                                labelOverride: next,
                               })
                             }
                             placeholder={labelPlaceholder}
                           />
                           <div className="flex gap-1">
-                            <Input
+                            <ImeSafeInput
                               value={route.model}
-                              onChange={(event) =>
-                                updateRouteModel(index, event.target.value)
+                              onValueChange={(next) =>
+                                updateRouteModel(index, next)
                               }
                               placeholder={modelPlaceholder}
                               className="flex-1"
@@ -1382,11 +1413,11 @@ export function ClaudeDesktopProviderForm({
                           className="grid grid-cols-1 gap-2 md:grid-cols-[1fr_116px_36px]"
                         >
                           <div className="flex gap-1">
-                            <Input
+                            <ImeSafeInput
                               value={route.route}
-                              onChange={(event) =>
+                              onValueChange={(next) =>
                                 updateRoute(index, {
-                                  route: event.target.value,
+                                  route: next,
                                 })
                               }
                               placeholder="claude-sonnet-4-6"

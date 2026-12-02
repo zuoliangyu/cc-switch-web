@@ -1,5 +1,13 @@
 import { describe, it, expect, vi } from "vitest";
-import { fetchModelsForConfig, modelFetchRequestHeaders } from "./model-fetch";
+import {
+  claudeModelFetchApiFormat,
+  fetchModelsForConfig,
+  modelFetchRequestHeaders,
+  showFetchModelsError,
+} from "./model-fetch";
+
+const toastError = vi.hoisted(() => vi.fn());
+vi.mock("sonner", () => ({ toast: { error: toastError } }));
 
 const invoke = vi.hoisted(() => vi.fn().mockResolvedValue([]));
 vi.mock("@/lib/runtime/client/core", () => ({ invoke }));
@@ -69,5 +77,32 @@ describe("modelFetchRequestHeaders", () => {
       modelFetchRequestHeaders('{"authorization": "Bearer x"}'),
     ).toBeUndefined();
     expect(modelFetchRequestHeaders('{"x-api-key": "k"}')).toBeUndefined();
+  });
+});
+
+describe("claudeModelFetchApiFormat", () => {
+  it("sends Gemini Native catalogs with the Google API-key header", () => {
+    expect(claudeModelFetchApiFormat("gemini_native")).toBe(
+      "google-generative-ai",
+    );
+  });
+
+  it.each(["anthropic", "openai_chat", "openai_responses", undefined])(
+    "keeps the default Bearer catalog request for %s",
+    (format) => {
+      expect(claudeModelFetchApiFormat(format)).toBeUndefined();
+    },
+  );
+});
+
+describe("showFetchModelsError", () => {
+  it("treats Google's API_KEY_INVALID as an auth failure", () => {
+    showFetchModelsError(
+      'HTTP 400 Bad Request: {"error":{"status":"INVALID_ARGUMENT","details":[{"reason":"API_KEY_INVALID"}]}}',
+      ((key: string) => key) as never,
+    );
+    expect(toastError).toHaveBeenLastCalledWith(
+      "providerForm.fetchModelsAuthFailed",
+    );
   });
 });

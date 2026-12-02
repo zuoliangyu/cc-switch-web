@@ -420,7 +420,7 @@ async fn handle_claude_transform(
             // Gemini 转换出的 message_delta 是最终 usage 快照，按它记账（见 parser 注释）。
             let final_delta_authoritative = api_format == "gemini_native";
 
-            SseUsageCollector::new(
+            SseUsageCollector::new_for_converted_stream(
                 start_time,
                 CLAUDE_PARSER_CONFIG.stream_event_filter,
                 move |events, first_token_ms| {

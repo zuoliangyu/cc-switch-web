@@ -40,6 +40,7 @@ function makeLog(overrides: Partial<RequestLog>): RequestLog {
     requestModel: "claude-sonnet-4-6",
     costMultiplier: "1",
     inputTokens: 100,
+    freshInputTokens: 100,
     outputTokens: 20,
     cacheReadTokens: 0,
     cacheCreationTokens: 0,
@@ -94,5 +95,40 @@ describe("RequestDetailPanel 请求 ID 复制", () => {
     );
 
     await waitFor(() => expect(copyTextMock).toHaveBeenCalledWith(longId));
+  });
+});
+
+// 上游 RequestDetailPanel.test.tsx 的同名用例（Web 没有那个文件，放在这里）
+describe("RequestDetailPanel 新增输入", () => {
+  it("shows fresh input net of both cache reads and cache writes", () => {
+    detail.current = makeLog({
+      appType: "codex",
+      model: "gpt-6-sol",
+      requestModel: undefined,
+      inputTokens: 1_000,
+      freshInputTokens: 100,
+      cacheReadTokens: 300,
+      cacheCreationTokens: 600,
+    });
+    render(<RequestDetailPanel requestId="req-1" onClose={() => {}} />);
+
+    expect(
+      screen.getByText("100 (usage.rawInputLabel: 1,000)"),
+    ).toBeInTheDocument();
+  });
+});
+
+// 上游 RequestDetailPanel.test.tsx 的同名用例（d4290287）
+describe("RequestDetailPanel 速度", () => {
+  it("explains why buffered burst outputs have no speed", () => {
+    detail.current = makeLog({
+      isStreaming: true,
+      outputTokens: 2_000,
+      latencyMs: 350,
+      firstTokenMs: 200,
+    });
+    render(<RequestDetailPanel requestId="req-1" onClose={() => {}} />);
+
+    expect(screen.getByText("usage.detail.speedBurst")).toBeInTheDocument();
   });
 });

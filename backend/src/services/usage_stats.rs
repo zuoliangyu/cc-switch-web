@@ -125,6 +125,10 @@ pub struct ProviderStats {
     pub total_cost: String,
     pub success_rate: f32,
     pub avg_latency_ms: u64,
+    /// 缓存命中 Tokens：命中率的分子。
+    pub cache_read_tokens: u64,
+    /// 可缓存输入（新增输入 + 缓存写入 + 缓存命中）：命中率的分母，与指标卡同口径。
+    pub cacheable_input_tokens: u64,
     /// 速度的分子：满足条件（有首字、输出 >= 100 token、耗时 > 首字）的明细请求的输出 token 之和。
     /// 汇总速度 = speed_output_tokens / (speed_generation_ms / 1000)，不是逐条平均。
     /// 日汇总（rollup）没有逐条计时，不计入。
@@ -150,14 +154,22 @@ pub const SPEED_MIN_OUTPUT_TOKENS: i64 = 100;
 /// 或短回复整段落在同一个网络包里，算出来的是传输突发而不是生成速度。
 pub const SPEED_MIN_GENERATION_MS: i64 = 100;
 
+/// 速度上限（tok/s）：超过该值的样本属于整包突发或异常计时（如整段工具调用末帧一次吐出），
+/// 不应计入速度或拉高汇总。
+pub const SPEED_MAX_TPS: i64 = 10_000;
+
 /// 明细行能不能计速度的 SQL 条件（和前端 `isSpeedEligible` 同口径）。会话日志导入的行
 /// 也可能有首字（按时间戳推出来的），所以先按来源分开，不能只看有没有首字。
 fn speed_eligible_sql(alias: &str) -> String {
     let data_source = data_source_expr(alias);
     format!(
-        "{data_source} = 'proxy' AND {alias}.first_token_ms IS NOT NULL \
+        "{data_source} = 'proxy' \
+         AND {alias}.status_code >= 200 AND {alias}.status_code < 300 \
+         AND {alias}.first_token_ms IS NOT NULL \
+         AND {alias}.first_token_ms >= 0 \
          AND {alias}.output_tokens >= {SPEED_MIN_OUTPUT_TOKENS} \
-         AND {alias}.latency_ms - {alias}.first_token_ms >= {SPEED_MIN_GENERATION_MS}"
+         AND ({alias}.latency_ms - {alias}.first_token_ms) >= {SPEED_MIN_GENERATION_MS} \
+         AND {alias}.output_tokens * 1000 <= {SPEED_MAX_TPS} * ({alias}.latency_ms - {alias}.first_token_ms)"
     )
 }
 
@@ -176,8 +188,10 @@ fn speed_estimate_eligible_sql(alias: &str) -> String {
     let data_source = data_source_expr(alias);
     format!(
         "{data_source} <> 'proxy' \
+         AND {alias}.status_code >= 200 AND {alias}.status_code < 300 \
          AND {alias}.output_tokens >= {SPEED_ESTIMATE_MIN_OUTPUT_TOKENS} \
-         AND {alias}.latency_ms >= {SPEED_ESTIMATE_MIN_DURATION_MS}"
+         AND {alias}.latency_ms >= {SPEED_ESTIMATE_MIN_DURATION_MS} \
+         AND {alias}.output_tokens * 1000 <= {SPEED_MAX_TPS} * {alias}.latency_ms"
     )
 }
 
@@ -195,56 +209,105 @@ fn first_token_eligible_sql(alias: &str) -> String {
 /// 组装请求的时间，系统性偏高。
 fn est_first_token_eligible_sql(alias: &str) -> String {
     let data_source = data_source_expr(alias);
-    format!("{data_source} <> 'proxy' AND {alias}.first_token_ms IS NOT NULL")
+    format!(
+        "{data_source} <> 'proxy' AND {alias}.first_token_ms IS NOT NULL \
+         AND {alias}.status_code >= 200 AND {alias}.status_code < 300"
+    )
+}
+
+/// Grouping key expression for [`first_token_medians`].
+/// `Pair` selects two columns separately and formats them into a reused scratch
+/// buffer with `\u{1f}` instead of doing SQLite `|| char(31) ||` per row.
+enum MedianKey<'a> {
+    Single(&'a str),
+    Pair(&'a str, &'a str),
 }
 
 /// 按分组键取首字时间的中位数（毫秒）。首字时间长尾明显，偶尔一次排队就是十几秒，
-/// 平均值会被拉高，所以用中位数；SQLite 没有中位数函数，取出排好序的值在这里算。
-/// `key_sql` 是分组键表达式，`from_sql` 是 `FROM ... JOIN ...`，`detail_where` 是统计查询
-/// 明细部分的 `WHERE ...`（可为空），`params` 是它的参数。
+/// 平均值会被拉高，所以用中位数。实测与估算两组样本一次读出，各自用 O(n) 选择算出中位数，
+/// SQL 不必排序、也不必把同一批明细扫两遍；分组键直接借用 SQLite 的值，每个分组只在
+/// 第一次出现时分配一次 `String`。`from_sql` 是 `FROM ... JOIN ...`，`detail_where` 是统计
+/// 查询明细部分的 `WHERE ...`（可为空），`params` 是它的参数。返回（实测，估算）。
+type MedianGroups = HashMap<String, u64>;
 fn first_token_medians(
     conn: &Connection,
-    key_sql: &str,
+    key: MedianKey<'_>,
     from_sql: &str,
     detail_where: &str,
-    eligible_sql: &str,
     params: &[&dyn rusqlite::ToSql],
-) -> Result<HashMap<String, u64>, AppError> {
+) -> Result<(MedianGroups, MedianGroups), AppError> {
     let connector = if detail_where.is_empty() {
         "WHERE"
     } else {
         "AND"
     };
-    let sql = format!(
-        "SELECT {key_sql} AS k, l.first_token_ms {from_sql} {detail_where} {connector} {eligible_sql}
-         ORDER BY k, l.first_token_ms"
-    );
+    let exact = first_token_eligible_sql("l");
+    let estimated = est_first_token_eligible_sql("l");
+    let sql = match key {
+        MedianKey::Single(col_sql) => format!(
+            "SELECT {col_sql}, l.first_token_ms, ({exact}) {from_sql} {detail_where}
+             {connector} (({exact}) OR ({estimated}))"
+        ),
+        MedianKey::Pair(col1_sql, col2_sql) => format!(
+            "SELECT {col1_sql}, {col2_sql}, l.first_token_ms, ({exact}) {from_sql} {detail_where}
+             {connector} (({exact}) OR ({estimated}))"
+        ),
+    };
     let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(params, |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, i64>(1)?.max(0) as u64,
-        ))
-    })?;
-
-    let mut grouped: HashMap<String, Vec<u64>> = HashMap::new();
-    for row in rows {
-        let (key, ms) = row?;
-        grouped.entry(key).or_default().push(ms);
+    let mut rows = stmt.query(params)?;
+    let mut exact_groups: HashMap<String, Vec<u64>> = HashMap::new();
+    let mut estimated_groups: HashMap<String, Vec<u64>> = HashMap::new();
+    let mut scratch = String::new();
+    while let Some(row) = rows.next()? {
+        let (group_key, ms, is_exact) = match key {
+            MedianKey::Single(_) => {
+                let k = row.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?;
+                let ms = row.get::<_, i64>(1)?.max(0) as u64;
+                let is_exact = row.get::<_, bool>(2)?;
+                (k, ms, is_exact)
+            }
+            MedianKey::Pair(_, _) => {
+                let part1 = row.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?;
+                let part2 = row.get_ref(1)?.as_str().map_err(rusqlite::Error::from)?;
+                let ms = row.get::<_, i64>(2)?.max(0) as u64;
+                let is_exact = row.get::<_, bool>(3)?;
+                scratch.clear();
+                scratch.push_str(part1);
+                scratch.push('\u{1f}');
+                scratch.push_str(part2);
+                (scratch.as_str(), ms, is_exact)
+            }
+        };
+        let groups = if is_exact {
+            &mut exact_groups
+        } else {
+            &mut estimated_groups
+        };
+        if let Some(bucket) = groups.get_mut(group_key) {
+            bucket.push(ms);
+        } else {
+            groups.insert(group_key.to_owned(), vec![ms]);
+        }
     }
-    Ok(grouped
-        .into_iter()
-        .map(|(key, values)| {
-            // 已按值升序取出
-            let mid = values.len() / 2;
-            let median = if values.len() % 2 == 0 {
-                (values[mid - 1] + values[mid]) / 2
-            } else {
-                values[mid]
-            };
-            (key, median)
-        })
-        .collect())
+    let medians = |groups: HashMap<String, Vec<u64>>| {
+        groups
+            .into_iter()
+            .map(|(key, mut values)| (key, select_median(&mut values)))
+            .collect()
+    };
+    Ok((medians(exact_groups), medians(estimated_groups)))
+}
+
+fn select_median(values: &mut [u64]) -> u64 {
+    let mid = values.len() / 2;
+    let even = values.len() % 2 == 0;
+    let (lower, middle, _) = values.select_nth_unstable(mid);
+    if even {
+        let low = *lower.iter().max().expect("nonempty lower half");
+        low + (*middle - low) / 2
+    } else {
+        *middle
+    }
 }
 
 /// 模型统计
@@ -258,6 +321,10 @@ pub struct ModelStats {
     pub total_cost: String,
     pub avg_cost_per_request: String,
     pub success_rate: f32,
+    /// 缓存命中 Tokens：命中率的分子。
+    pub cache_read_tokens: u64,
+    /// 可缓存输入（新增输入 + 缓存写入 + 缓存命中）：命中率的分母，与指标卡同口径。
+    pub cacheable_input_tokens: u64,
     /// 速度的分子分母，口径同 [`ProviderStats::speed_output_tokens`] 那四个字段。
     pub speed_output_tokens: u64,
     pub speed_generation_ms: u64,
@@ -324,20 +391,22 @@ pub struct RequestLogDetail {
     /// Internal storage semantics; omitted from the UI/API payload.
     #[serde(skip)]
     pub input_token_semantics: i64,
+    /// 去掉缓存后的新鲜输入，与汇总卡同一个 `fresh_input_sql` 口径（前端不再自己推算）。
+    pub fresh_input_tokens: u32,
     /// 写入时实际用于计价的模型名。None = 历史行（Web schema v22 之前），"" = 未计价的错误行。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pricing_model: Option<String>,
 }
 
-/// 把 26 列的查询结果映射为 `RequestLogDetail`。
+/// 把 27 列的查询结果映射为 `RequestLogDetail`。
 ///
-/// 调用方的 SELECT **必须**按以下顺序返回 26 列：
+/// 调用方的 SELECT **必须**按以下顺序返回 27 列：
 /// `request_id, provider_id, provider_name, app_type, model, request_model,
 ///  cost_multiplier, input_tokens, output_tokens, cache_read_tokens,
 ///  cache_creation_tokens, input_cost_usd, output_cost_usd, cache_read_cost_usd,
 ///  cache_creation_cost_usd, total_cost_usd, is_streaming, latency_ms,
 ///  first_token_ms, duration_ms, status_code, error_message, created_at,
-///  data_source, pricing_model, input_token_semantics`
+///  data_source, pricing_model, input_token_semantics, fresh_input_sql(..)`
 ///
 /// 不需要 provider_name 时（如 backfill）SELECT `NULL AS provider_name` 占位即可。
 fn row_to_request_log_detail(row: &rusqlite::Row<'_>) -> rusqlite::Result<RequestLogDetail> {
@@ -370,6 +439,7 @@ fn row_to_request_log_detail(row: &rusqlite::Row<'_>) -> rusqlite::Result<Reques
         data_source: row.get(23)?,
         pricing_model: row.get(24)?,
         input_token_semantics: row.get::<_, i64>(25)?,
+        fresh_input_tokens: row.get::<_, i64>(26)? as u32,
     })
 }
 
@@ -479,9 +549,14 @@ fn push_provider_model_filters(
     }
 }
 
+fn strip_model_prefix_sql(expr: &str) -> String {
+    format!("REPLACE(TRIM({expr}), RTRIM(TRIM({expr}), REPLACE(TRIM({expr}), '/', '')), '')")
+}
+
 /// 跨来源去重的模型匹配条件。
 ///
-/// 常规路径按上游回显模型匹配。仅 Codex 会话允许再匹配代理记录的请求模型：
+/// 常规路径按上游回显模型匹配（支持剥离 `provider/` 等命名空间前缀，如 `antigravity/`）。
+/// 仅 Codex 会话允许再匹配代理记录的请求模型：
 /// Codex rollout 保留客户端别名，而代理 `model` 可能已被映射为实际上游模型。
 /// 空白或 `unknown` 请求模型不能放宽匹配，避免无有效别名时扩大启发式去重范围。
 fn session_proxy_model_match_sql(
@@ -491,17 +566,25 @@ fn session_proxy_model_match_sql(
     session_app_type: &str,
     session_data_source: &str,
 ) -> String {
+    let p_model = strip_model_prefix_sql(proxy_model);
+    let s_model = strip_model_prefix_sql(session_model);
+    let p_req_model = strip_model_prefix_sql(proxy_request_model);
     format!(
         "(
-            LOWER({proxy_model}) = LOWER({session_model})
-            OR LOWER({proxy_model}) = 'unknown'
-            OR LOWER({session_model}) = 'unknown'
+            (
+                NULLIF({p_model}, '') IS NOT NULL
+                AND NULLIF({s_model}, '') IS NOT NULL
+                AND LOWER({p_model}) = LOWER({s_model})
+            )
+            OR LOWER(TRIM({proxy_model})) = 'unknown'
+            OR LOWER(TRIM({session_model})) = 'unknown'
             OR (
                 {session_app_type} = 'codex'
                 AND {session_data_source} = 'codex_session'
-                AND NULLIF(TRIM({proxy_request_model}), '') IS NOT NULL
-                AND LOWER(TRIM({proxy_request_model})) <> 'unknown'
-                AND LOWER(TRIM({proxy_request_model})) = LOWER(TRIM({session_model}))
+                AND NULLIF({p_req_model}, '') IS NOT NULL
+                AND LOWER({p_req_model}) <> 'unknown'
+                AND NULLIF({s_model}, '') IS NOT NULL
+                AND LOWER({p_req_model}) = LOWER({s_model})
             )
         )"
     )
@@ -1788,6 +1871,8 @@ impl Database {
         let real_total_rollup = real_total_tokens_sql("r");
         let speed_ok = speed_eligible_sql("l");
         let est_ok = speed_estimate_eligible_sql("l");
+        let fresh_input_detail = fresh_input_sql("l");
+        let fresh_input_rollup = fresh_input_sql("r");
         let sql = format!(
             "SELECT
                 provider_id, app_type, provider_name,
@@ -1801,7 +1886,9 @@ impl Database {
                 SUM(speed_output) as speed_output,
                 SUM(speed_gen_ms) as speed_gen_ms,
                 SUM(est_output) as est_output,
-                SUM(est_ms) as est_ms
+                SUM(est_ms) as est_ms,
+                SUM(cache_read) as cache_read,
+                SUM(cacheable) as cacheable
             FROM (
                 SELECT l.provider_id, l.app_type,
                     {detail_pname} as provider_name,
@@ -1813,7 +1900,9 @@ impl Database {
                     COALESCE(SUM(CASE WHEN {speed_ok} THEN l.output_tokens ELSE 0 END), 0) as speed_output,
                     COALESCE(SUM(CASE WHEN {speed_ok} THEN l.latency_ms - l.first_token_ms ELSE 0 END), 0) as speed_gen_ms,
                     COALESCE(SUM(CASE WHEN {est_ok} THEN l.output_tokens ELSE 0 END), 0) as est_output,
-                    COALESCE(SUM(CASE WHEN {est_ok} THEN l.latency_ms ELSE 0 END), 0) as est_ms
+                    COALESCE(SUM(CASE WHEN {est_ok} THEN l.latency_ms ELSE 0 END), 0) as est_ms,
+                    COALESCE(SUM(l.cache_read_tokens), 0) as cache_read,
+                    COALESCE(SUM(({fresh_input_detail}) + l.cache_creation_tokens + l.cache_read_tokens), 0) as cacheable
                 FROM proxy_request_logs l
                 LEFT JOIN providers p ON l.provider_id = p.id AND l.app_type = p.app_type
                 {detail_where}
@@ -1829,7 +1918,9 @@ impl Database {
                     0,
                     0,
                     0,
-                    0
+                    0,
+                    COALESCE(SUM(r.cache_read_tokens), 0),
+                    COALESCE(SUM(({fresh_input_rollup}) + r.cache_creation_tokens + r.cache_read_tokens), 0)
                 FROM usage_daily_rollups r
                 LEFT JOIN providers p2 ON r.provider_id = p2.id AND r.app_type = p2.app_type
                 {rollup_where}
@@ -1843,21 +1934,14 @@ impl Database {
         let (first_token_ms, est_first_token_ms) = {
             let detail_refs: Vec<&dyn rusqlite::ToSql> =
                 detail_params.iter().map(|p| p.as_ref()).collect();
-            let medians = |eligible_sql: String| {
-                first_token_medians(
-                    &conn,
-                    "l.provider_id || char(31) || l.app_type",
-                    "FROM proxy_request_logs l
-                     LEFT JOIN providers p ON l.provider_id = p.id AND l.app_type = p.app_type",
-                    &detail_where,
-                    &eligible_sql,
-                    &detail_refs,
-                )
-            };
-            (
-                medians(first_token_eligible_sql("l"))?,
-                medians(est_first_token_eligible_sql("l"))?,
-            )
+            first_token_medians(
+                &conn,
+                MedianKey::Pair("l.provider_id", "l.app_type"),
+                "FROM proxy_request_logs l
+                 LEFT JOIN providers p ON l.provider_id = p.id AND l.app_type = p.app_type",
+                &detail_where,
+                &detail_refs,
+            )?
         };
 
         let mut stmt = conn.prepare(&sql)?;
@@ -1887,6 +1971,8 @@ impl Database {
                 total_cost: format!("{:.6}", row.get::<_, f64>(5)?),
                 success_rate,
                 avg_latency_ms: row.get::<_, f64>(7)? as u64,
+                cache_read_tokens: row.get::<_, i64>(12)?.max(0) as u64,
+                cacheable_input_tokens: row.get::<_, i64>(13)?.max(0) as u64,
                 speed_output_tokens: row.get::<_, i64>(8)?.max(0) as u64,
                 speed_generation_ms: row.get::<_, i64>(9)?.max(0) as u64,
                 est_speed_output_tokens: row.get::<_, i64>(10)?.max(0) as u64,
@@ -1991,6 +2077,8 @@ impl Database {
         let rollup_model = effective_model_sql("r");
         let speed_ok = speed_eligible_sql("l");
         let est_ok = speed_estimate_eligible_sql("l");
+        let fresh_input_detail = fresh_input_sql("l");
+        let fresh_input_rollup = fresh_input_sql("r");
         let sql = format!(
             "SELECT
                 model,
@@ -2001,7 +2089,9 @@ impl Database {
                 SUM(speed_output) as speed_output,
                 SUM(speed_gen_ms) as speed_gen_ms,
                 SUM(est_output) as est_output,
-                SUM(est_ms) as est_ms
+                SUM(est_ms) as est_ms,
+                SUM(cache_read) as cache_read,
+                SUM(cacheable) as cacheable
             FROM (
                 SELECT {detail_model} as model,
                     COUNT(*) as request_count,
@@ -2011,7 +2101,9 @@ impl Database {
                     COALESCE(SUM(CASE WHEN {speed_ok} THEN l.output_tokens ELSE 0 END), 0) as speed_output,
                     COALESCE(SUM(CASE WHEN {speed_ok} THEN l.latency_ms - l.first_token_ms ELSE 0 END), 0) as speed_gen_ms,
                     COALESCE(SUM(CASE WHEN {est_ok} THEN l.output_tokens ELSE 0 END), 0) as est_output,
-                    COALESCE(SUM(CASE WHEN {est_ok} THEN l.latency_ms ELSE 0 END), 0) as est_ms
+                    COALESCE(SUM(CASE WHEN {est_ok} THEN l.latency_ms ELSE 0 END), 0) as est_ms,
+                    COALESCE(SUM(l.cache_read_tokens), 0) as cache_read,
+                    COALESCE(SUM(({fresh_input_detail}) + l.cache_creation_tokens + l.cache_read_tokens), 0) as cacheable
                 FROM proxy_request_logs l
                 {detail_join}
                 {detail_where}
@@ -2025,7 +2117,9 @@ impl Database {
                     0,
                     0,
                     0,
-                    0
+                    0,
+                    COALESCE(SUM(r.cache_read_tokens), 0),
+                    COALESCE(SUM(({fresh_input_rollup}) + r.cache_creation_tokens + r.cache_read_tokens), 0)
                 FROM usage_daily_rollups r
                 {rollup_join}
                 {rollup_where}
@@ -2039,20 +2133,13 @@ impl Database {
             let detail_refs: Vec<&dyn rusqlite::ToSql> =
                 detail_params.iter().map(|p| p.as_ref()).collect();
             let from_sql = format!("FROM proxy_request_logs l {detail_join}");
-            let medians = |eligible_sql: String| {
-                first_token_medians(
-                    &conn,
-                    &detail_model,
-                    &from_sql,
-                    &detail_where,
-                    &eligible_sql,
-                    &detail_refs,
-                )
-            };
-            (
-                medians(first_token_eligible_sql("l"))?,
-                medians(est_first_token_eligible_sql("l"))?,
-            )
+            first_token_medians(
+                &conn,
+                MedianKey::Single(&detail_model),
+                &from_sql,
+                &detail_where,
+                &detail_refs,
+            )?
         };
 
         let mut stmt = conn.prepare(&sql)?;
@@ -2084,6 +2171,8 @@ impl Database {
                 total_cost: format!("{total_cost:.6}"),
                 avg_cost_per_request: format!("{avg_cost:.6}"),
                 success_rate,
+                cache_read_tokens: row.get::<_, i64>(9)?.max(0) as u64,
+                cacheable_input_tokens: row.get::<_, i64>(10)?.max(0) as u64,
                 speed_output_tokens: row.get::<_, i64>(5)?.max(0) as u64,
                 speed_generation_ms: row.get::<_, i64>(6)?.max(0) as u64,
                 est_speed_output_tokens: row.get::<_, i64>(7)?.max(0) as u64,
@@ -2188,6 +2277,7 @@ impl Database {
         params.push(Box::new(offset as i64));
 
         let logs_pname = provider_name_coalesce("l", "p");
+        let logs_fresh_input = fresh_input_sql("l");
         let sql = format!(
             "SELECT l.request_id, l.provider_id, {logs_pname} as provider_name, l.app_type, l.model,
                     l.request_model, l.cost_multiplier,
@@ -2195,7 +2285,7 @@ impl Database {
                     l.input_cost_usd, l.output_cost_usd, l.cache_read_cost_usd, l.cache_creation_cost_usd, l.total_cost_usd,
                     l.is_streaming, l.latency_ms, l.first_token_ms, l.duration_ms,
                     l.status_code, l.error_message, l.created_at, l.data_source, l.pricing_model,
-                    l.input_token_semantics
+                    l.input_token_semantics, {logs_fresh_input} AS fresh_input_tokens
              FROM proxy_request_logs l
              LEFT JOIN providers p ON l.provider_id = p.id AND l.app_type = p.app_type
              {where_clause}
@@ -2232,6 +2322,7 @@ impl Database {
         let conn = lock_conn!(self.conn);
 
         let detail_pname = provider_name_coalesce("l", "p");
+        let detail_fresh_input = fresh_input_sql("l");
         let detail_sql = format!(
             "SELECT l.request_id, l.provider_id, {detail_pname} as provider_name, l.app_type, l.model,
                     l.request_model, l.cost_multiplier,
@@ -2239,7 +2330,7 @@ impl Database {
                     l.input_cost_usd, l.output_cost_usd, l.cache_read_cost_usd, l.cache_creation_cost_usd, l.total_cost_usd,
                     l.is_streaming, l.latency_ms, l.first_token_ms, l.duration_ms,
                     l.status_code, l.error_message, l.created_at, l.data_source, l.pricing_model,
-                    l.input_token_semantics
+                    l.input_token_semantics, {detail_fresh_input} AS fresh_input_tokens
              FROM proxy_request_logs l
              LEFT JOIN providers p ON l.provider_id = p.id AND l.app_type = p.app_type
              WHERE l.request_id = ?"
@@ -2398,21 +2489,24 @@ impl Database {
         conn: &Connection,
         only_model_id: Option<&str>,
     ) -> Result<u64, AppError> {
-        const BASE_SQL: &str =
+        let fresh_input = fresh_input_sql("");
+        let base_sql = format!(
             "SELECT request_id, provider_id, NULL AS provider_name, app_type, model, request_model,
                         cost_multiplier,
                         input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
                         input_cost_usd, output_cost_usd, cache_read_cost_usd,
                         cache_creation_cost_usd, total_cost_usd, is_streaming, latency_ms,
                         first_token_ms, duration_ms, status_code, error_message, created_at,
-                        data_source, pricing_model, input_token_semantics
+                        data_source, pricing_model, input_token_semantics,
+                        {fresh_input} AS fresh_input_tokens
              FROM proxy_request_logs
              WHERE CAST(total_cost_usd AS REAL) <= 0
                AND (input_tokens > 0 OR output_tokens > 0
-                    OR cache_read_tokens > 0 OR cache_creation_tokens > 0)";
+                    OR cache_read_tokens > 0 OR cache_creation_tokens > 0)"
+        );
 
         let mut logs = {
-            let mut stmt = conn.prepare(BASE_SQL)?;
+            let mut stmt = conn.prepare(&base_sql)?;
             let rows = stmt.query_map([], row_to_request_log_detail)?;
             rows.collect::<Result<Vec<_>, _>>()?
         };
@@ -3012,7 +3106,7 @@ fn query_model_pricing_exact(
         "SELECT input_cost_per_million, output_cost_per_million,
                 cache_read_cost_per_million, cache_creation_cost_per_million
          FROM model_pricing
-         WHERE model_id = ?1 COLLATE NOCASE",
+         WHERE model_id = ?1 COLLATE NOCASE ORDER BY rowid LIMIT 1",
         [model_id],
         |row| {
             Ok((
@@ -3031,13 +3125,17 @@ fn query_model_pricing_prefix(
     conn: &Connection,
     model_id: &str,
 ) -> Result<Option<(String, String, String, String)>, AppError> {
-    let pattern = format!("{model_id}-%");
+    let escaped = model_id
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_");
+    let pattern = format!("{escaped}-%");
     conn.query_row(
         "SELECT input_cost_per_million, output_cost_per_million,
                 cache_read_cost_per_million, cache_creation_cost_per_million
          FROM model_pricing
-         WHERE model_id LIKE ?1
-         ORDER BY LENGTH(model_id) ASC
+         WHERE model_id LIKE ?1 ESCAPE '\\'
+         ORDER BY LENGTH(model_id) ASC, rowid
          LIMIT 1",
         [pattern],
         |row| {

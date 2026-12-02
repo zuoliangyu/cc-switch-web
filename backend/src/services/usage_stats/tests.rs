@@ -1508,6 +1508,149 @@ fn test_get_provider_stats_speed_sums_only_eligible_requests() -> Result<(), App
 }
 
 #[test]
+fn test_speed_sums_skip_failed_requests_and_bursts() -> Result<(), AppError> {
+    let db = Database::memory()?;
+
+    {
+        let conn = lock_conn!(db.conn);
+        let insert = |id: &str,
+                      provider: &str,
+                      model: &str,
+                      output: i64,
+                      latency: i64,
+                      first: Option<i64>,
+                      status: i64,
+                      source: &str| {
+            conn.execute(
+                "INSERT INTO proxy_request_logs (
+                        request_id, provider_id, app_type, model,
+                        input_tokens, output_tokens, total_cost_usd,
+                        latency_ms, first_token_ms, status_code, created_at, data_source
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                params![
+                    id, provider, "claude", model, 10, output, "0", latency, first, status, 1000,
+                    source
+                ],
+            )
+        };
+        // Included: 3 normal ~100 tok/s proxy streams + 1 slow 120s stream (2 tok/s)
+        insert("norm-1", "p1", "m1", 200, 2_500, Some(500), 200, "proxy")?;
+        insert("norm-2", "p1", "m1", 200, 2_500, Some(500), 200, "proxy")?;
+        insert("norm-3", "p1", "m1", 200, 2_500, Some(500), 200, "proxy")?;
+        insert(
+            "stalled",
+            "p1",
+            "m1",
+            240,
+            121_000,
+            Some(1_000),
+            200,
+            "proxy",
+        )?;
+        // Excluded: failed status_code = 500
+        insert("err-500", "p1", "m1", 500, 6_000, Some(1_000), 500, "proxy")?;
+        // Excluded: exceeds SPEED_MAX_TPS (10_000 tok/s): 2000 tokens in 150ms = 13_333 tok/s
+        insert(
+            "super-burst",
+            "p1",
+            "m1",
+            2_000,
+            350,
+            Some(200),
+            200,
+            "proxy",
+        )?;
+        // Included: genuine fast short reply (e.g. Haiku tool call: ttft = 2500ms, gen = 600ms, 200 tok = 333 tok/s)
+        insert(
+            "fast-short-ok",
+            "p1",
+            "m1",
+            200,
+            3_100,
+            Some(2_500),
+            200,
+            "proxy",
+        )?;
+
+        // Session logs for p2 / m2:
+        // Included: 2 normal (80, 120 tok/s) + 1 slow (2 tok/s)
+        insert(
+            "s-1",
+            "_session",
+            "m2",
+            800,
+            10_000,
+            None,
+            200,
+            "session_log",
+        )?;
+        insert(
+            "s-2",
+            "_session",
+            "m2",
+            1_200,
+            10_000,
+            None,
+            200,
+            "session_log",
+        )?;
+        insert(
+            "s-stall",
+            "_session",
+            "m2",
+            240,
+            120_000,
+            None,
+            200,
+            "session_log",
+        )?;
+        // Excluded session rows: non-2xx (499 aborted) & >10_000 tok/s burst
+        insert(
+            "s-err",
+            "_session",
+            "m2",
+            1_000,
+            10_000,
+            None,
+            499,
+            "session_log",
+        )?;
+        insert(
+            "s-burst",
+            "_session",
+            "m2",
+            20_000,
+            1_500,
+            None,
+            200,
+            "session_log",
+        )?;
+    }
+
+    let providers = db.get_provider_stats(None, None, None, None, None)?;
+    let p1 = providers.iter().find(|s| s.provider_id == "p1").unwrap();
+    assert_eq!(p1.speed_output_tokens, 1_040);
+    assert_eq!(p1.speed_generation_ms, 126_600);
+
+    let p2 = providers
+        .iter()
+        .find(|s| s.provider_id == "_session")
+        .unwrap();
+    assert_eq!(p2.est_speed_output_tokens, 2_240);
+    assert_eq!(p2.est_speed_duration_ms, 140_000);
+
+    let models = db.get_model_stats(None, None, None, None, None)?;
+    let m1 = models.iter().find(|s| s.model == "m1").unwrap();
+    assert_eq!(m1.speed_output_tokens, 1_040);
+    assert_eq!(m1.speed_generation_ms, 126_600);
+    let m2 = models.iter().find(|s| s.model == "m2").unwrap();
+    assert_eq!(m2.est_speed_output_tokens, 2_240);
+    assert_eq!(m2.est_speed_duration_ms, 140_000);
+
+    Ok(())
+}
+
+#[test]
 fn test_get_provider_stats_estimated_speed_sums_session_rows() -> Result<(), AppError> {
     let db = Database::memory()?;
 
@@ -2634,8 +2777,8 @@ fn test_stats_first_token_median_only_counts_successful_proxy_streams() -> Resul
     let p1 = providers.iter().find(|s| s.provider_id == "p1").unwrap();
     // 会话日志两条：50 和 3000
     assert_eq!(p1.est_first_token_median_ms, Some(1_525));
-    // 会话日志推出来的首字不算精确速度：进速度的只有路由的 a、b、c、err 四条
-    assert_eq!(p1.speed_output_tokens, 2_000);
+    // 会话日志推出来的首字与失败请求（err, status 500）都不算精确速度：只计 a、b、c 三条
+    assert_eq!(p1.speed_output_tokens, 1_500);
 
     let models = db.get_model_stats(None, None, None, None, None)?;
     let median_of = |m: &str| {
@@ -2884,6 +3027,9 @@ fn test_get_provider_stats_excludes_partial_rollup_boundary_days() -> Result<(),
     assert_eq!(stats[0].provider_id, "p-rollup");
     assert_eq!(stats[0].request_count, 8);
     assert_eq!(stats[0].total_tokens, 1200);
+    // 日汇总也计入命中率分母：新增输入 800，无缓存
+    assert_eq!(stats[0].cacheable_input_tokens, 800);
+    assert_eq!(stats[0].cache_read_tokens, 0);
 
     Ok(())
 }
@@ -3165,6 +3311,9 @@ fn test_get_model_stats_excludes_partial_rollup_boundary_days() -> Result<(), Ap
     assert_eq!(stats[0].model, "claude-3-haiku");
     assert_eq!(stats[0].request_count, 9);
     assert_eq!(stats[0].total_tokens, 1350);
+    // 日汇总也计入命中率分母：新增输入 900，无缓存
+    assert_eq!(stats[0].cacheable_input_tokens, 900);
+    assert_eq!(stats[0].cache_read_tokens, 0);
 
     Ok(())
 }
@@ -3811,5 +3960,405 @@ fn test_backfill_missing_usage_costs_keeps_claude_fresh_input() -> Result<(), Ap
     assert_eq!(cache_read_cost, "0.000020");
     assert_eq!(total_cost, "0.000120");
 
+    Ok(())
+}
+
+#[test]
+fn test_matching_proxy_log_matches_codex_prefix_model() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let conn = lock_conn!(db.conn);
+    insert_usage_log(
+        &conn,
+        "codex-proxy-prefix",
+        "codex",
+        "provider-cpa",
+        "antigravity/gemini-3.8-flash-high",
+        "proxy",
+        1_000,
+        2_341,
+        228,
+        116_000,
+        0,
+        200,
+        "0.08",
+    )?;
+    conn.execute(
+        "UPDATE proxy_request_logs SET request_model = ?1 WHERE request_id = ?2",
+        params!["antigravity/gemini-3.8-flash-high", "codex-proxy-prefix"],
+    )?;
+
+    // 会话日志经过 normalize_codex_model 剥离了前缀
+    let key = DedupKey {
+        app_type: "codex",
+        data_source: "codex_session",
+        model: "gemini-3.8-flash-high",
+        input_tokens: 2_341,
+        output_tokens: 228,
+        cache_read_tokens: 116_000,
+        cache_creation_tokens: 0,
+        created_at: 1_001,
+    };
+
+    assert!(has_matching_proxy_usage_log(&conn, &key)?);
+    assert!(should_skip_session_insert(
+        &conn,
+        "codex-session-prefix",
+        &key
+    )?);
+
+    // 如果代理的 request_model 带有前缀，而实际 model 被路由改写，也能识别
+    conn.execute(
+        "UPDATE proxy_request_logs SET model = ?1, request_model = ?2 WHERE request_id = ?3",
+        params![
+            "upstream-routed-model",
+            "antigravity/gemini-3.8-flash-high",
+            "codex-proxy-prefix"
+        ],
+    )?;
+    assert!(has_matching_proxy_usage_log(&conn, &key)?);
+
+    // 多级前缀在 request_model 回退分支中也能正确识别
+    conn.execute(
+        "UPDATE proxy_request_logs SET model = ?1, request_model = ?2 WHERE request_id = ?3",
+        params![
+            "upstream-routed-model",
+            "cpa/antigravity/gemini-3.8-flash-high",
+            "codex-proxy-prefix"
+        ],
+    )?;
+    assert!(has_matching_proxy_usage_log(&conn, &key)?);
+
+    // request_model 剥离前缀后为 unknown 时不放宽匹配
+    conn.execute(
+        "UPDATE proxy_request_logs SET model = ?1, request_model = ?2 WHERE request_id = ?3",
+        params!["upstream-routed-model", "cpa/unknown", "codex-proxy-prefix"],
+    )?;
+    assert!(!has_matching_proxy_usage_log(&conn, &key)?);
+
+    // 多级前缀（如 cpa/antigravity/gemini-3.8-flash-high）同样与最后一个 '/' 之后的模型对齐
+    conn.execute(
+        "UPDATE proxy_request_logs SET model = ?1, request_model = ?1 WHERE request_id = ?2",
+        params![
+            "cpa/antigravity/gemini-3.8-flash-high",
+            "codex-proxy-prefix"
+        ],
+    )?;
+    assert!(has_matching_proxy_usage_log(&conn, &key)?);
+    assert!(should_skip_session_insert(
+        &conn,
+        "codex-session-prefix",
+        &key
+    )?);
+
+    // 模型名不同则不误伤
+    let mut different_model = key;
+    different_model.model = "gemini-2.5-pro";
+    assert!(!has_matching_proxy_usage_log(&conn, &different_model)?);
+
+    Ok(())
+}
+
+#[test]
+fn test_effective_filter_dedups_codex_prefix_model() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let conn = lock_conn!(db.conn);
+    insert_usage_log(
+        &conn,
+        "codex-proxy-prefix",
+        "codex",
+        "provider-cpa",
+        "antigravity/gemini-3.8-flash-high",
+        "proxy",
+        1_000,
+        2_341,
+        228,
+        116_000,
+        0,
+        200,
+        "0.08",
+    )?;
+    conn.execute(
+        "UPDATE proxy_request_logs SET request_model = ?1 WHERE request_id = ?2",
+        params!["antigravity/gemini-3.8-flash-high", "codex-proxy-prefix"],
+    )?;
+    insert_usage_log(
+        &conn,
+        "codex-session-prefix",
+        "codex",
+        "_codex_session",
+        "gemini-3.8-flash-high",
+        "codex_session",
+        1_001,
+        2_341,
+        228,
+        116_000,
+        0,
+        200,
+        "0.08",
+    )?;
+
+    let filter = effective_usage_log_filter("l");
+    let sql =
+        format!("SELECT request_id FROM proxy_request_logs l WHERE {filter} ORDER BY request_id");
+    let request_ids = conn
+        .prepare(&sql)?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(request_ids, vec!["codex-proxy-prefix".to_string()]);
+
+    // range filter (JOIN 路径) 同样正确去重
+    let range_filter = effective_usage_log_filter_for_range(&conn, "l", None, None)?;
+    let range_sql = format!(
+        "SELECT request_id FROM proxy_request_logs l WHERE {range_filter} ORDER BY request_id"
+    );
+    let range_ids = conn
+        .prepare(&range_sql)?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(range_ids, vec!["codex-proxy-prefix".to_string()]);
+
+    // 多级前缀在单行过滤与 range JOIN 中也能正确去重
+    conn.execute(
+        "UPDATE proxy_request_logs SET model = ?1, request_model = ?1 WHERE request_id = ?2",
+        params![
+            "cpa/antigravity/gemini-3.8-flash-high",
+            "codex-proxy-prefix"
+        ],
+    )?;
+    let filter = effective_usage_log_filter("l");
+    let sql =
+        format!("SELECT request_id FROM proxy_request_logs l WHERE {filter} ORDER BY request_id");
+    let request_ids = conn
+        .prepare(&sql)?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(request_ids, vec!["codex-proxy-prefix".to_string()]);
+
+    let range_filter = effective_usage_log_filter_for_range(&conn, "l", None, None)?;
+    let range_sql = format!(
+        "SELECT request_id FROM proxy_request_logs l WHERE {range_filter} ORDER BY request_id"
+    );
+    let range_ids = conn
+        .prepare(&range_sql)?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(range_ids, vec!["codex-proxy-prefix".to_string()]);
+
+    // 当代理的 model 被上游路由改写、依赖多级 request_model 回退去重时，单行过滤与 range JOIN 同样正确去重
+    conn.execute(
+        "UPDATE proxy_request_logs SET model = ?1, request_model = ?2 WHERE request_id = ?3",
+        params![
+            "upstream-routed-model",
+            "cpa/antigravity/gemini-3.8-flash-high",
+            "codex-proxy-prefix"
+        ],
+    )?;
+    let filter = effective_usage_log_filter("l");
+    let sql =
+        format!("SELECT request_id FROM proxy_request_logs l WHERE {filter} ORDER BY request_id");
+    let request_ids = conn
+        .prepare(&sql)?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(request_ids, vec!["codex-proxy-prefix".to_string()]);
+
+    let range_filter = effective_usage_log_filter_for_range(&conn, "l", None, None)?;
+    let range_sql = format!(
+        "SELECT request_id FROM proxy_request_logs l WHERE {range_filter} ORDER BY request_id"
+    );
+    let range_ids = conn
+        .prepare(&range_sql)?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(range_ids, vec!["codex-proxy-prefix".to_string()]);
+
+    Ok(())
+}
+
+#[test]
+fn test_request_logs_report_fresh_input_like_the_summary() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    {
+        let conn = lock_conn!(db.conn);
+        for (request_id, app_type) in [
+            ("codex-legacy", "codex"),
+            ("codex-total", "codex"),
+            ("claude", "claude"),
+        ] {
+            insert_usage_log(
+                &conn,
+                request_id,
+                app_type,
+                "p1",
+                "test-model",
+                "proxy",
+                1000,
+                1000,
+                50,
+                300,
+                600,
+                200,
+                "0.01",
+            )?;
+        }
+        conn.execute(
+            "UPDATE proxy_request_logs
+             SET input_token_semantics = ?1
+             WHERE request_id = 'codex-total'",
+            [INPUT_TOKEN_SEMANTICS_TOTAL],
+        )?;
+    }
+
+    let logs = db.get_request_logs(&LogFilters::default(), 0, 10)?;
+    let fresh: HashMap<&str, u32> = logs
+        .data
+        .iter()
+        .map(|log| (log.request_id.as_str(), log.fresh_input_tokens))
+        .collect();
+    assert_eq!(
+        fresh,
+        HashMap::from([
+            ("codex-legacy", 700),
+            ("codex-total", 100),
+            ("claude", 1000)
+        ])
+    );
+    let summary = db.get_usage_summary(None, None, None, None, None)?;
+    assert_eq!(
+        fresh.values().map(|&tokens| u64::from(tokens)).sum::<u64>(),
+        summary.total_input_tokens
+    );
+
+    let detail = db
+        .get_request_detail("codex-total")?
+        .expect("codex-total row");
+    assert_eq!(
+        serde_json::to_value(&detail).unwrap()["freshInputTokens"],
+        100
+    );
+    Ok(())
+}
+
+/// 上游在 `test_effective_usage_dedup_prefers_proxy_for_session_sources` 里加的断言（Web 没有
+/// 那个用例）：各供应商 / 各模型命中率的分子分母加起来等于指标卡。
+#[test]
+fn test_provider_and_model_cache_hit_parts_add_up_to_summary() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    {
+        let conn = lock_conn!(db.conn);
+        // Claude：输入不含缓存；Codex（旧语义）：输入含命中
+        insert_usage_log(
+            &conn,
+            "claude-1",
+            "claude",
+            "p1",
+            "claude-sonnet-4-6",
+            "proxy",
+            1000,
+            100,
+            10,
+            50,
+            20,
+            200,
+            "0.01",
+        )?;
+        insert_usage_log(
+            &conn, "codex-1", "codex", "p2", "gpt-5", "proxy", 1001, 300, 10, 40, 0, 200, "0.01",
+        )?;
+    }
+
+    let summary = db.get_usage_summary(None, None, None, None, None)?;
+    let cacheable = summary.total_input_tokens
+        + summary.total_cache_creation_tokens
+        + summary.total_cache_read_tokens;
+    assert_eq!(summary.total_cache_read_tokens, 90);
+    assert_eq!(cacheable, 100 + 20 + 50 + 260 + 40);
+
+    let provider_stats = db.get_provider_stats(None, None, None, None, None)?;
+    assert_eq!(
+        provider_stats
+            .iter()
+            .map(|stat| stat.cache_read_tokens)
+            .sum::<u64>(),
+        summary.total_cache_read_tokens
+    );
+    assert_eq!(
+        provider_stats
+            .iter()
+            .map(|stat| stat.cacheable_input_tokens)
+            .sum::<u64>(),
+        cacheable
+    );
+
+    let model_stats = db.get_model_stats(None, None, None, None, None)?;
+    assert_eq!(
+        model_stats
+            .iter()
+            .map(|stat| stat.cache_read_tokens)
+            .sum::<u64>(),
+        summary.total_cache_read_tokens
+    );
+    assert_eq!(
+        model_stats
+            .iter()
+            .map(|stat| stat.cacheable_input_tokens)
+            .sum::<u64>(),
+        cacheable
+    );
+    Ok(())
+}
+
+#[test]
+fn selection_median_matches_sort_for_duplicates_and_extreme_values() {
+    for len in 1..100 {
+        let input: Vec<_> = (0..len)
+            .map(|i| ((i * 7919 + len * 13) % 37) as u64)
+            .collect();
+        let mut sorted = input.clone();
+        sorted.sort_unstable();
+        let middle = len / 2;
+        let expected = if len % 2 == 0 {
+            (sorted[middle - 1] + sorted[middle]) / 2
+        } else {
+            sorted[middle]
+        };
+        assert_eq!(select_median(&mut input.clone()), expected);
+    }
+    assert_eq!(select_median(&mut [u64::MAX, u64::MAX - 2]), u64::MAX - 1);
+}
+
+/// 上游 `app_and_pricing_filters_use_matching_indexes` 的定价部分：Web 还没有 `UsageFilter`
+/// （`f9b40c01` 未迁），应用筛选走索引那一半不适用。
+#[test]
+fn pricing_nocase_lookup_uses_matching_index() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let conn = lock_conn!(db.conn);
+    let plan: String = conn.query_row(
+        "EXPLAIN QUERY PLAN SELECT input_cost_per_million FROM model_pricing WHERE model_id = ? COLLATE NOCASE",
+        ["GPT-5"],
+        |row| row.get(3),
+    )?;
+    assert!(plan.contains("idx_model_pricing_nocase"), "{plan}");
+    Ok(())
+}
+
+/// 上游 `pricing_snapshot_matches_sql_and_refreshes_after_mutations` 的 SQL 部分：
+/// 前缀匹配转义 `_` / `%`，大小写变体按 rowid 取第一条。`PricingCatalog` 快照在 Web 没有
+/// 使用方（推理档位合并随 `933cba13` 余项推迟），不迁。
+#[test]
+fn pricing_sql_lookup_escapes_like_wildcards_and_breaks_ties_by_rowid() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let conn = lock_conn!(db.conn);
+    conn.execute("INSERT INTO model_pricing (model_id, display_name, input_cost_per_million, output_cost_per_million) VALUES ('gpt-under_score-a', 'test', '1', '2'), ('gpt-underXscore-b', 'test', '3', '4'), ('gpt-50%-a', 'test', '5', '6'), ('gpt-500-a', 'test', '7', '8')", [])?;
+    // Preserve the original rowid tie break when a user has case variants.
+    conn.execute("INSERT INTO model_pricing (model_id, display_name, input_cost_per_million, output_cost_per_million) VALUES ('gpt-CASE-a', 'test', '11', '12'), ('GPT-case-A', 'test', '13', '14')", [])?;
+    assert_eq!(
+        query_model_pricing_exact(&conn, "gpt-case-a")?.unwrap().0,
+        "11"
+    );
+    for (base, expected) in [("gpt-under_score", "1"), ("gpt-50%", "5")] {
+        let row = query_model_pricing_prefix(&conn, base)?.unwrap();
+        assert_eq!(row.0, expected);
+    }
     Ok(())
 }

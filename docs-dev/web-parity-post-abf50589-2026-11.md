@@ -49,11 +49,11 @@
 | 批次 | 范围 | 提交数 | 待迁移 | 已有 | 不适用 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- |
 | R | 同源文件的结构重构 / 测试整理 | 70 | 69 | 1 | 0 | 进行中（R1、R2a 完成；R2a-2 做 4 项（`f9e40d4f` 只做了 proxy 标志一段，其余 DAO 待续）；R2c 做 7 项、推迟 5 项；R2d 做 3 项、`cfe78474` 做了代理 / 故障转移一段，`8f465ebd` 未开始；R2e 续做 `f9e40d4f`：settings 配置片段、prompts、failover、proxy 全部改完，只剩 providers；R2e-2 改完 providers，`f9e40d4f` 已迁移；R2b-1 做工具管理 6 项：`3bd8b457`、`57d17960`、`f4ef3eba` 已迁移，`06e7d4d5` 部分迁移，`26831d4e`、`176bb05e` 推迟；R2b-2 做 7 项全部已迁移：`26831d4e`、`176bb05e`、`06e7d4d5`、`0f5c767d`、`01e68a44`、`5fd8300f`、`c8b5481d`（tray 一段不适用）） |
-| A | 代理 / 协议转换 | 53 | 51 | 2 | 0 | 进行中（A1 完成 11 项，`4151bc33` 经补迁 A-650（上游 `650905af`）后已迁移；A2 完成 13 项、A3 完成 12 项，全部已迁移） |
-| B | 用量 / 价格 | 43 | 42 | 1 | 0 | 进行中（B1 完成 12 项；B2 完成 13 项：已迁移 12、部分迁移 1（`933cba13` 推理档位合并等 `f9b40c01`）） |
-| C | 供应商 / 预设 / 深链 / 配置写入 | 57 | 55 | 2 | 0 | 进行中（C1 完成 15 项预设 / 深链 / 文案，全部已迁移；C2 做 14 项 Codex / Claude 配置写入：已迁移 11、部分迁移 2，`9bc68243` 推迟仍待迁移；C3 完成 10 项，全部已迁移；另有不对应上游的 S1 / S2（删除赞助标记、邀请与注册页链接换官网）） |
+| A | 代理 / 协议转换 | 53 | 51 | 2 | 0 | 进行中（A1 完成 11 项，`4151bc33` 经补迁 A-650（上游 `650905af`）后已迁移；A2 完成 13 项、A3 完成 12 项，全部已迁移；A4 做 15 项：已迁移 10，推迟 5（`fcff029c`、`4e10bd85`、`83a3161f`、`6da092fa`、`c18f4b0a`，各自单独成批）） |
+| B | 用量 / 价格 | 43 | 42 | 1 | 0 | 完成（B1 完成 12 项；B2 完成 13 项：已迁移 12、部分迁移 1（`933cba13` 推理档位合并等 `f9b40c01`）；B3 做 17 项：已迁移 16（含合并时改判的 `aaf6ee96`）、部分迁移 1（`3b08b116` 余项等 `f9b40c01`）） |
+| C | 供应商 / 预设 / 深链 / 配置写入 | 57 | 55 | 2 | 0 | 进行中（C1 完成 15 项预设 / 深链 / 文案，全部已迁移；C2 做 14 项 Codex / Claude 配置写入：已迁移 11、部分迁移 2，`9bc68243` 推迟仍待迁移；C3 完成 10 项，全部已迁移；C4 完成 `9bc68243`；C5 做 16 项：已迁移 10、部分迁移 1（`eaa1fffa` 只补用例）、推迟 5（`d0e47b2d` + `49e82664`、`761b4c02`、`fca6b1bb` + `52497306`，各自单独成批）；另有不对应上游的 S1 / S2（删除赞助标记、邀请与注册页链接换官网）） |
 | D | 账号与额度 | 40 | 36 | 0 | 4 | 进行中（D1 完成 11 项，另带 R 批的 `8dc7c704` 夹具；D2 做 11 项：已迁移 8，`9431a6bc`、`37e3eabf`、`e809b9fd` 推迟仍待迁移） |
-| E | Skills / MCP / 同步 / 备份 / 安全 | 32 | 31 | 0 | 1 | 进行中（E1 做 13 项：已迁移 11、改判已有 1（`bdbc9604`），`df5069cf` 推迟到 GitLab / Gitea / 私有仓库令牌之后；顺带修了 Web 自 `9b5091003` 起「更新仓库 Skill 清空文件」的回归） |
+| E | Skills / MCP / 同步 / 备份 / 安全 | 32 | 31 | 0 | 1 | 进行中（E1 做 13 项：已迁移 11、改判已有 1（`bdbc9604`），`df5069cf` 推迟到 GitLab / Gitea / 私有仓库令牌之后；顺带修了 Web 自 `9b5091003` 起「更新仓库 Skill 清空文件」的回归；E3 做 19 项：已迁移 13、部分迁移 1（`a02c3a16`）、改判已有 1（`9a9b9c03`）、推迟 4（GitLab / Gitea / 私有令牌 / 发现优化，单独成批）） |
 | F | 会话管理 | 16 | 15 | 1 | 0 | 完成（F1 做 15 项，全部已迁移；另 1 项原判已有） |
 | G | 应用页 / 工具 / 环境 / 终端 / 设置 | 30 | 28 | 1 | 1 | 完成（G1 完成 16 项应用页工具探测 / 升级 / 环境变量 / 终端，全部已迁移；G2 做 12 项：已迁移 9、部分迁移 2（`3b7a7ed9`、`3cf5865c`，余下部分随 C5 / H）、改判已有 1（`65cd7ac8`）） |
 | H | Plugins 页 | 9 | 9 | 0 | 0 | 未开始 |
@@ -79,6 +79,14 @@
 - Web 没有 S3 同步（只有 WebDAV），S3 相关提交不适用，混有 WebDAV 的部分只迁 WebDAV。
 - 2026-11-30 用户定下：agy 跟上游 `9f387c2e` 改为不冒充官方 OAuth 客户端（添加账号开终端 `agy /login`，额度读 `agy -p /usage`）；VS Code Copilot 联动 `0d7f6e37` 要迁，开关默认关。
 - 2026-12-01 用户定下删除赞助标记：预设不写 `isPartner`；`partnerPromotionKey` 只留 Gemini 识别用的 `"google-official"` / `"packycode"`（后端 `gemini_auth.rs`、`agy_direct.rs` 与前端 `GeminiFormFields` 靠它们识别官方卡与 PackyCode）；删除 `providerForm.partnerPromotion` 推广文案。同日又定邀请 / 推广链接一律换成官网地址：预设链接去掉 `aff`、`ref`、`invitecode`、`code`、`promo`、`utm*`、`channel`、`ch`、`source`、`from` 等参数，只剩注册邀请页的 `apiKeyUrl` 删掉（退回 `websiteUrl`），`websiteUrl` 是注册页的换官网首页。以后迁入预设照此处理。执行见第 6 节「批次 S1」。
+- 2026-12-02 用户定下的流程与取舍：
+  - 提速：分身只跑快检查（`cargo check`、相关模块的 `cargo test` 过滤、相关 vitest 文件、类型检查、格式检查），全量测试只由协调者在 main 上跑；同时开 3 个分身，每批 15–20 项；台账合并冲突允许用脚本按行解（`%TEMP%\ccscripts\ledger_merge.py`，每行谁相对共同祖先改过取谁）；执行记录原样追加进第 6 节。
+  - 迁移期间不跑 Docker 严格检查，整轮迁完后在本地跑 CI 时一起跑；最低 Rust 版本从 1.88 升到 1.96（与本机工具链一致，`3f37eac04`）。
+  - Windows 会把后台命令行进程压到低频（普通优先级下单核慢 10–20 倍），复核期间后台运行 `%TEMP%\ccscripts\boost-dev-procs.ps1` 把开发进程调到 AboveNormal，迁移结束停掉。
+  - S2 的 `presetApiKeyLinkUrl`（有 `apiKeyUrl` 不看类别）与 C3 顺带迁入的 `2781d40e`（OMO 部分）、`c7dceb80`（`model_fetch` 部分）接受。
+  - A4 顺手补的「启动时应用数据库里保存的全局出站代理」保留；Web 缺上游 `ActiveConnectionGuard`（上游 `206125b4e`，不在本轮台账）在本轮末尾单独成批补（约 30 个调用点）；A4 推迟的 `6da092fa` / `c18f4b0a`（Copilot Fusion Auto）另排一批。
+  - C4 / C5：Grok Build 重新添加已有官方卡且带全局设置改动时仍提示「已添加」、旧代理接管入口也写墓碑，接受。
+  - E3：`9f1c1bb5` 在 Docker 下「同容器用容器主机名访问自己的代理会被拦、需配置代理客户端主机名」接受，留到最后 Docker 检查实测；推迟的 GitLab / Gitea / 私有令牌 / 发现优化四项单独成批，令牌存储照平台凭据取舍（Windows / macOS 系统凭据库，Linux 无 Secret Service 时退回 0600 文件，不进日志、不回前端、不进 WebDAV 同步）。
 - 待用户确认的项见第 6 节执行记录开头。
 
 ## 5. 提交矩阵
@@ -1214,3 +1222,167 @@ S1、C2、G1、F1 四批合入 main 后跑 `pnpm verify:docker -- verify`（`rus
 - 分身验证：`cargo check --locked --lib --tests` 与 `--bin` 无警告，15 个改动 Rust 文件 rustfmt 干净；`pnpm typecheck` 通过，34 个改动前端文件 Prettier 干净；本批引起的三类前端用例问题（i18n 预置空资源包被补成中文、`backgroundTaskNotice` 依赖插值正文、`DropdownMenu` 满载时超过 200ms 锁）已修。`cargo test` 被内存保护中止、前端全量在内存压力下超时，分身没有提交，由协调者提交为分支上的 `d9d089e9c`。
 - 未做的检查：浏览器验收（IP 检测面板、连通性检查提示、后台任务提示、语言包按需加载后的首屏与切换语言）；没有 `pnpm build` 核对分块；`#[cfg(unix)]` 限定的用例（`anchored_upgrade` 4 条、`linux_terminal_candidates_include_system_launchers`）本机编译不到，留给整轮最后的 Docker 检查；没有联网实测 icanhazip / ipify / ipwho.is。
 - 协调者合入：在 main（S2 + C3 `cc543be1b`、Rust 1.96 升级 `3f37eac04` 之后）上 `git cherry-pick -n d9d089e9c`，三处冲突：`src/hooks/useSettingsForm.ts` 取 G2 的 `normalizeSettings` 结构、把 S2 加的 `preserveCodexOfficialAuthOnSwitch` 默认值补进去；`tests/hooks/useSettingsForm.test.tsx` 取 G2 的用例并保留 S2 的「读回已存的 true」一条；台账第 5 节与 F1 相邻行两处，按行保留各自批次的版本。核对 468 行、`bad rows: 0`。复核（`CARGO_JOBS=8`）：`cargo check` 两项无警告；`cargo test --locked --lib` 4231 通过、1 失败——Web 自有用例 `pi_lifecycle_metadata_matches_pinned_distribution` 断言 Pi 没有官方更新命令，与 `d07f86ef` 冲突，按上游改为 `Some("update")`，`tool_lifecycle_command` 57 项重跑通过；`pnpm typecheck` 通过；`pnpm test:unit` 291 个文件、3162 个用例全部通过，用时 95 秒。本次复核同时覆盖了 Rust 1.96 升级。
+
+### 2026-12-02 批次 A4（代理 / 协议转换 / Copilot Auto 路由，A 批剩余 15 项：`fe99cae4`、`b7d2ad94`、`43a825fc`、`32773e88`、`fcff029c`、`4e10bd85`、`83a3161f`、`8162adb3`、`e8eb86d3`、`bf4cc69f`、`46726137`、`6da092fa`、`c18f4b0a`、`4eba7b37`、`5eeac32c`）
+
+- 起点：复用 worktree `.claude/worktrees/agent-a112d195bdb49fe40`，`git switch -c batch-A4 wave4-base`（`20dc34dd1`，main + S2/C3 + Rust 1.96 + G2）。
+- 处置：已迁移 10（`5eeac32c`、`46726137`、`4eba7b37`、`b7d2ad94`、`32773e88`、`8162adb3`、`43a825fc`、`fe99cae4`、`bf4cc69f`、`e8eb86d3`），推迟 5 项仍记待迁移（`fcff029c` 纯性能、与 Web forward() 结构冲突多；`4e10bd85` WAL + read_cache，需改备份 / WebDAV 并做 Docker 实测；`83a3161f` 上游连接池，`--3way` 试套 4 处冲突后已还原；`6da092fa` Copilot Auto 本体，约 4400 行且前端表单在并行 C 批区域；`c18f4b0a` 依赖 `6da092fa`）。逐项见第 5 节。
+- 做法：
+  - `git apply -p2 --directory=backend` 干净套用：`b7d2ad94`（transform_responses 主文件与 tests.rs）、`32773e88`（privacy_filter 三个文件）。
+  - `git apply -C2`：`46726137`（先用编辑工具给 Web `thinking_optimizer.rs` 补上与上游改前相同的一行文档注释，再套整份补丁）、`4eba7b37`。
+  - `git apply --3way`：`8162adb3`（`transform_gemini.rs` / `tests.rs` 干净；`gemini_shadow.rs` 一处冲突用编辑工具解决，保留 Web 的 `.write().expect(...)`，之后 `git reset -q -- backend/src/proxy/providers/` 清掉索引里的未合并状态，只动索引）。
+  - `83a3161f` 试 `git apply --3way` 后放弃：先把 `hyper_client.rs`、`proxy/mod.rs` 复制到临时目录备份，冲突后 `git reset -q --` 这三个路径、从备份拷回、删掉新出现的 `upstream_pool.rs`，`git status` 确认与试套前一致。
+  - `fe99cae4` 前端：`git apply --include='src/lib/*' --include='tests/*'` 套 `sessions.ts` 与 `sessionsQuery.test.tsx`；`SessionReader.tsx` 用编辑工具（Web 的 toast 导入不同，补丁套不上）。
+  - rustfmt：`src/proxy/forwarder.rs`、`src/mode/controller.rs`、`src/mode/controller_tests.rs` 用 rustfmt 格式化一次；`--check` 报出的差异全部在本批新写的行里（HEAD 版本这些文件 rustfmt 干净），格式化后 `git diff` 无本批以外的行变化。
+  - 其余全部用编辑工具：`5eeac32c`、`43a825fc`、`fe99cae4` 后端、`bf4cc69f`、`e8eb86d3`、台账。补丁只放临时目录 `ccparity/a4/`，未进仓库。
+- 与上游的差异（详见第 5 节各行）：
+  - `43a825fc`：Web 没有 `send.rs`，抽出 `upstream_header_timeout` 自由函数；reqwest 分支一并改成上游当时已有的「流式整请求 24 小时、首包超时包住等响应头」（Web 原来流式也按非流式 600 秒总超时）。hyper 用例改为直接驱动 `hyper_client::send_request`。
+  - `fe99cae4`：Web 不解压 Codex 请求体，解压上限与 zstd 炸弹用例不适用；Web 没有 `https_only()` / `no_redirect_for_url()`；WindowControls、更新器不适用。**任务要求的「给两个透传流函数补 `connection_guard`」没做**：Web 根本没有上游 `ActiveConnectionGuard`（上游旧提交 `206125b4e` 引入，不在本轮台账），`ProxyStatus.active_connections` 在 Web 从未加减（`server.rs` 停服务时等它归零的循环因此形同虚设），补它要贯穿 forwarder → handlers → response_processor 约 30 个调用点，需要协调者 / 用户决定是否单列。
+  - `bf4cc69f`：`no_redirect` 的代际懒缓存做成上游最终形态，等于顺带做了 B 批 `aaf6ee96` 的 http_client 部分（那一行未改）。新发现的 Web 缺口一并补上：启动时从没把数据库里保存的全局出站代理应用到 HTTP 客户端，现在 `run_web_server_with_options` 里调用 `init_global_outbound_proxy`（同上游 GP-005～008，配置无效时清掉并退回直连）。
+  - `e8eb86d3`：按 Web 结构接（`Database.route_revisions`、`commit_target` / 开关 / 旧路径 `switch_proxy_target` 加一、`RequestContext` 取版本号、`record_failover` 核对版本与开关、`set_auto_failover_enabled` 在切换锁内先切 P1 再写开关、拆出 `switch_proxy_target_locked`）。上游两条模拟上游集成用例改写为直接验函数的 `stale_failover_results_cannot_override_a_manual_route_or_a_disabled_toggle`。
+  - `5eeac32c`：Web 用例是逐条函数，按上游表改写；上游 forwarder 的 Auto 用例改动不适用。
+- 越界说明：`e8eb86d3` 改了 `services/proxy.rs`（`switch_proxy_target` 拆锁）、`web_server.rs`、`database/`、`mode/`，都不在 C 批声明区域；没有动 `src/components/providers/forms/`、`src/config/*Presets*`、`backend/src/services/provider/`、`claude_direct` / `claude_editor`。`database/dao/skills.rs`、`services/session_usage_dsh.rs` 两处测试里的 `Database { .. }` 字面量补了 `route_revisions` 字段。
+- 用例：本批新增 Rust 用例按函数计（+ 新增 / − 删除）：`5eeac32c` +5 −3、`46726137` +2、`b7d2ad94` +7、`32773e88` +5、`8162adb3` +13、`43a825fc` +2、`fe99cae4` +1（handlers 413）、`bf4cc69f` +1 −1（no_redirect 缓存替换 `test_upstream_proxy_for_skips_loopback`）、`e8eb86d3` +1（另改写 1 条），净增 33；前端 +1（`sessionsQuery.test.tsx`）。
+- 验证（快检查，`backend`，cargo 全部 `-j 4`）：
+  - `cargo check --locked --lib --tests` 与 `cargo check --locked --bin cc-switch-web` 无警告。
+  - `cargo test --locked --lib -j 4 -- proxy:: mode:: database:: commands::global_proxy web_server`（PATH 去掉 `~/.bun/bin` 与 `Programs/OpenAI/Codex/bin`）：2072 项通过、0 失败、4 项忽略、2202 项被过滤，一次跑通（162.55s）。
+  - 改动的 Rust 文件 `rustfmt --check --edition 2021` 干净（rustfmt 格式化在测试之后，只改换行，未重跑测试）。
+  - 前端：`pnpm typecheck` 通过；`npx vitest run tests/lib/sessionsQuery.test.tsx tests/components/SessionReader.test.tsx` 2 个文件 48 项通过；3 个改动的前端文件 `npx prettier --check` 干净。
+  - 含中文的改动文件与台账无 U+FFFD；`ledger_check` 输出 `bad rows: 0`。
+- 未做：全量 `cargo test --lib` 与全量 vitest（按并行规则由协调者在 main 上跑）；Docker Linux 检查；没有用真实上游验证（hyper 流式首包超时、全局代理切换、故障转移写回竞态、Gemini 长工具历史签名、GPT-6.2 前缀缓存）。
+
+### 2026-12-02 批次 B3（用量 / 价格：跨源去重剥模型前缀、Gemini 会话墓碑与原地更新、定价索引与单次扫描中位数、Codex 缓存写入与后端新增输入、供应商 / 模型命中率、并行扫描共享游标、Kimi 1.5、Codex 旧 fork 恢复、热力图月份标签、TPS 语义首字与上限、应用筛选按侧栏顺序、Claude 回复按 requestRef 计时、models.dev 筛选宽度、日期范围整天、Pi 大文件流式导入，17 项）
+
+**处置统计**：已迁移 15（`c131f68e`、`fc665e81`、`1159383d`、`a9b43b89`、`23b937b2`、`a09a99d7`、`f08abf96`、`34734871`、`a48f9d6e`、`d4290287`、`7fe93085`、`9967927c`、`ac248929`、`69e4995d`、`80b6a003`），部分迁移 2（`3b08b116`、`aaf6ee96`，见下）。无改判。逐项见第 5 节。
+
+**做法**
+
+- 起点：复用 worktree `agent-a85ef71ba51f6afc4`，`git switch -c batch-B3 wave4-base`（`20dc34dd1`），未用 `git stash`，没有 reset / rebase / merge。
+- 顺序：先前端小项 `ac248929`、`a48f9d6e`、`69e4995d`、`7fe93085`，再 `usage_stats` 一组（`c131f68e` → `3b08b116` + `aaf6ee96` 中位数部分 → `1159383d` → `a9b43b89`），再会话导入一组（`fc665e81` → `23b937b2` + `a09a99d7` → `f08abf96` → `34734871` → `80b6a003` → `9967927c`），最后 `d4290287`。
+- `usage_stats.rs` 的上游补丁大多建在 `f9b40c01`（`UsageFilter`，Web 未迁）与内联测试之上，主体 hunk 能套的用 `git apply` 套，套不上的按行为用编辑工具改；上游内联测试在 Web 已移到 `usage_stats/tests.rs`，新用例按顶层缩进写入。
+- `fc665e81`：`--3way` 试过，Web 的 `session_usage_gemini.rs` 比上游前像落后 `0a9e1575` 等多处，合出来冲突太碎，撤回（`git checkout HEAD --` 该文件）改为编辑工具按上游最终版重写 `insert_gemini_session_entry`，成本列仍用 Web 的定价查询 + `CostCalculator`；用例 hunk 单独切出 `git apply`。
+- `23b937b2`：`git apply --reject` 套（WorkBuddy 文件排除），被拒的 7 处（`session_usage.rs` 的 `sync_all_unlocked` 与 `load_sync_cursors` 签名、Copilot / OpenCode 入口拆分、agy / Copilot / DSH / Kimi / Gemini 的导入行与预取行）手工合，`.rej` 已删。保留 Web 的步骤顺序与 `LAST_SCAN_FINISHED`。
+- `3b08b116` 推迟的两段：应用筛选保留裸列走索引（上游改在 `UsageFilter::push_to`，Web 筛选散在十几处）、`PricingCatalog` 定价快照（只服务推理档位合并，Web 没有使用方）——都等 `f9b40c01`（及 `933cba13` 余项）迁完再补。
+- `aaf6ee96` 推迟的一段：`proxy/http_client.rs` 次要客户端懒初始化，这些客户端由 `fe99cae4`（A 批，未迁）引入，Web 还没有。
+- `d4290287`：`response_processor.rs` 补丁原样套上；`handlers.rs` Web 只有 Claude 转换一处转换流收集器，手工改为 `new_for_converted_stream`（另两处上游 Codex 转换分支 Web 没有）。这是本批唯一碰 `proxy/` 的地方（`response_processor.rs` 主体 + 2 个新用例、`handlers.rs` 1 行），与并行的 A4 合并时请留意。
+
+**命令行机械操作**（用户允许的三类）
+
+- `git apply` 套用上游补丁（后端均 `-p2 --directory=backend`）：
+  - 整份原样套上：`a48f9d6e`、`69e4995d`、`34734871`、`80b6a003`、`a09a99d7`；`f08abf96` 的 `session_usage_kimi.rs`；`d4290287` 的 `response_processor.rs`、`usage_stats.rs`、`usage_stats/tests.rs` 与前端 `format.ts`、`RequestDetailPanel.tsx`、`usageFormat.test.ts`、zh / en / ja；`1159383d` 的 `RequestLogTable.tsx` 与 zh / en / ja；`a9b43b89` 的 `ModelStatsTable.tsx`、`ProviderStatsTable.tsx`、`statsColumns.tsx`、`src/types/usage.ts`、`UsageDashboard.smoke.test.tsx`；`fc665e81` 的 `usage_rollup.rs`。
+  - 切出部分 hunk（用不进仓库的临时命令 awk 按 hunk 切补丁文件）：`fc665e81` 的 Gemini 用例 hunk；`a9b43b89` 的 `usage_stats.rs` 前 11 个 hunk（`-C1`）。
+  - `--reject`：`23b937b2`（7 处被拒，见上）、`f08abf96` 的 `session_usage.rs`（1 处注释被拒）、`9967927c`（3 处被拒：`MessageTiming` 初始化、调用点、测试辅助）；`.rej` 均手工合后删除。
+  - `--3way`：`c131f68e`、`fc665e81` 各试一次，结果把上游内联测试整块带进来 / 冲突太碎，均 `git checkout HEAD --` 撤回该文件（并 `git reset -q` 清索引），改用编辑工具。
+- 内联测试搬到单独文件：`c131f68e` 的 3 个用例从补丁取出、去掉一层缩进后追加到 `usage_stats/tests.rs`（awk + sed 生成临时文件，`cat >>` 追加）。
+- rustfmt：格式化 `session_usage_copilot.rs`、`session_usage_dsh.rs`、`session_usage_kimi.rs`（手工合的导入行折行）与 `usage_stats/tests.rs`（本批新写的用例）；格式化前确认差异只在本批改动处。
+- 其余改动（`usage_stats.rs` 的去重 SQL、中位数、定价 SQL、新增输入三处 SELECT、模型命中率取列，`schema.rs` 索引，`session_usage_gemini.rs`，`session_usage.rs` 的并行步骤与 requestRef，各导入器签名，`handlers.rs` 1 行，前端 `UsageDashboard.tsx`、`ModelsDevPickerDialog.tsx`、`RequestDetailPanel.tsx`、`src/types/usage.ts` 等，全部用例改写与新文件，台账）均用 Edit / Write。
+
+**与上游的差异**
+
+- 新文案只加 zh / en / ja。
+- Web 没有上游的 `tests/components/RequestDetailPanel.test.tsx`、`RequestLogTable.test.tsx`、`ProviderStatsTable.test.tsx`、`tests/types/usage.test.ts`：详情面板用例（新增输入、突发吐出）写进已有的 `RequestDetailPanel.pricingModel.test.tsx`；新建 `tests/components/RequestLogTable.freshInput.test.ts`（日志表新增输入 / 命中率的等价断言，测 `getRequestCacheHitRate`）、`tests/components/ProviderStatsTable.test.tsx`（只迁命中率一条）、`tests/types/usage.test.ts`（`KNOWN_APP_TYPES` 顺序、`getCacheWriteAvailability` / `omitsCacheWrites`）。
+- `a9b43b89`：上游「分子分母之和等于指标卡」断言所在的 `test_effective_usage_dedup_prefers_proxy_for_session_sources` Web 没有，另写 `test_provider_and_model_cache_hit_parts_add_up_to_summary`。
+- `7fe93085`：用例里的 WorkBuddy / CodeBuddy 换成 Copilot CLI。
+- `9967927c`：Web 会话导入没有思考块首字估算，重发用例的 thinking 块换成普通首块、去掉首字断言。
+- `d4290287`：新用例用 Web 4 参数的 `create_logged_passthrough_stream`（上游 `_with_terminal_hook` 多出的两个参数属未迁的 `fe99cae4` 等）。
+- `fc665e81`：成本列未用 `cost_columns`（`0a9e1575` 未迁）；Gemini 游标仍秒级。
+- `f08abf96`：上游 `docs/kimi-code-integration-zh.md` 不适用。
+
+**验证**（只跑快检查；PATH 去掉 `~/.bun/bin` 与 `Programs/OpenAI/Codex/bin`）
+
+- 后端（worktree 自己的 `backend/target`，`-j 4`）：`cargo check --locked --lib --tests` 与 `cargo check --locked --bin cc-switch-web` 均无警告。
+- `cargo test --locked --lib -j 4 -- services::session_usage services::usage_stats services::sql_helpers database proxy::response_processor proxy::handlers proxy::usage`：645 通过、0 失败、7 忽略（其余 3635 项被过滤）。过程中分段跑过 `services::usage_stats services::session_usage_gemini database::dao::usage_rollup`（79 通过）与 `services::session_usage services::usage_stats database`（463、489 通过），均 0 失败。
+- 改动的 19 个 Rust 文件 `rustfmt --check --edition 2021` 干净。
+- 前端：`pnpm typecheck` 通过；`npx vitest run` 11 个文件（`tests/types/usage.test.ts`、`tests/components/ProviderStatsTable.test.tsx`、`RequestLogTable.freshInput.test.ts`、`UsageHeatmap.monthLabels.test.ts`、`RequestDetailPanel.pricingModel.test.tsx`、`UsageDashboard.smoke.test.tsx`、`UsageDashboard.test.tsx`、`UsageDateRangePicker.test.tsx`、`usageFormat.test.ts`、`requestLogColumns.test.ts`、`RequestLogColumnsMenu.test.tsx`）103 个用例全部通过；改动的 ts / tsx / json 文件 `npx prettier --check` 干净。`ProviderForm.presetRows.golden.test.tsx.snap` 未被跑到、无变化。
+- 含中文的改动文件与台账检查无 U+FFFD；台账 `ledger_check.py`：`bad rows: 0`。
+
+**未做的检查**：未跑全量 `cargo test --lib` / 全量 vitest（按并行规则由协调者在 main 上跑）；没有用真实 Claude / Gemini / Kimi 1.5 / Pi / Codex fork 数据回放；没有启动 Web 界面目测命中率列、筛选顺序、热力图月份与日期选择；并行扫描在真实数据目录下的耗时未实测；Docker Linux 严格检查未跑（`sync_agy_usage` 的 cfg 放宽对 Linux 编译应无影响）。
+
+### 2026-12-02 批次 C4（Claude 热切换空值墓碑 `9bc68243`，1 项）
+
+- 起点：worktree `agent-a1c3a21ca70b5cb70`，分支 `batch-C4-C5`，建在 `wave4-base`（`20dc34dd1`，main 上 S2 + C3、Rust 1.96 升级之后再加批次 G2）。没有用 `git stash`，没有 merge / rebase / reset。
+- 处置：已迁移 1（`9bc68243`）。
+- 做法：
+  - 上游补丁导出到 `%TEMP%\ccparity\c4c5\9bc68243.patch`。`live/project/claude.rs` 整份 `git apply -p2 --directory=backend` 干净套上（`CLAUDE_HOT_UNSET_ENV` / `CLAUDE_HOT_UNSET_EXCLUSIVE_ENV`、`with_tombstones`、`tombstone_keys`、`tombstone_sweep` 与 4 条用例）；`live/patch/json.rs`、`services/provider/claude_direct.rs` 用 `--reject` 套，被拒的两块（json 的 `remove_or_blank` / `has_value` 插入点上下文因 Web 多一行 `#[allow(dead_code)]` 对不上；claude_direct 的 `use` 块因 Web 多引 `state::{self, …, Written}`）用编辑工具按上游补上，`.rej` 删除。
+  - `claude_editor::write_live`：Web 版多了 `recorded_target` / `previous_projection`，手改：算 `op_name`，`key_fields` 经 `claude_direct::for_live`，写前 `note_tombstones`、写后 `after_live_write`。
+  - Web 的 `claude_direct::run` 与上游一致，墓碑逻辑原样；Web 的旧代理接管入口 `apply_settings`（`op::APPLY`）和上游的 APPLY 一样带墓碑，`mode::controller` 的 `op::DETACH`（关闭服务时分离）不带。
+  - 启动 / 退出：`web_server.rs` 在 `recover_on_startup` 之后调 `resume_tombstone_sweep()`；关闭时 `detach_all` 成功后 `spawn_blocking(finish_tombstones_before_exit)` 再返回（刚写的最多等 3 秒，从写墓碑时算）；`detach_all` 失败、重新监听的分支不删。
+  - 记录文件 `claude-tombstones.json` 在 `DeviceStore::for_device()`，Web 上就是 Web 数据目录（默认 `~/.cc-switch-web`），不是上游的 `~/.cc-switch`。
+  - Web 没有链接整个库的集成测试（上游 `tests/golden/util.rs`、`tests/provider_service.rs` 的改动不适用），`settle_claude_tombstones` 与 `take_scheduled` 改为 `#[cfg(test)]`，不在 `lib.rs` 再导出（否则非测试构建有两条 dead_code 警告）。
+  - Web 自有用例按新行为改：`claude_runtime_tests` 的 `switching_preserves_globals_and_removes_only_owned_exclusive_values`（两处：先断言撤掉的键是空串，再 `settle_tombstones` 后比对）与 `proxy_writes_and_restore_preserve_global_edits`、`common_config_tests::claude_switch_freezes_legacy_snippet_and_does_not_backfill`、`services::proxy::tests::switch_proxy_target_updates_claude_live_model_aliases`（先断言 `ANTHROPIC_MODEL` 为空串再落定）。上游 `mode/controller.rs` 的 `settled_bytes` 测试改动与 `services/provider/mod.rs` 那条用例 Web 没有对应用例。
+- 命令行机械操作：`git show 9bc68243 --output=…` 导出补丁；`git apply -p2 --directory=backend --include=backend/src/live/project/claude.rs`；`git apply --reject -p2 --directory=backend --include=…json.rs --include=…claude_direct.rs`；`rm` 两个 `.rej`。未用 rustfmt / Prettier 改写文件。其余改动全部用编辑工具。
+- 与上游的差异：见上（记录文件位置、测试专用函数只在 `#[cfg(test)]`、关闭流程接在 `web_server.rs`、撤回失败时不删）。
+- 快检查（`backend`，`-j 4`，PATH 去掉 `~/.bun/bin` 与 `Programs/OpenAI/Codex/bin`）：
+  - `cargo check --locked --lib --tests`、`cargo check --locked --bin cc-switch-web` 无警告。
+  - `cargo test --locked --lib -- live:: services::provider mode:: web_server services::proxy commands:: claude`：改用例前 418 通过 / 4 失败（即上面 4 条 Web 用例，行为变化所致）；改后同一组过滤 954 项中 953 通过、1 失败——`commands::tool_management::tool_lifecycle_command::tests::pi_lifecycle_metadata_matches_pinned_distribution`（`official_update_args` 期望 `None` 实为 `Some("update")`），本批没碰工具文件，是起点 `wave4-base` 上已有的失败，留给协调者核对。
+  - `cargo test --locked --lib -- claude_direct::tests tombstone`：18 通过（含上游迁来的 16 条）；`claude_runtime_tests` 7/7 通过。
+  - 改动的 8 个 Rust 文件 `rustfmt --check --edition 2021` 干净。
+  - 台账 `ledger_check.py`：`bad rows: 0`。
+- 未做的检查：全量 `cargo test`（按并行规则由协调者跑）；没有用真实 Claude Code 会话实测热切换后空串生效与 10 秒后删除；没有实测 Ctrl+C 关闭服务时的等待。
+- 提交：分支 `batch-C4-C5` 上的 `e9032f5e0`。
+
+### 2026-12-02 批次 C5（供应商 / 配置写入：`d0e47b2d`、`4a1369f2`、`23c57e8d`、`761b4c02`、`e9bb11fa`、`fca6b1bb`、`8d1c5d83`、`52497306`、`b989bd6e`、`49e82664`、`18744a32`、`eaa1fffa`、`0d7f6e37`、`bb1b58a5`、`d187cc0e`、`27d10621`，16 项；另补 G2 留下的 `3b7a7ed9` Hermes meta 拆分）
+
+- 起点：同一 worktree、同一分支，接在 C4 提交 `e9032f5e0` 之后。
+- 处置统计：已迁移 10（`4a1369f2`、`23c57e8d`、`e9bb11fa`、`8d1c5d83`、`b989bd6e`、`18744a32`、`0d7f6e37`、`bb1b58a5`、`d187cc0e`、`27d10621`）；部分迁移 1（`eaa1fffa`）；推迟 5（`d0e47b2d`、`49e82664`、`761b4c02`、`fca6b1bb`、`52497306`，保持待迁移）。`3b7a7ed9` 补做 Hermes meta 拆分，处置仍为部分迁移（托盘不适用、`useSettingsQuery` 拆文件未做）。
+- 做法（逐项见第 5 节）：
+  - 干净套上的：`23c57e8d`（含用例）、`18744a32`（后端 + 表单 + 用例）、`0d7f6e37` 的 `copilot_vscode.rs` / `targets.rs` / `tests.rs` / `jsonc_document.rs` 与前端新文件、`3b7a7ed9` 的 `hermesProviderMeta.ts` / `hermesProviderPresets.ts`、`4a1369f2` 的用例。
+  - `--reject` 后手补：`bb1b58a5`（`env_value` 插入点、用例）、`d187cc0e`（`use` 与用例）、`8d1c5d83`（`claude_plugin.rs` 按上游重写，保留 Web 原子写入）、`0d7f6e37` 的 `copilot_config.rs` 两处 `let result =` 与 `settings.rs` 字段（Web 的 `AppSettings` 结构不同，只加 `copilot_vscode` 一个字段）。
+  - 全手改：`4a1369f2`、`e9bb11fa`、`27d10621`、`b989bd6e`、`eaa1fffa` 与 `0d7f6e37` 的 Web 接法（HTTP 路由 `GET /api/copilot/vscode/targets`、`GET /api/copilot/vscode/sync-status`、`POST /api/copilot/vscode/sync`；运行时客户端 `core.ts` / `web.ts`；`save_settings_internal` 经 `save_vscode_settings`；`App.tsx` 挂提示；msw 处理器；toast 由上游的 `@/lib/toast` 换成 Web 的 `sonner`；`CopilotVscodeSettings.test.tsx` 去掉 Web 没有的托盘设置字段；`config::resolve_symlink_target` 改 `pub(crate)` 供 `copilot_vscode.rs` 用）。
+  - `b989bd6e` 的 Web 额外改动：Web 的 `sync_current_to_live` 原来遇到第一家累加式应用失败就 `?` 中断（其余应用、MCP、Skill 都不做），改为把累加式失败按 `provider/<app>: …` 收集、其余照做后一并上报，才能满足上游用例「写完其余、点名失败」。切换式应用仍按 Web 原样 `?`。OMO / OMO Slim 跳过放在全量同步循环里（上游在 `write_live_for_state`），不影响切换 / 编辑路径。
+  - `3b7a7ed9`：`ProviderList.tsx` 改从 `@/config/hermesProviderMeta` 引；`tests/hooks/useHermesFormState.test.tsx` 原来从 presets 引 `isHermesReadOnlyProvider`（上游已不再从 presets 导出），改从 meta 引。
+  - 文案只加 / 删 zh / en / ja；Copilot VS Code 联动三语说明改写为「CC Switch 服务端所在机器」上的 VS Code。
+- 推迟原因（详见台账）：`d0e47b2d` 与 `49e82664` 是同一处编辑弹窗结构改动（常驻弹窗 + 编辑 store + 会话令牌），Web 结构不同，建议合成一批；`761b4c02`（28 个文件的文件锁与 panic 回滚）和 `fca6b1bb`（57 个文件、含 A 批区域的 `proxy/provider_router.rs`）各自单独成批；`52497306` 依赖 `fca6b1bb`。
+- 越界说明：`eaa1fffa` 的 `transform_responses` 用例在 `backend/src/proxy/`（A 批区域），没有动，留给 A 批或协调者。`0d7f6e37` 只做 Copilot 配置文件联动，没有碰代理侧路由。改了 `backend/src/services/proxy.rs` 的一条测试（C4），不在 `backend/src/proxy/` 目录内。
+- 命令行机械操作：`git show <hash> --output=%TEMP%\ccparity\c4c5\<hash>.patch` 导出补丁；`git apply`（`-p2 --directory=backend --include=…`，前端 `--include=src/… --include=tests/…`）套 `23c57e8d`、`18744a32`、`0d7f6e37`（新文件与 `jsonc_document.rs`）、`3b7a7ed9`（两个 Hermes 配置文件）、`4a1369f2` 用例；`git apply --reject` 套 `bb1b58a5`、`d187cc0e`、`8d1c5d83`、`0d7f6e37`（`copilot_config.rs`、`settings.rs`），`.rej` 处理完 `rm`；`rustfmt --edition 2021` 格式化 `mode/controller_tests.rs`、`services/provider/opencode_tests.rs`（只动了本批新增的用例，文件其余部分原本就干净）。其余全部用编辑工具。
+- 与上游的差异：见上；另 `bb1b58a5` 的上游集成用例、`0d7f6e37` 的 `docs/copilot-vscode-sync-zh.md` 与 `localeParity.test.ts`（Web 没有）未迁；`27d10621` 的 Grok Build 在带 `editorSave` 时仍提示「已添加」（Web 会把表单改动保存到已有官方卡）。
+- 快检查：
+  - 后端（`-j 4`，PATH 去掉 `~/.bun/bin` 与 `Programs/OpenAI/Codex/bin`）：`cargo check --locked --lib --tests`、`cargo check --locked --bin cc-switch-web` 无警告。`cargo test --locked --lib -- services::provider mode:: live:: gemini_config openclaw_config claude_plugin copilot dsh_config jsonc_document commands::settings settings:: web_server`：755 通过、0 失败、1 忽略。过程中单独跑过 `copilot_vscode copilot_config jsonc_document commands::settings settings::` 88/88、`opencode_tests proxy_mode_refuses` 15/15（首轮 2 条失败已修：Web 的 Hermes 卡要带 `name`、Web 代理模式拒绝官方卡的错误文本不同；另删掉一条与 Web 已有 `desktop_direct_mode_refuses_cards_that_need_routing` 重复的用例）。改动与新增的 Rust 文件 `rustfmt --check --edition 2021` 干净。
+  - 前端：`pnpm typecheck` 通过（中途修了 `useHermesFormState.test.tsx` 的引用与 `CopilotVscodeSettings.test.tsx` 的托盘字段）。`npx vitest run --cache=false` 跑 `ProviderList`、`providerPresentation`、`useAddProviderMutation`、`OpenCodeFormFields`、`backendConstants`、`useHermesFormState`、`CopilotVscodeSettings`、`useCopilotVscodeSyncStatus`、`SettingsDialog`、`useSettingsForm` 10 个文件 157/157 通过。改动与新增的前端文件 `npx prettier --check` 干净。快照文件没有变化。
+  - 台账 `ledger_check.py`：`bad rows: 0`；第 5 节只改了 C4 / C5 这 17 行与 `3b7a7ed9` 行。含中文的改动文件无 U+FFFD。
+- 未做的检查：全量 `cargo test` / `vitest`（由协调者跑）；`pnpm build` 核对首屏不再带 presets 分块；浏览器里没有实际打开 VS Code 联动开关（本机有没有 VS Code Profile 未验证）、Copilot 官方卡合组、Hermes 删除、官方卡重复添加提示；`#[cfg(unix)]` 限定用例本机编译不到。
+- 提交：分支 `batch-C4-C5` 上的 `28a835b9f`。
+
+### 2026-12-02 批次 E3（Skills / MCP / 同步 / 备份 / 安全，E 批剩余 19 项：`8c76bfe1`、`d3970527`、`0ec969ca`、`9a9b9c03`、`dbc7eb71`、`8cb33413`、`ef9467ad`、`8df00603`、`f346fb64`、`b1d7598d`、`31575905`、`dce5608b`、`9f1c1bb5`、`fd7e7697`、`d010759e`、`d2bb4c8d`、`a02c3a16`、`dc5145da`、`df5069cf`）
+
+- 起点：复用 worktree `.claude/worktrees/agent-a112d195bdb49fe40`，`git switch -c batch-E3 9ca3f6839`（main，含 G2 与 A4）。
+- 处置：已迁移 13（`8c76bfe1`、`d3970527`、`0ec969ca`、`8df00603`、`f346fb64`、`b1d7598d`、`31575905`、`dce5608b`、`9f1c1bb5`、`fd7e7697`、`d010759e`、`d2bb4c8d`、`dc5145da`）、部分迁移 1（`a02c3a16`，Hermes 部分不适用）、已有 1（`9a9b9c03`，改判，只迁用例）、待迁移 4（`dbc7eb71`、`8cb33413`、`ef9467ad`、`df5069cf` 推迟）。逐项见第 5 节。
+- 顺序：文案与一两行的小项（`8df00603`、`d3970527`、`0ec969ca`、`dc5145da`、`a02c3a16`）→ 锁中毒（`9a9b9c03`、`8c76bfe1`）→ 导入 / 同步 / 备份（`fd7e7697`、`d010759e`、`31575905`、`f346fb64`）→ 安全（`9f1c1bb5`、`d2bb4c8d`、`b1d7598d`、`dce5608b`）；Skills 仓库平台四项评估后推迟。
+- 做法（命令行机械操作，均属用户允许的三类）：
+  - `git apply -p2 --directory=backend`：`d3970527`、`31575905`、`9f1c1bb5` 整份干净套入；`dc5145da` 原样套入（前端，不加前缀参数）。
+  - `git apply -p2 --directory=backend --3way`：
+    - `d010759e`：一处冲突（`restore_skills_zip` 可见性），用编辑工具保留 Web 的 `pub(super)`，之后 `git reset -q -- <文件>` 清掉索引里的未合并状态。
+    - `f346fb64` 后端（`--include='backend/src/*'`）与 `d2bb4c8d` 后端：因工作区已有本批改动，3-way 要求索引与工作区一致，先 `git add` 这几个文件、套用后立即 `git reset -q --` 还原索引（只动索引，不提交）。`f346fb64` 的 `backup.rs` 两处冲突用编辑工具解决；`d2bb4c8d` 的 `hyper_client.rs` 3-way 把上游整段测试模块当冲突带进来，`git checkout HEAD -- backend/src/proxy/hyper_client.rs` 还原后改为手工迁移（该文件此前未改过，还原不丢本批内容）。
+  - `git apply --include='src/components/*'`：`f346fb64` 的 `BackupListSection.tsx`、`SettingsPage.tsx`；`types.ts` 与三语用编辑工具。
+  - `git apply -p2 --directory=backend --recount`：`dce5608b` 的 `usage_script.rs` 只取测试段那一个 hunk（用 sed / awk 从补丁里截出到临时目录 `ccparity/e3/dce-usage-tests.patch`，补丁文件不进仓库）。
+  - Prettier：`src/components/deeplink/DeepLinkImportDialog.tsx`、`src/lib/deeplink/importer.ts`、`tests/components/DeepLinkImportDialog.test.tsx`、`tests/lib/deeplinkImport.test.ts` 各格式化一次（HEAD 版本四个文件 Prettier 干净，差异只在本批新写的行）。
+  - 其余全部用编辑工具（含 `0ec969ca`、`8c76bfe1`、`9a9b9c03` 用例、`fd7e7697`、`a02c3a16`、`b1d7598d`、`dce5608b` 非测试部分、`d2bb4c8d` 的 `hyper_client.rs` 与 `deeplinkRisk.ts`、三语、台账）。上游补丁只放临时目录 `ccparity/e3/`。
+- 与上游的差异（详见第 5 节各行）：
+  - `0ec969ca`：Web 没有 `sync_protocol.rs`，`transport_failure_reason` 放在 `services/webdav.rs`，用例也在那里；S3 不适用。
+  - `9a9b9c03`：Web 已在 R2c 改为 `lock_recover`，改判已有；上游两条用例依赖 `in_isolated_process`（Web 没有），改为进程内直接跑，同文件旧用例两处 `BATCHES.lock().unwrap()` 改成 `lock_recover()` 以免被毒化标记连累。
+  - `8c76bfe1`：Web proxy DAO 只有 3 处直接加锁（上游 5 处）；用例去掉 Web 没有的两个 DAO。
+  - `31575905`：体积上限常量指向 `services::webdav_sync::MAX_SYNC_ARTIFACT_BYTES`（可见性 `pub(super)` → `pub(crate)`）。
+  - `f346fb64`：Web 的 `lock_backup_file_operations()` 返回 Result，新代码与 3 个用例补 `?`；`effective_backup_max_total_bytes` 读 Web 的 `settings_store()`。
+  - `fd7e7697`：Web 已用后端 `warning`，只补 `errorMessage` 与面板显示；用例改写为上传导入形式。
+  - `b1d7598d`：Web 的 MCP 深链在前端导入，上游后端校验移植到 `importer.ts` 的 `validateDeeplinkMcpSpec`（不放在通用 upsert，免得误伤 MCP 表单手工配置）；确认框改的是 Web 的 `DeepLinkImportDialog.tsx`。
+  - `dce5608b`：Web 原来没有 `no_redirect_for_url`，新增（本机直连不跟随重定向客户端 + A4 的 `no_redirect` 缓存）；Web 服务自身监听也登记进活跃监听器表，用量脚本请求 Web 端口同样被拒（台账原说明要求）；深链 `usageBaseUrl` 校验在前端 `parser.ts`。
+  - `9f1c1bb5`：用例用 Web 的 `new_test_proxy`。Docker 场景只做了推断、未实测（见第 5 节该行）：同容器内用容器主机名访问自身代理会被拦，要配置代理客户端主机名。
+  - `d2bb4c8d`：`hyper_client.rs` 手工迁移（Web 的 `connect_via_proxy` 少一次 flush，上下文不同）；`deeplinkRisk.ts` 只加行为，Web 原有的 shell 判断保留。
+  - `a02c3a16`：Hermes 部分不适用。
+- 越界说明：`dce5608b` 改了 `proxy/http_client.rs`（新增监听器表与 `no_redirect_for_url`，未动已有函数）、`proxy/upstream_guard.rs` 与 `proxy/mod.rs`（可见性）、`proxy/server.rs`（启动时登记监听器）、`web_server.rs`（登记 Web 监听，一处）；`9f1c1bb5` 改 `proxy/browser_guard.rs` 与 `proxy/server.rs` accept 循环；`d2bb4c8d` 改 `proxy/hyper_client.rs` 的 `connect_via_proxy`；`8c76bfe1` 改 `database/mod.rs` 的 `lock_conn!` 宏（所有 DAO 共用，行为只在锁中毒时不同）。没有动 `services/provider/`、`src/components/providers/`、`services/usage*`、用量前端。
+- 推迟：`dbc7eb71`（GitLab，约 960 行 / 26 文件，含 schema 迁移）、`8cb33413`（Gitea / Forgejo，依赖前者）、`ef9467ad`（私有仓库按主机令牌，约 1700 行，依赖前两者；存储按 brief 取舍：Windows / macOS 系统凭据库，Linux 容器无 Secret Service 时退回 0600 索引文件，令牌不进日志、不回前端、不进 WebDAV）、`df5069cf`（发现流量与 HEAD 分支，依赖以上三项）。四项合计约 5400 行，建议单列一批按顺序连续做。
+- 用例（按函数 / it 计）：Rust 新增 `0ec969ca` 1、`9a9b9c03` 2、`8c76bfe1` 3、`9f1c1bb5` 1（另 `browser_guard` 补丁自带的用例改动）、`d2bb4c8d` 2（`hyper_client`）+ 补丁自带的 `backup/tests.rs` 用例与 1 个 unix 权限用例、`31575905` / `f346fb64` 补丁自带的 `backup/tests.rs` 用例、`dce5608b` 6、`a02c3a16` 改名 1；`d010759e` 新用例在 `#[cfg(unix)]` 下。前端新增：`deeplinkRisk.test.ts` 6、`deeplinkImport.test.ts` 18（`it.each`）+ 2、`DeepLinkImportDialog.test.tsx` 5（含 `it.each` 4）、`useImportExport.test.tsx` 1、`ImportExportSection.test.tsx` 1，`dc5145da` 补丁自带 `McpFormModal` / `mcpDraft` 用例。
+- 验证（快检查，`backend` 下 cargo 全部 `-j 4`）：
+  - `cargo check --locked --lib --tests` 与 `cargo check --locked --bin cc-switch-web` 无警告。
+  - `cargo test --locked --lib -j 4 -- database:: services::webdav services::mcp_connectivity services::dsh_account mcp::opencode proxy::browser_guard proxy::server proxy::hyper_client proxy::http_client proxy::upstream_guard usage_script settings::`（PATH 去掉 `~/.bun/bin` 与 `Programs/OpenAI/Codex/bin`）：287 项通过、0 失败、4 项忽略、4015 项被过滤，一次跑通（31.65s）。（中途在 `dce5608b` 之前用前 7 个过滤跑过一次：219 通过、0 失败、4 忽略。）
+  - 改动的 20 个 Rust 文件 `rustfmt --check --edition 2021` 干净。
+  - 前端：`pnpm typecheck` 通过；`npx vitest run tests/utils/deeplinkRisk.test.ts tests/utils/deeplinkSecurity.test.ts tests/lib/deeplinkImport.test.ts tests/components/DeepLinkImportDialog.test.tsx tests/hooks/useImportExport.test.tsx tests/components/ImportExportSection.test.tsx tests/components/McpFormModal.test.tsx tests/components/mcpDraft.test.ts tests/components/SettingsDialog.test.tsx tests/integration/SettingsDialog.test.tsx`：10 个文件、185 项全部通过；改动的前端文件 `npx prettier --check` 干净；`ProviderForm.presetRows` 快照未变。
+  - 含中文的改动文件与台账无 U+FFFD；`ledger_check` 输出 `bad rows: 0`。
+- 未做：全量 `cargo test --lib` 与全量 vitest（按并行规则由协调者在 main 上跑）；Docker Linux 检查（`#[cfg(unix)]` 用例：`d010759e` 权限位、`d2bb4c8d` 数据库 0600，本机 Windows 不编译）；`9f1c1bb5` 的 Docker 端口映射 / host 网络 / 同容器主机名三种场景没有实测；浏览器验收（备份大小上限下拉、MCP 深链确认框新行、用量地址风险提示、导入部分成功面板）没做；用量脚本防重定向与自转发没有用真实端点测。
+
+### 2026-12-02 第四波合入与复核（协调者：A4、B3、C4、C5、E3）
+
+- 三个分身并行（A4、C4 + C5 从临时起点 `wave4-base` = main + G2 开工，B3 同；E3 从合入 A4 后的 main 开工），各自只跑快检查、在分支上提交；协调者逐个 `git cherry-pick` 到 main：A4 `9ca3f6839`（无冲突）、B3 `95f6318ea`、C4 `548a851c3`（无冲突）、C5 `30bef7ae2`、E3 `2f8dedda9`。B3 / C5 / E3 只有台账第 5 节相邻行冲突（各 3–4 处），B3 那次手工按行合，C5、E3 用 `ledger_merge.py` 按行解；每次核对 468 行、顺序与 `commits.tsv` 一致、`bad rows: 0`。
+- 合并时改判：`aaf6ee96` 的 `proxy/http_client.rs` 一段已随 A4 的 `bf4cc69f` 做完（`no_redirect` 客户端按代际懒建），连同 B3 的 `MedianKey` 改判已迁移。
+- 复核（`CARGO_JOBS=6`，三个分身同时在编译）：A4 + B3 合入后 `cargo test --locked --lib` 4307 通过 / 0 失败 / 13 忽略，vitest 295 个文件 / 3188 个用例全过；C4 + C5 合入后 4370 / 0 / 13，297 个文件 / 3207 个用例；E3 合入后 4398 / 0 / 13，298 个文件 / 3248 个用例。`cargo check` lib / tests / bin 每次都无警告，`pnpm typecheck` 通过。
+- 五批执行记录由分身写在 `%TEMP%\ccparity\records\`，协调者原样追加到本节（命令行追加，用户允许的机械操作）。

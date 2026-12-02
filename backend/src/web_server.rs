@@ -5175,6 +5175,8 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
     let access_key = WebAccessKey::from_env()?;
     let db = Arc::new(Database::init().map_err(|e| format!("database init failed: {e}"))?);
     crate::mode::operation::recover_on_startup(db.as_ref());
+    // 上次退出或崩溃前没来得及删的 Claude 空值墓碑（切换时给开着的会话写的）接着删
+    crate::services::provider::claude_direct::resume_tombstone_sweep();
     match db.init_default_skill_repos() {
         Ok(count) if count > 0 => {
             log::info!("startup initialized {count} default skill repositories");
@@ -5940,7 +5942,16 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
             .await;
         // 请求排空后撤回客户端。失败时恢复 Web 入口和正在运行的路由，供修正配置后重试退出。
         match crate::mode::controller::detach_all(&app_state).await {
-            Ok(()) => return result.map_err(|e| format!("server error: {e}")),
+            Ok(()) => {
+                // 切换后几秒内退出：给开着的 Claude Code 会话写的空值墓碑现在删掉（刚写的最多
+                // 等 3 秒，这 3 秒从写入墓碑时算，撤回客户端、停代理花的时间也算在内），不留到
+                // 下次启动；删不掉也无害，下次启动接着删。
+                let _ = tokio::task::spawn_blocking(
+                    crate::services::provider::claude_direct::finish_tombstones_before_exit,
+                )
+                .await;
+                return result.map_err(|e| format!("server error: {e}"));
+            }
             Err(error) => {
                 log::error!("退出已取消，撤回客户端配置失败: {error}；请修正配置后重试");
                 listener = tokio::net::TcpListener::bind(bind_addr)

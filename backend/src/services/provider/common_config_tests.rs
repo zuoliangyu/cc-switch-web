@@ -89,6 +89,8 @@ fn claude_switch_freezes_legacy_snippet_and_does_not_backfill() {
         .unwrap()
         .unwrap();
     assert_eq!(saved.settings_config, a.settings_config);
+    // 切走时撤掉的凭据、模型先写成空串，几秒后再删：落定后再比对
+    super::claude_direct::settle_tombstones();
     let next: Value =
         crate::config::read_json_file(&crate::config::get_claude_settings_path()).unwrap();
     assert_eq!(

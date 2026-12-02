@@ -3918,6 +3918,14 @@ base_url = \"https://old.example/v1\"
             .await
             .expect("switch proxy target");
 
+        // 换路由撤掉的模型先写成空串（开着的会话跟着丢掉旧值），几秒后再删
+        let live = service.read_claude_live().expect("read live config");
+        assert_env_str(
+            live["env"].as_object().expect("live env"),
+            "ANTHROPIC_MODEL",
+            Some(""),
+        );
+        crate::services::provider::claude_direct::settle_tombstones();
         let live = service.read_claude_live().expect("read live config");
         assert_eq!(
             live.get("permissions"),

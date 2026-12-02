@@ -129,6 +129,9 @@ fn switching_preserves_globals_and_removes_only_owned_exclusive_values() {
     live["env"]["ENABLE_TOOL_SEARCH"] = json!("user-custom");
     write_live(&live);
     ProviderService::switch(state, AppType::Claude, "b").unwrap();
+    // 上一家带进来的独有字段先写成空串（开着的会话跟着丢掉），几秒后再删
+    assert_eq!(read_live()["env"]["CLAUDE_CODE_DISABLE_ARTIFACT"], "");
+    super::claude_direct::settle_tombstones();
     let live = read_live();
     assert_eq!(live["env"]["ENABLE_TOOL_SEARCH"], "user-custom");
     assert!(live["env"].get("CLAUDE_CODE_DISABLE_ARTIFACT").is_none());
@@ -147,6 +150,8 @@ fn switching_preserves_globals_and_removes_only_owned_exclusive_values() {
     official.category = Some("official".into());
     state.db.save_provider(&AppType::Claude, &official).unwrap();
     ProviderService::switch(state, AppType::Claude, "official").unwrap();
+    assert_eq!(read_live()["env"]["ANTHROPIC_AUTH_TOKEN"], "");
+    super::claude_direct::settle_tombstones();
     assert!(read_live()["env"].get("ANTHROPIC_AUTH_TOKEN").is_none());
     assert_eq!(read_live()["env"]["DEBUG"], "1");
 }
@@ -259,6 +264,7 @@ fn proxy_writes_and_restore_preserve_global_edits() {
     write_live(&json!({"theme":"dark"}));
     super::claude_direct::apply_settings(&state.db, &direct).unwrap();
     super::claude_direct::apply_settings(&state.db, &json!({"env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:15721","ANTHROPIC_AUTH_TOKEN":"PROXY_MANAGED","ENABLE_TOOL_SEARCH":"false"}})).unwrap();
+    super::claude_direct::settle_tombstones();
     assert!(read_live()["env"]
         .get("CLAUDE_CODE_DISABLE_ARTIFACT")
         .is_none());
@@ -266,6 +272,7 @@ fn proxy_writes_and_restore_preserve_global_edits() {
     live["theme"] = json!("light");
     write_live(&live);
     super::claude_direct::apply_settings(&state.db, &direct).unwrap();
+    super::claude_direct::settle_tombstones();
     assert_eq!(read_live()["theme"], "light");
     assert!(read_live()["env"].get("ENABLE_TOOL_SEARCH").is_none());
     assert_eq!(read_live()["env"]["ANTHROPIC_AUTH_TOKEN"], "real-key");

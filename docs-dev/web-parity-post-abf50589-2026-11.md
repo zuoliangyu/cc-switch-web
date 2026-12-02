@@ -1122,3 +1122,13 @@
 
 **未做的检查**：没有在浏览器里手动试会话页（Codex 对话分组、章节、Antigravity 删除与 ACP 会话、正文搜索失败重试与取消）；没有用真实 OpenCode 2.4、Antigravity / T3 Code 数据冒烟；没有在 Windows 宿主之外实际执行 omp 恢复命令；Docker Linux 严格检查未跑。
 - 协调者合入：在 main（S1、C2、G1 之后）上 `git cherry-pick` 为 `1071a5edc`；台账第 5 节与 G1 相邻行冲突一处（`92f61db1` 与 `5adff00c` / `2ccbfe2b` / `d910a92d`），按行保留各自批次的版本，核对 468 行、顺序与上游一致、F1 15 行与 G1 16 行都在、`bad rows: 0`。复核（`CARGO_JOBS=6`）：`cargo check --locked --lib --tests` 与 `--bin cc-switch-web` 无警告，`cargo test --locked --lib` 4213 项通过、0 失败、13 项忽略；`pnpm typecheck` 通过，`pnpm test:unit` 283 个文件、3080 个用例全部通过。
+
+### 2026-12-02 Docker Linux 严格检查（S1 / C2 / G1 / F1 合入后）
+
+S1、C2、G1、F1 四批合入 main 后跑 `pnpm verify:docker -- verify`（`rust:1.88-bookworm`，即 MSRV；警告即错误；容器内以 root 运行）。本机复核（更新的工具链、Windows）发现不了的两处问题，修正提交为 `ca25df456`：
+
+- **F1 迁来的 Antigravity 删除用了 Rust 1.89 才稳定的 API**：`backend/src/session_manager/providers/agy.rs` 里上游代码调用 `File::try_lock` / `File::lock`，并用 `#[allow(clippy::incompatible_msrv)]` 压掉了提示，1.88 编不过（第一次检查失败）。改为手写的非阻塞独占锁 `try_lock_file`：Unix 用 `libc::flock(LOCK_EX | LOCK_NB)`，Windows 用 `LockFileEx(LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY)`，删掉两处 allow；`backend/Cargo.toml` 的 windows-sys 加 `Win32_System_IO` 特性（`Cargo.lock` 不变）。以后批次遇到文件锁直接复用它（已写进派活说明的验证一节）。
+- **E1 加的 `services::skill::tests::migrate_storage_reports_skills_an_app_could_not_relink`（Unix 专有）在 root 下失败**：用例把 Claude 的 skills 目录设成 0555 造「重链失败」，root 不受目录权限限制，重链照样成功（第二次检查里两个 `cargo check --all-targets` 已通过，`cargo test` 卡在这条）。改为设只读后先试写一个探针文件，写得进去说明权限不生效，恢复权限并跳过。
+- 第三次检查（修正后）全部通过：前端 `pnpm check`、vite 严格构建（无警告）、vitest，Linux 与 `x86_64-pc-windows-gnu` 的 `cargo check --locked --all-targets` 都通过、无警告；`cargo test --locked` 4265 项通过、0 失败、13 项忽略，上面那条 Skill 用例在 root 下走跳过分支。前端几步与两次 `cargo check` 源码同上次被叫停那一轮一致，命中构建缓存。
+- 本机 Windows：`cargo check --locked --lib --tests` 无警告，`agy_delete` 相关两条用例通过。
+- 以后每一波合完都跑一次这项检查。

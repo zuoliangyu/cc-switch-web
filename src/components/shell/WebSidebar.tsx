@@ -10,6 +10,7 @@ import {
   Menu,
   Network,
   PanelLeftClose,
+  Puzzle,
   Settings,
 } from "lucide-react";
 import type { AppId } from "@/lib/api";
@@ -34,6 +35,7 @@ export type GlobalView =
   | "providers"
   | "mcp"
   | "skills"
+  | "plugins"
   | "prompts"
   | "universal"
   | "sessions"
@@ -240,6 +242,11 @@ export const WebSidebar = memo(function WebSidebar({
             "skills",
             "Skills",
             <SkillsIcon className="h-4 w-4 shrink-0" />,
+          )}
+          {item(
+            "plugins",
+            t("nav.plugins"),
+            <Puzzle className="h-4 w-4 shrink-0" />,
           )}
           {item(
             "prompts",

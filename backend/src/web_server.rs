@@ -4647,6 +4647,136 @@ async fn diagnose_ip(
     Ok(Json(report))
 }
 
+// ───────────── 插件页（上游 Tauri 命令 `list_installed_plugins` 等，经各应用官方 CLI） ─────────────
+
+type PluginApp = crate::services::plugin_manager::PluginApp;
+type PluginOutcome = crate::services::plugin_manager::PluginActionOutcome;
+
+#[derive(Debug, Deserialize)]
+struct PluginIdRequest {
+    id: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct PluginEnabledRequest {
+    id: String,
+    enabled: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct PluginMarketplaceSourceRequest {
+    source: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct PluginMarketplaceNameRequest {
+    name: String,
+}
+
+async fn list_installed_plugins(
+    Path(app): Path<PluginApp>,
+) -> Result<Json<Vec<crate::services::plugin_manager::PluginEntry>>, ApiError> {
+    crate::commands::list_installed_plugins(app)
+        .await
+        .map(Json)
+        .map_err(ApiError::bad_request)
+}
+
+async fn list_plugin_catalog(
+    Path(app): Path<PluginApp>,
+) -> Result<Json<Vec<crate::services::plugin_manager::PluginEntry>>, ApiError> {
+    crate::commands::list_plugin_catalog(app)
+        .await
+        .map(Json)
+        .map_err(ApiError::bad_request)
+}
+
+async fn list_plugin_marketplaces(
+    Path(app): Path<PluginApp>,
+) -> Result<Json<Vec<crate::services::plugin_manager::PluginMarketplace>>, ApiError> {
+    crate::commands::list_plugin_marketplaces(app)
+        .await
+        .map(Json)
+        .map_err(ApiError::bad_request)
+}
+
+async fn install_plugin(
+    Path(app): Path<PluginApp>,
+    Json(payload): Json<PluginIdRequest>,
+) -> Result<Json<PluginOutcome>, ApiError> {
+    crate::commands::install_plugin(app, payload.id)
+        .await
+        .map(Json)
+        .map_err(ApiError::bad_request)
+}
+
+async fn uninstall_plugin(
+    State(state): State<WebApiState>,
+    Path(app): Path<PluginApp>,
+    Json(payload): Json<PluginIdRequest>,
+) -> Result<Json<PluginOutcome>, ApiError> {
+    crate::commands::uninstall_plugin(state.app_state.db.clone(), app, payload.id)
+        .await
+        .map(Json)
+        .map_err(ApiError::bad_request)
+}
+
+async fn set_plugin_enabled(
+    State(state): State<WebApiState>,
+    Path(app): Path<PluginApp>,
+    Json(payload): Json<PluginEnabledRequest>,
+) -> Result<Json<PluginOutcome>, ApiError> {
+    crate::commands::set_plugin_enabled(
+        state.app_state.db.clone(),
+        app,
+        payload.id,
+        payload.enabled,
+    )
+    .await
+    .map(Json)
+    .map_err(ApiError::bad_request)
+}
+
+async fn update_plugin(
+    State(state): State<WebApiState>,
+    Path(app): Path<PluginApp>,
+    Json(payload): Json<PluginIdRequest>,
+) -> Result<Json<PluginOutcome>, ApiError> {
+    crate::commands::update_plugin(state.app_state.db.clone(), app, payload.id)
+        .await
+        .map(Json)
+        .map_err(ApiError::bad_request)
+}
+
+async fn add_plugin_marketplace(
+    Path(app): Path<PluginApp>,
+    Json(payload): Json<PluginMarketplaceSourceRequest>,
+) -> Result<Json<PluginOutcome>, ApiError> {
+    crate::commands::add_plugin_marketplace(app, payload.source)
+        .await
+        .map(Json)
+        .map_err(ApiError::bad_request)
+}
+
+async fn remove_plugin_marketplace(
+    Path(app): Path<PluginApp>,
+    Json(payload): Json<PluginMarketplaceNameRequest>,
+) -> Result<Json<PluginOutcome>, ApiError> {
+    crate::commands::remove_plugin_marketplace(app, payload.name)
+        .await
+        .map(Json)
+        .map_err(ApiError::bad_request)
+}
+
+async fn refresh_plugin_marketplaces(
+    Path(app): Path<PluginApp>,
+) -> Result<Json<PluginOutcome>, ApiError> {
+    crate::commands::refresh_plugin_marketplaces(app)
+        .await
+        .map(Json)
+        .map_err(ApiError::bad_request)
+}
+
 async fn update_proxy_config_for_app(
     State(state): State<WebApiState>,
     Path(app): Path<String>,
@@ -5883,6 +6013,24 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
         .route("/api/proxy/test", post(test_proxy_url))
         .route("/api/proxy/scan-local", get(scan_local_proxies))
         .route("/api/proxy/diagnose-ip", post(diagnose_ip))
+        .route("/api/plugins/:app/installed", get(list_installed_plugins))
+        .route("/api/plugins/:app/catalog", get(list_plugin_catalog))
+        .route(
+            "/api/plugins/:app/marketplaces",
+            get(list_plugin_marketplaces).post(add_plugin_marketplace),
+        )
+        .route(
+            "/api/plugins/:app/marketplaces/remove",
+            post(remove_plugin_marketplace),
+        )
+        .route(
+            "/api/plugins/:app/marketplaces/refresh",
+            post(refresh_plugin_marketplaces),
+        )
+        .route("/api/plugins/:app/install", post(install_plugin))
+        .route("/api/plugins/:app/uninstall", post(uninstall_plugin))
+        .route("/api/plugins/:app/enabled", post(set_plugin_enabled))
+        .route("/api/plugins/:app/update", post(update_plugin))
         .route(
             "/api/proxy/apps/:app/config",
             get(get_proxy_config_for_app).put(update_proxy_config_for_app),

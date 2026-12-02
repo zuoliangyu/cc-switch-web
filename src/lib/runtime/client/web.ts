@@ -2852,6 +2852,55 @@ export const manageWebTools = <T>(
   payload: Record<string, unknown>,
 ): Promise<T> => requestWithBody<T>(`/api/tools/${path}`, "POST", payload);
 
+/** 插件页的命令（上游 Tauri 命令同名），对应后端 `/api/plugins/:app/*`；CLI 跑在服务端机器上。 */
+export type WebPluginCommand =
+  | "list_installed_plugins"
+  | "list_plugin_catalog"
+  | "list_plugin_marketplaces"
+  | "install_plugin"
+  | "uninstall_plugin"
+  | "set_plugin_enabled"
+  | "update_plugin"
+  | "add_plugin_marketplace"
+  | "remove_plugin_marketplace"
+  | "refresh_plugin_marketplaces";
+
+export function invokeWebPlugins<T>(
+  command: WebPluginCommand,
+  args: Record<string, unknown>,
+): Promise<T> {
+  const base = `/api/plugins/${encodeURIComponent(String(args.app ?? ""))}`;
+  switch (command) {
+    case "list_installed_plugins":
+      return requestJson<T>(`${base}/installed`);
+    case "list_plugin_catalog":
+      return requestJson<T>(`${base}/catalog`);
+    case "list_plugin_marketplaces":
+      return requestJson<T>(`${base}/marketplaces`);
+    case "install_plugin":
+      return requestWithBody<T>(`${base}/install`, "POST", { id: args.id });
+    case "uninstall_plugin":
+      return requestWithBody<T>(`${base}/uninstall`, "POST", { id: args.id });
+    case "set_plugin_enabled":
+      return requestWithBody<T>(`${base}/enabled`, "POST", {
+        id: args.id,
+        enabled: args.enabled,
+      });
+    case "update_plugin":
+      return requestWithBody<T>(`${base}/update`, "POST", { id: args.id });
+    case "add_plugin_marketplace":
+      return requestWithBody<T>(`${base}/marketplaces`, "POST", {
+        source: args.source,
+      });
+    case "remove_plugin_marketplace":
+      return requestWithBody<T>(`${base}/marketplaces/remove`, "POST", {
+        name: args.name,
+      });
+    case "refresh_plugin_marketplaces":
+      return requestWithBody<T>(`${base}/marketplaces/refresh`, "POST", {});
+  }
+}
+
 /**
  * 打开服务端事件推送（SSE）长连接。浏览器的 EventSource 带不了 Authorization 头，
  * 所以用 fetch 读流；401 时与其他接口一样清掉访问密钥并要求重新输入。

@@ -16,6 +16,7 @@ pub(crate) mod model_pricing;
 pub(crate) mod omo;
 pub(crate) mod pi_prompt_files;
 pub(crate) mod pi_state;
+pub(crate) mod plugin_manager;
 pub(crate) mod profile;
 pub(crate) mod prompt;
 pub(crate) mod provider;

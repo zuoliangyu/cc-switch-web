@@ -41,7 +41,7 @@ import { checkAllEnvConflicts, checkEnvConflicts } from "@/lib/api/env";
 import { useProviderActions } from "@/hooks/useProviderActions";
 import { useCopilotVscodeSyncNotifications } from "@/hooks/useCopilotVscodeSyncStatus";
 import { orderAppIds } from "@/config/appConfig";
-import { APP_IDS, appHas } from "@/config/appSpecs";
+import { APP_IDS, APP_IDS_WITH, appHas } from "@/config/appSpecs";
 import { OpenTerminalDialog } from "@/components/providers/OpenTerminalDialog";
 import {
   hermesKeys,
@@ -127,6 +127,11 @@ const PromptPanel = lazy(() => import("@/components/prompts/PromptPanel"));
 const UnifiedSkillsPanel = lazy(
   () => import("@/components/skills/UnifiedSkillsPanel"),
 );
+const PluginsPage = lazy(() =>
+  import("@/components/plugins/PluginsPage").then((m) => ({
+    default: m.PluginsPage,
+  })),
+);
 const UniversalProviderPanel = lazy(() =>
   import("@/components/universal").then((m) => ({
     default: m.UniversalProviderPanel,
@@ -185,6 +190,7 @@ type View =
   | "prompts"
   | "skills"
   | "skillsDiscovery"
+  | "plugins"
   | "mcp"
   | "universal"
   | "sessions"
@@ -203,6 +209,7 @@ const PAGES_WITH_OWN_HEADER = new Set<View>([
   "mcp",
   "skills",
   "skillsDiscovery",
+  "plugins",
   "sessions",
 ]);
 const STORAGE_KEY = "cc-switch-last-app";
@@ -224,6 +231,7 @@ const VALID_VIEWS: View[] = [
   "prompts",
   "skills",
   "skillsDiscovery",
+  "plugins",
   "mcp",
   "universal",
   "sessions",
@@ -945,6 +953,13 @@ function App() {
           );
         case "mcp":
           return <UnifiedMcpPanel />;
+        case "plugins":
+          return (
+            <PluginsPage
+              apps={APP_IDS_WITH.plugins.filter((app) => visibleApps[app])}
+              initialApp={appHas(activeApp, "plugins") ? activeApp : "claude"}
+            />
+          );
         case "universal":
           return (
             <div className="px-6 pt-4">

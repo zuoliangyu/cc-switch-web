@@ -10,6 +10,7 @@ import { getDefaultAppProxyConfig } from "./defaults";
 import type { AppId } from "@/lib/api/types";
 import {
   manageWebTools,
+  invokeWebPlugins,
   getWebAppMode,
   setWebAppMode,
   setWebAggregationMember,
@@ -413,6 +414,17 @@ export async function invoke<T>(
       return manageWebTools<T>("action", args ?? {});
     case "prepare_tool_uninstall":
       return manageWebTools<T>("uninstall-plan", args ?? {});
+    case "list_installed_plugins":
+    case "list_plugin_catalog":
+    case "list_plugin_marketplaces":
+    case "install_plugin":
+    case "uninstall_plugin":
+    case "set_plugin_enabled":
+    case "update_plugin":
+    case "add_plugin_marketplace":
+    case "remove_plugin_marketplace":
+    case "refresh_plugin_marketplaces":
+      return invokeWebPlugins<T>(command, args ?? {});
     case "fetch_models_for_config":
       return (await fetchWebProviderModels(
         args?.baseUrl as string,

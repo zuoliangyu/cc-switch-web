@@ -46,7 +46,9 @@ vi.mock("@/components/providers/KimiAccountLogin", () => ({
   ),
 }));
 vi.mock("@/components/settings/auth/WorkBuddyAccountSection", () => ({
-  WorkBuddyAccountSection: () => <div data-testid="workbuddy" />,
+  WorkBuddyAccountSection: ({ helpSide }: { helpSide?: string }) => (
+    <div data-testid="workbuddy" data-help-side={helpSide} />
+  ),
 }));
 vi.mock("@/components/providers/DshAccount", () => ({
   DshAccountLogin: ({ helpSide }: { helpSide?: string }) => (
@@ -278,7 +280,8 @@ describe("AuthCenterPanel card order and visibility", () => {
       ["xai", "bottom"],
       ["kimi", "bottom"],
       ["dsh", "bottom"],
-      ["agy", "top"],
+      ["agy", "bottom"],
+      ["workbuddy", "top"],
     ]);
 
     // 拖拽排序后：Antigravity 排在最前改为向下弹，Claude 排在最后改为向上弹

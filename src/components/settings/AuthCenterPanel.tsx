@@ -139,7 +139,7 @@ const AUTH_CARDS: readonly AuthCard[] = [
     // WorkBuddy 收录服务端这台机器上桌面端登录的快照再切换
     target: "workbuddy_account",
     apps: ["workbuddy"],
-    render: () => <WorkBuddyAccountSection helpSide="top" />,
+    render: (helpSide) => <WorkBuddyAccountSection helpSide={helpSide} />,
   },
 ];
 

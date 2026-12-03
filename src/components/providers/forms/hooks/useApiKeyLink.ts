@@ -9,7 +9,7 @@ import type { OpenClawProviderPreset } from "@/config/openclawProviderPresets";
 import type { ClaudeDesktopProviderPreset } from "@/config/claudeDesktopProviderPresets";
 import type { HermesProviderPreset } from "@/config/hermesProviderPresets";
 import { extractBaseUrlForUsageDetection } from "@/config/codingPlanProviders";
-import { extractCodexBaseUrl } from "@/utils/providerConfigUtils";
+import { extractCodexBaseUrl } from "@/utils/codexConfigUtils";
 
 type PresetEntry = {
   id: string;

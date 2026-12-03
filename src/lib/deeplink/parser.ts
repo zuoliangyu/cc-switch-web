@@ -1,7 +1,7 @@
 import {
   extractCodexBaseUrl,
   extractCodexExperimentalBearerToken,
-} from "@/utils/providerConfigUtils";
+} from "@/utils/codexConfigUtils";
 import { decodeBase64Utf8 } from "@/lib/utils/base64";
 import { parse as parseToml } from "smol-toml";
 import type { AppId } from "@/lib/api";

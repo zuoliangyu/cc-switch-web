@@ -11,7 +11,7 @@ import {
   extractCodexTopLevelInt,
   setCodexTopLevelInt,
   removeCodexTopLevelField,
-} from "@/utils/providerConfigUtils";
+} from "@/utils/codexConfigUtils";
 
 interface CodexAuthSectionProps {
   value: string;

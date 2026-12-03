@@ -1,5 +1,3 @@
-#![allow(non_snake_case)]
-
 fn merge_settings_for_save(
     mut incoming: crate::settings::AppSettings,
     existing: &crate::settings::AppSettings,

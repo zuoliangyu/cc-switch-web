@@ -48,7 +48,6 @@
     "success": "成功",
     "error": "エラー",
     "unknown": "不明",
-    "enterValidValue": "有効な値を入力してください",
     "clear": "クリア",
     "toggleTheme": "テーマを切り替え",
     "format": "フォーマット",
@@ -289,20 +288,15 @@
   "notifications": {
     "providerAdded": "プロバイダーを追加しました",
     "officialProviderExists": "この公式プロバイダーは既に存在します。再度追加する必要はありません",
-    "providerSaved": "プロバイダー設定を保存しました",
-    "providerDeleted": "プロバイダーを削除しました",
     "switchSuccess": "切り替え成功！",
     "addToConfigSuccess": "設定に追加しました",
     "removeFromConfigSuccess": "設定から削除しました",
     "duplicateLiveIdsLoadFailed": "設定内のプロバイダー識別子を読み込めませんでした。先に設定を修正してから再試行してください。",
     "switchFailedTitle": "切り替えに失敗しました",
     "switchFailed": "切り替えに失敗しました: {{error}}",
-    "autoImported": "既存設定からデフォルトプロバイダーを自動作成しました",
     "addFailed": "プロバイダーの追加に失敗しました: {{error}}",
     "saveFailed": "保存に失敗しました: {{error}}",
     "saveFailedGeneric": "保存に失敗しました。もう一度お試しください",
-    "appliedToClaudePlugin": "Claude プラグインに適用しました",
-    "removedFromClaudePlugin": "Claude プラグインから削除しました",
     "updateSuccess": "プロバイダーを更新しました",
     "updateFailed": "プロバイダーの更新に失敗しました: {{error}}",
     "deleteSuccess": "プロバイダーを削除しました",
@@ -405,9 +399,6 @@
     "authCenter": {
       "description": "GitHub Copilot、ChatGPT、xAI のサブスクリプションをプロバイダーとして使えます。認証情報はルーティングサービスが注入するため、これらのプロバイダーはルーティングモードで使います（Codex の公式ログインのバインドを除く）。",
       "beta": "Beta",
-      "copilotDescription": "GitHub Copilot アカウントを管理します",
-      "codexOauthDescription": "ChatGPT アカウントを管理します",
-      "xaiOauthDescription": "xAI / Grok アカウントを管理します",
       "title": "アカウント"
     },
     "skillStorage": {
@@ -498,7 +489,6 @@
         "description": "API リクエストの互換性問題を自動修正",
         "enabled": "整流器を有効化",
         "requestGroup": "リクエスト整流",
-        "responseGroup": "レスポンス整流",
         "thinkingSignature": "Thinking 署名整流",
         "thinkingSignatureDescription": "Anthropic タイプのプロバイダーが thinking 署名の非互換性や不正なリクエストエラーを返した場合、互換性のない thinking 関連ブロックを自動削除し、同じプロバイダーで 1 回リトライします",
         "thinkingBudget": "Thinking Budget 整流",
@@ -805,10 +795,6 @@
     "languageOptionEnglish": "English",
     "languageOptionJapanese": "日本語",
     "appVisibility": {
-      "claudeDesc": "Anthropic Claude Code CLI",
-      "codexDesc": "OpenAI Codex CLI",
-      "geminiDesc": "Google Gemini CLI",
-      "opencodeDesc": "OpenCode CLI",
       "showProfileSwitcher": "プロジェクト切り替えを表示",
       "showProfileSwitcherDescription": "メイン画面上部にプロジェクト切り替えを表示します",
       "showProviderSearch": "プロバイダー検索を表示",
@@ -903,7 +889,6 @@
       "pricingModelSourceLabel": "課金モード",
       "pricingModelSourceRequest": "リクエストモデル",
       "pricingModelSourceResponse": "レスポンスモデル",
-      "pricingSave": "課金設定を保存",
       "pricingSaved": "課金設定を保存しました",
       "pricingSaveFailed": "課金設定の保存に失敗しました: {{error}}",
       "pricingLoadFailed": "課金設定の読み込みに失敗しました: {{error}}"
@@ -1433,21 +1418,9 @@
     }
   },
   "console": {
-    "providerSwitchReceived": "プロバイダー切り替えイベントを受信:",
-    "setupListenerFailed": "プロバイダー切り替えリスナーの設定に失敗:",
-    "updateProviderFailed": "プロバイダー更新に失敗:",
-    "autoImportFailed": "デフォルト設定の自動インポートに失敗:",
     "openLinkFailed": "リンクを開けませんでした:",
-    "getVersionFailed": "バージョン情報の取得に失敗:",
-    "loadSettingsFailed": "設定の読み込みに失敗:",
-    "getConfigPathFailed": "設定パスの取得に失敗:",
-    "getConfigDirFailed": "設定ディレクトリの取得に失敗:",
-    "saveSettingsFailed": "設定の保存に失敗:",
     "updateFailed": "更新に失敗:",
     "checkUpdateFailed": "更新確認に失敗:",
-    "openConfigFolderFailed": "設定フォルダを開けませんでした:",
-    "selectConfigDirFailed": "設定ディレクトリの選択に失敗:",
-    "getDefaultConfigDirFailed": "デフォルト設定ディレクトリの取得に失敗:",
     "openReleaseNotesFailed": "リリースノートを開けませんでした:"
   },
   "providerForm": {
@@ -1659,12 +1632,10 @@
     "selectAccount": "アカウントを選択",
     "selectAccountPlaceholder": "GitHub アカウントを選択",
     "useDefaultAccount": "デフォルトアカウントを使用",
-    "loggedInAccounts": "ログイン済みアカウント",
     "defaultAccount": "デフォルト",
     "selected": "選択中",
     "removeAccount": "アカウントを削除",
     "setAsDefault": "デフォルトに設定",
-    "addAnotherAccount": "別のアカウントを追加",
     "logoutAll": "すべてのアカウントをログアウト",
     "retry": "再試行",
     "copyCode": "コードをコピー",
@@ -1723,7 +1694,6 @@
     "testing": "テスト中",
     "addEndpointPlaceholder": "https://api.example.com",
     "done": "完了",
-    "noEndpoints": "エンドポイントがありません",
     "failed": "失敗",
     "enterValidUrl": "有効な URL を入力してください",
     "invalidUrlFormat": "URL 形式が正しくありません",
@@ -1731,12 +1701,7 @@
     "urlExists": "この URL はすでに存在します",
     "saveFailed": "保存に失敗しました。もう一度お試しください",
     "loadEndpointsFailed": "カスタムエンドポイントの読み込みに失敗:",
-    "addEndpointFailed": "カスタムエンドポイントの追加に失敗:",
-    "removeEndpointFailed": "カスタムエンドポイントの削除に失敗:",
-    "removeFailed": "削除に失敗しました: {{error}}",
-    "updateLastUsedFailed": "エンドポイントの最終使用時間の更新に失敗しました",
     "pleaseAddEndpoint": "まずエンドポイントを追加してください",
-    "testUnavailable": "速度テストを実行できません",
     "noResult": "結果がありません",
     "testFailed": "速度テストに失敗しました: {{error}}",
     "empty": "エンドポイントがありません"
@@ -1858,14 +1823,12 @@
     "notAuthenticated": "未認証",
     "loginRequired": "先に ChatGPT にログインしてください",
     "duplicateAccount": "この ChatGPT アカウントは追加済みです。既存のアカウントを使用してください。",
-    "loggedInAccounts": "ログイン済みアカウント",
     "accountCount": "{{count}} アカウント",
     "defaultAccount": "デフォルト",
     "selected": "選択中",
     "setAsDefault": "デフォルトに設定",
     "removeAccount": "アカウントを削除",
     "logoutAll": "すべてのアカウントをログアウト",
-    "addAnotherAccount": "別のアカウントを追加",
     "useDefaultAccount": "デフォルトアカウントを使用",
     "selectAccount": "アカウントを選択",
     "selectAccountPlaceholder": "ChatGPT アカウントを選択",
@@ -1876,7 +1839,6 @@
     "statusLoading": "アカウント状態を読み込み中...",
     "statusUnavailable": "状態を取得できません",
     "statusLoadFailed": "ChatGPT のアカウント状態を読み込めませんでした。再試行してください。",
-    "chatgptAccount": "ChatGPT アカウント",
     "accountToUse": "使用するアカウント",
     "signInMethod": "ログイン方法",
     "manageAccounts": "アカウント管理",
@@ -1884,9 +1846,7 @@
     "addOrManageAccounts": "ChatGPT アカウントを追加または管理",
     "explicitSelectionRequired": "ログイン方法を選択してください",
     "noneOptionLabel": "Codex のログインに追従",
-    "reauthDescription": "ブラウザログインと同じ挙動にするため、これらのアカウントは再ログインして必要な認証情報（id_token）を補完する必要があります。再ログイン後は管理アカウントのバインドに利用できます。",
     "reauthBadge": "再ログインが必要",
-    "reauthLogin": "再ログイン",
     "reauthSelectHint": "このアカウントは管理バインドを有効にするため再ログインが必要です。",
     "reauthNow": "今すぐ再ログイン",
     "fastMode": "FAST モード",
@@ -2604,8 +2564,6 @@
   "presetSelector": {
     "title": "設定タイプを選択",
     "custom": "カスタム",
-    "customDescription": "手動で設定。完全な構成が必要",
-    "officialDescription": "公式ログイン。API Key 不要",
     "presetDescription": "プリセットを使用。API Key だけ入力すれば OK"
   },
   "mcp": {
@@ -2616,8 +2574,6 @@
     "geminiTitle": "Gemini MCP 管理",
     "unifiedPanel": {
       "title": "MCP サーバー管理",
-      "addServer": "サーバーを追加",
-      "editServer": "サーバーを編集",
       "enabledApps": "有効なアプリ",
       "searchPlaceholder": "MCP の名前、説明、タグ、コマンドを検索...",
       "searchAriaLabel": "管理中の MCP サーバーを検索",
@@ -2655,26 +2611,13 @@
       "name": "表示名",
       "namePlaceholder": "例: mcp-server-time",
       "enabledApps": "適用するアプリ",
-      "noAppsWarning": "少なくとも 1 つ選択してください",
       "description": "説明",
       "descriptionPlaceholder": "任意の説明",
       "tags": "タグ（カンマ区切り）",
       "tagsPlaceholder": "stdio, time, utility",
       "homepage": "ホームページ",
-      "homepagePlaceholder": "https://example.com",
       "docs": "ドキュメント",
-      "docsPlaceholder": "https://example.com/docs",
-      "additionalInfo": "追加情報",
-      "jsonConfig": "JSON 全設定",
-      "jsonConfigOrPrefix": "JSON 全設定、または",
-      "tomlConfigOrPrefix": "TOML 全設定、または",
-      "jsonPlaceholder": "{\n  \"type\": \"stdio\",\n  \"command\": \"uvx\",\n  \"args\": [\"mcp-server-fetch\"]\n}",
-      "tomlConfig": "TOML 全設定",
-      "tomlPlaceholder": "type = \"stdio\"\ncommand = \"uvx\"\nargs = [\"mcp-server-fetch\"]",
-      "useWizard": "設定ウィザード",
-      "syncOtherSide": "{{target}} にも反映",
-      "syncOtherSideHint": "{{target}} に同じ設定を書き込みます。既存の同一 ID は上書きされます。",
-      "willOverwriteWarning": "{{target}} の既存設定を上書きします"
+      "tomlConfig": "TOML 全設定"
     },
     "wizard": {
       "title": "MCP 設定ウィザード",
@@ -2710,12 +2653,10 @@
       "saved": "保存しました",
       "deleted": "削除しました",
       "enabled": "有効化しました",
-      "disabled": "無効化しました",
-      "templateAdded": "テンプレートを追加しました"
+      "disabled": "無効化しました"
     },
     "error": {
       "idRequired": "識別子を入力してください",
-      "idExists": "この識別子は既に存在します。別のものを選んでください。",
       "jsonInvalid": "JSON 形式が無効です",
       "tomlInvalid": "TOML 形式が無効です",
       "commandRequired": "コマンドを入力してください",
@@ -2740,7 +2681,6 @@
       "enabled": "有効",
       "installed": "インストール済み",
       "docs": "ドキュメント",
-      "requiresEnv": "環境変数が必要",
       "fetch": {
         "name": "mcp-server-fetch",
         "description": "汎用 HTTP リクエストツール。GET/POST などに対応し、API テストや Web データ取得に最適です"
@@ -2882,7 +2822,6 @@
     "pathCopied": "ディレクトリパスをコピーしました",
     "dailyMemory": {
       "title": "デイリーメモリー",
-      "sectionTitle": "デイリーメモリー",
       "cardTitle": "デイリーメモリーファイル",
       "createToday": "メモリーを追加",
       "empty": "デイリーメモリーファイルはまだありません",
@@ -2951,8 +2890,7 @@
       "add": "変数を追加",
       "saveSuccess": "環境変数を保存しました",
       "saveFailed": "環境変数の保存に失敗しました",
-      "loadFailed": "環境変数の読み込みに失敗しました",
-      "duplicateKey": "重複する変数名が検出されました: {{key}}"
+      "loadFailed": "環境変数の読み込みに失敗しました"
     },
     "tools": {
       "title": "ツール権限",
@@ -3066,8 +3004,6 @@
       "missingRepoInfo": "リポジトリ情報（owner または name）が不足しています",
       "downloadTimeout": "リポジトリ {{owner}}/{{name}} のダウンロードがタイムアウトしました（{{timeout}} 秒）",
       "downloadStalled": "リポジトリ {{owner}}/{{name}} のダウンロードが止まりました（{{timeout}} 秒間データを受信していません）",
-      "downloadTimeoutHint": "ネットワークを確認するか、時間をおいて再試行してください",
-      "skillPathNotFound": "リポジトリ {{owner}}/{{name}} にスキルパス '{{path}}' がありません",
       "skillDirNotFound": "スキルディレクトリが見つかりません: {{path}}",
       "directoryConflict": "スキルディレクトリ '{{directory}}' は既に {{existing_repo}} で使用されています。{{new_repo}} からインストールできません",
       "emptyArchive": "ダウンロードしたアーカイブが空です",
@@ -3077,23 +3013,17 @@
       "archiveDownloadTooLarge": "リポジトリのアーカイブがダウンロード上限 {{limit_mb}} MB を超えたため中止しました",
       "archiveTooManyEntries": "アーカイブのエントリ数が多すぎます（{{count}}）。上限は {{limit}} です",
       "downloadFailed": "ダウンロードに失敗しました: HTTP {{status}}",
-      "allBranchesFailed": "すべてのブランチで失敗しました。試行: {{branches}}",
-      "httpError": "HTTP エラー {{status}}",
       "http403": "GitHub へのアクセスが制限されています（レート制限の可能性）",
       "http404": "リポジトリまたはブランチが見つかりません。URL を確認してください",
       "http429": "リクエストが多すぎます。時間をおいて再試行してください",
-      "parseMetadataFailed": "スキルメタデータの解析に失敗しました",
       "getHomeDirFailed": "ユーザーのホームディレクトリを取得できません",
       "noSkillsInZip": "ZIP ファイルにスキルが見つかりません（SKILL.md ファイルが必要です）",
-      "networkError": "ネットワークエラー",
-      "fsError": "ファイルシステムエラー",
       "unknownError": "不明なエラー",
       "suggestion": {
         "checkNetwork": "ネットワーク接続を確認してください",
         "checkProxy": "HTTP プロキシの設定を検討してください",
         "retryLater": "時間をおいて再試行してください",
         "checkRepoUrl": "リポジトリ URL とブランチ名を確認してください",
-        "checkDiskSpace": "ディスク容量を確認してください",
         "checkPermission": "ディレクトリの権限を確認してください",
         "uninstallFirst": "同名のスキルを先にアンインストールしてください",
         "checkZipContent": "ZIP ファイルに有効なスキルディレクトリ（SKILL.md を含む）が含まれていることを確認してください"
@@ -3107,7 +3037,6 @@
       "branch": "ブランチ",
       "branchPlaceholder": "main",
       "path": "スキルパス",
-      "pathPlaceholder": "skills（任意。空欄はルート）",
       "add": "リポジトリを追加",
       "list": "追加済みリポジトリ",
       "empty": "リポジトリがありません",
@@ -3115,7 +3044,6 @@
       "addSuccess": "リポジトリ {{owner}}/{{name}} を追加しました。検出スキル: {{count}} 件",
       "addFailed": "追加に失敗しました",
       "removeSuccess": "リポジトリ {{owner}}/{{name}} を削除しました",
-      "removeFailed": "削除に失敗しました",
       "skillCount": "{{count}} 件のスキルを検出"
     },
     "skillssh": {
@@ -3202,7 +3130,6 @@
     "searchPlaceholder": "アイコン名を入力...",
     "noResults": "一致するアイコンが見つかりません",
     "category": {
-      "aiProvider": "AI プロバイダー",
       "cloud": "クラウドプラットフォーム",
       "tool": "開発ツール",
       "other": "その他"
@@ -3236,7 +3163,6 @@
   },
   "providerIcon": {
     "label": "アイコン",
-    "colorLabel": "アイコンカラー",
     "selectIcon": "アイコンを選択",
     "preview": "プレビュー",
     "clickToChange": "クリックでアイコンを変更",
@@ -3282,9 +3208,6 @@
     "settings": {
       "title": "プロキシサービス設定",
       "description": "ローカルプロキシサーバーのリッスンアドレス、ポート、実行パラメータを設定します。保存後すぐに反映されます。",
-      "alert": {
-        "autoApply": "変更は実行中のプロキシサービスに自動的に同期され、手動での再起動は不要です。"
-      },
       "advanced": {
         "title": "詳細パラメータ",
         "description": "リクエストの安定性とログ記録を制御します。"
@@ -3317,18 +3240,6 @@
           "description": "非ストリーミングリクエストの総タイムアウト"
         }
       },
-      "validation": {
-        "addressInvalid": "有効なIPアドレスを入力してください",
-        "portMin": "ポートは1024より大きい必要があります",
-        "portMax": "ポートは65535より小さい必要があります",
-        "retryMin": "リトライ回数は負の値にできません",
-        "retryMax": "リトライ回数は10を超えることはできません",
-        "timeoutNonNegative": "タイムアウトは負の値にできません",
-        "timeoutMax": "タイムアウトは600秒を超えることはできません",
-        "timeoutRange": "0または10-600の間の値を入力してください",
-        "streamingTimeoutMin": "タイムアウトは少なくとも5秒必要です",
-        "streamingTimeoutMax": "タイムアウトは300秒を超えることはできません"
-      },
       "actions": {
         "save": "設定を保存"
       },
@@ -3356,10 +3267,7 @@
       }
     },
     "failoverQueue": {
-      "dragHint": "ドラッグでフェイルオーバー順序を調整します。番号が小さいほど優先度が高くなります。",
       "toggleEnabled": "有効/無効",
-      "reorderSuccess": "キュー順序を更新しました",
-      "reorderFailed": "順序の更新に失敗しました",
       "toggleFailed": "状態の更新に失敗しました"
     },
     "autoFailover": {
@@ -3379,15 +3287,6 @@
       "errorRateHint": "この値を超えるとサーキットブレーカーが開きます",
       "minRequests": "最小リクエスト数",
       "minRequestsHint": "エラー率を計算する前の最小リクエスト数",
-      "explanationTitle": "仕組み",
-      "failureThresholdLabel": "失敗しきい値",
-      "failureThresholdExplain": "この回数連続で失敗すると、サーキットブレーカーが開き、プロバイダーは一時的に利用不可になります",
-      "timeoutLabel": "回復待ち時間",
-      "timeoutExplain": "サーキットが開いた後、半開状態を試みるまでの待ち時間",
-      "successThresholdLabel": "回復成功しきい値",
-      "successThresholdExplain": "半開状態でこの回数成功するとサーキットブレーカーが閉じ、プロバイダーが再び利用可能になります",
-      "errorRateLabel": "エラー率しきい値",
-      "errorRateExplain": "失敗しきい値に達していなくても、エラー率がこの値を超えるとサーキットブレーカーが開きます",
       "maxRetries": "最大リトライ回数",
       "timeoutSettings": "タイムアウト設定",
       "streamingFirstByte": "ストリーミング最初のバイトタイムアウト",
@@ -3668,13 +3567,10 @@
     }
   },
   "proxyConfig": {
-    "appTakeover": "アプリルーティング",
-    "perAppConfig": "アプリ別設定",
     "circuitBreaker": "サーキットブレーカー",
     "circuitBreakerSettings": "サーキットブレーカー設定",
     "failureThreshold": "失敗閾値",
     "successThreshold": "回復閾値",
-    "recoveryTimeout": "回復待機時間",
     "errorRateThreshold": "エラー率閾値",
     "minRequests": "最小リクエスト数",
     "timeoutConfig": "タイムアウト設定",
@@ -3918,9 +3814,7 @@
       "title": "デフォルトモデル",
       "description": "OpenClaw のデフォルトのプライマリモデルとフォールバックモデルを設定します",
       "primary": "プライマリモデル",
-      "primaryPlaceholder": "例: deepseek/deepseek-chat",
       "fallbacks": "フォールバックモデル",
-      "fallbacksPlaceholder": "例: openrouter/anthropic/claude-sonnet-4.5",
       "addFallback": "フォールバックモデルを追加",
       "saved": "デフォルトモデル設定を保存しました",
       "saveFailed": "デフォルトモデルの保存に失敗しました"
@@ -3931,9 +3825,6 @@
       "modelId": "モデル ID",
       "modelIdPlaceholder": "例: deepseek/deepseek-chat",
       "alias": "エイリアス",
-      "aliasPlaceholder": "例: DeepSeek",
-      "addEntry": "モデルを追加",
-      "removeEntry": "削除",
       "saved": "モデルカタログを保存しました",
       "saveFailed": "モデルカタログの保存に失敗しました",
       "empty": "モデルカタログエントリがありません",
@@ -5047,7 +4938,6 @@
       "routeSwitched": "ルーティング先を {{provider}} に切り替えました。以降の新しいリクエストはこのプロバイダーを使用します。",
       "stackDefaultChanged": "集約のデフォルトを {{provider}} に設定しました。選択済みの集約モデルは引き続き各モデルのプロバイダーを使用します。",
       "clientConfigChanged": "クライアント設定も更新されました。更新後の設定を読み込むには {{app}} を再起動してください。",
-      "defaultRemembered": "集約に切り替えると、{{provider}} が既定のプロバイダーになります。",
       "restartHint": "{{app}} の再起動後に反映されます。",
       "failed": "切り替えに失敗しました：{{detail}}"
     },

@@ -8,7 +8,7 @@ import {
   hasExplicitNonOpenAiCodexModelProvider,
   isCodexAnthropicWireApi,
   isCodexChatWireApi,
-} from "@/utils/providerConfigUtils";
+} from "@/utils/codexConfigUtils";
 import { resolveManagedAccountId } from "@/lib/authBinding";
 import { isCopilotOfficialCard } from "@/config/copilotConfig";
 

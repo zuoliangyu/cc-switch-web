@@ -48,7 +48,6 @@
     "success": "成功",
     "error": "错误",
     "unknown": "未知",
-    "enterValidValue": "请输入有效的内容",
     "clear": "清除",
     "toggleTheme": "切换主题",
     "format": "格式化",
@@ -289,20 +288,15 @@
   "notifications": {
     "providerAdded": "供应商已添加",
     "officialProviderExists": "该官方供应商已存在，无需重复添加",
-    "providerSaved": "供应商配置已保存",
-    "providerDeleted": "供应商删除成功",
     "switchSuccess": "切换成功！",
     "addToConfigSuccess": "已添加到配置",
     "removeFromConfigSuccess": "已从配置移除",
     "duplicateLiveIdsLoadFailed": "读取配置中的供应商标识失败，请先修复配置后再试",
     "switchFailedTitle": "切换失败",
     "switchFailed": "切换失败：{{error}}",
-    "autoImported": "已从现有配置创建默认供应商",
     "addFailed": "添加供应商失败：{{error}}",
     "saveFailed": "保存失败：{{error}}",
     "saveFailedGeneric": "保存失败，请重试",
-    "appliedToClaudePlugin": "已应用到 Claude 插件",
-    "removedFromClaudePlugin": "已从 Claude 插件移除",
     "updateSuccess": "供应商更新成功",
     "updateFailed": "更新供应商失败：{{error}}",
     "deleteSuccess": "供应商已删除",
@@ -405,9 +399,6 @@
     "authCenter": {
       "description": "把 GitHub Copilot、ChatGPT、xAI 订阅当作供应商用。凭据由路由服务注入，相关供应商要在路由模式下使用（Codex 官方登录绑定除外）。",
       "beta": "Beta",
-      "copilotDescription": "管理 GitHub Copilot 账号",
-      "codexOauthDescription": "管理 ChatGPT 账号",
-      "xaiOauthDescription": "管理 xAI / Grok 账号",
       "title": "授权中心"
     },
     "skillStorage": {
@@ -498,7 +489,6 @@
         "description": "自动修复 API 请求中的兼容性问题",
         "enabled": "启用整流器",
         "requestGroup": "请求整流",
-        "responseGroup": "响应整流",
         "thinkingSignature": "Thinking 签名整流",
         "thinkingSignatureDescription": "当 Anthropic 类型供应商返回 thinking 签名不兼容或非法请求等错误时，自动移除不兼容的 thinking 相关块并对同一供应商重试一次",
         "thinkingBudget": "Thinking Budget 整流",
@@ -805,10 +795,6 @@
     "languageOptionEnglish": "English",
     "languageOptionJapanese": "日本語",
     "appVisibility": {
-      "claudeDesc": "Anthropic Claude Code CLI",
-      "codexDesc": "OpenAI Codex CLI",
-      "geminiDesc": "Google Gemini CLI",
-      "opencodeDesc": "OpenCode CLI",
       "showProfileSwitcher": "显示项目切换",
       "showProfileSwitcherDescription": "在主页面顶部显示项目切换入口",
       "showProviderSearch": "显示供应商搜索",
@@ -903,7 +889,6 @@
       "pricingModelSourceLabel": "计费模式",
       "pricingModelSourceRequest": "请求模型",
       "pricingModelSourceResponse": "返回模型",
-      "pricingSave": "保存计费配置",
       "pricingSaved": "计费配置已保存",
       "pricingSaveFailed": "保存计费配置失败：{{error}}",
       "pricingLoadFailed": "加载计费配置失败：{{error}}"
@@ -1433,21 +1418,9 @@
     }
   },
   "console": {
-    "providerSwitchReceived": "收到供应商切换事件:",
-    "setupListenerFailed": "设置供应商切换监听器失败:",
-    "updateProviderFailed": "更新供应商失败:",
-    "autoImportFailed": "自动导入默认配置失败:",
     "openLinkFailed": "打开链接失败:",
-    "getVersionFailed": "获取版本信息失败:",
-    "loadSettingsFailed": "加载设置失败:",
-    "getConfigPathFailed": "获取配置路径失败:",
-    "getConfigDirFailed": "获取配置目录失败:",
-    "saveSettingsFailed": "保存设置失败:",
     "updateFailed": "更新失败:",
     "checkUpdateFailed": "检查更新失败:",
-    "openConfigFolderFailed": "打开配置文件夹失败:",
-    "selectConfigDirFailed": "选择配置目录失败:",
-    "getDefaultConfigDirFailed": "获取默认配置目录失败:",
     "openReleaseNotesFailed": "打开更新日志失败:"
   },
   "providerForm": {
@@ -1659,12 +1632,10 @@
     "selectAccount": "选择账号",
     "selectAccountPlaceholder": "选择一个 GitHub 账号",
     "useDefaultAccount": "使用默认账号",
-    "loggedInAccounts": "已登录账号",
     "defaultAccount": "默认",
     "selected": "已选中",
     "removeAccount": "移除账号",
     "setAsDefault": "设为默认",
-    "addAnotherAccount": "添加其他账号",
     "logoutAll": "注销所有账号",
     "retry": "重试",
     "copyCode": "复制代码",
@@ -1723,7 +1694,6 @@
     "testing": "测速中",
     "addEndpointPlaceholder": "https://api.example.com",
     "done": "完成",
-    "noEndpoints": "暂无端点",
     "failed": "失败",
     "enterValidUrl": "请输入有效的 URL",
     "invalidUrlFormat": "URL 格式不正确",
@@ -1731,12 +1701,7 @@
     "urlExists": "该地址已存在",
     "saveFailed": "保存失败，请重试",
     "loadEndpointsFailed": "加载自定义端点失败:",
-    "addEndpointFailed": "添加自定义端点失败:",
-    "removeEndpointFailed": "删除自定义端点失败:",
-    "removeFailed": "删除失败: {{error}}",
-    "updateLastUsedFailed": "更新端点使用时间失败",
     "pleaseAddEndpoint": "请先添加端点",
-    "testUnavailable": "测速功能不可用",
     "noResult": "未返回结果",
     "testFailed": "测速失败: {{error}}",
     "empty": "暂无端点"
@@ -1858,14 +1823,12 @@
     "notAuthenticated": "未认证",
     "loginRequired": "请先登录 ChatGPT 账号",
     "duplicateAccount": "该 ChatGPT 账号已添加，请直接使用现有账号。",
-    "loggedInAccounts": "已登录账号",
     "accountCount": "{{count}} 个账号",
     "defaultAccount": "默认",
     "selected": "已选中",
     "setAsDefault": "设为默认",
     "removeAccount": "移除账号",
     "logoutAll": "注销所有账号",
-    "addAnotherAccount": "添加其他账号",
     "useDefaultAccount": "使用默认账号",
     "selectAccount": "选择账号",
     "selectAccountPlaceholder": "选择一个 ChatGPT 账号",
@@ -1876,7 +1839,6 @@
     "statusLoading": "正在加载账号状态...",
     "statusUnavailable": "状态不可用",
     "statusLoadFailed": "无法加载 ChatGPT 账号状态，请重试。",
-    "chatgptAccount": "ChatGPT 账号",
     "accountToUse": "使用的账号",
     "signInMethod": "登录方式",
     "manageAccounts": "管理账号",
@@ -1884,9 +1846,7 @@
     "addOrManageAccounts": "添加或管理 ChatGPT 账号",
     "explicitSelectionRequired": "请先选择登录方式",
     "noneOptionLabel": "跟随 Codex 登录",
-    "reauthDescription": "为与浏览器登录行为保持一致，这些账号需要重新登录以补全所需的登录凭据（id_token）。重新登录后即可正常用于托管绑定。",
     "reauthBadge": "需要重新登录",
-    "reauthLogin": "重新登录",
     "reauthSelectHint": "该账号需重新登录以启用托管绑定。",
     "reauthNow": "立即重新登录",
     "fastMode": "FAST 模式",
@@ -2604,8 +2564,6 @@
   "presetSelector": {
     "title": "选择配置类型",
     "custom": "自定义",
-    "customDescription": "手动配置供应商，需要填写完整的配置信息",
-    "officialDescription": "官方登录，不需要填写 API Key",
     "presetDescription": "使用预设配置，只需填写 API Key"
   },
   "mcp": {
@@ -2616,8 +2574,6 @@
     "geminiTitle": "Gemini MCP 管理",
     "unifiedPanel": {
       "title": "MCP 服务器管理",
-      "addServer": "添加服务器",
-      "editServer": "编辑服务器",
       "enabledApps": "启用的应用",
       "searchPlaceholder": "搜索 MCP 名称、描述、标签或命令...",
       "searchAriaLabel": "搜索已管理的 MCP 服务器",
@@ -2655,26 +2611,13 @@
       "name": "显示名称",
       "namePlaceholder": "例如 mcp-server-time",
       "enabledApps": "启用到应用",
-      "noAppsWarning": "至少选择一个应用",
       "description": "描述",
       "descriptionPlaceholder": "可选的描述信息",
       "tags": "标签（逗号分隔）",
       "tagsPlaceholder": "stdio, time, utility",
       "homepage": "主页链接",
-      "homepagePlaceholder": "https://example.com",
       "docs": "文档链接",
-      "docsPlaceholder": "https://example.com/docs",
-      "additionalInfo": "附加信息",
-      "jsonConfig": "完整的 JSON 配置",
-      "jsonConfigOrPrefix": "完整的 JSON 配置或者使用",
-      "tomlConfigOrPrefix": "完整的 TOML 配置或者使用",
-      "jsonPlaceholder": "{\n  \"type\": \"stdio\",\n  \"command\": \"uvx\",\n  \"args\": [\"mcp-server-fetch\"]\n}",
-      "tomlConfig": "完整的 TOML 配置",
-      "tomlPlaceholder": "type = \"stdio\"\ncommand = \"uvx\"\nargs = [\"mcp-server-fetch\"]",
-      "useWizard": "配置向导",
-      "syncOtherSide": "同步到 {{target}}",
-      "syncOtherSideHint": "勾选后会把当前配置同时写入 {{target}}，若存在同名配置将被覆盖",
-      "willOverwriteWarning": "将覆盖 {{target}} 中的同名配置"
+      "tomlConfig": "完整的 TOML 配置"
     },
     "wizard": {
       "title": "MCP 配置向导",
@@ -2710,12 +2653,10 @@
       "saved": "已保存",
       "deleted": "已删除",
       "enabled": "已启用",
-      "disabled": "已禁用",
-      "templateAdded": "已添加模板"
+      "disabled": "已禁用"
     },
     "error": {
       "idRequired": "请填写标识",
-      "idExists": "该标识已存在，请更换",
       "jsonInvalid": "JSON 格式错误，请检查",
       "tomlInvalid": "TOML 格式错误，请检查",
       "commandRequired": "请填写命令",
@@ -2740,7 +2681,6 @@
       "enabled": "已启用",
       "installed": "已安装",
       "docs": "文档",
-      "requiresEnv": "需要环境变量",
       "fetch": {
         "name": "mcp-server-fetch",
         "description": "通用 HTTP 请求工具，支持 GET/POST 等 HTTP 方法，适合快速请求接口/抓取网页数据"
@@ -2882,7 +2822,6 @@
     "pathCopied": "目录路径已复制",
     "dailyMemory": {
       "title": "每日记忆",
-      "sectionTitle": "每日记忆",
       "cardTitle": "每日记忆文件",
       "createToday": "添加记忆",
       "empty": "暂无每日记忆文件",
@@ -2951,8 +2890,7 @@
       "add": "添加变量",
       "saveSuccess": "环境变量已保存",
       "saveFailed": "保存环境变量失败",
-      "loadFailed": "读取环境变量失败",
-      "duplicateKey": "检测到重复的变量名: {{key}}"
+      "loadFailed": "读取环境变量失败"
     },
     "tools": {
       "title": "工具权限",
@@ -3066,8 +3004,6 @@
       "missingRepoInfo": "缺少仓库信息（owner 或 name）",
       "downloadTimeout": "下载仓库 {{owner}}/{{name}} 超时（{{timeout}}秒）",
       "downloadStalled": "下载仓库 {{owner}}/{{name}} 时连续 {{timeout}} 秒没有收到数据，已中止",
-      "downloadTimeoutHint": "请检查网络连接或稍后重试",
-      "skillPathNotFound": "仓库 {{owner}}/{{name}} 中未找到技能路径 '{{path}}'",
       "skillDirNotFound": "技能目录不存在：{{path}}",
       "directoryConflict": "技能目录 '{{directory}}' 已被 {{existing_repo}} 占用，无法从 {{new_repo}} 安装",
       "emptyArchive": "下载的压缩包为空",
@@ -3077,23 +3013,17 @@
       "archiveDownloadTooLarge": "仓库压缩包下载超过 {{limit_mb}} MB 上限，已中止",
       "archiveTooManyEntries": "压缩包条目过多（{{count}}），上限 {{limit}}",
       "downloadFailed": "下载失败：HTTP {{status}}",
-      "allBranchesFailed": "所有分支下载失败，尝试了：{{branches}}",
-      "httpError": "HTTP 错误 {{status}}",
       "http403": "GitHub 访问受限，可能是请求频率过高",
       "http404": "仓库或分支不存在，请检查地址",
       "http429": "请求过于频繁，请等待后重试",
-      "parseMetadataFailed": "解析技能元数据失败",
       "getHomeDirFailed": "无法获取用户主目录",
       "noSkillsInZip": "ZIP 文件中未找到技能（需包含 SKILL.md 文件）",
-      "networkError": "网络错误",
-      "fsError": "文件系统错误",
       "unknownError": "未知错误",
       "suggestion": {
         "checkNetwork": "请检查网络连接",
         "checkProxy": "建议配置 HTTP 代理",
         "retryLater": "请稍后重试",
         "checkRepoUrl": "请检查仓库地址和分支名称",
-        "checkDiskSpace": "请检查磁盘空间",
         "checkPermission": "请检查目录权限",
         "uninstallFirst": "请先卸载已安装的同名技能",
         "checkZipContent": "请确认 ZIP 文件包含有效的技能目录（含 SKILL.md 文件）"
@@ -3107,7 +3037,6 @@
       "branch": "分支",
       "branchPlaceholder": "main",
       "path": "技能路径",
-      "pathPlaceholder": "skills (可选，留空扫描根目录)",
       "add": "添加仓库",
       "list": "已添加的仓库",
       "empty": "暂无仓库",
@@ -3115,7 +3044,6 @@
       "addSuccess": "仓库 {{owner}}/{{name}} 已添加，识别到 {{count}} 个技能",
       "addFailed": "添加失败",
       "removeSuccess": "仓库 {{owner}}/{{name}} 已删除",
-      "removeFailed": "删除失败",
       "skillCount": "识别到 {{count}} 个技能"
     },
     "skillssh": {
@@ -3202,7 +3130,6 @@
     "searchPlaceholder": "输入图标名称...",
     "noResults": "未找到匹配的图标",
     "category": {
-      "aiProvider": "AI 服务商",
       "cloud": "云平台",
       "tool": "开发工具",
       "other": "其他"
@@ -3236,7 +3163,6 @@
   },
   "providerIcon": {
     "label": "图标",
-    "colorLabel": "图标颜色",
     "selectIcon": "选择图标",
     "preview": "预览",
     "clickToChange": "点击更换图标",
@@ -3282,9 +3208,6 @@
     "settings": {
       "title": "代理服务设置",
       "description": "配置本地代理服务器的监听地址、端口和运行参数，保存后立即生效。",
-      "alert": {
-        "autoApply": "保存后将自动同步到正在运行的代理服务，无需手动重启。"
-      },
       "advanced": {
         "title": "高级参数",
         "description": "控制请求的稳定性和日志记录。"
@@ -3317,18 +3240,6 @@
           "description": "非流式请求的总超时时间"
         }
       },
-      "validation": {
-        "addressInvalid": "请输入有效的IP地址",
-        "portMin": "端口必须大于1024",
-        "portMax": "端口必须小于65535",
-        "retryMin": "重试次数不能为负",
-        "retryMax": "重试次数不能超过10",
-        "timeoutNonNegative": "超时时间不能为负数",
-        "timeoutMax": "超时时间最多600秒",
-        "timeoutRange": "请输入 0 或 10-600 之间的数值",
-        "streamingTimeoutMin": "超时时间至少5秒",
-        "streamingTimeoutMax": "超时时间最多300秒"
-      },
       "actions": {
         "save": "保存配置"
       },
@@ -3356,10 +3267,7 @@
       }
     },
     "failoverQueue": {
-      "dragHint": "拖拽供应商可调整故障转移顺序，序号越小优先级越高。",
       "toggleEnabled": "启用/禁用",
-      "reorderSuccess": "队列顺序已更新",
-      "reorderFailed": "更新顺序失败",
       "toggleFailed": "状态更新失败"
     },
     "autoFailover": {
@@ -3379,15 +3287,6 @@
       "errorRateHint": "错误率超过此值时打开熔断器",
       "minRequests": "最小请求数",
       "minRequestsHint": "计算错误率前的最小请求数",
-      "explanationTitle": "工作原理",
-      "failureThresholdLabel": "失败阈值",
-      "failureThresholdExplain": "连续失败达到此次数时，熔断器打开，该供应商暂时不可用",
-      "timeoutLabel": "恢复等待时间",
-      "timeoutExplain": "熔断器打开后，等待此时间后尝试半开状态",
-      "successThresholdLabel": "恢复成功阈值",
-      "successThresholdExplain": "半开状态下，成功达到此次数时关闭熔断器，供应商恢复可用",
-      "errorRateLabel": "错误率阈值",
-      "errorRateExplain": "错误率超过此值时，即使未达到失败阈值也会打开熔断器",
       "maxRetries": "最大重试次数",
       "timeoutSettings": "超时配置",
       "streamingFirstByte": "流式首字节超时",
@@ -3668,13 +3567,10 @@
     }
   },
   "proxyConfig": {
-    "appTakeover": "应用路由",
-    "perAppConfig": "应用配置",
     "circuitBreaker": "熔断器配置",
     "circuitBreakerSettings": "熔断器设置",
     "failureThreshold": "失败阈值",
     "successThreshold": "恢复阈值",
-    "recoveryTimeout": "恢复等待时间",
     "errorRateThreshold": "错误率阈值",
     "minRequests": "最小请求数",
     "timeoutConfig": "超时配置",
@@ -3918,9 +3814,7 @@
       "title": "默认模型",
       "description": "配置 OpenClaw 的默认主模型和回退模型",
       "primary": "主模型",
-      "primaryPlaceholder": "例如: deepseek/deepseek-chat",
       "fallbacks": "回退模型",
-      "fallbacksPlaceholder": "例如: openrouter/anthropic/claude-sonnet-4.5",
       "addFallback": "添加回退模型",
       "saved": "默认模型配置已保存",
       "saveFailed": "保存默认模型失败"
@@ -3931,9 +3825,6 @@
       "modelId": "模型 ID",
       "modelIdPlaceholder": "例如: deepseek/deepseek-chat",
       "alias": "别名",
-      "aliasPlaceholder": "例如: DeepSeek",
-      "addEntry": "添加模型",
-      "removeEntry": "移除",
       "saved": "模型目录已保存",
       "saveFailed": "保存模型目录失败",
       "empty": "暂无模型目录配置",
@@ -5047,7 +4938,6 @@
       "routeSwitched": "路由已切换至 {{provider}}，后续新请求将使用该供应商。",
       "stackDefaultChanged": "聚合默认供应商已设为 {{provider}}；已选聚合模型仍使用各自的供应商。",
       "clientConfigChanged": "客户端配置也已更新；重启 {{app}} 以加载更新后的配置。",
-      "defaultRemembered": "切换到聚合模式后，默认供应商是 {{provider}}。",
       "restartHint": "重启 {{app}} 后生效。",
       "failed": "切换失败：{{detail}}"
     },

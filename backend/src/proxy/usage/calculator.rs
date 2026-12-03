@@ -29,26 +29,6 @@ pub struct ModelPricing {
 pub struct CostCalculator;
 
 impl CostCalculator {
-    /// 计算请求成本
-    ///
-    /// # 参数
-    /// - `usage`: Token 使用量
-    /// - `pricing`: 模型定价
-    /// - `cost_multiplier`: 成本倍数 (provider 自定义)
-    ///
-    /// # 计算逻辑
-    /// - input_cost: input_tokens × 输入价格
-    /// - cache_read_cost: cache_read_tokens × 缓存读取价格
-    /// - 这样避免缓存部分被重复计费
-    /// - total_cost: 各项成本之和 × 倍率（倍率只作用于最终总价）
-    pub fn calculate(
-        usage: &TokenUsage,
-        pricing: &ModelPricing,
-        cost_multiplier: Decimal,
-    ) -> CostBreakdown {
-        Self::calculate_with_cache_semantics(usage, pricing, cost_multiplier, false)
-    }
-
     /// 按应用的 token 语义计算成本。
     pub fn calculate_for_app(
         app_type: &str,
@@ -112,16 +92,6 @@ impl CostCalculator {
         }
     }
 
-    /// 尝试计算成本，如果模型未知则返回 None
-    #[cfg(test)]
-    pub fn try_calculate(
-        usage: &TokenUsage,
-        pricing: Option<&ModelPricing>,
-        cost_multiplier: Decimal,
-    ) -> Option<CostBreakdown> {
-        pricing.map(|p| Self::calculate(usage, p, cost_multiplier))
-    }
-
     pub fn try_calculate_for_app(
         app_type: &str,
         usage: &TokenUsage,
@@ -168,7 +138,7 @@ mod tests {
         let pricing = ModelPricing::from_strings("3.0", "15.0", "0.3", "3.75").unwrap();
         let multiplier = Decimal::from_str("1.0").unwrap();
 
-        let cost = CostCalculator::calculate(&usage, &pricing, multiplier);
+        let cost = CostCalculator::calculate_for_app("claude", &usage, &pricing, multiplier);
 
         // Claude/Anthropic 的 input_tokens 已经不含缓存 token。
         assert_eq!(cost.input_cost, Decimal::from_str("0.003").unwrap());
@@ -211,7 +181,12 @@ mod tests {
             TokenUsage::from_claude_response(&response),
             TokenUsage::from_claude_stream_events(&events),
         ] {
-            let cost = CostCalculator::calculate(&parsed.unwrap(), &pricing, Decimal::ONE);
+            let cost = CostCalculator::calculate_for_app(
+                "claude",
+                &parsed.unwrap(),
+                &pricing,
+                Decimal::ONE,
+            );
             // 400 × 6.25 / 1M + 600 × 10 / 1M = 0.0085
             assert_eq!(
                 cost.cache_creation_cost,
@@ -254,7 +229,7 @@ mod tests {
         let pricing = ModelPricing::from_strings("3.0", "15.0", "0", "0").unwrap();
         let multiplier = Decimal::from_str("1.5").unwrap();
 
-        let cost = CostCalculator::calculate(&usage, &pricing, multiplier);
+        let cost = CostCalculator::calculate_for_app("claude", &usage, &pricing, multiplier);
 
         // input_cost: 基础价格（不含倍率）= 1000 * 3.0 / 1M = 0.003
         assert_eq!(cost.input_cost, Decimal::from_str("0.003").unwrap());
@@ -275,7 +250,7 @@ mod tests {
         };
 
         let multiplier = Decimal::from_str("1.0").unwrap();
-        let cost = CostCalculator::try_calculate(&usage, None, multiplier);
+        let cost = CostCalculator::try_calculate_for_app("claude", &usage, None, multiplier);
 
         assert!(cost.is_none());
     }
@@ -295,7 +270,7 @@ mod tests {
         let pricing = ModelPricing::from_strings("0.075", "0.3", "0.01875", "0.075").unwrap();
         let multiplier = Decimal::from_str("1.0").unwrap();
 
-        let cost = CostCalculator::calculate(&usage, &pricing, multiplier);
+        let cost = CostCalculator::calculate_for_app("claude", &usage, &pricing, multiplier);
 
         // 验证高精度计算
         assert!(cost.total_cost > Decimal::ZERO);

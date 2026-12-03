@@ -115,13 +115,6 @@ export function createUniversalProviderFromPreset(
 }
 
 /**
- * 获取预设的显示名称（用于 UI）
- */
-export function getPresetDisplayName(preset: UniversalProviderPreset): string {
-  return preset.name;
-}
-
-/**
  * 根据类型查找预设
  */
 export function findPresetByType(

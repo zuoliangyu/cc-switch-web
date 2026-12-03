@@ -25,15 +25,7 @@ import {
   SettingsRow,
   SettingsSwitchRow,
 } from "@/components/settings/SettingsLayout";
-
-type Language = SettingsFormState["language"];
-
-// Web 只提供中、英、日三种界面语言
-const LANGUAGES: { value: Language; labelKey: string }[] = [
-  { value: "zh", labelKey: "settings.languageOptionChinese" },
-  { value: "en", labelKey: "settings.languageOptionEnglish" },
-  { value: "ja", labelKey: "settings.languageOptionJapanese" },
-];
+import { LANGUAGES, type Language } from "@/i18n/languages";
 
 interface GeneralSectionProps {
   settings: SettingsFormState;
@@ -76,7 +68,7 @@ export function GeneralSection({
                 </SelectTrigger>
                 <SelectContent>
                   {LANGUAGES.map((language) => (
-                    <SelectItem key={language.value} value={language.value}>
+                    <SelectItem key={language.id} value={language.id}>
                       {t(language.labelKey)}
                     </SelectItem>
                   ))}

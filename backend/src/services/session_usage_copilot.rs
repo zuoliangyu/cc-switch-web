@@ -11,9 +11,11 @@
 use crate::app_config::AppType;
 use crate::database::{lock_conn, Database};
 use crate::error::AppError;
-use crate::proxy::usage::{calculator::CostCalculator, parser::TokenUsage};
+use crate::proxy::usage::parser::TokenUsage;
 use crate::services::{
-    session_usage::{metadata_modified_nanos, update_sync_state_on_conn, SessionSyncResult},
+    session_usage::{
+        cost_columns, metadata_modified_nanos, update_sync_state_on_conn, SessionSyncResult,
+    },
     sql_helpers::INPUT_TOKEN_SEMANTICS_FRESH,
     usage_stats::find_model_pricing,
 };
@@ -244,7 +246,12 @@ fn sync_file(
             result.skipped += 1;
             continue;
         }
-        let amounts = costs(&tx, &record.model, &record.usage);
+        let amounts = cost_columns(
+            "copilot",
+            &record.usage,
+            find_model_pricing(&tx, &record.model).as_ref(),
+            Decimal::ONE,
+        );
         tx.execute(
             "INSERT OR IGNORE INTO proxy_request_logs (
             request_id, provider_id, app_type, model, request_model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
@@ -276,23 +283,6 @@ fn sync_file(
     update_sync_state_on_conn(&tx, key, modified, bytes)?;
     tx.commit()?;
     Ok(result)
-}
-
-/// 五个金额（输入、输出、缓存读、缓存写、合计）；查不到价格的记 0，不代表免费。
-fn costs(conn: &rusqlite::Connection, model: &str, usage: &TokenUsage) -> [String; 5] {
-    find_model_pricing(conn, model)
-        .map(|pricing| {
-            let cost = CostCalculator::calculate_for_app("copilot", usage, &pricing, Decimal::ONE);
-            [
-                cost.input_cost,
-                cost.output_cost,
-                cost.cache_read_cost,
-                cost.cache_creation_cost,
-                cost.total_cost,
-            ]
-        })
-        .unwrap_or([Decimal::ZERO; 5])
-        .map(|value| value.to_string())
 }
 
 #[cfg(test)]

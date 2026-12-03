@@ -17,9 +17,9 @@
 use crate::database::{lock_conn, Database};
 use crate::error::AppError;
 use crate::gemini_config::get_gemini_dir;
-use crate::proxy::usage::calculator::{CostCalculator, ModelPricing};
+use crate::proxy::usage::calculator::ModelPricing;
 use crate::proxy::usage::parser::TokenUsage;
-use crate::services::session_usage::SessionSyncResult;
+use crate::services::session_usage::{cost_columns, SessionSyncResult};
 use crate::services::usage_stats::{has_matching_proxy_usage_log, DedupKey};
 use crate::session_manager::providers::gemini::{is_session_file, parse_session_document};
 use rusqlite::OptionalExtension;
@@ -469,19 +469,12 @@ fn compute_gemini_entry_costs(
         message_id: None,
     };
 
-    match find_gemini_pricing(conn, model) {
-        Some(p) => {
-            let cost = CostCalculator::calculate_for_app("gemini", &usage, &p, Decimal::ONE);
-            [
-                cost.input_cost.to_string(),
-                cost.output_cost.to_string(),
-                cost.cache_read_cost.to_string(),
-                cost.cache_creation_cost.to_string(),
-                cost.total_cost.to_string(),
-            ]
-        }
-        None => std::array::from_fn(|_| "0".to_string()),
-    }
+    cost_columns(
+        "gemini",
+        &usage,
+        find_gemini_pricing(conn, model).as_ref(),
+        Decimal::ONE,
+    )
 }
 
 /// 更新文件的同步状态

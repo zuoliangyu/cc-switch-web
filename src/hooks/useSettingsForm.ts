@@ -3,17 +3,21 @@ import { useTranslation } from "react-i18next";
 import { useSettingsQuery } from "@/lib/query";
 import type { Settings } from "@/types";
 import { sanitizeDirectoryFields } from "@/config/directoryApps";
-
-type Language = "zh" | "en" | "ja";
+import {
+  DEFAULT_LANGUAGE,
+  isLanguage,
+  normalizeLanguageTag,
+  type Language,
+} from "@/i18n/languages";
 
 export type SettingsFormState = Omit<Settings, "language"> & {
   language: Language;
 };
 
 const normalizeLanguage = (lang?: string | null): Language => {
-  if (!lang) return "zh";
-  const normalized = lang.toLowerCase();
-  return normalized === "en" || normalized === "ja" ? normalized : "zh";
+  if (!lang) return DEFAULT_LANGUAGE;
+  const normalized = normalizeLanguageTag(lang);
+  return isLanguage(normalized) ? normalized : DEFAULT_LANGUAGE;
 };
 
 function normalizeSettings(
@@ -59,8 +63,8 @@ export function useSettingsForm(): UseSettingsFormResult {
   const readPersistedLanguage = useCallback((): Language => {
     if (typeof window !== "undefined") {
       const stored = window.localStorage.getItem("language");
-      if (stored === "en" || stored === "zh" || stored === "ja") {
-        return stored as Language;
+      if (isLanguage(stored)) {
+        return stored;
       }
     }
     return normalizeLanguage(i18n.language);

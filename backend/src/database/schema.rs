@@ -267,6 +267,7 @@ impl Database {
             [],
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
+        Self::create_request_logs_dedup_index_if_supported(conn)?;
 
         // 11. Model Pricing 表
         conn.execute(

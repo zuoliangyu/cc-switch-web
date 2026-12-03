@@ -17,7 +17,6 @@ import {
   type InstalledSkill,
   type SkillDiscoveryResult,
   type SkillRepo,
-  type SkillsShSearchResult,
   type SkillUpdateCheckResult,
   type SkillUpdateInfo,
 } from "@/lib/api/skills";
@@ -544,7 +543,6 @@ export type {
   SkillBackupEntry,
   SkillArchiveInstallResult,
   SkillUpdateInfo,
-  SkillsShSearchResult,
   AppId,
 };
 

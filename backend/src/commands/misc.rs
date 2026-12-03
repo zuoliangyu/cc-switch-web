@@ -1,5 +1,3 @@
-#![allow(non_snake_case)]
-
 #[cfg(any(target_os = "macos", all(target_os = "windows", test)))]
 use super::tool_management::decode_command_output;
 #[cfg(target_os = "windows")]

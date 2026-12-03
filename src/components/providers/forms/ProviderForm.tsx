@@ -74,13 +74,15 @@ import { HermesFormFields } from "./HermesFormFields";
 import type { UniversalProviderPreset } from "@/config/universalProviderPresets";
 import {
   applyTemplateValues,
-  extractCodexModelName,
-  extractCodexWireApi,
   getApiKeyFromConfig,
   hasApiKeyField,
+} from "@/utils/providerConfigUtils";
+import {
+  extractCodexModelName,
+  extractCodexWireApi,
   setCodexModelName as setCodexModelNameInConfig,
   setCodexWireApi,
-} from "@/utils/providerConfigUtils";
+} from "@/utils/codexConfigUtils";
 import { mergeProviderMeta } from "@/utils/providerMetaUtils";
 import { appHas } from "@/config/appSpecs";
 import {

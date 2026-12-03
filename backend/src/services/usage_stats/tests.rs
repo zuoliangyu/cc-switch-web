@@ -4327,38 +4327,399 @@ fn selection_median_matches_sort_for_duplicates_and_extreme_values() {
     assert_eq!(select_median(&mut [u64::MAX, u64::MAX - 2]), u64::MAX - 1);
 }
 
-/// 上游 `app_and_pricing_filters_use_matching_indexes` 的定价部分：Web 还没有 `UsageFilter`
-/// （`f9b40c01` 未迁），应用筛选走索引那一半不适用。
 #[test]
-fn pricing_nocase_lookup_uses_matching_index() -> Result<(), AppError> {
+fn app_and_pricing_filters_use_matching_indexes() -> Result<(), AppError> {
     let db = Database::memory()?;
     let conn = lock_conn!(db.conn);
-    let plan: String = conn.query_row(
-        "EXPLAIN QUERY PLAN SELECT input_cost_per_million FROM model_pricing WHERE model_id = ? COLLATE NOCASE",
-        ["GPT-5"],
-        |row| row.get(3),
-    )?;
+    let filter = UsageFilter {
+        app_type: Some("claude"),
+        provider_name: None,
+        model: None,
+        pricing: OnceCell::new(),
+    };
+    let mut conditions = SqlWhere::default();
+    filter.push_to(&conn, &mut conditions, "l", "p")?;
+    conditions.push("l.created_at >= ?", 100i64);
+    conditions.push("l.created_at <= ?", 200i64);
+    let (clause, params) = conditions.into_where();
+    let refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|p| p.as_ref()).collect();
+    let mut stmt = conn.prepare(&format!(
+        "EXPLAIN QUERY PLAN SELECT l.request_id FROM proxy_request_logs l {clause}"
+    ))?;
+    let plans = stmt
+        .query_map(refs.as_slice(), |row| row.get::<_, String>(3))?
+        .collect::<Result<Vec<_>, _>>()?;
+    assert!(
+        plans
+            .iter()
+            .any(|plan| plan.contains("idx_request_logs_app_created_at")
+                && plan.contains("app_type=?")),
+        "{plans:?}"
+    );
+    let plan: String = conn.query_row("EXPLAIN QUERY PLAN SELECT input_cost_per_million FROM model_pricing WHERE model_id = ? COLLATE NOCASE", ["GPT-5"], |row| row.get(3))?;
     assert!(plan.contains("idx_model_pricing_nocase"), "{plan}");
     Ok(())
 }
 
-/// 上游 `pricing_snapshot_matches_sql_and_refreshes_after_mutations` 的 SQL 部分：
-/// 前缀匹配转义 `_` / `%`，大小写变体按 rowid 取第一条。`PricingCatalog` 快照在 Web 没有
-/// 使用方（推理档位合并随 `933cba13` 余项推迟），不迁。
 #[test]
-fn pricing_sql_lookup_escapes_like_wildcards_and_breaks_ties_by_rowid() -> Result<(), AppError> {
+fn pricing_snapshot_matches_sql_and_refreshes_after_mutations() -> Result<(), AppError> {
     let db = Database::memory()?;
     let conn = lock_conn!(db.conn);
     conn.execute("INSERT INTO model_pricing (model_id, display_name, input_cost_per_million, output_cost_per_million) VALUES ('gpt-under_score-a', 'test', '1', '2'), ('gpt-underXscore-b', 'test', '3', '4'), ('gpt-50%-a', 'test', '5', '6'), ('gpt-500-a', 'test', '7', '8')", [])?;
     // Preserve the original rowid tie break when a user has case variants.
     conn.execute("INSERT INTO model_pricing (model_id, display_name, input_cost_per_million, output_cost_per_million) VALUES ('gpt-CASE-a', 'test', '11', '12'), ('GPT-case-A', 'test', '13', '14')", [])?;
+    let catalog = PricingCatalog::load(&conn)?;
+    assert_eq!(catalog.exact("gpt-case-a")?.unwrap().0, "11");
     assert_eq!(
         query_model_pricing_exact(&conn, "gpt-case-a")?.unwrap().0,
         "11"
     );
+    let models = {
+        let mut stmt = conn.prepare("SELECT model_id FROM model_pricing")?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+    for model in models {
+        for candidate in [
+            model.clone(),
+            model.to_ascii_uppercase(),
+            format!("{model}-high"),
+            format!("models/{model}"),
+        ] {
+            assert_eq!(
+                lookup_model_pricing(&catalog, &candidate)?,
+                find_model_pricing_row(&conn, &candidate)?,
+                "{candidate}"
+            );
+        }
+    }
     for (base, expected) in [("gpt-under_score", "1"), ("gpt-50%", "5")] {
         let row = query_model_pricing_prefix(&conn, base)?.unwrap();
         assert_eq!(row.0, expected);
+        assert_eq!(catalog.prefix(base)?, Some(row));
     }
+    conn.execute(
+        "UPDATE model_pricing SET input_cost_per_million='9' WHERE model_id='gpt-under_score-a'",
+        [],
+    )?;
+    assert_eq!(catalog.exact("GPT-UNDER_SCORE-A")?.unwrap().0, "1");
+    assert_eq!(
+        PricingCatalog::load(&conn)?
+            .exact("GPT-UNDER_SCORE-A")?
+            .unwrap()
+            .0,
+        "9"
+    );
+    conn.execute_batch("BEGIN; DELETE FROM model_pricing; ROLLBACK;")?;
+    assert_eq!(
+        PricingCatalog::load(&conn)?
+            .exact("GPT-UNDER_SCORE-A")?
+            .unwrap()
+            .0,
+        "9"
+    );
+    Ok(())
+}
+
+#[test]
+fn test_reasoning_statistics_require_equal_prices_and_known_base() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let conn = lock_conn!(db.conn);
+    conn.execute(
+        "INSERT OR REPLACE INTO model_pricing VALUES
+        ('gemini-3.8-flash', 'Flash', '0.75', '3.75', '0.075', '0'),
+        ('gemini-3.8-flash-high', 'High', '0.750', '3.750', '0.0750', '0.0'),
+        ('gemini-3.8-flash-low', 'Low', '0.75', '3.75', '0.15', '0'),
+        ('gemini-3.8-flash-minimal', 'Minimal', '0.75', '3.75', '0.075', '1'),
+        ('gemini-9-pro-low', 'Nine Low', '1', '5', '0.1', '0'),
+        ('gemini-9-pro-high', 'Nine High', '2', '10', '0.2', '0'),
+        ('claude-opus-5-5', 'Opus', '4', '20', '0.2', '5')",
+        [],
+    )?;
+
+    for (model, expected) in [
+        ("gemini-3.8-flash-high", "gemini-3.8-flash"),
+        ("gemini-3.8-flash-medium", "gemini-3.8-flash"),
+        ("gemini-3.8-flash-tiered", "gemini-3.8-flash"),
+        ("gemini-3.8-flash-tiered-high", "gemini-3.8-flash"),
+        ("models/gemini-3.8-flash-tiered", "models/gemini-3.8-flash"),
+        ("google/GEMINI-3.8-FLASH-TIERED", "google/GEMINI-3.8-FLASH"),
+        ("gemini-4-hydrogen-high", "gemini-4-hydrogen"),
+        ("gemini-4-hydrogen-tiered", "gemini-4-hydrogen"),
+        ("gemini-4-hydrogen-tiered-high", "gemini-4-hydrogen"),
+        (
+            "models/gemini-4-hydrogen-tiered-HIGH",
+            "models/gemini-4-hydrogen",
+        ),
+        ("gemini-4-neon-high", "gemini-4-neon"),
+        ("gemini-4-neon-xhigh", "gemini-4-neon"),
+        ("claude-opus-5.5-medium", "claude-opus-5.5"),
+        ("GPT-5.5-HIGH", "GPT-5.5"),
+    ] {
+        assert_eq!(statistics_model(&conn, model)?, expected, "{model}");
+    }
+
+    // 缺失基础模型定价（gemini-9-pro、devstral、magistral、gemini-3.1-flash）绝不能通过前缀匹配合并；
+    // 自定义差价、Flash Lite 与未知模型同样保持独立。
+    for model in [
+        "gemini-3.8-flash-low",
+        "gemini-3.8-flash-minimal",
+        "gemini-9-pro-low",
+        "gemini-9-pro-medium",
+        "gemini-9-pro-high",
+        "devstral-medium",
+        "magistral-medium",
+        "missing-high",
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-tiered",
+        "custom-tiered",
+    ] {
+        assert_eq!(statistics_model(&conn, model)?, model, "{model}");
+    }
+
+    // 输入或输出差价同样不能合并。
+    for column in ["input_cost_per_million", "output_cost_per_million"] {
+        conn.execute(
+            &format!(
+                "UPDATE model_pricing SET {column} = '99' WHERE model_id = 'gemini-3.8-flash-high'"
+            ),
+            [],
+        )?;
+        assert_eq!(
+            statistics_model(&conn, "gemini-3.8-flash-high")?,
+            "gemini-3.8-flash-high"
+        );
+        conn.execute(
+            "UPDATE model_pricing SET input_cost_per_million = '0.75', output_cost_per_million = '3.75' WHERE model_id = 'gemini-3.8-flash-high'",
+            [],
+        )?;
+    }
+
+    // 为 `-tiered` 单独配置差价后，`-tiered` 保持独立，`-tiered-high` 只合并到 `-tiered`。
+    conn.execute(
+        "INSERT OR REPLACE INTO model_pricing VALUES
+        ('gemini-4-hydrogen-tiered', 'Custom Hydrogen Tiered', '2', '10', '0.1', '0')",
+        [],
+    )?;
+    assert_eq!(
+        statistics_model(&conn, "gemini-4-hydrogen-tiered")?,
+        "gemini-4-hydrogen-tiered"
+    );
+    assert_eq!(
+        statistics_model(&conn, "gemini-4-hydrogen-tiered-high")?,
+        "gemini-4-hydrogen-tiered"
+    );
+    Ok(())
+}
+
+#[test]
+fn test_flash_and_hydrogen_tiered_pricing_backfill_and_grouping() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    {
+        let conn = lock_conn!(db.conn);
+        for (id, model) in [
+            ("flash-tiered", "gemini-3.8-flash-tiered"),
+            ("flash-medium", "gemini-3.8-flash-medium"),
+            ("h-tiered-high", "gemini-4-hydrogen-tiered-high"),
+            ("h-low", "gemini-4-hydrogen-low"),
+            ("neon-high", "gemini-4-neon-high"),
+        ] {
+            insert_usage_log(
+                &conn,
+                id,
+                "agy",
+                "_agy_session",
+                model,
+                "agy_session",
+                1000,
+                100,
+                200,
+                0,
+                0,
+                200,
+                "0",
+            )?;
+        }
+    }
+    assert_eq!(
+        db.backfill_missing_usage_costs_for_model("gemini-3.8-flash")?,
+        2
+    );
+    assert_eq!(
+        db.backfill_missing_usage_costs_for_model("gemini-4-hydrogen")?,
+        2
+    );
+    assert_eq!(
+        db.backfill_missing_usage_costs_for_model("gemini-4-neon")?,
+        1
+    );
+
+    let flash_stats =
+        db.get_model_stats(None, None, Some("agy"), None, Some("gemini-3.8-flash"))?;
+    assert_eq!(flash_stats.len(), 1);
+    assert_eq!(flash_stats[0].model, "gemini-3.8-flash");
+    assert_eq!(flash_stats[0].request_count, 2);
+    assert_eq!(flash_stats[0].total_cost, "0.001650");
+
+    let hydrogen_stats =
+        db.get_model_stats(None, None, Some("agy"), None, Some("gemini-4-hydrogen"))?;
+    assert_eq!(hydrogen_stats.len(), 1);
+    assert_eq!(hydrogen_stats[0].model, "gemini-4-hydrogen");
+    assert_eq!(hydrogen_stats[0].request_count, 2);
+    assert_eq!(hydrogen_stats[0].total_cost, "0.003300");
+
+    let neon_stats = db.get_model_stats(None, None, Some("agy"), None, Some("gemini-4-neon"))?;
+    assert_eq!(neon_stats.len(), 1);
+    assert_eq!(neon_stats[0].model, "gemini-4-neon");
+    assert_eq!(neon_stats[0].request_count, 1);
+    assert_eq!(neon_stats[0].total_cost, "0.003300");
+
+    let detail = db
+        .get_request_detail("flash-tiered")?
+        .expect("tiered request");
+    assert_eq!(detail.model, "gemini-3.8-flash-tiered");
+    assert_eq!(detail.total_cost_usd, "0.000825");
+    Ok(())
+}
+
+#[test]
+fn test_merged_reasoning_models_keep_totals_filters_and_pooled_medians() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let ts = local_ts(2026, 6, 10, 12, 0, 0);
+    {
+        let conn = lock_conn!(db.conn);
+        // 样本分布在三个档位：base=[10]、high=[20, 30]、medium=[1000, 2000, 3000]。
+        // 全样本合并中位数 = (30 + 1000) / 2 = 515；
+        // 各档位中位数 [10, 25, 2000] 的中位数 = 25、均值 = 678、加权均值 = 1010，互不相同。
+        for (id, model, first, cost) in [
+            ("base", "gemini-4-argon", 10, "1"),
+            ("high-1", "gemini-4-argon-high", 20, "2"),
+            ("high-2", "gemini-4-argon-HIGH", 30, "3"),
+            ("medium-1", "gemini-4-argon-medium", 1000, "4"),
+            ("medium-2", "gemini-4-argon-medium", 2000, "5"),
+            ("medium-3", "gemini-4-argon-medium", 3000, "6"),
+        ] {
+            insert_usage_log(
+                &conn,
+                id,
+                "agy",
+                "_agy_session",
+                model,
+                "proxy",
+                ts,
+                100,
+                200,
+                0,
+                0,
+                200,
+                cost,
+            )?;
+            conn.execute(
+                "UPDATE proxy_request_logs SET first_token_ms = ?1, latency_ms = ?1 + 1000 WHERE request_id = ?2",
+                params![first, id],
+            )?;
+        }
+        conn.execute(
+            "UPDATE proxy_request_logs SET model = 'routed-alias', pricing_model = 'gemini-4-argon-medium' WHERE request_id = 'medium-1'",
+            [],
+        )?;
+        conn.execute(
+            "INSERT INTO usage_daily_rollups (
+                date, app_type, provider_id, model, request_count, success_count,
+                input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                total_cost_usd, avg_latency_ms
+            ) VALUES ('2026-06-08', 'agy', '_agy_session', 'gemini-4-argon-high', 2, 1, 200, 400, 0, 0, '5', 1000)",
+            [],
+        )?;
+        // 带前缀的 `-tiered` 也要支持合并及筛选回查。
+        insert_usage_log(
+            &conn,
+            "prefixed-tiered",
+            "agy",
+            "_agy_session",
+            "models/gemini-3.8-flash-tiered",
+            "agy_session",
+            ts,
+            100,
+            200,
+            0,
+            0,
+            200,
+            "1",
+        )?;
+    }
+
+    let stats = db.get_model_stats(None, None, Some("agy"), None, None)?;
+    assert_eq!(stats.len(), 2);
+    let stat = stats
+        .iter()
+        .find(|s| s.model == "gemini-4-argon")
+        .expect("merged argon stat");
+    assert_eq!(stat.request_count, 8);
+    assert_eq!(stat.total_tokens, 2400);
+    assert_eq!(stat.total_cost, "26.000000");
+    assert_eq!(stat.avg_cost_per_request, "3.250000");
+    assert!((stat.success_rate - 700.0 / 8.0).abs() < 0.001);
+    assert_eq!(stat.speed_output_tokens, 1200);
+    assert_eq!(stat.speed_generation_ms, 6000);
+    assert_eq!(stat.first_token_median_ms, Some(515));
+
+    let model = Some("gemini-4-argon");
+    let summary = db.get_usage_summary(None, None, Some("agy"), None, model)?;
+    assert_eq!(summary.total_requests, 8);
+    assert_eq!(summary.total_cost, "26.000000");
+    assert_eq!(
+        db.get_usage_summary_by_app(None, None, None, model)?[0]
+            .summary
+            .total_requests,
+        8
+    );
+    assert_eq!(
+        db.get_provider_stats(None, None, Some("agy"), None, model)?[0].request_count,
+        8
+    );
+    assert_eq!(
+        db.get_model_stats(None, None, Some("agy"), None, model)?[0].request_count,
+        8
+    );
+    assert_eq!(
+        db.get_first_usage_date(Some("agy"), None, model)?
+            .as_deref(),
+        Some("2026-06-08")
+    );
+    let trends = db.get_daily_trends(
+        Some(local_ts(2026, 6, 8, 0, 0, 0)),
+        Some(ts + 1),
+        Some("agy"),
+        None,
+        model,
+    )?;
+    assert_eq!(trends.iter().map(|t| t.request_count).sum::<u64>(), 8);
+    let hourly = db.get_daily_trends(Some(ts - 3600), Some(ts + 1), Some("agy"), None, model)?;
+    assert_eq!(hourly.iter().map(|t| t.request_count).sum::<u64>(), 6);
+    let logs = db.get_request_logs(
+        &LogFilters {
+            model: model.map(str::to_string),
+            ..Default::default()
+        },
+        0,
+        10,
+    )?;
+    assert_eq!(logs.total, 6);
+    assert!(logs.data.iter().any(|l| l.model == "gemini-4-argon-high"));
+    assert!(logs.data.iter().any(|l| l.model == "gemini-4-argon-HIGH"));
+    assert!(logs.data.iter().any(|l| l.model == "routed-alias"));
+
+    // `models/` 前缀的 `-tiered` 合并与筛选闭环。
+    let prefixed = db.get_model_stats(
+        None,
+        None,
+        Some("agy"),
+        None,
+        Some("models/gemini-3.8-flash"),
+    )?;
+    assert_eq!(prefixed.len(), 1);
+    assert_eq!(prefixed[0].model, "models/gemini-3.8-flash");
+    assert_eq!(prefixed[0].request_count, 1);
     Ok(())
 }

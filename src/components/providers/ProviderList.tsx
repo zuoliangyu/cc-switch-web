@@ -11,7 +11,7 @@ import { providersApi } from "@/lib/api/providers";
 import { claudeDesktopApi } from "@/lib/api/claudeDesktop";
 import { settingsApi } from "@/lib/api/settings";
 import { extractErrorMessage } from "@/utils/errorUtils";
-import { extractProviderBaseUrl } from "@/utils/providerConfigUtils";
+import { extractProviderBaseUrl } from "@/utils/codexConfigUtils";
 import { isOfficialAccount } from "@/utils/providerCapabilities";
 import { isTextEditableTarget } from "@/utils/domUtils";
 import { sortProvidersByName } from "@/utils/providerSort";

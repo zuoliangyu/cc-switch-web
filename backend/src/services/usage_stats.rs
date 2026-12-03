@@ -12,6 +12,7 @@ use crate::services::sql_helpers::{
 use chrono::{Local, NaiveDate, TimeZone, Timelike};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
+use std::cell::OnceCell;
 use std::collections::{HashMap, VecDeque};
 use std::str::FromStr;
 
@@ -516,37 +517,217 @@ fn providers_join(log_alias: &str, provider_alias: &str) -> String {
 }
 
 /// SQL 标量表达式：行的「有效计价模型」—— pricing_model 非空优先，NULL/'' 回落
-/// model。这是 `get_model_stats` 的分组键，也是 Dashboard 模型筛选的匹配口径：
-/// 筛选值来自模型统计列表，两边必须用同一表达式才能选得中。
+/// model。统计展示可合并同价的推理档位，原始请求仍保留此计价基准。
 fn effective_model_sql(alias: &str) -> String {
     format!("COALESCE(NULLIF({alias}.pricing_model, ''), {alias}.model)")
 }
 
-/// 把 Dashboard 顶部的 Provider/模型筛选追加到查询条件。
+/// 一条查询的 `WHERE` 条件和按 `?` 出现顺序绑定的参数，两者一起追加，顺序不会错开。
+#[derive(Default)]
+struct SqlWhere {
+    conditions: Vec<String>,
+    params: Vec<Box<dyn rusqlite::ToSql>>,
+}
+
+impl SqlWhere {
+    fn push_condition(&mut self, condition: impl Into<String>) {
+        self.conditions.push(condition.into());
+    }
+
+    fn push(&mut self, condition: impl Into<String>, param: impl rusqlite::ToSql + 'static) {
+        self.conditions.push(condition.into());
+        self.params.push(Box::new(param));
+    }
+
+    /// `WHERE a AND b`；没有条件时是空串。
+    fn into_where(self) -> (String, Vec<Box<dyn rusqlite::ToSql>>) {
+        let clause = if self.conditions.is_empty() {
+            String::new()
+        } else {
+            format!("WHERE {}", self.conditions.join(" AND "))
+        };
+        (clause, self.params)
+    }
+
+    /// 接在已有 `WHERE` 后面的 `AND a AND b`；没有条件时是空串。
+    fn into_and(self) -> (String, Vec<Box<dyn rusqlite::ToSql>>) {
+        let clause = self
+            .conditions
+            .iter()
+            .map(|c| format!("AND {c}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        (clause, self.params)
+    }
+}
+
+/// Dashboard 顶部的筛选：应用、Provider、模型。
 ///
-/// Provider 按展示名精确匹配（复用 [`provider_name_coalesce`]，会话占位行的
-/// 可读名如 "Claude (Session)" 也能选中）；模型按 [`effective_model_sql`] 匹配。
-/// 注意：传入 `provider_name` 时调用方必须把 [`providers_join`] 拼进 FROM，
-/// 否则 `{provider_alias}.name` 无法解析。
-fn push_provider_model_filters(
-    conditions: &mut Vec<String>,
-    params: &mut Vec<Box<dyn rusqlite::ToSql>>,
-    log_alias: &str,
-    provider_alias: &str,
-    provider_name: Option<&str>,
-    model: Option<&str>,
-) {
-    if let Some(name) = provider_name {
-        conditions.push(format!(
-            "{} = ?",
-            provider_name_coalesce(log_alias, provider_alias)
-        ));
-        params.push(Box::new(name.to_string()));
+/// 应用按 [`folded_app_type_sql`] 匹配（claude-desktop 算 claude）；Provider 按展示名
+/// 精确匹配（复用 [`provider_name_coalesce`]，会话占位行的可读名如 "Claude (Session)"
+/// 也能选中）；模型按 [`effective_model_sql`] 匹配。
+struct UsageFilter<'a> {
+    app_type: Option<&'a str>,
+    provider_name: Option<&'a str>,
+    model: Option<&'a str>,
+    pricing: OnceCell<PricingCatalog>,
+}
+
+impl UsageFilter<'_> {
+    fn pricing(&self, conn: &Connection) -> Result<&PricingCatalog, AppError> {
+        if self.pricing.get().is_none() {
+            let _ = self.pricing.set(PricingCatalog::load(conn)?);
+        }
+        Ok(self.pricing.get().expect("loaded above"))
     }
-    if let Some(m) = model {
-        conditions.push(format!("{} = ?", effective_model_sql(log_alias)));
-        params.push(Box::new(m.to_string()));
+
+    /// 追加筛选条件。传了 `provider_name` 时 FROM 里必须有 [`Self::join`]（或同样的
+    /// `LEFT JOIN providers`），否则 `{provider_alias}.name` 无法解析。
+    fn push_to(
+        &self,
+        conn: &Connection,
+        conditions: &mut SqlWhere,
+        log_alias: &str,
+        provider_alias: &str,
+    ) -> Result<(), AppError> {
+        if let Some(app_type) = self.app_type {
+            let column = format!("{log_alias}.app_type");
+            // Keep the indexed column bare; CASE remains only in grouping.
+            if app_type == "claude" {
+                conditions.push_condition(format!("{column} IN ('claude', 'claude-desktop')"));
+            } else if app_type == "claude-desktop" {
+                // This UI filter names folded apps; Desktop is part of Claude.
+                conditions.push_condition("0");
+            } else {
+                conditions.push(format!("{column} = ?"), app_type.to_string());
+            }
+        }
+        if let Some(name) = self.provider_name {
+            conditions.push(
+                format!("{} = ?", provider_name_coalesce(log_alias, provider_alias)),
+                name.to_string(),
+            );
+        }
+        if let Some(model) = self.model {
+            let expr = effective_model_sql(log_alias);
+            let suffixes = merged_reasoning_suffixes_for_filter(self.pricing(conn)?, model)?;
+            if suffixes.is_empty() {
+                conditions.push(format!("{expr} = ?"), model.to_string());
+            } else {
+                let char_len = i64::try_from(model.chars().count()).unwrap_or(i64::MAX);
+                let placeholders = vec!["?"; suffixes.len()].join(", ");
+                conditions.push_condition(format!(
+                    "({expr} = ? OR (SUBSTR({expr}, 1, ?) = ? AND LOWER(SUBSTR({expr}, ?)) IN ({placeholders})))"
+                ));
+                conditions.params.push(Box::new(model.to_string()));
+                conditions.params.push(Box::new(char_len));
+                conditions.params.push(Box::new(model.to_string()));
+                conditions.params.push(Box::new(char_len.saturating_add(1)));
+                for suffix in suffixes {
+                    conditions.params.push(Box::new(suffix));
+                }
+            }
+        }
+        Ok(())
     }
+
+    /// 只有按 Provider 筛选时才需要连 providers 表。
+    fn join(&self, log_alias: &str, provider_alias: &str) -> String {
+        if self.provider_name.is_some() {
+            providers_join(log_alias, provider_alias)
+        } else {
+            String::new()
+        }
+    }
+
+    /// 明细表 `l`（providers 别名 `p`）：跨源去重、时间范围、筛选。
+    fn detail_where(
+        &self,
+        conn: &Connection,
+        start_date: Option<i64>,
+        end_date: Option<i64>,
+    ) -> Result<SqlWhere, AppError> {
+        let mut conditions = SqlWhere::default();
+        conditions.push_condition(effective_usage_log_filter_for_range(
+            conn, "l", start_date, end_date,
+        )?);
+        if let Some(start) = start_date {
+            conditions.push("l.created_at >= ?", start);
+        }
+        if let Some(end) = end_date {
+            conditions.push("l.created_at <= ?", end);
+        }
+        self.push_to(conn, &mut conditions, "l", "p")?;
+        Ok(conditions)
+    }
+
+    /// 汇总表 `r`（providers 别名 `p2`）：只算被范围完整覆盖的本地自然日，再加筛选。
+    fn rollup_where(
+        &self,
+        conn: &Connection,
+        bounds: &RollupDateBounds,
+    ) -> Result<SqlWhere, AppError> {
+        let mut conditions = SqlWhere::default();
+        push_rollup_date_filters(&mut conditions, "r.date", bounds);
+        self.push_to(conn, &mut conditions, "r", "p2")?;
+        Ok(conditions)
+    }
+}
+
+/// 仅合并四项 token 单价完全一致且基础模型本身有明确价格的推理档位；
+/// 缺失基础定价、或任意一项存在自定义差价时保持独立。
+fn statistics_model_with(conn: &impl PricingLookup, model: &str) -> Result<String, AppError> {
+    let targets = reasoning_tier_merge_targets(model);
+    if targets.is_empty() {
+        return Ok(model.to_string());
+    }
+    let parse = |row: (String, String, String, String)| {
+        ModelPricing::from_strings(&row.0, &row.1, &row.2, &row.3).ok()
+    };
+    let Some(pricing) = lookup_model_pricing(conn, model)?.and_then(parse) else {
+        return Ok(model.to_string());
+    };
+    for target in targets {
+        if let Some(base_pricing) = find_direct_model_pricing_row(conn, target)?.and_then(parse) {
+            if pricing.input_cost_per_million == base_pricing.input_cost_per_million
+                && pricing.output_cost_per_million == base_pricing.output_cost_per_million
+                && pricing.cache_read_cost_per_million == base_pricing.cache_read_cost_per_million
+                && pricing.cache_creation_cost_per_million
+                    == base_pricing.cache_creation_cost_per_million
+            {
+                return Ok(target.to_string());
+            }
+        }
+    }
+    Ok(model.to_string())
+}
+
+fn merged_reasoning_suffixes_for_filter(
+    conn: &impl PricingLookup,
+    model: &str,
+) -> Result<Vec<String>, AppError> {
+    if statistics_model_with(conn, model)? != model {
+        return Ok(Vec::new());
+    }
+    let mut candidate_suffixes: Vec<String> = REASONING_EFFORT_SUFFIXES
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
+    let tiered_probe = format!("{model}-tiered");
+    if strip_statistics_tiered_suffix(&tiered_probe).is_some() {
+        candidate_suffixes.push("-tiered".to_string());
+        for effort in REASONING_EFFORT_SUFFIXES {
+            candidate_suffixes.push(format!("-tiered{effort}"));
+        }
+    }
+    let mut matched = Vec::new();
+    for suffix in candidate_suffixes {
+        let variant = format!("{model}{suffix}");
+        if statistics_model_with(conn, &variant)? == model {
+            matched.push(suffix);
+        }
+    }
+    Ok(matched)
 }
 
 fn strip_model_prefix_sql(expr: &str) -> String {
@@ -993,25 +1174,18 @@ fn compute_rollup_date_bounds(
     })
 }
 
-fn push_rollup_date_filters(
-    conditions: &mut Vec<String>,
-    params: &mut Vec<Box<dyn rusqlite::ToSql>>,
-    column: &str,
-    bounds: &RollupDateBounds,
-) {
+fn push_rollup_date_filters(conditions: &mut SqlWhere, column: &str, bounds: &RollupDateBounds) {
     if bounds.is_empty {
-        conditions.push("1 = 0".to_string());
+        conditions.push_condition("1 = 0");
         return;
     }
 
     if let Some(start) = &bounds.start {
-        conditions.push(format!("{column} >= ?"));
-        params.push(Box::new(start.clone()));
+        conditions.push(format!("{column} >= ?"), start.clone());
     }
 
     if let Some(end) = &bounds.end {
-        conditions.push(format!("{column} <= ?"));
-        params.push(Box::new(end.clone()));
+        conditions.push(format!("{column} <= ?"), end.clone());
     }
 }
 
@@ -1040,78 +1214,22 @@ impl Database {
     ) -> Result<UsageSummary, AppError> {
         let conn = lock_conn!(self.conn);
 
-        // Build detail WHERE clause
-        let mut conditions = vec![effective_usage_log_filter_for_range(
-            &conn, "l", start_date, end_date,
-        )?];
-        let mut params_vec: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
-
-        if let Some(start) = start_date {
-            conditions.push("l.created_at >= ?".to_string());
-            params_vec.push(Box::new(start));
-        }
-        if let Some(end) = end_date {
-            conditions.push("l.created_at <= ?".to_string());
-            params_vec.push(Box::new(end));
-        }
-        if let Some(at) = app_type {
-            conditions.push(format!("{} = ?", folded_app_type_sql("l.app_type")));
-            params_vec.push(Box::new(at.to_string()));
-        }
-        push_provider_model_filters(
-            &mut conditions,
-            &mut params_vec,
-            "l",
-            "p",
+        let filter = UsageFilter {
+            app_type,
             provider_name,
             model,
-        );
-
-        let where_clause = if conditions.is_empty() {
-            String::new()
-        } else {
-            format!("WHERE {}", conditions.join(" AND "))
+            pricing: OnceCell::new(),
         };
-        let detail_join = if provider_name.is_some() {
-            providers_join("l", "p")
-        } else {
-            String::new()
-        };
+        let (where_clause, params_vec) = filter
+            .detail_where(&conn, start_date, end_date)?
+            .into_where();
+        let detail_join = filter.join("l", "p");
 
         // Only include rolled-up rows for full local days that are fully covered by the range.
-        let mut rollup_conditions: Vec<String> = Vec::new();
-        let mut rollup_params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
         let rollup_bounds = compute_rollup_date_bounds(start_date, end_date)?;
-
-        push_rollup_date_filters(
-            &mut rollup_conditions,
-            &mut rollup_params,
-            "r.date",
-            &rollup_bounds,
-        );
-        if let Some(at) = app_type {
-            rollup_conditions.push(format!("{} = ?", folded_app_type_sql("r.app_type")));
-            rollup_params.push(Box::new(at.to_string()));
-        }
-        push_provider_model_filters(
-            &mut rollup_conditions,
-            &mut rollup_params,
-            "r",
-            "p2",
-            provider_name,
-            model,
-        );
-
-        let rollup_where = if rollup_conditions.is_empty() {
-            String::new()
-        } else {
-            format!("WHERE {}", rollup_conditions.join(" AND "))
-        };
-        let rollup_join = if provider_name.is_some() {
-            providers_join("r", "p2")
-        } else {
-            String::new()
-        };
+        let (rollup_where, rollup_params) =
+            filter.rollup_where(&conn, &rollup_bounds)?.into_where();
+        let rollup_join = filter.join("r", "p2");
 
         let fresh_input_detail = fresh_input_sql("l");
         let fresh_input_rollup = fresh_input_sql("r");
@@ -1205,60 +1323,21 @@ impl Database {
     ) -> Result<Vec<UsageSummaryByApp>, AppError> {
         let conn = lock_conn!(self.conn);
 
-        let mut detail_conditions = vec![effective_usage_log_filter_for_range(
-            &conn, "l", start_date, end_date,
-        )?];
-        let mut detail_params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
-        if let Some(start) = start_date {
-            detail_conditions.push("l.created_at >= ?".to_string());
-            detail_params.push(Box::new(start));
-        }
-        if let Some(end) = end_date {
-            detail_conditions.push("l.created_at <= ?".to_string());
-            detail_params.push(Box::new(end));
-        }
-        push_provider_model_filters(
-            &mut detail_conditions,
-            &mut detail_params,
-            "l",
-            "p",
+        let filter = UsageFilter {
+            app_type: None,
             provider_name,
             model,
-        );
-        let detail_where = format!("WHERE {}", detail_conditions.join(" AND "));
-        let detail_join = if provider_name.is_some() {
-            providers_join("l", "p")
-        } else {
-            String::new()
+            pricing: OnceCell::new(),
         };
+        let (detail_where, detail_params) = filter
+            .detail_where(&conn, start_date, end_date)?
+            .into_where();
+        let detail_join = filter.join("l", "p");
 
         let rollup_bounds = compute_rollup_date_bounds(start_date, end_date)?;
-        let mut rollup_conditions: Vec<String> = Vec::new();
-        let mut rollup_params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
-        push_rollup_date_filters(
-            &mut rollup_conditions,
-            &mut rollup_params,
-            "r.date",
-            &rollup_bounds,
-        );
-        push_provider_model_filters(
-            &mut rollup_conditions,
-            &mut rollup_params,
-            "r",
-            "p2",
-            provider_name,
-            model,
-        );
-        let rollup_where = if rollup_conditions.is_empty() {
-            String::new()
-        } else {
-            format!("WHERE {}", rollup_conditions.join(" AND "))
-        };
-        let rollup_join = if provider_name.is_some() {
-            providers_join("r", "p2")
-        } else {
-            String::new()
-        };
+        let (rollup_where, rollup_params) =
+            filter.rollup_where(&conn, &rollup_bounds)?.into_where();
+        let rollup_join = filter.join("r", "p2");
 
         let fresh_input_detail = fresh_input_sql("l");
         let fresh_input_rollup = fresh_input_sql("r");
@@ -1370,6 +1449,12 @@ impl Database {
         model: Option<&str>,
     ) -> Result<Vec<DailyStats>, AppError> {
         let conn = lock_conn!(self.conn);
+        let filter = UsageFilter {
+            app_type,
+            provider_name,
+            model,
+            pricing: OnceCell::new(),
+        };
 
         let end_ts = end_date.unwrap_or_else(|| Local::now().timestamp());
         let mut start_ts = start_date.unwrap_or_else(|| end_ts - 24 * 60 * 60);
@@ -1391,30 +1476,10 @@ impl Database {
                 bucket_count = 1;
             }
 
-            let mut extra_conditions: Vec<String> = Vec::new();
-            let mut extra_params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
-            if let Some(at) = app_type {
-                extra_conditions.push(format!("{} = ?", folded_app_type_sql("l.app_type")));
-                extra_params.push(Box::new(at.to_string()));
-            }
-            push_provider_model_filters(
-                &mut extra_conditions,
-                &mut extra_params,
-                "l",
-                "p",
-                provider_name,
-                model,
-            );
-            let extra_filter = extra_conditions
-                .iter()
-                .map(|c| format!("AND {c}"))
-                .collect::<Vec<_>>()
-                .join(" ");
-            let detail_join = if provider_name.is_some() {
-                providers_join("l", "p")
-            } else {
-                String::new()
-            };
+            let mut extra = SqlWhere::default();
+            filter.push_to(&conn, &mut extra, "l", "p")?;
+            let (extra_filter, extra_params) = extra.into_and();
+            let detail_join = filter.join("l", "p");
 
             let effective_filter =
                 effective_usage_log_filter_for_range(&conn, "l", Some(start_ts), Some(end_ts))?;
@@ -1505,30 +1570,10 @@ impl Database {
         let end_day = local_datetime_from_timestamp(end_ts)?.date_naive();
         let bucket_count = (end_day.signed_duration_since(start_day).num_days() + 1) as usize;
 
-        let mut extra_conditions: Vec<String> = Vec::new();
-        let mut extra_params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
-        if let Some(at) = app_type {
-            extra_conditions.push(format!("{} = ?", folded_app_type_sql("l.app_type")));
-            extra_params.push(Box::new(at.to_string()));
-        }
-        push_provider_model_filters(
-            &mut extra_conditions,
-            &mut extra_params,
-            "l",
-            "p",
-            provider_name,
-            model,
-        );
-        let extra_filter = extra_conditions
-            .iter()
-            .map(|c| format!("AND {c}"))
-            .collect::<Vec<_>>()
-            .join(" ");
-        let detail_join = if provider_name.is_some() {
-            providers_join("l", "p")
-        } else {
-            String::new()
-        };
+        let mut extra = SqlWhere::default();
+        filter.push_to(&conn, &mut extra, "l", "p")?;
+        let (extra_filter, extra_params) = extra.into_and();
+        let detail_join = filter.join("l", "p");
 
         let effective_filter =
             effective_usage_log_filter_for_range(&conn, "l", Some(start_ts), Some(end_ts))?;
@@ -1583,37 +1628,9 @@ impl Database {
         }
 
         let rollup_bounds = compute_rollup_date_bounds(Some(start_ts), Some(end_ts))?;
-        let mut rollup_conditions = Vec::new();
-        let mut rollup_params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
-        push_rollup_date_filters(
-            &mut rollup_conditions,
-            &mut rollup_params,
-            "r.date",
-            &rollup_bounds,
-        );
-        if let Some(at) = app_type {
-            rollup_conditions.push(format!("{} = ?", folded_app_type_sql("r.app_type")));
-            rollup_params.push(Box::new(at.to_string()));
-        }
-        push_provider_model_filters(
-            &mut rollup_conditions,
-            &mut rollup_params,
-            "r",
-            "p2",
-            provider_name,
-            model,
-        );
-
-        let rollup_where = if rollup_conditions.is_empty() {
-            String::new()
-        } else {
-            format!("WHERE {}", rollup_conditions.join(" AND "))
-        };
-        let rollup_join = if provider_name.is_some() {
-            providers_join("r", "p2")
-        } else {
-            String::new()
-        };
+        let (rollup_where, rollup_params) =
+            filter.rollup_where(&conn, &rollup_bounds)?.into_where();
+        let rollup_join = filter.join("r", "p2");
 
         let fresh_input_rollup = fresh_input_sql("r");
         let rollup_sql = format!(
@@ -1714,30 +1731,16 @@ impl Database {
     ) -> Result<Option<String>, AppError> {
         let conn = lock_conn!(self.conn);
 
-        let mut detail_conditions = Vec::new();
-        let mut detail_params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
-        if let Some(at) = app_type {
-            detail_conditions.push(format!("{} = ?", folded_app_type_sql("l.app_type")));
-            detail_params.push(Box::new(at.to_string()));
-        }
-        push_provider_model_filters(
-            &mut detail_conditions,
-            &mut detail_params,
-            "l",
-            "p",
+        let filter = UsageFilter {
+            app_type,
             provider_name,
             model,
-        );
-        let detail_where = if detail_conditions.is_empty() {
-            String::new()
-        } else {
-            format!("WHERE {}", detail_conditions.join(" AND "))
+            pricing: OnceCell::new(),
         };
-        let detail_join = if provider_name.is_some() {
-            providers_join("l", "p")
-        } else {
-            String::new()
-        };
+        let mut detail = SqlWhere::default();
+        filter.push_to(&conn, &mut detail, "l", "p")?;
+        let (detail_where, detail_params) = detail.into_where();
+        let detail_join = filter.join("l", "p");
         let detail_param_refs: Vec<&dyn rusqlite::ToSql> =
             detail_params.iter().map(|p| p.as_ref()).collect();
         let first_detail_ts: Option<i64> = conn.query_row(
@@ -1751,30 +1754,10 @@ impl Database {
             .map(|ts| local_datetime_from_timestamp(ts).map(|dt| dt.date_naive()))
             .transpose()?;
 
-        let mut rollup_conditions = Vec::new();
-        let mut rollup_params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
-        if let Some(at) = app_type {
-            rollup_conditions.push(format!("{} = ?", folded_app_type_sql("r.app_type")));
-            rollup_params.push(Box::new(at.to_string()));
-        }
-        push_provider_model_filters(
-            &mut rollup_conditions,
-            &mut rollup_params,
-            "r",
-            "p2",
-            provider_name,
-            model,
-        );
-        let rollup_where = if rollup_conditions.is_empty() {
-            String::new()
-        } else {
-            format!("WHERE {}", rollup_conditions.join(" AND "))
-        };
-        let rollup_join = if provider_name.is_some() {
-            providers_join("r", "p2")
-        } else {
-            String::new()
-        };
+        let mut rollup = SqlWhere::default();
+        filter.push_to(&conn, &mut rollup, "r", "p2")?;
+        let (rollup_where, rollup_params) = rollup.into_where();
+        let rollup_join = filter.join("r", "p2");
         let rollup_param_refs: Vec<&dyn rusqlite::ToSql> =
             rollup_params.iter().map(|p| p.as_ref()).collect();
         let first_rollup_raw: Option<String> = conn.query_row(
@@ -1807,62 +1790,19 @@ impl Database {
     ) -> Result<Vec<ProviderStats>, AppError> {
         let conn = lock_conn!(self.conn);
 
-        let mut detail_conditions = vec![effective_usage_log_filter_for_range(
-            &conn, "l", start_date, end_date,
-        )?];
-        let mut detail_params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
-        if let Some(start) = start_date {
-            detail_conditions.push("l.created_at >= ?".to_string());
-            detail_params.push(Box::new(start));
-        }
-        if let Some(end) = end_date {
-            detail_conditions.push("l.created_at <= ?".to_string());
-            detail_params.push(Box::new(end));
-        }
-        if let Some(at) = app_type {
-            detail_conditions.push(format!("{} = ?", folded_app_type_sql("l.app_type")));
-            detail_params.push(Box::new(at.to_string()));
-        }
-        push_provider_model_filters(
-            &mut detail_conditions,
-            &mut detail_params,
-            "l",
-            "p",
+        let filter = UsageFilter {
+            app_type,
             provider_name,
             model,
-        );
-        let detail_where = if detail_conditions.is_empty() {
-            String::new()
-        } else {
-            format!("WHERE {}", detail_conditions.join(" AND "))
+            pricing: OnceCell::new(),
         };
+        let (detail_where, detail_params) = filter
+            .detail_where(&conn, start_date, end_date)?
+            .into_where();
 
-        let mut rollup_conditions = Vec::new();
-        let mut rollup_params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
         let rollup_bounds = compute_rollup_date_bounds(start_date, end_date)?;
-        push_rollup_date_filters(
-            &mut rollup_conditions,
-            &mut rollup_params,
-            "r.date",
-            &rollup_bounds,
-        );
-        if let Some(at) = app_type {
-            rollup_conditions.push(format!("{} = ?", folded_app_type_sql("r.app_type")));
-            rollup_params.push(Box::new(at.to_string()));
-        }
-        push_provider_model_filters(
-            &mut rollup_conditions,
-            &mut rollup_params,
-            "r",
-            "p2",
-            provider_name,
-            model,
-        );
-        let rollup_where = if rollup_conditions.is_empty() {
-            String::new()
-        } else {
-            format!("WHERE {}", rollup_conditions.join(" AND "))
-        };
+        let (rollup_where, rollup_params) =
+            filter.rollup_where(&conn, &rollup_bounds)?.into_where();
 
         // UNION detail logs + rollup data, then aggregate
         let detail_pname = provider_name_coalesce("l", "p");
@@ -2003,72 +1943,21 @@ impl Database {
     ) -> Result<Vec<ModelStats>, AppError> {
         let conn = lock_conn!(self.conn);
 
-        let mut detail_conditions = vec![effective_usage_log_filter_for_range(
-            &conn, "l", start_date, end_date,
-        )?];
-        let mut detail_params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
-        if let Some(start) = start_date {
-            detail_conditions.push("l.created_at >= ?".to_string());
-            detail_params.push(Box::new(start));
-        }
-        if let Some(end) = end_date {
-            detail_conditions.push("l.created_at <= ?".to_string());
-            detail_params.push(Box::new(end));
-        }
-        if let Some(at) = app_type {
-            detail_conditions.push(format!("{} = ?", folded_app_type_sql("l.app_type")));
-            detail_params.push(Box::new(at.to_string()));
-        }
-        push_provider_model_filters(
-            &mut detail_conditions,
-            &mut detail_params,
-            "l",
-            "p",
+        let filter = UsageFilter {
+            app_type,
             provider_name,
             model,
-        );
-        let detail_where = if detail_conditions.is_empty() {
-            String::new()
-        } else {
-            format!("WHERE {}", detail_conditions.join(" AND "))
+            pricing: OnceCell::new(),
         };
-        let detail_join = if provider_name.is_some() {
-            providers_join("l", "p")
-        } else {
-            String::new()
-        };
+        let (detail_where, detail_params) = filter
+            .detail_where(&conn, start_date, end_date)?
+            .into_where();
+        let detail_join = filter.join("l", "p");
 
-        let mut rollup_conditions = Vec::new();
-        let mut rollup_params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
         let rollup_bounds = compute_rollup_date_bounds(start_date, end_date)?;
-        push_rollup_date_filters(
-            &mut rollup_conditions,
-            &mut rollup_params,
-            "r.date",
-            &rollup_bounds,
-        );
-        if let Some(at) = app_type {
-            rollup_conditions.push(format!("{} = ?", folded_app_type_sql("r.app_type")));
-            rollup_params.push(Box::new(at.to_string()));
-        }
-        push_provider_model_filters(
-            &mut rollup_conditions,
-            &mut rollup_params,
-            "r",
-            "p2",
-            provider_name,
-            model,
-        );
-        let rollup_where = if rollup_conditions.is_empty() {
-            String::new()
-        } else {
-            format!("WHERE {}", rollup_conditions.join(" AND "))
-        };
-        let rollup_join = if provider_name.is_some() {
-            providers_join("r", "p2")
-        } else {
-            String::new()
-        };
+        let (rollup_where, rollup_params) =
+            filter.rollup_where(&conn, &rollup_bounds)?.into_where();
+        let rollup_join = filter.join("r", "p2");
 
         // UNION detail logs + rollup data，分组键用「有效计价模型」（见 effective_model_sql）
         let real_total_detail = real_total_tokens_sql("l");
@@ -2129,65 +2018,112 @@ impl Database {
             ORDER BY total_cost DESC"
         );
 
-        let (first_token_ms, est_first_token_ms) = {
-            let detail_refs: Vec<&dyn rusqlite::ToSql> =
-                detail_params.iter().map(|p| p.as_ref()).collect();
-            let from_sql = format!("FROM proxy_request_logs l {detail_join}");
-            first_token_medians(
-                &conn,
-                MedianKey::Single(&detail_model),
-                &from_sql,
-                &detail_where,
-                &detail_refs,
-            )?
-        };
-
         let mut stmt = conn.prepare(&sql)?;
-        let mut params: Vec<Box<dyn rusqlite::ToSql>> = detail_params;
-        params.extend(rollup_params);
-        let param_refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|p| p.as_ref()).collect();
-        let row_mapper = |row: &rusqlite::Row| {
-            let request_count: i64 = row.get(1)?;
-            let model: String = row.get(0)?;
-            let first_token_median_ms = first_token_ms.get(&model).copied();
-            let est_first_token_median_ms = est_first_token_ms.get(&model).copied();
-            let total_cost: f64 = row.get(3)?;
-            let avg_cost = if request_count > 0 {
-                total_cost / request_count as f64
-            } else {
-                0.0
-            };
-            let success_count: i64 = row.get(4)?;
-            let success_rate = if request_count > 0 {
-                (success_count as f32 / request_count as f32) * 100.0
-            } else {
-                0.0
-            };
-
-            Ok(ModelStats {
-                model,
-                request_count: request_count as u64,
-                total_tokens: row.get::<_, i64>(2)? as u64,
-                total_cost: format!("{total_cost:.6}"),
-                avg_cost_per_request: format!("{avg_cost:.6}"),
-                success_rate,
-                cache_read_tokens: row.get::<_, i64>(9)?.max(0) as u64,
-                cacheable_input_tokens: row.get::<_, i64>(10)?.max(0) as u64,
-                speed_output_tokens: row.get::<_, i64>(5)?.max(0) as u64,
-                speed_generation_ms: row.get::<_, i64>(6)?.max(0) as u64,
-                est_speed_output_tokens: row.get::<_, i64>(7)?.max(0) as u64,
-                est_speed_duration_ms: row.get::<_, i64>(8)?.max(0) as u64,
-                first_token_median_ms,
-                est_first_token_median_ms,
-            })
-        };
-
-        let rows = stmt.query_map(param_refs.as_slice(), row_mapper)?;
-
-        let mut stats = Vec::new();
+        let mut params: Vec<&dyn rusqlite::ToSql> =
+            detail_params.iter().map(|p| p.as_ref()).collect();
+        params.extend(rollup_params.iter().map(|p| p.as_ref()));
+        let rows = stmt.query_map(params.as_slice(), |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?.max(0) as u64,
+                row.get::<_, i64>(2)?.max(0) as u64,
+                row.get::<_, f64>(3)?,
+                row.get::<_, i64>(4)?.max(0) as u64,
+                [
+                    row.get::<_, i64>(5)?.max(0) as u64,
+                    row.get::<_, i64>(6)?.max(0) as u64,
+                    row.get::<_, i64>(7)?.max(0) as u64,
+                    row.get::<_, i64>(8)?.max(0) as u64,
+                    row.get::<_, i64>(9)?.max(0) as u64,
+                    row.get::<_, i64>(10)?.max(0) as u64,
+                ],
+            ))
+        })?;
+        let mut grouped: HashMap<String, (ModelStats, f64, u64)> = HashMap::new();
+        let mut model_cases = Vec::new();
         for row in rows {
-            stats.push(row?);
+            let (raw, count, tokens, cost, successes, sums) = row?;
+            let [output, ms, est_output, est_ms, cache_read, cacheable] = sums;
+            let model = statistics_model_with(filter.pricing(&conn)?, &raw)?;
+            if model != raw {
+                // 来自数据库的模型名作为 SQL 字符串字面量使用。
+                model_cases.push(format!(
+                    "WHEN '{}' THEN '{}'",
+                    raw.replace('\'', "''"),
+                    model.replace('\'', "''")
+                ));
+            }
+            let (stats, total_cost, success_count) =
+                grouped.entry(model.clone()).or_insert_with(|| {
+                    (
+                        ModelStats {
+                            model,
+                            request_count: 0,
+                            total_tokens: 0,
+                            total_cost: String::new(),
+                            avg_cost_per_request: String::new(),
+                            success_rate: 0.0,
+                            cache_read_tokens: 0,
+                            cacheable_input_tokens: 0,
+                            speed_output_tokens: 0,
+                            speed_generation_ms: 0,
+                            est_speed_output_tokens: 0,
+                            est_speed_duration_ms: 0,
+                            first_token_median_ms: None,
+                            est_first_token_median_ms: None,
+                        },
+                        0.0,
+                        0,
+                    )
+                });
+            stats.request_count += count;
+            stats.total_tokens += tokens;
+            stats.cache_read_tokens += cache_read;
+            stats.cacheable_input_tokens += cacheable;
+            stats.speed_output_tokens += output;
+            stats.speed_generation_ms += ms;
+            stats.est_speed_output_tokens += est_output;
+            stats.est_speed_duration_ms += est_ms;
+            *total_cost += cost;
+            *success_count += successes;
         }
+
+        // 首字时间按合并后的全部样本取中位数，不能平均各档位的中位数。
+        let median_model = if model_cases.is_empty() {
+            detail_model
+        } else {
+            format!(
+                "CASE {detail_model} {} ELSE {detail_model} END",
+                model_cases.join(" ")
+            )
+        };
+        let detail_refs: Vec<&dyn rusqlite::ToSql> =
+            detail_params.iter().map(|p| p.as_ref()).collect();
+        let from_sql = format!("FROM proxy_request_logs l {detail_join}");
+        let (first_token_ms, est_first_token_ms) = first_token_medians(
+            &conn,
+            MedianKey::Single(&median_model),
+            &from_sql,
+            &detail_where,
+            &detail_refs,
+        )?;
+        let mut stats: Vec<_> = grouped
+            .into_values()
+            .map(|(mut stat, cost, successes)| {
+                stat.total_cost = format!("{cost:.6}");
+                if stat.request_count > 0 {
+                    stat.avg_cost_per_request = format!("{:.6}", cost / stat.request_count as f64);
+                    stat.success_rate = successes as f32 / stat.request_count as f32 * 100.0;
+                } else {
+                    stat.avg_cost_per_request = "0.000000".to_string();
+                }
+                stat.first_token_median_ms = first_token_ms.get(&stat.model).copied();
+                stat.est_first_token_median_ms = est_first_token_ms.get(&stat.model).copied();
+                (stat, cost)
+            })
+            .collect();
+        stats.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.model.cmp(&b.0.model)));
+        let stats = stats.into_iter().map(|(stat, _)| stat).collect();
 
         Ok(stats)
     }
@@ -2201,48 +2137,33 @@ impl Database {
     ) -> Result<PaginatedLogs, AppError> {
         let conn = lock_conn!(self.conn);
 
-        let mut conditions = vec![effective_usage_log_filter_for_range(
+        let filter = UsageFilter {
+            app_type: filters.app_type.as_deref(),
+            provider_name: filters.provider_name.as_deref(),
+            model: filters.model.as_deref(),
+            pricing: OnceCell::new(),
+        };
+        let mut conditions = SqlWhere::default();
+        conditions.push_condition(effective_usage_log_filter_for_range(
             &conn,
             "l",
             filters.start_date,
             filters.end_date,
-        )?];
-        let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
-
-        if let Some(ref app_type) = filters.app_type {
-            // 仅过滤口径折叠 claude-desktop→claude；行投影仍返回原始 app_type，
-            // 详情面板据此展示真实入口（路由接管账单审计需要）。
-            conditions.push(format!("{} = ?", folded_app_type_sql("l.app_type")));
-            params.push(Box::new(app_type.clone()));
-        }
-        // 与 Dashboard 顶部下拉筛选同口径：Provider 按展示名精确匹配（会话占位
-        // 行如 "Claude (Session)" 也能命中），模型按有效计价模型匹配。
-        push_provider_model_filters(
-            &mut conditions,
-            &mut params,
-            "l",
-            "p",
-            filters.provider_name.as_deref(),
-            filters.model.as_deref(),
-        );
+        )?);
+        // 应用仅过滤口径折叠 claude-desktop→claude；行投影仍返回原始 app_type，
+        // 详情面板据此展示真实入口（路由接管账单审计需要）。Provider/模型与 Dashboard
+        // 顶部下拉筛选同口径（会话占位行如 "Claude (Session)" 也能命中）。
+        filter.push_to(&conn, &mut conditions, "l", "p")?;
         if let Some(status) = filters.status_code {
-            conditions.push("l.status_code = ?".to_string());
-            params.push(Box::new(status as i64));
+            conditions.push("l.status_code = ?", status as i64);
         }
         if let Some(start) = filters.start_date {
-            conditions.push("l.created_at >= ?".to_string());
-            params.push(Box::new(start));
+            conditions.push("l.created_at >= ?", start);
         }
         if let Some(end) = filters.end_date {
-            conditions.push("l.created_at <= ?".to_string());
-            params.push(Box::new(end));
+            conditions.push("l.created_at <= ?", end);
         }
-
-        let where_clause = if conditions.is_empty() {
-            String::new()
-        } else {
-            format!("WHERE {}", conditions.join(" AND "))
-        };
+        let (where_clause, mut params) = conditions.into_where();
 
         // 获取总数
         let count_sql = format!(
@@ -2743,8 +2664,67 @@ struct PricingCandidate {
     allow_prefix_match: bool,
 }
 
+/// 直接定价查询：只认精确匹配及命名空间/版本/日期/点号标准化后的精确匹配，
+/// 不走推理档位回退，也不走 `LIKE 'base-%'` 前缀匹配，避免缺失基础定价时借用邻近档位价格。
+fn find_direct_model_pricing_row(
+    conn: &impl PricingLookup,
+    model_id: &str,
+) -> Result<Option<(String, String, String, String)>, AppError> {
+    let cleaned = clean_model_id_for_pricing(model_id);
+    if is_placeholder_pricing_model(&cleaned) {
+        return Ok(None);
+    }
+
+    let mut candidates = Vec::new();
+    let mut queue = VecDeque::from([cleaned]);
+    while let Some(candidate) = queue.pop_front() {
+        if candidate.is_empty() || candidates.iter().any(|existing| existing == &candidate) {
+            continue;
+        }
+        candidates.push(candidate.clone());
+        if let Some(stripped) = strip_known_model_namespace(&candidate) {
+            queue.push_back(stripped);
+        }
+        if let Some(stripped) = strip_claude_desktop_non_anthropic_prefix(&candidate) {
+            queue.push_back(stripped);
+        }
+        if let Some(stripped) = strip_bedrock_model_version_suffix(&candidate) {
+            queue.push_back(stripped);
+        }
+        if candidate.starts_with("claude-")
+            && candidate.contains('.')
+            && strip_claude_desktop_non_anthropic_prefix(&candidate).is_none()
+        {
+            queue.push_back(candidate.replace('.', "-"));
+        }
+        if let Some(stripped) = strip_model_date_suffix(&candidate) {
+            queue.push_back(stripped);
+        }
+    }
+
+    for candidate in &candidates {
+        if let Some(row) = conn.exact(candidate)? {
+            return Ok(Some(row));
+        }
+    }
+
+    Ok(None)
+}
+
 pub(crate) fn find_model_pricing_row(
     conn: &Connection,
+    model: &str,
+) -> Result<Option<PricingRow>, AppError> {
+    lookup_model_pricing(conn, model)
+}
+
+#[cfg(test)]
+fn statistics_model(conn: &Connection, model: &str) -> Result<String, AppError> {
+    statistics_model_with(conn, model)
+}
+
+fn lookup_model_pricing(
+    conn: &impl PricingLookup,
     model_id: &str,
 ) -> Result<Option<(String, String, String, String)>, AppError> {
     let candidates = model_pricing_candidates(model_id);
@@ -2753,14 +2733,14 @@ pub(crate) fn find_model_pricing_row(
     }
 
     for candidate in &candidates {
-        if let Some(row) = query_model_pricing_exact(conn, &candidate.model_id)? {
+        if let Some(row) = conn.exact(&candidate.model_id)? {
             return Ok(Some(row));
         }
     }
 
     for candidate in &candidates {
         if candidate.allow_prefix_match && should_try_pricing_prefix_match(&candidate.model_id) {
-            if let Some(row) = query_model_pricing_prefix(conn, &candidate.model_id)? {
+            if let Some(row) = conn.prefix(&candidate.model_id)? {
                 return Ok(Some(row));
             }
         }
@@ -3028,15 +3008,54 @@ fn strip_model_date_suffix(model_id: &str) -> Option<String> {
     None
 }
 
+const REASONING_EFFORT_SUFFIXES: &[&str] = &["-minimal", "-low", "-medium", "-high", "-xhigh"];
+
+fn strip_ascii_case_insensitive_suffix<'a>(s: &'a str, suffix: &str) -> Option<&'a str> {
+    if s.len() <= suffix.len() {
+        return None;
+    }
+    let split = s.len() - suffix.len();
+    if !s.is_char_boundary(split) {
+        return None;
+    }
+    s[split..]
+        .eq_ignore_ascii_case(suffix)
+        .then_some(&s[..split])
+}
+
 fn strip_reasoning_effort_suffix(model_id: &str) -> Option<String> {
-    for suffix in ["-minimal", "-low", "-medium", "-high", "-xhigh"] {
-        if let Some(stripped) = model_id.strip_suffix(suffix) {
-            if !stripped.is_empty() {
-                return Some(stripped.to_string());
-            }
+    for suffix in REASONING_EFFORT_SUFFIXES {
+        if let Some(stripped) = strip_ascii_case_insensitive_suffix(model_id, suffix) {
+            return Some(stripped.to_string());
         }
     }
     None
+}
+
+fn strip_statistics_tiered_suffix(model_id: &str) -> Option<&str> {
+    let stripped = strip_ascii_case_insensitive_suffix(model_id, "-tiered")?;
+    let tail = model_id.rsplit_once('/').map_or(model_id, |(_, r)| r);
+    let lower_tail = tail.to_ascii_lowercase();
+    let normalized_tail = strip_known_model_namespace(&lower_tail).unwrap_or(lower_tail);
+    let is_known_tiered = normalized_tail == "gemini-4-hydrogen-tiered"
+        || strip_gemini_flash_tiered_suffix(&normalized_tail).is_some();
+    is_known_tiered.then_some(stripped)
+}
+
+fn reasoning_tier_merge_targets(model_id: &str) -> Vec<&str> {
+    let mut targets = Vec::new();
+    let after_effort = REASONING_EFFORT_SUFFIXES
+        .iter()
+        .find_map(|suffix| strip_ascii_case_insensitive_suffix(model_id, suffix));
+    if let Some(base_after_effort) = after_effort {
+        if let Some(base_after_tiered) = strip_statistics_tiered_suffix(base_after_effort) {
+            targets.push(base_after_tiered);
+        }
+        targets.push(base_after_effort);
+    } else if let Some(base_after_tiered) = strip_statistics_tiered_suffix(model_id) {
+        targets.push(base_after_tiered);
+    }
+    targets
 }
 
 fn strip_gemini_flash_tiered_suffix(model_id: &str) -> Option<String> {
@@ -3096,6 +3115,76 @@ fn should_try_pricing_prefix_match(model_id: &str) -> bool {
         .iter()
         .any(|prefix| model_id.starts_with(prefix))
         && dash_count >= 2
+}
+
+type PricingRow = (String, String, String, String);
+
+trait PricingLookup {
+    fn exact(&self, model: &str) -> Result<Option<PricingRow>, AppError>;
+    fn prefix(&self, model: &str) -> Result<Option<PricingRow>, AppError>;
+}
+
+impl PricingLookup for Connection {
+    fn exact(&self, model: &str) -> Result<Option<PricingRow>, AppError> {
+        query_model_pricing_exact(self, model)
+    }
+    fn prefix(&self, model: &str) -> Result<Option<PricingRow>, AppError> {
+        query_model_pricing_prefix(self, model)
+    }
+}
+
+/// A statistics request owns one immutable pricing snapshot. Every reasoning
+/// suffix lookup is then a hash lookup, and subsequent requests see all edits,
+/// imports and transaction rollbacks without a second invalidation protocol.
+struct PricingCatalog {
+    exact: HashMap<String, PricingRow>,
+    prefixes: HashMap<String, PricingRow>,
+}
+
+impl PricingCatalog {
+    fn load(conn: &Connection) -> Result<Self, AppError> {
+        let mut stmt = conn.prepare(
+            "SELECT model_id, input_cost_per_million, output_cost_per_million,
+            cache_read_cost_per_million, cache_creation_cost_per_million FROM model_pricing
+            ORDER BY LENGTH(model_id), rowid",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                (
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                ),
+            ))
+        })?;
+        let mut catalog = Self {
+            exact: HashMap::new(),
+            prefixes: HashMap::new(),
+        };
+        for row in rows {
+            let (model, pricing) = row?;
+            let model = model.to_ascii_lowercase();
+            for (at, _) in model.match_indices('-') {
+                catalog
+                    .prefixes
+                    .entry(model[..at].to_string())
+                    .or_insert_with(|| pricing.clone());
+            }
+            catalog.exact.entry(model).or_insert(pricing);
+        }
+        Ok(catalog)
+    }
+}
+
+impl PricingLookup for PricingCatalog {
+    fn exact(&self, model: &str) -> Result<Option<PricingRow>, AppError> {
+        Ok(self.exact.get(&model.to_ascii_lowercase()).cloned())
+    }
+    fn prefix(&self, model: &str) -> Result<Option<PricingRow>, AppError> {
+        Ok(self.prefixes.get(&model.to_ascii_lowercase()).cloned())
+    }
 }
 
 fn query_model_pricing_exact(

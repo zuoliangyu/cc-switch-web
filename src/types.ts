@@ -29,11 +29,6 @@ export interface Provider {
   inFailoverQueue?: boolean;
 }
 
-export interface AppConfig {
-  providers: Record<string, Provider>;
-  current: string;
-}
-
 // 自定义端点配置
 export interface CustomEndpoint {
   url: string;
@@ -50,6 +45,7 @@ export interface EndpointCandidate {
 
 import type { AppId } from "./lib/api/types";
 import type { TemplateType } from "./config/constants";
+import type { Language } from "./i18n/languages";
 
 // 用量查询脚本配置
 export interface UsageScript {
@@ -433,7 +429,7 @@ export interface Settings {
   // Skip Claude Code first-run confirmation
   skipClaudeOnboarding?: boolean;
   // 首选语言（可选，默认中文）
-  language?: "en" | "zh" | "ja";
+  language?: Language;
   // 按档的额度百分比写剩余还是已用（默认剩余；余额、Credits 不受影响）
   quotaDisplay?: "left" | "used";
 

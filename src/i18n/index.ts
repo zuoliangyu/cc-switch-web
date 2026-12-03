@@ -1,12 +1,6 @@
 import i18n, { type BackendModule, type ResourceKey } from "i18next";
 import { initReactI18next } from "react-i18next";
-
-type Language = "zh" | "en" | "ja";
-
-const DEFAULT_LANGUAGE: Language = "zh";
-
-const isLanguage = (value: unknown): value is Language =>
-  value === "zh" || value === "en" || value === "ja";
+import { isLanguage, languageFromLocale, type Language } from "./languages";
 
 // 语言包按需加载：首屏只拉当前语言（和兜底的英文），其余语言切换时再取。
 const LOCALE_LOADERS: Record<
@@ -76,20 +70,7 @@ const getInitialLanguage = (): Language => {
         navigator.languages?.[0]?.toLowerCase())
       : undefined;
 
-  if (navigatorLang?.startsWith("zh")) {
-    return "zh";
-  }
-
-  if (navigatorLang?.startsWith("ja")) {
-    return "ja";
-  }
-
-  if (navigatorLang?.startsWith("en")) {
-    return "en";
-  }
-
-  // 认得出浏览器语言、但界面没有这种语言（德、法、韩…）时用英文：英文大多数人能读，简中几乎不能
-  return navigatorLang ? "en" : DEFAULT_LANGUAGE;
+  return languageFromLocale(navigatorLang ?? "");
 };
 
 const initialLanguage = getInitialLanguage();

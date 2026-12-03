@@ -40,7 +40,7 @@ import { resolveManagedAccountId } from "@/lib/authBinding";
 import SubscriptionQuotaFooter from "@/components/SubscriptionQuotaFooter";
 import { ProviderHealthBadge } from "@/components/providers/ProviderHealthBadge";
 import { PROVIDER_TYPES, TEMPLATE_TYPES } from "@/config/constants";
-import { extractProviderBaseUrl } from "@/utils/providerConfigUtils";
+import { extractProviderBaseUrl } from "@/utils/codexConfigUtils";
 import {
   terminalAvailable,
   terminalIsIsolated,

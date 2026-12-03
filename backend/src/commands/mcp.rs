@@ -1,5 +1,3 @@
-#![allow(non_snake_case)]
-
 use crate::app_config::AppType;
 use crate::services::mcp::McpService;
 use crate::store::AppState;

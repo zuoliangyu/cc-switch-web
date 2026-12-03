@@ -385,6 +385,11 @@ impl UsageDisplaySettings {
     }
 }
 
+/// 界面支持的语言，顺序同设置页下拉（Web 只保留简中、英文、日文）。前端
+/// `src/i18n/languages.ts` 的 `LANGUAGES` 由 `tests::languages_match_shared_fixture`
+/// 生成的 `tests/config/languages.json` 比对。
+pub(crate) const LANGUAGES: &[&str] = &["zh", "en", "ja"];
+
 /// 应用设置结构
 ///
 /// 存储设备级别设置，保存在本地 `~/.cc-switch-web/settings.json`，不随数据库同步。
@@ -696,7 +701,7 @@ impl AppSettings {
             .language
             .as_ref()
             .map(|s| s.trim())
-            .filter(|s| matches!(*s, "en" | "zh" | "ja"))
+            .filter(|s| LANGUAGES.contains(s))
             .map(|s| s.to_string());
 
         self.quota_display = self
@@ -1402,6 +1407,29 @@ pub fn update_webdav_sync_status(status: WebDavSyncStatus) -> Result<(), AppErro
 mod tests {
     use super::*;
     use serial_test::serial;
+
+    /// 前后端共用的界面语言表：`tests/config/languages.json` 从 [`LANGUAGES`] 生成，
+    /// 前端 `tests/config/languages.test.ts` 拿它比对 `src/i18n/languages.ts`。
+    /// 上游还带托盘的系统区域映射，Web 没有托盘，只比对语言列表。
+    #[test]
+    fn languages_match_shared_fixture() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/config/languages.json");
+        // 按 Prettier 的写法输出（短数组写在一行），夹具同时过得了前端格式检查。
+        let ids: Vec<String> = LANGUAGES.iter().map(|id| format!("\"{id}\"")).collect();
+        let expected = format!("{{\n  \"languages\": [{}]\n}}\n", ids.join(", "));
+        if std::env::var_os("CC_SWITCH_UPDATE_GOLDEN").is_some() {
+            std::fs::write(&path, &expected).unwrap();
+        }
+        // Windows 上 git 可能把夹具检出成 CRLF，与 appSpecs.json 一样按 LF 比。
+        let actual = std::fs::read_to_string(&path)
+            .unwrap()
+            .replace("\r\n", "\n");
+        assert_eq!(
+            actual, expected,
+            "tests/config/languages.json 和 LANGUAGES 不一致；确认改动后用 CC_SWITCH_UPDATE_GOLDEN=1 重新生成，再同步前端 LANGUAGES"
+        );
+    }
 
     #[test]
     #[serial]

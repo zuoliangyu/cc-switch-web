@@ -49,17 +49,17 @@
 | 批次 | 范围 | 提交数 | 待迁移 | 已有 | 不适用 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- |
 | R | 同源文件的结构重构 / 测试整理 | 70 | 69 | 1 | 0 | 进行中（R1、R2a 完成；R2a-2 做 4 项（`f9e40d4f` 只做了 proxy 标志一段，其余 DAO 待续）；R2c 做 7 项、推迟 5 项；R2d 做 3 项、`cfe78474` 做了代理 / 故障转移一段，`8f465ebd` 未开始；R2e 续做 `f9e40d4f`：settings 配置片段、prompts、failover、proxy 全部改完，只剩 providers；R2e-2 改完 providers，`f9e40d4f` 已迁移；R2b-1 做工具管理 6 项：`3bd8b457`、`57d17960`、`f4ef3eba` 已迁移，`06e7d4d5` 部分迁移，`26831d4e`、`176bb05e` 推迟；R2b-2 做 7 项全部已迁移：`26831d4e`、`176bb05e`、`06e7d4d5`、`0f5c767d`、`01e68a44`、`5fd8300f`、`c8b5481d`（tray 一段不适用）；R3 做 16 项：已迁移 9，推迟 7（`1af6aaa6` 等 I 之后、`5a629f3e` 等协调者在 main 统计、`30c4bbb1` 随纯测试整理，`7a5e7135` / `8f465ebd` / `3493be84` / `09678477` 转 R4），另把 B 批 `933cba13`、`3b08b116` 补齐改判已迁移；R4 做 4 项全部已迁移，另带 A 批 `fcff029c`；纯测试整理 6 项留到最后） |
-| A | 代理 / 协议转换 | 53 | 51 | 2 | 0 | 进行中（A1 完成 11 项，`4151bc33` 经补迁 A-650（上游 `650905af`）后已迁移；A2 完成 13 项、A3 完成 12 项，全部已迁移；A4 做 15 项：已迁移 10，推迟 5（`fcff029c`、`4e10bd85`、`83a3161f`、`6da092fa`、`c18f4b0a`，各自单独成批）；R4 带做 `fcff029c` 转发器内部一半（部分迁移），handler 余项与 `83a3161f` 转 A5） |
+| A | 代理 / 协议转换 | 53 | 51 | 2 | 0 | 进行中（A1 完成 11 项，`4151bc33` 经补迁 A-650（上游 `650905af`）后已迁移；A2 完成 13 项、A3 完成 12 项，全部已迁移；A4 做 15 项：已迁移 10，推迟 5（`fcff029c`、`4e10bd85`、`83a3161f`、`6da092fa`、`c18f4b0a`，各自单独成批）；R4 带做 `fcff029c` 转发器内部一半（部分迁移），handler 余项与 `83a3161f` 转 A5；A5 做完 `fcff029c`、`83a3161f`，全部已迁移，另补基线前的 `03a0f966` / `1a0e8c7a` / `b642ef06` 与 `ActiveConnectionGuard`（`206125b4e`）；A6（`6da092fa` + `c18f4b0a`、`4e10bd85`，外加按客户端请求计数）做到一半被叫停，见暂停现场文档） |
 | B | 用量 / 价格 | 43 | 42 | 1 | 0 | 完成（B1 完成 12 项；B2 完成 13 项：已迁移 12、部分迁移 1（`933cba13` 推理档位合并等 `f9b40c01`）；B3 做 17 项：已迁移 16（含合并时改判的 `aaf6ee96`）、部分迁移 1（`3b08b116` 余项等 `f9b40c01`）；R3 迁完 `f9b40c01` 后两项都补齐、改判已迁移） |
-| C | 供应商 / 预设 / 深链 / 配置写入 | 57 | 55 | 2 | 0 | 进行中（C1 完成 15 项预设 / 深链 / 文案，全部已迁移；C2 做 14 项 Codex / Claude 配置写入：已迁移 11、部分迁移 2，`9bc68243` 推迟仍待迁移；C3 完成 10 项，全部已迁移；C4 完成 `9bc68243`；C5 做 16 项：已迁移 10、部分迁移 1（`eaa1fffa` 只补用例）、推迟 5（`d0e47b2d` + `49e82664`、`761b4c02`、`fca6b1bb` + `52497306`，各自单独成批）；C6 做 `761b4c02` 已迁移，`fca6b1bb` + `52497306` 试套后撤回、转 C8，另做用户定下的 Grok 写库路径换登录；C7（编辑弹窗 `d0e47b2d` + `49e82664`、官方卡配置额度入口统一）已派出；另有不对应上游的 S1 / S2（删除赞助标记、邀请与注册页链接换官网）） |
+| C | 供应商 / 预设 / 深链 / 配置写入 | 57 | 55 | 2 | 0 | 进行中（C1 完成 15 项预设 / 深链 / 文案，全部已迁移；C2 做 14 项 Codex / Claude 配置写入：已迁移 11、部分迁移 2，`9bc68243` 推迟仍待迁移；C3 完成 10 项，全部已迁移；C4 完成 `9bc68243`；C5 做 16 项：已迁移 10、部分迁移 1（`eaa1fffa` 只补用例）、推迟 5（`d0e47b2d` + `49e82664`、`761b4c02`、`fca6b1bb` + `52497306`，各自单独成批）；C6 做 `761b4c02` 已迁移，`fca6b1bb` + `52497306` 试套后撤回、转 C8，另做用户定下的 Grok 写库路径换登录；C7（编辑弹窗 `d0e47b2d` + `49e82664`、官方卡配置额度入口统一）全部已迁移；C8（`fca6b1bb` + `52497306`、没绑号官方卡默认不查额度）做到一半被叫停，见暂停现场文档；另有不对应上游的 S1 / S2（删除赞助标记、邀请与注册页链接换官网）） |
 | D | 账号与额度 | 40 | 36 | 0 | 4 | 进行中（D1 完成 11 项，另带 R 批的 `8dc7c704` 夹具；D2 做 11 项：已迁移 8，`9431a6bc`、`37e3eabf`、`e809b9fd` 推迟仍待迁移；D3 做 17 项：已迁移 7（含 D2 推迟的 `37e3eabf`、`e809b9fd`）、部分迁移 2（`b4647848`、`f4aac4c5`）、推迟 8（agy 一组 `9f387c2e` / `12602ddf` / `b825b1b9` / `a34b8b71` 转 D4；Grok 账号绑定 `77592e14` + `3b8e5f3f`；`9d464634`；`9431a6bc`）；D4 做 agy 一组 4 项，全部已迁移；D5 做 4 项 + `b4647848` 余项：已迁移 2（`9431a6bc`、`b4647848`）、部分迁移 3（`9d464634` 的 WorkBuddy / CodeBuddy 门控等 J 合入后补；`77592e14` / `3b8e5f3f` 的部分用例与 `ClaudeOfficialSection` 结构重构未做）） |
 | E | Skills / MCP / 同步 / 备份 / 安全 | 32 | 31 | 0 | 1 | 进行中（E1 做 13 项：已迁移 11、改判已有 1（`bdbc9604`），`df5069cf` 推迟到 GitLab / Gitea / 私有仓库令牌之后；顺带修了 Web 自 `9b5091003` 起「更新仓库 Skill 清空文件」的回归；E3 做 19 项：已迁移 13、部分迁移 1（`a02c3a16`）、改判已有 1（`9a9b9c03`）、推迟 4（GitLab / Gitea / 私有令牌 / 发现优化，单独成批）） |
 | F | 会话管理 | 16 | 15 | 1 | 0 | 完成（F1 做 15 项，全部已迁移；另 1 项原判已有） |
 | G | 应用页 / 工具 / 环境 / 终端 / 设置 | 30 | 28 | 1 | 1 | 完成（G1 完成 16 项应用页工具探测 / 升级 / 环境变量 / 终端，全部已迁移；G2 做 12 项：已迁移 9、部分迁移 2（`3b7a7ed9`、`3cf5865c`，余下部分随 C5 / H）、改判已有 1（`65cd7ac8`）） |
 | H | Plugins 页 | 9 | 9 | 0 | 0 | 完成（H1 做 9 项全部已迁移，另补齐 G 批 `3cf5865c` 的 Pi 插件列表校验） |
 | I | WorkBuddy | 10 | 10 | 0 | 0 | 完成（I1 做 10 项：已迁移 9、部分迁移 1（`f2420dc8` 的 agy 账号组通用键随 J）；Schema 23 → 24 加 `enabled_workbuddy`） |
-| J | CodeBuddy | 5 | 5 | 0 | 0 | 进行中（J 已派出，Schema 24 → 25，另带 I1 收尾） |
-| K | ZCode | 8 | 8 | 0 | 0 | 未开始 |
+| J | CodeBuddy | 5 | 5 | 0 | 0 | 进行中（J 做 5 项：已迁移 4、部分迁移 1（`e6fd4acc` 的深链与几处上游前端用例未做）；Schema 24 → 25 加 `enabled_codebuddy`；另做 I1 收尾 `536eb802`、`0a9e1575`；余项交 J2） |
+| K | ZCode | 8 | 8 | 0 | 0 | 进行中（K 做到一半被叫停，Schema 25 → 26，见暂停现场文档） |
 | — | 不适用 | 95 | 0 | 0 | 95 | — |
 | 合计 | | 468 | 359 | 8 | 101 | |
 
@@ -93,6 +93,7 @@
   - R4 查出的三个早于本轮基线的转发缺口在 A5 补上：上游 `03a0f966`（`anthropic-beta` 只发 Anthropic 格式上游并补 `anthropic-version`）、`1a0e8c7a`（非 2xx 错误体先解压）、`b642ef06`（`prepare_success_response_for_failover`）。
   - （协调者已告知用户，用户未另作表态）I1 的限制：Web 的 WorkBuddy 只能管理服务端那台机器上的 WorkBuddy 桌面端，Docker / Linux 服务端上基本用不上；照「新应用都要迁」保留。
   - Schema 编号：I1 = 24（WorkBuddy）、J = 25（CodeBuddy）、之后 K（ZCode）与 E（GitLab 等）按合入顺序接着编。
+  - 稍晚又定（均跟上游，除注明外）：没绑号的官方卡默认不查官方额度（C7 保留了 Web 原来的默认显示，交 C8 改）；代理总请求数 / 失败数按客户端请求计（一个请求重试多家只计一次），对应上游基线前的 `f2ae9823c` 与 `c26e6ec3c` 的计数部分（已追加给 A6）；全量同步遇官方卡（WorkBuddy / CodeBuddy）`write_live_snapshot` **保留跳过不报错**（有意偏离上游的报错）；应用页给 CodeBuddy 加接入状态行（照 WorkBuddy，交 J2）。
 - 待用户确认的项见第 6 节执行记录开头。
 
 ## 5. 提交矩阵
@@ -1645,3 +1646,117 @@ S1、C2、G1、F1 四批合入 main 后跑 `pnpm verify:docker -- verify`（`rus
 - 未做的检查：全量 `cargo test` / vitest（按并行规则由协调者在 main 上跑）；Linux / macOS 的 `#[cfg(unix)]` 分支（价格文件权限断言）本机编译不到；没有用真实 xAI 账号走一遍「全量同步 / 旧代理恢复」时的 Grok CLI 换号。
 
 - 协调者合入：`batch-C6`（起点 `6efa77c13`）的 `1fcca114b` `git cherry-pick` 为 main `f9e64697d`，无冲突，台账 468 行、顺序一致、`bad rows: 0`。复核（`CARGO_JOBS=6`，J / A5 / C7 三个分身同时在编译）：`cargo check` lib / tests / bin 无警告，`cargo test --locked --lib` 4579 通过 / 0 失败 / 13 忽略，`pnpm typecheck` 通过，vitest 308 个文件 / 3468 个用例全过。`fca6b1bb` + `52497306` 改为单独一批（暂称 C8），等 J 合入后派，从 `%TEMP%\ccparity\c6\fca6b1bb-dao-wip.diff` 起步。
+
+### 2026-12-03 批次 C7（供应商编辑弹窗结构：`d0e47b2d`、`49e82664`，2 项；另做用户定下的官方卡「配置额度」入口统一，记在 `3b8e5f3f` 行）
+
+- worktree：`E:/zuolan_lib/AI_Hub/cc-switch-web/.claude/worktrees/agent-a1c3a21ca70b5cb70`，分支 `batch-C7`，起点 `f9e64697d`（main，含 C6、D5、R4、I1）。
+- 处置：已迁移 2（`d0e47b2d`、`49e82664`）；`3b8e5f3f` 行末追加 C7 说明，处置仍为部分迁移（D5 记的 `ProviderCard.grokAccount` 用例等仍未收）。逐项见第 5 节。
+- 做法：
+  - 官方卡「配置用量查询」入口（用户 2026-12-03 定下）：`ProviderCard` 的 `onConfigureUsage` 条件照上游 `5eeac32c` 终态改成 `(isOfficial && !supportsOfficialSubscription && !isCopilotCliOfficial) || isCopilot || (isCodexOauth && !isBoundCodexOfficial) || (isXaiOauth && !grokBoundAccountId)`：Claude / Codex / Gemini / Grok Build 官方卡与绑号卡、Copilot CLI 官方卡能配置；其余官方卡、Copilot 反代卡、没绑号的 Codex OAuth / xAI OAuth 卡不开。光开入口不够用，同时让配置生效：新增 `supportsOfficialSubscription` / `officialSubscriptionEnabled`，没绑号官方卡的 `SubscriptionQuotaFooter`、套餐缓存键、Claude 默认登录套餐都按它；额度按配置的间隔查。`UsageScriptModal` 收上游 `isOfficialSubscriptionProvider`（只给官方订阅模板），初始开关与卡片一致；「测试」对没绑号的卡按 CLI 当前登录查 `getQuota(appId)` 并写 `["subscription","quota",appId]`（原来会误查 Codex OAuth）。Codex 卡判官方时照上游也看自定义 provider 的 `experimental_bearer_token`（卡片与弹窗一致）。
+  - `d0e47b2d`：C5 记的「Web 每次重新挂载」不对——Web 的 `App.tsx` 与上游改动前同构（`hasOpenedEdit` 后常驻），所以跟上游结构走：新增 `src/lib/preloadOnIdle.ts`、`src/components/providers/editProviderStore.ts`（`ModeView` 换 Web 类型）、`src/components/providers/EditProviderHost.tsx`（自带 `Suspense`，不传 Web 没有的 `isCurrent`）；`App.tsx` 删 `editingProvider` / `hasOpenedEdit` / 懒加载的 `EditProviderDialog`，编辑走 `editProviderStore.open(provider, currentModeView)`，切应用 / 视图的 effect 改 `store.close()`，`AddProviderDialog` 空闲预加载。表单：`BasicFormFields` 用 `useWatch`；`ClaudeFormFields` 加 `keepEmpty`（Web 只有 Copilot 模型清空一处）；`ProviderForm` 挂载时跳过重复的 state 同步（套上）与 `form.reset`（手补）；`useBaseUrlState`、`useTemplateValues` 套上，`useBaseUrlState` 初始值去掉 claude-desktop（Web 同步 effect 只认 claude）；`useCodexConfigState` 按 Web 字段（`codexModelName`、Key 只从 auth 读）重写：抽出 `mapCodexCatalogModelForForm` / `readCodexInitialState`，初始值直接算，之后 initialData 变了才重读。
+  - `49e82664`：`EditProviderDialog` 加会话令牌（`useMemo` 自增，依赖 `appId` / `open` / `provider.id`），提交状态 `{token, submitting}`，`handleSubmittingChange` 只认当前会话；`ProviderForm` 加 `key={令牌}`；保存成功只在发起的会话仍是当前会话时关页；`App.tsx` 的 `handleEditProvider` 不再关编辑页。Web 没有上游的 `LiveEditConflictDialog`，冲突用 Web 的 `useProviderEditorConflict`（本来就按 open / identity 换代），identity 改为带令牌。
+- 用过的命令行机械操作（用户允许的三类）：
+  - `git show d0e47b2d --format=` / `git show 49e82664 --format=` 导出补丁到 `%TEMP%\ccparity\c7\`。
+  - `git apply --include=…` 干净套上 `d0e47b2d` 的 `useBaseUrlState.ts`、`useTemplateValues.ts`、`preloadOnIdle.ts`、`editProviderStore.ts`、`EditProviderHost.tsx`。
+  - `git apply --reject` 套 `BasicFormFields.tsx`（1 段套上）、`ClaudeFormFields.tsx`（全拒）、`ProviderForm.tsx`（state 同步一段套上）、`useCodexConfigState.ts`（全拒），其余用编辑工具手补，`.rej` 处理完 `rm`。
+  - Prettier：`npx prettier --write src/components/UsageScriptModal.tsx tests/components/EditProviderDialog.session.test.tsx tests/components/ProviderCard.configureUsage.test.tsx`（折行）。
+  - 其余全部用编辑工具。
+- 与上游的差异：
+  - 配置额度：上游没绑号的官方卡没配置过时默认不查官方额度；Web 保持原来的默认显示——没配置过或存的是别的模板都算开，只有存了官方订阅模板且关掉才隐藏（弹窗初始开关同此）。没有官方订阅额度能力的官方卡（OpenCode 等）footer 照 Web 原样。Web 的 agy `officialSubscription` 记 false（R2a 定的），agy 官方卡不开配置入口（上游能开）。
+  - `d0e47b2d`：`CodexConfigEditorWithName` 不迁（Web 的 Codex 编辑器没有 `providerName`）；Copilot / Kimi / MiniMax / WorkBuddy 专用表单里的 `form.watch("name")` 不动（不在上游本提交，也不动应用专用表单）。
+  - `49e82664`：上游 `useLiveEditConflict(sessionToken)` 的改法不适用（Web 无此 hook），行为由 `useProviderEditorConflict` + 带令牌的 identity 覆盖；Web 的编辑页没有 piFamily 的 `onSubmitReadyChange` 状态，那部分不涉及。上游 `EditProviderDialog.test.tsx` 新增 3 条与 `EditProviderDialog.nativeSession.test.tsx`（dsh / mcode 真表单）改写成 `EditProviderDialog.session.test.tsx` 的模拟表单用例。
+- 公共文件改动（协调者合并时留意，J 可能也改）：`src/App.tsx`（编辑页挂载方式）、`src/components/providers/EditProviderDialog.tsx`（会话令牌、`ProviderForm` 的 key）、`src/components/providers/forms/ProviderForm.tsx`（`useRef` 导入与两处挂载跳过）、`BasicFormFields.tsx`、`ClaudeFormFields.tsx`、三个表单 hook、`src/components/providers/ProviderCard.tsx`（配置额度条件、官方额度显示条件、`isOfficialProvider` 的 Codex bearer 判断）、`src/components/UsageScriptModal.tsx`。`AddProviderDialog` 没动。
+- 验证（快检查，只动了前端）：
+  - `npx tsc --noEmit` 通过。
+  - `npx vitest run --exclude '.claude/**'`：先跑配置额度一组 5 个文件 37 条（`ProviderCard.configureUsage` 6、`UsageScriptModal.codexAccount` 5、`UsageScriptModal` 13、`ProviderCard.claudeAccount` 5、`ProviderCard.xaiQuota` 8）；编辑页一组 3 个文件 19 条（`EditProviderDialog.session` 7、`EditProviderHost` 2、`EditProviderDialog.codexAuth` 10）；收尾合跑 37 个文件 297 条（`tests/components/ProviderForm*` 全部、`BasicFormFields`、`ClaudeFormFields`、`AddProviderDialog`、`ProviderCard*` 全部、`UsageScriptModal*` 全部、`ProviderList`、`GrokBuildProviderForm`、`EditProviderDialog*`、`EditProviderHost`、`tests/integration/App.test.tsx`），全部通过。输出里的 `textRange(...).getClientRects is not a function`（CodeMirror 在 jsdom）与 MSW 未处理的 `agy_account_supported` 提示是已有噪声，不影响结果。
+  - 改动 / 新增的 13 个前端源文件与 4 个用例文件 `npx prettier --check` 干净（3 个先格式化过，见上）。
+  - `ProviderForm.presetRows.golden.test.tsx.snap` 跑完只有换行变化，已 `git checkout` 还原。
+  - 含中文的改动文件没有 U+FFFD；台账 `ledger_check` 输出 `bad rows: 0`。
+- 未做的检查 / 遗留：全量 vitest（按并行规则由协调者在 main 上跑）；没动后端，未跑 cargo；没在浏览器里实际看编辑页打开速度、空闲预加载与官方卡配置弹窗；`EditProviderDialog.session` 用例用模拟表单，没用真 dsh / mcode 表单跑上游原用例。需要用户拿主意：没绑号官方卡的官方额度「没配置过时默认显示」是保留 Web 原行为，与上游默认不查不同，若要完全跟上游，改 `officialSubscriptionEnabled` 与弹窗初始值即可。
+
+### 2026-12-03 批次 A5（转发链路：三个基线前旧缺口 `03a0f966` / `1a0e8c7a` / `b642ef06`、`fcff029c` handler 余项、ActiveConnectionGuard `206125b4e`、Claude 原生连接池 `83a3161f`）
+
+- 起点：复用 worktree `.claude/worktrees/agent-a85ef71ba51f6afc4`（原在已合入的 `batch-R4`，工作区干净），`git switch -c batch-A5 6efa77c13`（main：含 R4、D5、I1）。全程未用 `git stash`，没有 reset（只有下面写的 `git reset -q -- <路径>` 清索引）/ rebase / merge。
+- 处置：台账第 5 节 2 行全部改判已迁移（`fcff029c` 部分迁移 → 已迁移，`83a3161f` 待迁移 → 已迁移）；另补 4 个不在台账的上游提交（用户 2026-12-03 同意本批补上，请协调者记入第 4 节）：`03a0f966`（#1918 中的出站 Anthropic 头判断）、`1a0e8c7a`（错误体解压部分）、`b642ef06`（`prepare_success_response_for_failover` 部分）、`206125b4e`（ActiveConnectionGuard 部分）。
+- 做法：
+  - **上游 `03a0f966`（#1918）**：`forward()` 的 `should_send_anthropic_headers` 改为「Claude 适配器且解析出的 api_format 是 `anthropic`」（上游终态 `5eeac32c` 同一判断）；`OutboundHeaderPlan` 对客户端的 `anthropic-version` 只在原生 Anthropic 路由透传，其他格式丢掉（`anthropic-beta` 本来就按 `anthropic_beta_value` 的结果重建，非 Anthropic 格式为空即丢掉）；缺省 `anthropic-version` 仍在原生 Anthropic 或 Codex→Anthropic 时补。Claude 转 OpenAI Chat / Responses / Gemini（含 Copilot 的 Chat / Responses 桥）不再把这两个头发给非 Anthropic 上游。新增用例 `outbound_header_plan_drops_anthropic_headers_for_non_anthropic_formats`（上游无对应单测）。
+  - **上游 `1a0e8c7a`**（错误体部分；请求体解压部分 Web 由 `fe99cae4` 记为不适用）：`response_check::upstream_error` 按 content-encoding（含叠加编码、zstd）解压错误体，带 `MAX_RESPONSE_BODY_BYTES` 上限，不支持 / 解压失败 / 超限退回原始字节。顺带把 `validate_codex_anthropic_success_response` 对齐上游终态：2xx 错误信封先解压再识别（原来压缩过的信封认不出）。新增用例 `upstream_error_decodes_compressed_error_body`。
+  - **上游 `b642ef06`**（转发器部分；同一提交的故障转移开关原子化 Web 已由 A4 `e8eb86d3` 按 Web 结构做过，熔断配置热加载、前端开关门控、健康徽标改读后端标志不在本批，未逐项核对）：`response_check.rs` 加 `prepare_success_response_for_failover` 与 `prime_streaming_response`，`validate_success_response` 先调它——非流式在 `non_streaming_timeout` 内读完 body（带 128 MiB 上限）再算成功，流式先等到首包，读失败 / 超时 / 首包前结束都回到重试循环换下一家。超时为 0 时原样放行。迁入上游 4 条用例（`non_streaming_success_is_buffered_before_marking_provider_successful`、`non_streaming_body_read_error_is_retryable_before_success_record`、`streaming_success_primes_first_chunk_and_replays_it`、`streaming_first_chunk_error_is_retryable_before_success_record`，按 Web 的 `RequestForwarder::new` 与 `bytes_with_limit` 改写）。
+  - **`fcff029c` handler 余项**：`forwarder/request_body.rs` 加 `ForwardBody`（与上游同：`from_parsed` / `initial` / `replay` / `next`，测试用 `replay_count`；Web 另加测试用 `from_value`），`forwarder.rs` `pub use request_body::ForwardBody`；`RetryBody` 改从 `ForwardBody::replay` 重建，`get()` 返回 `Result`，重试循环 12 处调用按上游写成 `.map_err(replay_error)?`；每家首次发送用 `body.next()`（首家拿走 handler 解析好的正文，后面各家从原始字节重新解析）。`forward_with_retry` 收 `ForwardBody`；五个 handler 改传 `ForwardBody::from_parsed(body, body_bytes)`；Claude handler 不再 `body.clone()`，转发前取 `ClaudeResponseContext`（与上游同）交给 `handle_claude_transform`。`compaction_tests` 3 处、`aggregation_tests` 1 处调用改用 `ForwardBody::from_value`。迁入 `owned_attempt_moves_history_and_replay_restores_the_resolved_model`；`retry_body_prepares_one_shared_replay_without_touching_the_client_body` 改为验共用一次重建。I1 的 WorkBuddy 没有本地代理路由，handlers 无需适配。
+  - **ActiveConnectionGuard（上游 `206125b4e`，终态取上游 `5eeac32c` 的 Drop 写法：先 `try_write` 直接减，锁被占才 spawn）**：`forwarder.rs` 加 `ActiveConnectionGuard`，`forward_with_retry` 拆成包装 + `forward_with_retry_inner`，包装在 `routing_state_enabled()`（非 Stack 请求）时 acquire，成功时塞进新增的 `ForwardResult.connection_guard`，失败随返回值归还；`response_processor` 的 `process_response` / `handle_streaming` / `handle_non_streaming` / `create_logged_passthrough_stream`（及 `_with_max_pending_bytes`）加 guard 参数，流式移进 `async_stream`、非流式持有到函数返回；handlers 7 个出口函数（`handle_claude_transform`、Codex 的 Chat→Responses / Anthropic→Responses 转换、原生压缩、迟到参数修复、xAI 原生改写）与 5 个入口全部接上，非流式转换路径持有到转换完成。`ProxyStatus.active_connections` 现在随请求增减，`server.rs` 里等它归零的用例不再形同虚设。新增 3 条用例：`active_connection_guard_follows_the_response_and_failures_replay_only_for_failover`（两家模拟上游，验活动连接 1→0、失败随返回值归还，同时验 `fcff029c`「普通失败只在换下一家时重建一次」，即上游 `ordinary_errors_replay_only_when_trying_another_provider` 的改写）、`stack_requests_do_not_count_active_connections`、`passthrough_stream_holds_the_connection_guard_until_dropped`。
+  - **`83a3161f` 连接池**：见第 5 节该行。`upstream_pool.rs` 原样合入，`hyper_client.rs` 3 处冲突 + `mod.rs` 1 处冲突用编辑工具解决，迁入 37 条用例。
+- 命令行机械操作（用户允许的三类）：
+  - `git show 83a3161f --format= -- <hyper_client.rs、mod.rs、upstream_pool.rs>` 导出补丁到临时目录 `ccparity/a5/`（未进仓库），在 worktree `git apply -p2 --directory=backend --3way` 套用；冲突段用编辑工具解决后 `git reset -q -- backend/src/proxy/hyper_client.rs backend/src/proxy/mod.rs backend/src/proxy/upstream_pool.rs` 清掉索引里的未合并 / 已暂存状态（只动索引，不动文件）。
+  - rustfmt：`rustfmt --edition 2021` 格式化 `forwarder.rs`（递归覆盖 `forwarder/`）、`handlers.rs`、`response_processor.rs`、`hyper_client.rs`、`upstream_pool.rs`、`aggregation_tests.rs`、`compaction_tests.rs`、`mod.rs` 一次；这些文件的 HEAD 版本逐个核对过 rustfmt 干净，格式化只改到本批新写的行。
+  - 其余（含 4 处冲突解决、批量补 `None` 实参、`.map_err(replay_error)?`）全部用编辑工具。
+- 与上游的差异：
+  - ActiveConnectionGuard：上游的 `acquire` 还按客户端请求记 `total_requests` / `last_request_at`（上游 `f2ae9823c`，配合 `c26e6ec3` 的 `record_failed_request` 失败按请求计）；Web 的成功 / 失败 / 总数仍按每次尝试记，只把活动连接挂到 guard 上，避免成功率口径不一致。是否改成按客户端请求计数需另定（见遗留）。上游 `take_success_terminal_hook` / `SuccessTerminalHook`（Copilot Auto）未迁。
+  - `b642ef06`：上游后来加的 Copilot Auto 整体截止时间 `deadline` 参数没有（Web 未迁 Copilot Auto）。
+  - `fcff029c`：`forward_with_retry` 不收 `method`、`providers` 仍是 `Vec<Provider>`（Web 只转发 POST，`09678477` 的既有差异）；上游 `forward(.., original_body: Option<&ForwardBody>, ..)` 只为 Copilot Auto 401 重试服务，不适用。
+  - `83a3161f`：Web 的 `send_request` 没有上游的 `log_display` 参数（上游别的提交加的），迁入用例去掉该实参；上游那条 `bytes_with_limit` 流式中止用例 Web 没有（Web 的 `bytes_with_limit` 写法不同、只有缓冲版用例），那一处冲突保留 Web 用例。
+  - `03a0f966`：只迁出站头判断这一部分；Gemini Native 本体 Web 早已有。
+- 用例增减（后端按函数计）：`forwarder/tests.rs` +11（anthropic 头 1、`b642ef06` 4、`upstream_error` 解压 1、`owned_attempt` 1、连接计数 3，另有 `timeout_test_forwarder` / `claude_status_upstream` 两个辅助函数），改写 1（`retry_body_...`）；`upstream_pool.rs` +14；`hyper_client.rs` +23。前端无改动。
+- 验证（只跑快检查；`backend`，cargo 全部 `-j 4`；PATH 去掉 `~/.bun/bin` 与 `Programs/OpenAI/Codex/bin`）：
+  - `cargo check --locked --lib --tests` 与 `cargo check --locked --bin cc-switch-web` 无警告。
+  - `cargo test --locked --lib -j 4 <过滤>` 分别跑：`proxy::forwarder` 89 通过、`proxy::handlers` 76 通过、`proxy::hyper_client` 27 通过、`proxy::upstream_pool` 14 通过、`proxy::server` 12 通过、`proxy::response_processor` 17 通过，均 0 失败 0 忽略；再跑整个 `proxy::` 1926 通过、0 失败、0 忽略（2696 项被过滤）；`services::proxy frontend_parity` 38 通过、0 失败。全部一次跑通（rustfmt 格式化在 `proxy::forwarder` 等首轮之后，格式化后重新 check 并重跑了上面全部过滤）。
+  - 改动与新增的 Rust 文件 `rustfmt --check --edition 2021` 干净。
+  - 台账与改动文件无 U+FFFD；`ledger_check.py`：`bad rows: 0`。
+- 未做的检查：全量 `cargo test --lib` 与全量 vitest（由协调者在 main 上跑；前端未改）；clippy；Docker Linux 检查；没有用真实上游验证（Claude 原生 Keep-Alive 连接复用与过期回收、经 HTTP CONNECT 代理的池化、压缩错误体、Claude 转 OpenAI / Gemini 时的出站头、首包 / 整包读取进入故障转移、界面上活动连接数的显示）。
+- 遗留 / 需要拿主意：
+  1. 代理状态的总请求数 / 失败数仍按「每次尝试」计（上游 `f2ae9823c` + `c26e6ec3` 已改为按客户端请求计，成功率口径不同），是否跟进需用户定。
+  2. 第 5 节 `fe99cae4` 行写着「`connection_guard` 跟进未做」，本批已补上（两个透传流函数都带了 guard 参数），建议协调者在该行补注。
+  3. `b642ef06` 让非流式成功响应在转发器里先整包读入（受 `non_streaming_timeout` 限制）：开了非流式超时时，大响应的内存峰值与上游一致地前移到转发器；流式请求首包前多一层等待，首包超时由转发器先判。
+
+### 2026-12-03 批次 J（新应用 CodeBuddy：`e6fd4acc`、`208fb24b`、`9cc51e26`、`e7dd5698`、`cc81c370`，5 项；外加 I1 收尾）
+
+**处置统计**：已迁移 4（`208fb24b`、`9cc51e26`、`e7dd5698`、`cc81c370`），部分迁移 1（`e6fd4acc`：深链与几处上游前端用例未做，见下）。连带行追加「J：」说明：`536eb802`（WorkBuddy 管理器改用 `load_json_or_set_aside`，已做）、`0a9e1575`（WorkBuddy / CodeBuddy 会话用量改用 `cost_columns`，已做）、`f2420dc8`（agy 账号组通用键仍未做）、`7fe93085`（用例改回上游写法未做）、`9d464634`（WorkBuddy / CodeBuddy 额度门控留到 D5 合入后）。
+
+**做法**
+
+- 新文件按上游 5eeac32c 终态 `git apply`（`git diff e6fd4acc^ 5eeac32c -- <新文件>`，后端 `-p2 --directory=backend`），一次带上 J 批后续 4 项及 `536eb802`、`9d464634` 对这些文件的改动，再做 Web 适配：
+  - 后端：`codebuddy_config.rs`、`mcp/codebuddy.rs`（导入不区分可读 / 不可读行——Web 未迁 `fca6b1bb`，上游「跳过读不出的行」用例改写为「收录新服务器、冲突的跳过」）、`services/codebuddy_account/{mod,quota,tests}.rs`（删掉无人用的 `auth_dir()`，Web 里 pub(crate) 模块会报死代码）、`services/session_usage_codebuddy.rs`（私有 `costs` 改 `cost_columns`）、`session_manager/providers/codebuddy.rs`、`commands/codebuddy_account.rs`（重写为 Web 形态：进程级单例 `codebuddy_account_manager()`，首次创建时异步 `recover_stale_marker`，服务端启动时 `init_codebuddy_account_manager()` 触发；命令改 `*_internal`；登录终端在服务端用 `launch_terminal_command_internal`，`locate_cli_for_terminal` 找不到 codebuddy 时直接报中英文明确错误，不退回裸命令；另加 Web 专有 `codebuddy_config_status_internal`）。
+  - `tool_discovery.rs` 加上游的 `locate_cli_for_terminal` / `is_launchable_file`；`tool_management.rs` 的 `TOOLS` 加 `codebuddy`（显示名 `CodeBuddy`，`codebuddy update` + npm 兜底），`tool_lifecycle_command.rs` 的 `prefers_official_update` 两处加 codebuddy，迁上游生命周期用例；`tests/config/tools.json`、`tests/config/appSpecs.json` 同步。
+  - `AppType::Codebuddy`：`spec()`（累加式，无本地代理 / 路由 / 叠加）、`ALL`（17）、`FromStr`（`codebuddy` / `codebuddy-code` / `codebuddy_code`）、`app_flags!` 的字段与 `ORDER`、各穷尽 match（代理、流式检查——与 WorkBuddy 一样入口拒绝、common config、目录、提示词 `CODEBUDDY.md`、Skills `<数据目录>/skills`、会话、用量 `_codebuddy_session` → `CodeBuddy (Session)`、设置 `visibleApps.codebuddy`）；`proxy/providers` 的适配器与 WorkBuddy 同（Web 一直给 Codex 适配器）。
+  - **Schema**：`SCHEMA_VERSION` 24 → 25。`migrate_v24_to_v25`：`mcp_servers`、`skills` 加 `enabled_codebuddy BOOLEAN NOT NULL DEFAULT 0`（缺列才加，可重复执行）；建表语句与桌面端快照补列清单同步；DAO（mcp / skills 的 SELECT、INSERT、UPDATE、开关列映射）同步。用例：v22 迁移用例扩到 v25 并断言四个开关列；全新安装断言含 `enabled_codebuddy`；新增 `migration_v24_to_v25_adds_codebuddy_flags_independently_of_workbuddy`（只补列、默认关、重复迁移保留已开的开关、与 WorkBuddy 各自读写）。上游「开发版 v27 补 GitLab 列」用例不迁（版本链不同）。
+  - `ProviderService`：`save_mcode_provider` 按上游改为按应用分派（MCode / CodeBuddy 都是先存行再写 models.json，失败回滚）；新增 CodeBuddy 新增分支（重名检查行 + models.json）；官方登录卡不写 models.json（新增时 `add_to_live` 强制 false、编辑只存行、删除不碰文件、「添加 / 移除」报 `codebuddy.official.not_a_model`）；列表读 native models.json；`validate_provider` 分支；`live.rs` 各分支。与上游差异：`write_live_snapshot` 遇到官方卡跳过返回 `Ok(())`（与 Web 的 WorkBuddy 一致，避免全量同步中断），上游报错。
+  - 授权中心通用接口 `codebuddy_oauth`（开始登录：先 `start_login` 再开终端，失败 `cancel_login` 收回登出标记；轮询、取消、状态、列表、删除、切换、登出拒绝）。路由：`GET /api/auth/codebuddy/live`、`POST /api/auth/codebuddy/import-current`、`POST /api/auth/codebuddy/open-login-terminal`、`POST /api/auth/codebuddy/switch-provider`、`GET /api/auth/codebuddy/quota`、`GET /api/codebuddy/config-status`（Web 专有，前端暂未用）。
+  - `e7dd5698`：WorkBuddy `services/workbuddy_account/` 用 `git diff 8cd8a9ae 5eeac32c` 整目录 `git apply`（干净套上，同时带上 `536eb802` 的 `load_json_or_set_aside` 与用例）。
+  - 上游 `tests/integration/codebuddy_commands.rs` 改写为 `backend/src/services/provider/codebuddy_tests.rs`（5 项；临时目录隔离 HOME 与 `CODEBUDDY_CONFIG_DIR`；提示词用例去掉 Web 没有的首启导入，官方卡用例另断言全量同步不写 models.json）；`provider.rs` 用例加 CodeBuddy 凭据解析。
+- 前端：新文件 `CodebuddyAccountQuotaFooter`、`CodebuddyAccountSection`、`CodebuddyLogin`、`CodebuddyOfficialAccountField`、`CodebuddyProviderForm`、`codebuddyProviderPresets`、`lib/query/codebuddy.ts` 与 3 个用例取终态；适配：`@/lib/toast` → `sonner`，按钮 `neutral` / `quiet` → `outline` / `ghost`，预设接口去掉 `isPartner` / `partnerPromotionKey`（预设本身没有赞助字段与推广参数），API Key 链接用 `presetApiKeyLinkUrl`，额度脚注去掉 `ManualQuotaIdle`（`9d464634` 未迁）。新建 `src/components/providers/CodebuddyOfficialAccountLine.tsx`（上游 `ProviderCardAccountLines.tsx` 里的两个组件，Web 没有那个文件；状态查询用与 `useManagedAuth` 相同的键）。
+  - 接入：`AppId` / Skills / MCP / usage 类型、`APP_SPECS.codebuddy`（`plugins: false` 同上游终态）、`appConfig`（图标与 chip）、图标与元数据、侧栏 / AppGlyph / 请求日志短名、会话来源与删除提示、MCP 导入来源、提示词文件路径、端点测速、工具名 / 一键安装 / 卸载命令、`useManagedAccountUsers`、`presetGroups.loginAccountKey`、`ProviderPresetSelector` 的 `AnyPreset`、`ProviderForm` 分派、新增 / 编辑对话框、空状态、`supportsConnectivityCheck`、`mutations` 的 `providerKey`、`additiveLiveState`、`App.tsx`（默认可见、Profile 切换器隐藏、复制直接返回）、`UsageScriptModal` 取凭据、`modelMetadataFill.fillCodebuddyModel`、`presetModelMetadata.codebuddyPresetModelSources`、`presentation.ts`（`CodebuddyAccountsState` 与官方卡「已添加 / 可添加」）、`ProviderList`（`useCodebuddyOfficialCards`）、`ProviderCard`（账号行、额度、隐藏复制）、`AuthCenterPanel` 卡片表、`AccountQuota`（`codebuddyQuotaLang` / `codebuddyQuotaState` / `CodebuddyAccountQuota`）、`query/subscription`（`useCodebuddyAccountQuota`、`markCodebuddyQuotaForceRefresh`，不接 `quotaPolicy`）、`RefreshAllQuotaButton`（收 `codebuddy_oauth` 额度并跳过后端缓存）、`useManagedAuth`（第三个参数 `options.onLoginComplete`、`cancelAuthAndWait`、`codebuddy_oauth` 15 秒刷新与后端取消；Web 的签名是两参 + options，上游是四参）、`ManagedAccountsGroup`（`cancelLabel`）、`workbuddyQuota.ts` 抽出 `creditExpiryLine`、`api/auth.ts` 与运行时客户端 `codebuddyWeb`。
+  - 三语文案（zh / en / ja）：顶层 `codebuddy.*`、`authCenter.codebuddy.*`、`authCenter.group.codebuddyHelp`、`mcpPage.import.codebuddyNote`、`providerPreset.loginWith.codebuddy`、`sessionManager.codebuddyDeleteHint`，取上游终态值；涉及「终端 / 本机」的几句（`pendingNote`、`localOnly`、`login.confirmMessage`、`login.pendingReplacing`、`group.codebuddyHelp`）改写为服务端这台机器。
+  - 用例：`CodebuddyAccountSection`（`useManagedAuth` 参数按 Web 签名）、`CodebuddyProviderForm`（MSW 地址 `tauri.local` → `runtime.local`）、`ProviderCard.codebuddyOfficial` 迁入；`tests/msw/handlers.ts` 加 `codebuddy_account_live`；`AuthCenterPanel`（桩 + 卡片顺序加 codebuddy）、`SessionManagerPage`（来源 16 → 17）、`AppsPage`（并发升级用例的探测次数 14 → 15）、`UsageDashboard` / `msw/state` 夹具加 codebuddy。
+
+**命令行机械操作**：`git apply` 套上游 5eeac32c 终态的 CodeBuddy 新文件（后端 6 个文件 / 目录、前端 10 个文件）；`git apply` 套 `git diff 8cd8a9ae 5eeac32c -- src-tauri/src/services/workbuddy_account/`；`git apply --reject` 套 `e7dd5698` 的 `workbuddyQuota.ts`（第 1 段因 Web 的 toast 引入不同被拒，手工改 import，`.rej` 已删）；rustfmt 格式化所有改动 / 新增的 Rust 文件；Prettier `--write` 格式化所有改动 / 新增的前端文件与三个语言包。语言包键值用只读 Python 脚本从上游 5eeac32c 语言包取出比对（只写 Temp 下的脚本与输出），插入全部用编辑工具。其余改动均用 Edit / Write。
+
+**与上游的差异**
+
+- 托盘、README 不适用；登录终端、账号副本、凭据文件都在服务端机器上；服务端没装 codebuddy 时直接报错（上游退回裸命令）。
+- 官方卡 `write_live_snapshot` 跳过而不是报错（同 Web 的 WorkBuddy）。
+- `mcp/codebuddy.rs` 导入没有可读 / 不可读行区分（`fca6b1bb` 未迁）。
+- `useManagedAuth` 是 Web 的三参签名；`ProviderCardAccountLines` 拆成独立文件。
+- 没有「只手动查询」门控（`9d464634` 未迁，D5 在做）。
+
+**未做 / 留给之后**
+
+- `e6fd4acc` 的深链（`linkRules` / `parser` / `importer` 收 codebuddy 及 MCP `apps`），上游 `ProviderPresetSelector`、`UsageScriptModal`、`modelMetadataFill`、`providerPresentation`、`managedAccountUsage` 里的 CodeBuddy 用例，Skills 用例里加 CodeBuddy 的几处（Web 没有对应用例）——回合不够。
+- `f2420dc8` 余项（`AgyOAuthSection` 换 `authCenter.inUseBy` / `switchAppTo` 并删三语旧键）未做。
+- `7fe93085` 用例改回上游写法（WorkBuddy）未做。
+- WorkBuddy / CodeBuddy 额度 hook 的「自动查询额度」门控留到 D5 合入后补。
+- 应用页没有给 CodeBuddy 单独的接入状态行（它作为 npm 工具出现在工具列表里）；`/api/codebuddy/config-status` 已有，前端未用。
+
+**验证（快检查）**
+
+- 后端（worktree 的 `backend/target`，`-j 4`，PATH 去掉 `~/.bun/bin` 与 `Programs/OpenAI/Codex/bin`）：`cargo check --locked --lib --tests`、`cargo check --locked --bin cc-switch-web` 0 警告。`cargo test --locked --lib` 一次跑多个过滤：`codebuddy` 63、`workbuddy` 63、`database::` 133 通过 / 4 忽略、`app_config` 16、`session_manager` 306 / 4 忽略、`services::session_usage` 305 / 3 忽略、`services::mcp` 26、`services::skill` 48、`services::provider` 239、`settings::` 28、`tool_lifecycle` 62、`tool_management` 187 通过 1 失败、`web_server` 14、`stream_check` 31（合计 1425 通过 / 11 忽略 / 1 失败）。失败的是 `tool_discovery::tests::build_tool_search_paths_includes_standalone_installer_dirs`（`dirs::data_local_dir()` 在多线程同跑时被别的用例改环境变量影响），单独重跑通过，与本批无关。之后再跑 `codebuddy workbuddy database:: services::provider services::mcp` 508 通过 / 4 忽略；`prompt --test-threads=1` 35 通过。改动与新增的 Rust 文件 `rustfmt --check --edition 2021` 干净。
+- 前端：`npx tsc --noEmit` 0 错误；24 个用例文件（`CodebuddyAccountSection`、`CodebuddyProviderForm`、`ProviderCard.codebuddyOfficial`、`AuthCenterPanel`、`AppsPage`、`ProviderList`、`SessionManagerPage`、`UsageDashboard`、`providerPresentation`、`WorkBuddyAccountSection`、`UsageScriptModal`、`AgyOAuthSection`、`AuthCenterGroups`、`ProviderPresetSelector`、`modelMetadataFill`、`appSpecs`、`backendConstants`、`tools`、`jsxUiText`、`managementListLocales`、`providerFormLocales`、`presetModelMetadata`、`workbuddyQuota`、`types/usage`）`npx vitest run` 422 项全过。改动 / 新增前端文件 `npx prettier --check` 干净；语言包无 U+FFFD；`ProviderForm.presetRows` 快照未变。台账 `ledger_check.py`：`bad rows: 0`。
+
+**未做的检查**：全量 `cargo test --lib` / 全量 vitest（按并行规则只跑快检查）；Linux / macOS 分支未编译（Unix 登录命令用例只在非 Windows 编译）；没有在浏览器里走 CodeBuddy 表单、授权中心终端登录 / 收录 / 切号 / 恢复、额度与到期显示；没有真实 CodeBuddy 安装或账号冒烟；Docker 未跑。
+
+### 2026-12-03 C7、A5、J 合入与复核（协调者；12-03 晚用户叫停）
+
+- C7：`batch-C7`（起点 `f9e64697d`）的 `8cfdf6575` → main `268fd69e3`，无冲突。A5：`batch-A5`（起点 `6efa77c13`）的 `ce8e66109` → main `b126d8a74`，无冲突。C7 + A5 合入后复核（`CARGO_JOBS=8`）：`cargo check` lib / tests / bin 无警告，`cargo test --locked --lib` 4626 通过 / 0 失败 / 13 忽略，`pnpm typecheck` 通过，vitest 311 个文件 / 3486 个用例全过。
+- C7 与派活说明的差异（以上游为准）：Copilot CLI 官方卡照上游**可**配置额度（开关 Credits）；agy 官方卡仍不开（R2a 起 agy 不算官方订阅额度应用）。
+- J：`batch-J`（起点 `9be454d6c`）的 `17e98549f` → main `1983e153e`（Schema 24 → 25，`enabled_codebuddy`）。冲突：台账两处（一处 `ledger_merge.py` 解，`9d464634` 一行两边都改、取 D5 的完整说明）；`AuthCenterPanel.tsx` 导入（留 D5 的 `ToggleCard` / `AutoQuotaToggle` 与 J 的 `CodebuddyAccountSection`，去掉已无人用的 `Switch`）；`RefreshAllQuotaButton.tsx`（D5 的「对页面上显示的额度直接 fetch」加 J 的 `markCodebuddyQuotaForceRefresh()`，与上游终态一致，WorkBuddy 的强制刷新标记留给 J2）；`AuthCenterPanel.test.tsx` 一处期望（取 D5 注释、加 `codebuddy`）。合入后快检查：`pnpm typecheck`、`AuthCenterPanel` + `quotaManualOnly` 两个文件 18 个用例、`cargo check` lib / tests / bin 无警告。
+- J 合入后全量复核：`cargo test --locked --lib` 4690 通过 / 0 失败 / 13 忽略；vitest 2 条失败，都是 J 加 CodeBuddy 后旧用例没跟上：`CodexOAuthSection.test.tsx`（渲染授权中心时 CodeBuddy 卡用到 `useQuotaPlansByKey`，照上游桩掉 `CodebuddyAccountSection`）、`UnifiedSkillsPanel.test.tsx` 导入载荷期望补 `codebuddy: false`。修正提交 `c8f131887`。**修正后的全量复核被用户叫停打断，没跑完**；两个文件单独跑时修的两条通过。
+- 不稳定用例：`UnifiedSkillsPanel` 的「filters to Skills with updates from the status filter and updates them after confirming」单独跑约一半卡到 5 秒超时（`--testTimeout=30000` 时约 1 秒通过；CPU 占用约 28%，不是负载问题），I1 时就记过，与 J 无关，根因待查（交 J2）。
+- 三批执行记录由分身写在 `%TEMP%\ccparity\records\`，原样追加到本节（命令行追加）；J 记录里一处字面写出的替换字符改成「U+FFFD」。

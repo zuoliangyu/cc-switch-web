@@ -1,7 +1,7 @@
 import { useProviderEditorConflict } from "@/hooks/useProviderEditorConflict";
 import { useProviderEditorView } from "@/hooks/useProviderEditorView";
 import type { ProviderEditorSave } from "@/lib/api/providers";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Save } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -54,9 +54,34 @@ export function EditProviderDialog({
   const { t } = useTranslation();
   // 表单用了聚合的简化布局：页头标「聚合模式」
   const [stackLayout, setStackLayout] = useState(false);
+  // 编辑会话令牌：宿主（EditProviderHost）在两次编辑之间一直挂着，每次打开 / 换供应商算一次
+  // 新会话。上一次没保存完的请求既不能禁用下一次的保存按钮，也不能关掉下一次的编辑页，
+  // 冲突提示只属于发起它的那次会话（上游 49e82664）。
+  const formSessionSequence = useRef(0);
+  const formSessionToken = useMemo(
+    () => ++formSessionSequence.current,
+    [appId, open, provider?.id],
+  );
+  const currentFormSessionToken = useRef(formSessionToken);
+  currentFormSessionToken.current = formSessionToken;
+  const [formSubmittingState, setFormSubmittingState] = useState({
+    token: formSessionToken,
+    submitting: false,
+  });
+  const isFormSubmitting =
+    formSubmittingState.token === formSessionToken &&
+    formSubmittingState.submitting;
+  const handleSubmittingChange = useCallback(
+    (submitting: boolean) => {
+      if (currentFormSessionToken.current === formSessionToken) {
+        setFormSubmittingState({ token: formSessionToken, submitting });
+      }
+    },
+    [formSessionToken],
+  );
   const editorConflict = useProviderEditorConflict(
     open,
-    `${appId}:${provider?.id ?? ""}`,
+    `${appId}:${provider?.id ?? ""}:${formSessionToken}`,
   );
   const providerEditor = useProviderEditorView(
     open &&
@@ -82,7 +107,6 @@ export function EditProviderDialog({
       appId !== "gemini" &&
       appId !== "grokbuild") ||
     !!providerEditor.view;
-  const [isFormSubmitting, setIsFormSubmitting] = useState(false);
   // 表单里「添加或管理账号」打开的授权中心（盖在表单上，关掉回到表单）
   const [authSettingsTarget, setAuthSettingsTarget] =
     useState<AuthCenterTarget | null>(null);
@@ -302,7 +326,9 @@ export function EditProviderDialog({
           originalId: provider.id,
         }),
       );
-      if (saved) onOpenChange(false);
+      if (saved && currentFormSessionToken.current === formSessionToken) {
+        onOpenChange(false);
+      }
     },
     [
       appId,
@@ -311,6 +337,7 @@ export function EditProviderDialog({
       provider,
       providerEditor.view,
       editorConflict.run,
+      formSessionToken,
     ],
   );
 
@@ -371,6 +398,7 @@ export function EditProviderDialog({
                 </p>
               )}
             <ProviderForm
+              key={formSessionToken}
               appId={appId}
               providerId={provider.id}
               submitLabel={t("common.save")}
@@ -378,7 +406,7 @@ export function EditProviderDialog({
               onStackLayoutChange={setStackLayout}
               onSubmit={handleSubmit}
               onCancel={() => onOpenChange(false)}
-              onSubmittingChange={setIsFormSubmitting}
+              onSubmittingChange={handleSubmittingChange}
               initialData={initialData}
               showButtons={false}
               onManageAuthAccounts={setAuthSettingsTarget}

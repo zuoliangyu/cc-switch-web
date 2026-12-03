@@ -19,134 +19,148 @@ interface UseCodexConfigStateProps {
   };
 }
 
+/** 已保存的 modelCatalog.models 一项转成表单里的模型行（兼容 snake_case 旧字段） */
+function mapCodexCatalogModelForForm(item: any): CodexCatalogModel {
+  const supportsParallelToolCalls =
+    typeof item?.supportsParallelToolCalls === "boolean"
+      ? item.supportsParallelToolCalls
+      : typeof item?.supports_parallel_tool_calls === "boolean"
+        ? item.supports_parallel_tool_calls
+        : undefined;
+  const inputModalities = Array.isArray(item?.inputModalities)
+    ? item.inputModalities
+    : Array.isArray(item?.input_modalities)
+      ? item.input_modalities
+      : undefined;
+  const baseInstructions =
+    typeof item?.baseInstructions === "string"
+      ? item.baseInstructions
+      : typeof item?.base_instructions === "string"
+        ? item.base_instructions
+        : undefined;
+  const reasoningLevels = Array.isArray(item?.reasoningLevels)
+    ? item.reasoningLevels
+    : Array.isArray(item?.reasoning_levels)
+      ? item.reasoning_levels
+      : undefined;
+  const defaultReasoningLevel =
+    typeof item?.defaultReasoningLevel === "string"
+      ? item.defaultReasoningLevel
+      : typeof item?.default_reasoning_level === "string"
+        ? item.default_reasoning_level
+        : undefined;
+  return {
+    model: typeof item?.model === "string" ? item.model : "",
+    displayName:
+      typeof item?.displayName === "string"
+        ? item.displayName
+        : typeof item?.display_name === "string"
+          ? item.display_name
+          : "",
+    contextWindow:
+      typeof item?.contextWindow === "string" ||
+      typeof item?.contextWindow === "number"
+        ? item.contextWindow
+        : typeof item?.context_window === "string" ||
+            typeof item?.context_window === "number"
+          ? item.context_window
+          : "",
+    ...(supportsParallelToolCalls !== undefined
+      ? { supportsParallelToolCalls }
+      : {}),
+    ...(inputModalities ? { inputModalities } : {}),
+    ...(baseInstructions ? { baseInstructions } : {}),
+    ...(reasoningLevels?.length ? { reasoningLevels } : {}),
+    ...(defaultReasoningLevel ? { defaultReasoningLevel } : {}),
+  };
+}
+
+/** 编辑已有供应商时，从它的 settingsConfig 读出表单的初始值；没有可用的配置时为 null */
+function readCodexInitialState(
+  initialData: UseCodexConfigStateProps["initialData"],
+) {
+  const config = initialData?.settingsConfig;
+  if (typeof config !== "object" || config === null) return null;
+  const configStr =
+    typeof (config as any).config === "string" ? (config as any).config : "";
+  const auth = (config as any).auth || {};
+  const modelCatalog = (config as any).modelCatalog;
+  const rawCatalogModels = Array.isArray(modelCatalog?.models)
+    ? modelCatalog.models
+    : [];
+  return {
+    config: configStr as string,
+    auth: JSON.stringify(auth, null, 2),
+    catalogModels: rawCatalogModels
+      .map(mapCodexCatalogModelForForm)
+      .filter((item: CodexCatalogModel) =>
+        item.model.trim(),
+      ) as CodexCatalogModel[],
+    autoReviewModel:
+      typeof modelCatalog?.autoReviewModel === "string"
+        ? (modelCatalog.autoReviewModel.trim() as string)
+        : "",
+    officialSpeedTiers: modelCatalog?.officialSpeedTiers === true,
+    baseUrl: extractCodexBaseUrl(configStr) || "",
+    modelName: extractCodexModelName(configStr) || "",
+    apiKey:
+      auth && typeof auth.OPENAI_API_KEY === "string"
+        ? (auth.OPENAI_API_KEY as string)
+        : undefined,
+  };
+}
+
 /**
  * 管理 Codex 配置状态
  * Codex 配置包含两部分：auth.json (JSON) 和 config.toml (TOML 字符串)
  */
 export function useCodexConfigState({ initialData }: UseCodexConfigStateProps) {
-  const [codexAuth, setCodexAuthState] = useState("");
-  const [codexConfig, setCodexConfigState] = useState("");
-  const [codexApiKey, setCodexApiKey] = useState("");
-  const [codexBaseUrl, setCodexBaseUrl] = useState("");
-  const [codexModelName, setCodexModelName] = useState("");
+  // 初始值直接按 initialData 算好，不在挂载后的 effect 里再设一遍：那样每次打开编辑页
+  // 整张表单都要多渲染几轮（上游 d0e47b2d）。
+  const [initial] = useState(() => readCodexInitialState(initialData));
+  const [codexAuth, setCodexAuthState] = useState(initial?.auth ?? "");
+  const [codexConfig, setCodexConfigState] = useState(initial?.config ?? "");
+  const [codexApiKey, setCodexApiKey] = useState(initial?.apiKey ?? "");
+  const [codexBaseUrl, setCodexBaseUrl] = useState(initial?.baseUrl ?? "");
+  const [codexModelName, setCodexModelName] = useState(
+    initial?.modelName ?? "",
+  );
   const [codexCatalogModels, setCodexCatalogModels] = useState<
     CodexCatalogModel[]
-  >([]);
+  >(initial?.catalogModels ?? []);
   // 自动审批（Auto Review）用的模型：`modelCatalog.autoReviewModel`，空串 = 用 Codex 的默认
-  const [codexAutoReviewModel, setCodexAutoReviewModel] = useState("");
+  const [codexAutoReviewModel, setCodexAutoReviewModel] = useState(
+    initial?.autoReviewModel ?? "",
+  );
   // 保留官方 Fast 档：`modelCatalog.officialSpeedTiers`，默认关
-  const [codexOfficialSpeedTiers, setCodexOfficialSpeedTiers] = useState(false);
+  const [codexOfficialSpeedTiers, setCodexOfficialSpeedTiers] = useState(
+    initial?.officialSpeedTiers ?? false,
+  );
   const [codexAuthError, setCodexAuthError] = useState("");
 
   const isUpdatingCodexBaseUrlRef = useRef(false);
   const isUpdatingCodexModelNameRef = useRef(false);
 
-  // 初始化 Codex 配置（编辑模式）
+  // initialData 之后换了（编辑模式）：重新读一遍。挂载时的那份已经用作初始值。
+  const initializedFor = useRef(initialData);
   useEffect(() => {
-    if (!initialData) return;
-
-    const config = initialData.settingsConfig;
-    if (typeof config === "object" && config !== null) {
-      // 设置 auth.json
-      const auth = (config as any).auth || {};
-      setCodexAuthState(JSON.stringify(auth, null, 2));
-
-      // 设置 config.toml
-      const configStr =
-        typeof (config as any).config === "string"
-          ? (config as any).config
-          : "";
-      setCodexConfigState(configStr);
-
-      const modelCatalog = (config as any).modelCatalog;
-      setCodexAutoReviewModel(
-        typeof modelCatalog?.autoReviewModel === "string"
-          ? modelCatalog.autoReviewModel.trim()
-          : "",
-      );
-      setCodexOfficialSpeedTiers(modelCatalog?.officialSpeedTiers === true);
-      const rawCatalogModels = Array.isArray(modelCatalog?.models)
-        ? modelCatalog.models
-        : [];
-      setCodexCatalogModels(
-        rawCatalogModels
-          .map((item: any) => {
-            const supportsParallelToolCalls =
-              typeof item?.supportsParallelToolCalls === "boolean"
-                ? item.supportsParallelToolCalls
-                : typeof item?.supports_parallel_tool_calls === "boolean"
-                  ? item.supports_parallel_tool_calls
-                  : undefined;
-            const inputModalities = Array.isArray(item?.inputModalities)
-              ? item.inputModalities
-              : Array.isArray(item?.input_modalities)
-                ? item.input_modalities
-                : undefined;
-            const baseInstructions =
-              typeof item?.baseInstructions === "string"
-                ? item.baseInstructions
-                : typeof item?.base_instructions === "string"
-                  ? item.base_instructions
-                  : undefined;
-            const reasoningLevels = Array.isArray(item?.reasoningLevels)
-              ? item.reasoningLevels
-              : Array.isArray(item?.reasoning_levels)
-                ? item.reasoning_levels
-                : undefined;
-            const defaultReasoningLevel =
-              typeof item?.defaultReasoningLevel === "string"
-                ? item.defaultReasoningLevel
-                : typeof item?.default_reasoning_level === "string"
-                  ? item.default_reasoning_level
-                  : undefined;
-            return {
-              model: typeof item?.model === "string" ? item.model : "",
-              displayName:
-                typeof item?.displayName === "string"
-                  ? item.displayName
-                  : typeof item?.display_name === "string"
-                    ? item.display_name
-                    : "",
-              contextWindow:
-                typeof item?.contextWindow === "string" ||
-                typeof item?.contextWindow === "number"
-                  ? item.contextWindow
-                  : typeof item?.context_window === "string" ||
-                      typeof item?.context_window === "number"
-                    ? item.context_window
-                    : "",
-              ...(supportsParallelToolCalls !== undefined
-                ? { supportsParallelToolCalls }
-                : {}),
-              ...(inputModalities ? { inputModalities } : {}),
-              ...(baseInstructions ? { baseInstructions } : {}),
-              ...(reasoningLevels?.length ? { reasoningLevels } : {}),
-              ...(defaultReasoningLevel ? { defaultReasoningLevel } : {}),
-            };
-          })
-          .filter((item: CodexCatalogModel) => item.model.trim()),
-      );
-
-      // 提取 Base URL
-      const initialBaseUrl = extractCodexBaseUrl(configStr);
-      if (initialBaseUrl) {
-        setCodexBaseUrl(initialBaseUrl);
-      }
-
-      // 提取 Model Name
-      const initialModelName = extractCodexModelName(configStr);
-      if (initialModelName) {
-        setCodexModelName(initialModelName);
-      }
-
-      // 提取 API Key
-      try {
-        if (auth && typeof auth.OPENAI_API_KEY === "string") {
-          setCodexApiKey(auth.OPENAI_API_KEY);
-        }
-      } catch {
-        // ignore
-      }
+    if (initializedFor.current === initialData) return;
+    initializedFor.current = initialData;
+    const next = readCodexInitialState(initialData);
+    if (!next) return;
+    setCodexAuthState(next.auth);
+    setCodexConfigState(next.config);
+    setCodexAutoReviewModel(next.autoReviewModel);
+    setCodexOfficialSpeedTiers(next.officialSpeedTiers);
+    setCodexCatalogModels(next.catalogModels);
+    if (next.baseUrl) {
+      setCodexBaseUrl(next.baseUrl);
+    }
+    if (next.modelName) {
+      setCodexModelName(next.modelName);
+    }
+    if (next.apiKey !== undefined) {
+      setCodexApiKey(next.apiKey);
     }
   }, [initialData]);
 

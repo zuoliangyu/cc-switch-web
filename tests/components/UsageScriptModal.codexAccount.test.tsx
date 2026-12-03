@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import UsageScriptModal from "@/components/UsageScriptModal";
@@ -6,6 +12,7 @@ import type { Provider, UsageScript } from "@/types";
 
 const mocks = vi.hoisted(() => ({
   getCodexOauthQuota: vi.fn(),
+  getQuota: vi.fn(),
 }));
 
 vi.mock("react-i18next", () => ({
@@ -33,7 +40,7 @@ vi.mock("@/lib/api/copilot", () => ({
 vi.mock("@/lib/api/subscription", () => ({
   subscriptionApi: {
     getCodexOauthQuota: mocks.getCodexOauthQuota,
-    getQuota: vi.fn(),
+    getQuota: mocks.getQuota,
     getBalance: vi.fn(),
     getCodingPlanQuota: vi.fn(),
   },
@@ -74,15 +81,19 @@ const provider: Provider = {
   },
 };
 
-function renderModal(onSave = vi.fn<(script: UsageScript) => void>()) {
+function renderModal(
+  onSave = vi.fn<(script: UsageScript) => void>(),
+  target: Provider = provider,
+  appId: "codex" | "claude" | "gemini" = "codex",
+) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   render(
     <QueryClientProvider client={queryClient}>
       <UsageScriptModal
-        provider={provider}
-        appId="codex"
+        provider={target}
+        appId={appId}
         isOpen
         onClose={vi.fn()}
         onSave={onSave}
@@ -146,6 +157,134 @@ describe("UsageScriptModal managed Codex account", () => {
     });
     expect(
       queryClient.getQueryData(["codex_oauth", "quota", "account-42"]),
+    ).toEqual(quota);
+  });
+});
+
+// C7：官方卡「配置用量查询」入口按上游统一后，没绑号的官方卡也能打开本弹窗
+describe("UsageScriptModal 没绑号的官方卡", () => {
+  const claudeOfficial: Provider = {
+    id: "claude-official",
+    name: "Claude Official",
+    category: "official",
+    settingsConfig: { env: {} },
+  };
+
+  beforeEach(() => {
+    mocks.getQuota.mockReset();
+    mocks.getCodexOauthQuota.mockReset();
+  });
+
+  it("只给官方订阅额度模板，没配置过时默认开（同卡片默认显示）", () => {
+    const { onSave } = renderModal(undefined, claudeOfficial, "claude");
+
+    expect(
+      screen.getByText("usageScript.officialSubscriptionHint"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("usageScript.templateGeneral"),
+    ).not.toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "usageScript.saveConfig" }),
+    );
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        enabled: true,
+        templateType: "official_subscription",
+        autoQueryInterval: 5,
+      }),
+    );
+  });
+
+  it("沿用保存过的官方订阅开关与间隔；存的是别的模板时改回官方订阅", () => {
+    const first = renderModal(
+      undefined,
+      {
+        ...claudeOfficial,
+        meta: {
+          usage_script: {
+            enabled: false,
+            language: "javascript",
+            code: "",
+            templateType: "official_subscription",
+            autoQueryInterval: 30,
+          },
+        },
+      },
+      "claude",
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "usageScript.saveConfig" }),
+    );
+    expect(first.onSave).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        enabled: false,
+        templateType: "official_subscription",
+        autoQueryInterval: 30,
+      }),
+    );
+    cleanup();
+
+    const second = renderModal(
+      undefined,
+      {
+        ...claudeOfficial,
+        meta: {
+          usage_script: {
+            enabled: false,
+            language: "javascript",
+            code: "return {}",
+            templateType: "general",
+          },
+        },
+      },
+      "claude",
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "usageScript.saveConfig" }),
+    );
+    expect(second.onSave).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        enabled: true,
+        templateType: "official_subscription",
+        code: "",
+      }),
+    );
+  });
+
+  it("测试时按 CLI 当前登录查官方额度，写进卡片额度的缓存", async () => {
+    const quota = {
+      tool: "gemini",
+      credentialStatus: "valid",
+      credentialMessage: null,
+      success: true,
+      tiers: [{ name: "Pro", utilization: 10, resetsAt: null }],
+      extraUsage: null,
+      error: null,
+      queriedAt: 1,
+    };
+    mocks.getQuota.mockResolvedValue(quota);
+    const { queryClient } = renderModal(
+      undefined,
+      {
+        id: "gemini-official",
+        name: "Google Official",
+        category: "official",
+        settingsConfig: { env: {} },
+      },
+      "gemini",
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "usageScript.testScript" }),
+    );
+
+    await waitFor(() => {
+      expect(mocks.getQuota).toHaveBeenCalledWith("gemini");
+    });
+    expect(mocks.getCodexOauthQuota).not.toHaveBeenCalled();
+    expect(
+      queryClient.getQueryData(["subscription", "quota", "gemini"]),
     ).toEqual(quota);
   });
 });

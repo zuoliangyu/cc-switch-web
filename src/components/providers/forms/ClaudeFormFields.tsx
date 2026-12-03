@@ -187,6 +187,11 @@ interface ClaudeFormFieldsProps {
   onLocalProxyBodyOverrideChange: (value: string) => void;
 }
 
+/** 清空列表的 state 更新：已经是空的就原样返回，React 不会因此重渲染 */
+function keepEmpty<T>(prev: T[]): T[] {
+  return prev.length === 0 ? prev : [];
+}
+
 export function ClaudeFormFields({
   stackModelRows = [],
   onStackModelRowsChange,
@@ -403,7 +408,8 @@ export function ClaudeFormFields({
   useEffect(() => {
     // 如果不是 Copilot 预设或未认证，清空模型列表
     if (!isCopilotPreset || !isCopilotAuthenticated) {
-      setCopilotModels([]);
+      // 已经是空列表时保留原数组：挂载时新建的 [] 会让表单白白多渲染一轮
+      setCopilotModels(keepEmpty);
       setModelsLoading(false);
       return;
     }

@@ -14,7 +14,11 @@ import {
 import { isCopilotByok } from "@/config/copilotConfig";
 import { useSettingsQuery } from "@/lib/query";
 import { resolveManagedAccountId } from "@/lib/authBinding";
-import { extractCodexBaseUrl } from "@/utils/codexConfigUtils";
+import {
+  extractCodexBaseUrl,
+  extractCodexExperimentalBearerToken,
+} from "@/utils/codexConfigUtils";
+import { appHas } from "@/config/appSpecs";
 import { parseGrokBuildConfig } from "@/utils/grokBuildConfig";
 import { resolveCodexOfficialIdentity } from "@/utils/providerCapabilities";
 import JsonEditor from "./JsonEditor";
@@ -173,6 +177,42 @@ function detectTokenPlanProvider(baseUrl: string | undefined): string | null {
   return detectCodingPlanProvider(baseUrl);
 }
 
+/**
+ * 带官方订阅额度能力的官方卡（同 ProviderCard 的 supportsOfficialSubscription）：用量查询只有
+ * 官方订阅额度一种模板。grokbuild 只认 category === "official"（官方态在后端按 TOML 判定）。
+ */
+function isOfficialSubscriptionProvider(provider: Provider, appId: AppId) {
+  if (!appHas(appId, "officialSubscription")) return false;
+  if (provider.category === "official") return true;
+
+  const config = provider.settingsConfig as Record<string, any>;
+  if (appId === "claude") {
+    const baseUrl = config?.env?.ANTHROPIC_BASE_URL;
+    return !baseUrl || (typeof baseUrl === "string" && baseUrl.trim() === "");
+  }
+  if (appId === "codex") {
+    const apiKey = config?.auth?.OPENAI_API_KEY;
+    const bearerToken =
+      typeof config?.config === "string"
+        ? extractCodexExperimentalBearerToken(config.config)
+        : undefined;
+    return (
+      !bearerToken &&
+      (!apiKey || (typeof apiKey === "string" && apiKey.trim() === ""))
+    );
+  }
+  if (appId === "gemini") {
+    const env = config?.env || {};
+    const apiKey = env.GEMINI_API_KEY;
+    const baseUrl = env.GOOGLE_GEMINI_BASE_URL;
+    return (
+      (!apiKey || (typeof apiKey === "string" && apiKey.trim() === "")) &&
+      (!baseUrl || (typeof baseUrl === "string" && baseUrl.trim() === ""))
+    );
+  }
+  return false;
+}
+
 const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
   provider,
   appId,
@@ -320,11 +360,14 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           PROVIDER_TYPES.XAI_OAUTH,
         )?.trim() || null
       : null;
-  // 绑了账号的官方卡（Codex / Claude / Grok）只用官方订阅额度模板，没保存过开关时默认开
+  // 绑了账号的官方卡（Codex / Claude / Grok）没保存过开关时默认开
   const isBoundOfficial =
     isBoundCodexOfficial ||
     Boolean(claudeBoundAccountId) ||
     Boolean(grokBoundAccountId);
+  // 带官方订阅额度能力的官方卡只用官方订阅额度模板（绑号卡也在内）
+  const isOfficialSubscription =
+    isBoundOfficial || isOfficialSubscriptionProvider(provider, appId);
   // Copilot CLI 官方卡：只有 Copilot 额度一种查询；没设置过时，绑了授权中心账号的卡默认打开
   // （和卡片上的显示一致）。
   const isCopilotCliOfficial =
@@ -347,13 +390,23 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
         enabled: savedScript?.enabled ?? Boolean(copilotBoundAccountId),
       };
     }
-    if (isBoundOfficial) {
+    if (isOfficialSubscription) {
+      // 绑号卡按保存的开关（没存过默认开）；没绑号的官方卡与卡片一致：只有存了官方订阅模板且
+      // 关掉才算关，没配置过或存的是别的模板都算开（Web 默认显示官方额度，上游默认关）
+      const savedOfficial =
+        savedScript?.templateType === TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION
+          ? savedScript
+          : undefined;
       return {
-        enabled: savedScript?.enabled ?? true,
+        enabled: isBoundOfficial
+          ? (savedScript?.enabled ?? true)
+          : (savedOfficial?.enabled ?? true),
         language: "javascript",
         code: "",
         timeout: savedScript?.timeout ?? 10,
-        autoQueryInterval: savedScript?.autoQueryInterval ?? 5,
+        autoQueryInterval: isBoundOfficial
+          ? (savedScript?.autoQueryInterval ?? 5)
+          : (savedOfficial?.autoQueryInterval ?? 5),
         templateType: TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION,
       };
     }
@@ -461,7 +514,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
       ) {
         return TEMPLATE_TYPES.GITHUB_COPILOT;
       }
-      if (isBoundOfficial) {
+      if (isOfficialSubscription) {
         return TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION;
       }
       // 优先使用保存的 templateType
@@ -541,15 +594,20 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
     setTesting(true);
     try {
       if (selectedTemplate === TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION) {
-        const accountId = resolveManagedAccountId(
-          provider.meta,
-          PROVIDER_TYPES.CODEX_OAUTH,
-        );
-        const quota = claudeBoundAccountId
-          ? await subscriptionApi.getClaudeAccountQuota(claudeBoundAccountId)
-          : grokBoundAccountId
-            ? await subscriptionApi.getXaiOauthQuota(grokBoundAccountId)
-            : await subscriptionApi.getCodexOauthQuota(accountId);
+        const accountId = isBoundCodexOfficial
+          ? (resolveManagedAccountId(
+              provider.meta,
+              PROVIDER_TYPES.CODEX_OAUTH,
+            ) ?? null)
+          : null;
+        // 没绑号的官方卡按 CLI 当前登录查（同卡片上的 SubscriptionQuotaFooter）
+        const quota = isBoundCodexOfficial
+          ? await subscriptionApi.getCodexOauthQuota(accountId)
+          : claudeBoundAccountId
+            ? await subscriptionApi.getClaudeAccountQuota(claudeBoundAccountId)
+            : grokBoundAccountId
+              ? await subscriptionApi.getXaiOauthQuota(grokBoundAccountId)
+              : await subscriptionApi.getQuota(appId);
         if (quota.success && quota.tiers.length > 0) {
           const summary = quota.tiers
             .map((tier) => `${tier.name}: ${Math.round(tier.utilization)}%`)
@@ -559,11 +617,13 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
             closeButton: true,
           });
           queryClient.setQueryData(
-            claudeBoundAccountId
-              ? ["claude_official", "quota", claudeBoundAccountId]
-              : grokBoundAccountId
-                ? ["xai_oauth", "quota", grokBoundAccountId]
-                : ["codex_oauth", "quota", accountId ?? "default"],
+            isBoundCodexOfficial
+              ? ["codex_oauth", "quota", accountId ?? "default"]
+              : claudeBoundAccountId
+                ? ["claude_official", "quota", claudeBoundAccountId]
+                : grokBoundAccountId
+                  ? ["xai_oauth", "quota", grokBoundAccountId]
+                  : ["subscription", "quota", appId],
             quota,
           );
         } else {
@@ -914,7 +974,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
                   if (isCopilotProvider) {
                     return name === TEMPLATE_TYPES.GITHUB_COPILOT;
                   }
-                  if (isBoundOfficial) {
+                  if (isOfficialSubscription) {
                     return name === TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION;
                   }
                   return (

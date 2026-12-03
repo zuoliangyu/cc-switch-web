@@ -99,16 +99,16 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { RefreshAllQuotaButton } from "@/components/settings/auth/RefreshAllQuotaButton";
+import { EditProviderHost } from "@/components/providers/EditProviderHost";
+import { useCreateEditProviderStore } from "@/components/providers/editProviderStore";
+import { preloadOnIdle } from "@/lib/preloadOnIdle";
 
 // 首屏只展示供应商列表；其余视图与弹窗按需加载，避免首屏包过大。
+const loadAddProviderDialog = () =>
+  import("@/components/providers/AddProviderDialog");
 const AddProviderDialog = lazy(() =>
-  import("@/components/providers/AddProviderDialog").then((m) => ({
+  loadAddProviderDialog().then((m) => ({
     default: m.AddProviderDialog,
-  })),
-);
-const EditProviderDialog = lazy(() =>
-  import("@/components/providers/EditProviderDialog").then((m) => ({
-    default: m.EditProviderDialog,
   })),
 );
 const SettingsPage = lazy(() =>
@@ -278,7 +278,8 @@ function App() {
     if (isAddOpen) setHasOpenedAdd(true);
   }, [isAddOpen]);
   // 供应商页顶部正在看的那格（直连 / 路由 / 聚合），由 SwitchModePanel 报上来。打开新增、
-  // 编辑时记下当时那格，表单按它选布局：在聚合那格打开就是聚合的简化表单（上游 fe831f0a）。
+  // 编辑时记下当时那格（新增记在 formModeView，编辑随供应商记进 editProviderStore），
+  // 表单按它选布局：在聚合那格打开就是聚合的简化表单（上游 fe831f0a）。
   const [providerModeView, setProviderModeView] = useState<{
     app: AppId;
     view: ModeView;
@@ -429,11 +430,10 @@ function App() {
     void checkEnvOnSwitch();
   }, [activeApp]);
 
-  const [editingProvider, setEditingProvider] = useState<Provider | null>(null);
-  const [hasOpenedEdit, setHasOpenedEdit] = useState(false);
-  useEffect(() => {
-    if (editingProvider) setHasOpenedEdit(true);
-  }, [editingProvider]);
+  // 正在编辑的供应商不放 App 的 state：开关编辑页时不让整个 App 和列表重渲染（上游 d0e47b2d）
+  const editProviderStore = useCreateEditProviderStore();
+  // 新增页和编辑页共用的表单很大，启动后空闲时先拉好（编辑页在 EditProviderHost 里预取）
+  useEffect(() => preloadOnIdle(loadAddProviderDialog), []);
   const [usageProvider, setUsageProvider] = useState<Provider | null>(null);
   const [confirmAction, setConfirmAction] = useState<{
     provider: Provider;
@@ -447,12 +447,11 @@ function App() {
 
   useEffect(() => {
     setIsAddOpen(false);
-    setEditingProvider(null);
+    editProviderStore.close();
     setUsageProvider(null);
     setConfirmAction(null);
   }, [activeApp, currentView]);
 
-  const effectiveEditingProvider = useLastValidValue(editingProvider);
   const effectiveUsageProvider = useLastValidValue(usageProvider);
   const mainScrollRef = useRef<HTMLElement>(null);
   const providerScrollContainerRef = useRef<HTMLDivElement>(null);
@@ -658,7 +657,8 @@ function App() {
     editorSave?: ProviderEditorSave;
   }) => {
     await updateProvider(provider, originalId, editorSave);
-    setEditingProvider(null);
+    // 不在这里关编辑页：保存成功后由发起保存的那次编辑会话自己关；这时用户可能已经打开了
+    // 别的卡的编辑页，这里一关就把新的那页关掉了（上游 49e82664）
   };
 
   // 累加式应用的「已添加」和「默认」都现读客户端文件，移除前后重读一遍
@@ -1008,10 +1008,8 @@ function App() {
                       const listProps = {
                         searchOpen: providerSearchOpen,
                         onSearchOpenChange: setProviderSearchOpen,
-                        onEdit: (provider: Provider) => {
-                          setFormModeView(currentModeView);
-                          setEditingProvider(provider);
-                        },
+                        onEdit: (provider: Provider) =>
+                          editProviderStore.open(provider, currentModeView),
                         onDelete: (provider: Provider) =>
                           setConfirmAction({ provider, action: "delete" }),
                         onDuplicate: handleDuplicateProvider,
@@ -1660,23 +1658,12 @@ function App() {
         )}
       </Suspense>
 
-      <Suspense fallback={null}>
-        {(editingProvider || hasOpenedEdit) && (
-          <EditProviderDialog
-            open={Boolean(editingProvider)}
-            provider={effectiveEditingProvider}
-            onOpenChange={(open) => {
-              if (!open) {
-                setEditingProvider(null);
-              }
-            }}
-            onSubmit={handleEditProvider}
-            appId={activeApp}
-            isProxyTakeover={isProxyRunning && isCurrentAppTakeoverActive}
-            modeView={formModeView}
-          />
-        )}
-      </Suspense>
+      <EditProviderHost
+        store={editProviderStore}
+        appId={activeApp}
+        onSubmit={handleEditProvider}
+        isProxyTakeover={isProxyRunning && isCurrentAppTakeoverActive}
+      />
 
       {effectiveUsageProvider && (
         <Suspense fallback={null}>

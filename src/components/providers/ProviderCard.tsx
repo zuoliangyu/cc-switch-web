@@ -44,7 +44,11 @@ import { resolveManagedAccountId } from "@/lib/authBinding";
 import SubscriptionQuotaFooter from "@/components/SubscriptionQuotaFooter";
 import { ProviderHealthBadge } from "@/components/providers/ProviderHealthBadge";
 import { PROVIDER_TYPES, TEMPLATE_TYPES } from "@/config/constants";
-import { extractProviderBaseUrl } from "@/utils/codexConfigUtils";
+import {
+  extractCodexExperimentalBearerToken,
+  extractProviderBaseUrl,
+} from "@/utils/codexConfigUtils";
+import { appHas } from "@/config/appSpecs";
 import {
   terminalAvailable,
   terminalIsIsolated,
@@ -130,8 +134,16 @@ function isOfficialProvider(provider: Provider, appId: AppId): boolean {
   }
 
   if (appId === "codex") {
+    // 无 OPENAI_API_KEY、也没有自定义 provider 的 bearer token → Codex CLI 内置 OAuth（官方）
     const apiKey = config?.auth?.OPENAI_API_KEY;
-    return !apiKey || (typeof apiKey === "string" && apiKey.trim() === "");
+    const bearerToken =
+      typeof config?.config === "string"
+        ? extractCodexExperimentalBearerToken(config.config)
+        : undefined;
+    return (
+      !bearerToken &&
+      (!apiKey || (typeof apiKey === "string" && apiKey.trim() === ""))
+    );
   }
 
   if (appId === "gemini" || appId === "agy") {
@@ -280,14 +292,26 @@ export function ProviderCard({
     (isBoundCodexOfficial ||
       Boolean(claudeBoundAccountId) ||
       Boolean(grokBoundAccountId));
-  // 没绑账号的 Claude 官方卡用 Claude Code 的默认登录：开了官方订阅额度查询时，地址后面跟默认登录的套餐
+  // 带官方订阅额度能力的官方卡（Claude / Codex / Gemini / Grok Build）可在「配置用量查询」里
+  // 开关额度、设自动查询间隔（上游 473f2197 / D5 起的统一入口）。与上游不同：上游没配置过时
+  // 默认不查；Web 没配置过（或存的是别的模板）时照旧默认显示，只有存了官方订阅模板且关掉才隐藏。
+  const supportsOfficialSubscription =
+    isOfficial && appHas(appId, "officialSubscription");
+  const isOfficialSubscriptionUsage =
+    provider.meta?.usage_script?.templateType ===
+    TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION;
+  const officialSubscriptionEnabled =
+    supportsOfficialSubscription &&
+    (!isOfficialSubscriptionUsage || usageEnabled);
+  const officialSubscriptionInterval = isOfficialSubscriptionUsage
+    ? provider.meta?.usage_script?.autoQueryInterval
+    : undefined;
+  // 没绑账号的 Claude 官方卡用 Claude Code 的默认登录：显示官方订阅额度时，地址后面跟默认登录的套餐
   const showClaudeDefaultPlan =
     appId === "claude" &&
     isOfficial &&
     !claudeBoundAccountId &&
-    usageEnabled &&
-    provider.meta?.usage_script?.templateType ===
-      TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION;
+    officialSubscriptionEnabled;
   const agyModel = useMemo(
     () =>
       appId === "agy"
@@ -450,7 +474,9 @@ export function ProviderCard({
               : subscriptionKeys.quota(appId)
             : appId === "kimi" && isOfficial
               ? ["kimi_oauth", "quota", provider.id]
-              : isOfficial && appId !== "claude"
+              : isOfficial &&
+                  appId !== "claude" &&
+                  (!supportsOfficialSubscription || officialSubscriptionEnabled)
                 ? subscriptionKeys.quota(appId)
                 : null;
   const quotaPlan = useQuotaPlan(
@@ -465,9 +491,6 @@ export function ProviderCard({
   // 展开判定必须复用同一谓词，因为禁用的 React Query observer 仍会返回同 key 的旧缓存
   // （上游 cc-switch 2c735bd9）。官方供应商走 SubscriptionQuotaFooter，不展示脚本用量；
   // Copilot 额度由专用 footer 查询，不再重复跑脚本（上游 9d464634）。
-  const isOfficialSubscriptionUsage =
-    provider.meta?.usage_script?.templateType ===
-    TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION;
   const scriptUsageActive =
     usageEnabled &&
     !isBoundCodexOfficial &&
@@ -819,11 +842,14 @@ export function ProviderCard({
                   isCurrent={isCurrent}
                 />
               ) : isOfficial ? (
-                <SubscriptionQuotaFooter
-                  appId={appId}
-                  inline={true}
-                  isCurrent={isCurrent}
-                />
+                !supportsOfficialSubscription || officialSubscriptionEnabled ? (
+                  <SubscriptionQuotaFooter
+                    appId={appId}
+                    inline={true}
+                    isCurrent={isCurrent}
+                    autoQueryInterval={officialSubscriptionInterval}
+                  />
+                ) : null
               ) : hasMultiplePlans ? (
                 <span className="text-xs font-medium text-muted-foreground">
                   {t("usage.multiplePlans", {
@@ -887,10 +913,12 @@ export function ProviderCard({
             }
             isTesting={isTesting}
             onConfigureUsage={
+              // 同上游：带官方订阅额度能力的官方卡（含 Claude 官方卡、绑号卡）与 Copilot CLI 官方卡
+              // 可配置；其余官方卡、Copilot 反代卡、没绑号的 Codex OAuth / xAI OAuth 卡不开。
+              // Web 的 agy 不算官方订阅额度应用（额度走账号查询），官方卡照旧不开。
               (isOfficial &&
-                !isBoundCodexOfficial &&
-                !isCopilotCliOfficial &&
-                !grokBoundAccountId) ||
+                !supportsOfficialSubscription &&
+                !isCopilotCliOfficial) ||
               isCopilot ||
               (isCodexOauth && !isBoundCodexOfficial) ||
               (isXaiOauth && !grokBoundAccountId)

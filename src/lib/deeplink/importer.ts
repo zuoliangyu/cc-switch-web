@@ -66,6 +66,7 @@ const SLUG_ID_APPS = new Set<AppId>([
   "kimi",
   "dsh",
   "omp",
+  "workbuddy",
 ]);
 
 /**
@@ -620,6 +621,18 @@ const buildProviderSettings = (
         models: [{ id: model, name: model }],
       };
     }
+    case "workbuddy": {
+      // WorkBuddy 的自定义模型卡，形状同 WorkBuddy 页面的编辑器。`url` 是完整的 Chat Completions
+      // 地址，和其他应用一样照链接原样写；模型声明 `supportsToolCall`（同编辑器「获取模型」），
+      // 否则 WorkBuddy 不让这个模型用工具
+      const model = requiredLinkModel(request);
+      return {
+        vendor: request.name ?? "",
+        url: endpoint,
+        apiKey: (request.apiKey ?? "").trim(),
+        models: [{ id: model, supportsToolCall: true }],
+      };
+    }
     default:
       throw new Error(`不支持的 provider app：${String(request.app)}`);
   }
@@ -768,6 +781,7 @@ const mergeMcpApps = (apps: string | undefined) => {
     kimi: targets.includes("kimi"),
     omp: targets.includes("omp"),
     copilot: targets.includes("copilot"),
+    workbuddy: targets.includes("workbuddy"),
   };
 };
 

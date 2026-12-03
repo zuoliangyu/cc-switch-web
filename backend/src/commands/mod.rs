@@ -29,6 +29,7 @@ pub(crate) mod tool_management;
 
 mod usage;
 mod webdav_sync;
+mod workbuddy_account;
 mod workspace;
 mod xai_oauth;
 
@@ -67,6 +68,7 @@ pub(crate) use tool_management::{
     run_detected_tool_command_with_timeout, run_program_with_timeout, terminate_child_tree,
     tool_runs_in_wsl,
 };
+pub(crate) use workbuddy_account::*;
 
 pub(crate) use usage::*;
 pub(crate) use webdav_sync::*;

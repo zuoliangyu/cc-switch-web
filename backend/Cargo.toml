@@ -70,6 +70,8 @@ indexmap = { version = "2", features = ["serde"] }
 rust_decimal = "1.33"
 uuid = { version = "1.11", features = ["v4"] }
 sha2 = "0.10"
+# WorkBuddy 额度查询的请求签名（HMAC-SHA256）
+hmac = "0.12"
 # Keep legacy SSE support alongside Streamable HTTP; newer SDKs removed SSE.
 rmcp = { version = "0.8.5", features = ["client", "transport-async-rw", "transport-sse-client-reqwest", "transport-streamable-http-client-reqwest"] }
 process-wrap = { version = "8.2", features = ["tokio1"] }

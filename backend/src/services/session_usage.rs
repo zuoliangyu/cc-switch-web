@@ -232,6 +232,10 @@ pub fn sync_all_unlocked(db: &Database) -> SessionSyncResult {
                 crate::services::session_usage_copilot::sync_copilot_usage,
             ),
             (
+                "WorkBuddy",
+                crate::services::session_usage_workbuddy::sync_workbuddy_usage,
+            ),
+            (
                 "Antigravity",
                 crate::services::session_usage_agy::sync_agy_usage_with_cursors,
             ),

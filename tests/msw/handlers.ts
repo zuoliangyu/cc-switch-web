@@ -25,6 +25,7 @@ import {
   addCustomIcon,
   renameCustomIcon,
   deleteCustomIcon,
+  getWorkBuddyModelOwners,
 } from "./state";
 
 const RUNTIME_ENDPOINT = "http://runtime.local";
@@ -386,6 +387,14 @@ export const handlers = [
 
   http.post(`${RUNTIME_ENDPOINT}/get_hermes_live_provider_ids`, () =>
     success(getLiveProviderIds("hermes")),
+  ),
+
+  http.post(`${RUNTIME_ENDPOINT}/workbuddy_model_owners`, () =>
+    success(getWorkBuddyModelOwners()),
+  ),
+
+  http.post(`${RUNTIME_ENDPOINT}/get_workbuddy_config_status`, () =>
+    success({ exists: false, path: "/home/mock/.workbuddy" }),
   ),
 
   // Sync current providers live (no-op success)

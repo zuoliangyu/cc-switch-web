@@ -19,6 +19,7 @@ const SESSION_PROVIDER_APPS: Record<string, AppId> = {
   "Oh My Pi (Session)": "omp",
   "Antigravity (Session)": "agy",
   "Copilot CLI (Session)": "copilot",
+  "WorkBuddy (Session)": "workbuddy",
   "DeepSeek Harness (Session)": "dsh",
 };
 

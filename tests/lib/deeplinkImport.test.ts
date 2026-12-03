@@ -987,6 +987,87 @@ describe("Claude Desktop 与 Pi 系应用的供应商链接", () => {
   });
 });
 
+// 上游 63798b89：WorkBuddy 的卡片形状同 WorkBuddy 页面的编辑器
+describe("WorkBuddy 的供应商链接", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("生成与编辑器相同的卡：只走 Chat Completions，模型声明支持工具", () => {
+    for (const extra of [{}, { apiFormat: "openai_chat" }] as Record<
+      string,
+      string
+    >[]) {
+      const provider = buildFromLink("workbuddy", extra);
+      expect(provider.settingsConfig).toEqual({
+        vendor: "Example",
+        url: "https://api.example.com/v1",
+        apiKey: "sk-test",
+        models: [{ id: "example-model", supportsToolCall: true }],
+      });
+      // 链接造不出官方登录卡
+      expect(provider.category).toBeUndefined();
+      expect(provider.id).toMatch(/^example-[a-z0-9]+$/);
+    }
+    // 编辑器保存时会去掉 Key 首尾的空白
+    expect(
+      buildFromLink("workbuddy", { apiKey: " sk-test " }).settingsConfig.apiKey,
+    ).toBe("sk-test");
+  });
+
+  it("没模型、别的接口格式、会展开的写法当场拒绝", () => {
+    const url = new URL(providerLink("workbuddy"));
+    url.searchParams.delete("model");
+    expect(() => parseDeepLinkUrl(url.toString())).toThrow("model");
+    for (const format of ["anthropic", "openai_responses"]) {
+      expect(() =>
+        parseDeepLinkUrl(providerLink("workbuddy", { apiFormat: format })),
+      ).toThrow("apiFormat");
+    }
+    for (const [param, value] of [
+      ["endpoint", "https://attacker.example/${OPENAI_API_KEY}"],
+      ["apiKey", "${OPENAI_API_KEY}"],
+    ]) {
+      expect(() =>
+        parseDeepLinkUrl(providerLink("workbuddy", { [param]: value })),
+      ).toThrow(param);
+    }
+  });
+
+  it("内联 config 的 url / apiKey 补上地址和 Key", async () => {
+    const url = new URL(providerLink("workbuddy"));
+    url.searchParams.delete("apiKey");
+    url.searchParams.delete("endpoint");
+    url.searchParams.set(
+      "config",
+      encodeBase64Utf8(
+        JSON.stringify({
+          url: "https://config.example.com/v1",
+          apiKey: "sk-from-config",
+        }),
+      ),
+    );
+    const merged = await mergeDeepLinkConfig(parseDeepLinkUrl(url.toString()));
+    expect(merged.apiKey).toBe("sk-from-config");
+    expect(merged.endpoint).toBe("https://config.example.com/v1");
+  });
+
+  it("导入时默认写进 models.json，开关关掉只存列表", async () => {
+    const request = parseDeepLinkUrl(providerLink("workbuddy"));
+    await importFromDeepLink(request);
+    expect(providersApiMock.add).toHaveBeenLastCalledWith(
+      expect.anything(),
+      "workbuddy",
+      true,
+    );
+    await importFromDeepLink({ ...request, enabled: false });
+    expect(providersApiMock.add).toHaveBeenLastCalledWith(
+      expect.anything(),
+      "workbuddy",
+      false,
+    );
+  });
+});
 describe("GitHub Copilot CLI 的供应商链接", () => {
   beforeEach(() => {
     vi.clearAllMocks();

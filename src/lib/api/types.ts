@@ -14,4 +14,5 @@ export type AppId =
   | "dsh"
   | "agy"
   | "omp"
-  | "copilot";
+  | "copilot"
+  | "workbuddy";

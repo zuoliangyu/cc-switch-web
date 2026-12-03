@@ -59,6 +59,7 @@ export function AppSwitcher({
     agy: "antigravity",
     omp: "omp",
     copilot: "githubcopilot",
+    workbuddy: "workbuddy",
   };
   const appDisplayName: Record<AppId, string> = {
     claude: "Claude",
@@ -76,6 +77,7 @@ export function AppSwitcher({
     agy: "Antigravity",
     omp: "Oh My Pi",
     copilot: "Copilot CLI",
+    workbuddy: "WorkBuddy",
   };
 
   // Filter apps based on visibility settings (default all visible)

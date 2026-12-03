@@ -43,6 +43,8 @@ mod omp;
 mod opencode_tests;
 mod pi;
 mod usage;
+#[cfg(test)]
+mod workbuddy_tests;
 
 use indexmap::IndexMap;
 use serde::Deserialize;
@@ -2500,6 +2502,31 @@ impl ProviderService {
             return Self::save_kimi_provider(state, &provider, add_to_live, true);
         }
 
+        if app_type == AppType::WorkBuddy {
+            // models.json 与列表回读、删改用同一把锁
+            let _guard = futures::executor::block_on(
+                state.proxy_service.lock_switch_for_app(app_type.as_str()),
+            );
+            // WorkBuddy 官方登录卡只存绑定，不进 models.json
+            if crate::workbuddy_config::is_official_provider(&provider) {
+                Self::set_provider_live_config_managed(&mut provider, false);
+                state.db.save_provider(&app_type, &provider)?;
+                return Ok(true);
+            }
+            // WorkBuddy: models.json may refuse the entries (model ID owned by someone else);
+            // write it first so a refusal leaves no orphan row behind.
+            if add_to_live {
+                write_live_with_common_config(state.db.as_ref(), &app_type, &provider)?;
+                if let Err(error) = state.db.save_provider(&app_type, &provider) {
+                    if let Err(rollback) = crate::workbuddy_config::remove_provider(&provider.id) {
+                        log::warn!("Failed to roll back WorkBuddy models.json: {rollback}");
+                    }
+                    return Err(error);
+                }
+                return Ok(true);
+            }
+        }
+
         // 累加式写 live 失败（如配置文件解析不了）时要撤回这一行，先记下原来的
         let existing_row = if app_type.spec().additive {
             state.db.get_provider_by_id(&provider.id, &app_type)?
@@ -2857,6 +2884,13 @@ impl ProviderService {
                 }
                 return Ok(true);
             }
+            if app_type == AppType::WorkBuddy
+                && crate::workbuddy_config::is_official_provider(&provider)
+            {
+                Self::set_provider_live_config_managed(&mut provider, false);
+                state.db.save_provider(&app_type, &provider)?;
+                return Ok(true);
+            }
             let live_config_managed = Self::check_live_config_exists(
                 &app_type,
                 &provider.id,
@@ -2875,6 +2909,14 @@ impl ProviderService {
             }
             if app_type == AppType::Dsh {
                 return Self::save_dsh_provider(state, &provider, live_config_managed, false);
+            }
+            // WorkBuddy's write can be refused (a model ID owned by someone else in
+            // models.json) without touching the file: write it first so a refusal
+            // leaves the saved row unchanged too.
+            if app_type == AppType::WorkBuddy && live_config_managed {
+                write_live_with_common_config(state.db.as_ref(), &app_type, &provider)?;
+                state.db.save_provider(&app_type, &provider)?;
+                return Ok(true);
             }
             state.db.save_provider(&app_type, &provider)?;
             if !live_config_managed {
@@ -3001,7 +3043,11 @@ impl ProviderService {
             let live_managed = existing
                 .as_ref()
                 .and_then(Self::provider_live_config_managed);
-            if Self::check_live_config_exists(&app_type, id, live_managed)? {
+            let workbuddy_official = app_type == AppType::WorkBuddy
+                && existing
+                    .as_ref()
+                    .is_some_and(crate::workbuddy_config::is_official_provider);
+            if !workbuddy_official && Self::check_live_config_exists(&app_type, id, live_managed)? {
                 remove_provider_from_live(&app_type, id)?;
             }
             state.db.delete_provider(&app_type, id)?;
@@ -3120,6 +3166,15 @@ impl ProviderService {
                 }
                 Ok(())
             });
+        }
+        if app_type == AppType::WorkBuddy {
+            if let Some(mut provider) = state.db.get_provider_by_id(id, &app_type)? {
+                if crate::workbuddy_config::is_official_provider(&provider) {
+                    Self::set_provider_live_config_managed(&mut provider, false);
+                    state.db.save_provider(&app_type, &provider)?;
+                    return Ok(());
+                }
+            }
         }
         let omo_variant = if app_type == AppType::OpenCode {
             let provider_category = state
@@ -3245,6 +3300,16 @@ impl ProviderService {
         let _provider = providers
             .get(id)
             .ok_or_else(|| AppError::Message(format!("供应商 {id} 不存在")))?;
+        // WorkBuddy 官方登录卡不写 models.json，卡片的「添加」走账号切换（还原绑定账号的登录文件）
+        if app_type == AppType::WorkBuddy
+            && crate::workbuddy_config::is_official_provider(_provider)
+        {
+            return Err(AppError::localized(
+                "workbuddy.switch.official",
+                "WorkBuddy 官方登录卡不写进模型配置；在供应商列表点这张卡的「添加」会切换到它绑定的账号",
+                "WorkBuddy official sign-in cards are not written to the model config; click Add on the card in the provider list to switch to its account",
+            ));
+        }
 
         if app_type == AppType::Dsh {
             let _guard = futures::executor::block_on(
@@ -4034,7 +4099,8 @@ impl ProviderService {
             | AppType::Dsh
             | AppType::Agy
             | AppType::Omp
-            | AppType::Copilot => Ok(String::new()),
+            | AppType::Copilot
+            | AppType::WorkBuddy => Ok(String::new()),
         }
     }
 
@@ -4059,7 +4125,8 @@ impl ProviderService {
             | AppType::Dsh
             | AppType::Agy
             | AppType::Omp
-            | AppType::Copilot => Ok(String::new()),
+            | AppType::Copilot
+            | AppType::WorkBuddy => Ok(String::new()),
         }
     }
 
@@ -4583,6 +4650,17 @@ impl ProviderService {
             AppType::Gemini | AppType::Agy => {
                 use crate::gemini_config::validate_gemini_settings;
                 validate_gemini_settings(&provider.settings_config)?
+            }
+            // 官方登录卡只存账号绑定，没有模型配置
+            AppType::WorkBuddy if crate::workbuddy_config::is_official_provider(provider) => {
+                if !provider.settings_config.is_object() {
+                    return Err(AppError::InvalidInput(
+                        "WorkBuddy configuration must be a JSON object".into(),
+                    ));
+                }
+            }
+            AppType::WorkBuddy => {
+                crate::workbuddy_config::validate_provider(&provider.settings_config)?
             }
             AppType::Copilot => {
                 crate::copilot_config::validate_provider(&provider.id, &provider.settings_config)?

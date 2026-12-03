@@ -1115,6 +1115,27 @@ export const agyWeb = {
     requestWithBody<T>("/api/providers/agy/models", "POST", payload),
 };
 
+/**
+ * WorkBuddy 官方账号（`/api/auth/workbuddy/*`，账号快照与 WorkBuddy 都在服务端这台机器上）；
+ * 列表、切换、删除走通用 `/api/auth/*`。另有自定义模型表单用的 models.json 占用查询。
+ */
+export const workbuddyWeb = {
+  liveState: <T>() => requestJson<T>("/api/auth/workbuddy/live-state"),
+  importCurrent: <T>() =>
+    requestWithBody<T>("/api/auth/workbuddy/import-current", "POST"),
+  prepareNewLogin: <T>(reauthAccountId: string | null) =>
+    requestWithBody<T>("/api/auth/workbuddy/prepare-new-login", "POST", {
+      reauthAccountId,
+    }),
+  openApp: <T>() => requestWithBody<T>("/api/auth/workbuddy/open-app", "POST"),
+  quota: <T>(accountId: string, force: boolean) =>
+    requestJson<T>(
+      `/api/auth/workbuddy/quota?accountId=${encodeURIComponent(accountId)}&force=${force ? "true" : "false"}`,
+    ),
+  modelOwners: <T>() => requestJson<T>("/api/workbuddy/model-owners"),
+  configStatus: <T>() => requestJson<T>("/api/workbuddy/config-status"),
+};
+
 /** Claude Code 官方订阅账号（`/api/auth/claude/*`）；加号、列表、删号走通用 `/api/auth/*` */
 export const claudeAccountWeb = {
   submitPaste: <T>(flowId: string, pasted: string) =>

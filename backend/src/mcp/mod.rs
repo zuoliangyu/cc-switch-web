@@ -57,6 +57,7 @@ pub(crate) fn merge_imported_server(
                 omp: false,
                 dsh: false,
                 copilot: false,
+                workbuddy: false,
             },
             description: None,
             homepage: None,
@@ -90,3 +91,4 @@ pub(crate) mod kimi;
 pub(crate) mod mcode;
 pub(crate) mod omp;
 pub(crate) mod pi;
+pub(crate) mod workbuddy;

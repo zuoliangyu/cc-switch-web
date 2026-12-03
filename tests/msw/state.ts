@@ -82,6 +82,7 @@ const createDefaultProviders = (): ProvidersByApp => ({
   agy: {},
   omp: {},
   copilot: {},
+  workbuddy: {},
 });
 
 const createDefaultCurrent = (): CurrentProviderState => ({
@@ -100,6 +101,7 @@ const createDefaultCurrent = (): CurrentProviderState => ({
   agy: "",
   omp: "",
   copilot: "",
+  workbuddy: "",
 });
 
 let providers = createDefaultProviders();
@@ -211,7 +213,25 @@ export const deleteCustomIcon = (id: string) => {
   customIconsState = customIconsState.filter((icon) => icon.id !== id);
 };
 
+export interface WorkBuddyModelOwnerFixture {
+  id: string;
+  owner: string | null;
+}
+let workbuddyModelOwnersState: WorkBuddyModelOwnerFixture[] = [];
+
+export const getWorkBuddyModelOwners = () =>
+  JSON.parse(
+    JSON.stringify(workbuddyModelOwnersState),
+  ) as WorkBuddyModelOwnerFixture[];
+
+export const setWorkBuddyModelOwners = (
+  owners: WorkBuddyModelOwnerFixture[],
+) => {
+  workbuddyModelOwnersState = JSON.parse(JSON.stringify(owners));
+};
+
 export const resetProviderState = () => {
+  workbuddyModelOwnersState = [];
   providers = createDefaultProviders();
   current = createDefaultCurrent();
   liveProviderIds = { opencode: [], openclaw: [], hermes: [] };

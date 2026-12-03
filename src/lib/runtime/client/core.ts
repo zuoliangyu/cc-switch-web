@@ -233,6 +233,7 @@ import {
   addWebProviderToLiveConfig,
   kimiOAuthWeb,
   agyWeb,
+  workbuddyWeb,
   claudeAccountWeb,
   dshWeb,
   fetchWebModelsDev,
@@ -653,6 +654,25 @@ export async function invoke<T>(
       return agyWeb.running<T>();
     case "agy_account_supported":
       return agyWeb.supported<T>();
+    case "workbuddy_account_live_state":
+      return workbuddyWeb.liveState<T>();
+    case "workbuddy_account_import_current":
+      return workbuddyWeb.importCurrent<T>();
+    case "workbuddy_account_prepare_new_login":
+      return workbuddyWeb.prepareNewLogin<T>(
+        (args?.reauthAccountId as string | null | undefined) ?? null,
+      );
+    case "workbuddy_account_open_app":
+      return workbuddyWeb.openApp<T>();
+    case "workbuddy_account_quota":
+      return workbuddyWeb.quota<T>(
+        args?.accountId as string,
+        Boolean(args?.force),
+      );
+    case "workbuddy_model_owners":
+      return workbuddyWeb.modelOwners<T>();
+    case "get_workbuddy_config_status":
+      return workbuddyWeb.configStatus<T>();
     case "get_agy_models":
       return agyWeb.models<T>(args ?? {});
     case "dsh_account_status":

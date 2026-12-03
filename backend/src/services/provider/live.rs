@@ -37,6 +37,8 @@ pub(crate) fn provider_exists_in_live_config(
         }
         AppType::Omp => Ok(crate::omp_config::get_providers()?.contains_key(provider_id)),
         AppType::Copilot => crate::copilot_config::provider_key_exists(provider_id),
+        AppType::WorkBuddy => crate::workbuddy_config::get_providers()
+            .map(|providers| providers.contains_key(provider_id)),
         // 切换式应用的 live 只有当前那一家，没有按标识存的条目。
         AppType::Claude
         | AppType::ClaudeDesktop
@@ -62,6 +64,7 @@ pub(crate) fn remove_provider_from_live(
         AppType::OpenClaw => remove_openclaw_provider_from_live(provider_id),
         AppType::Hermes => remove_hermes_provider_from_live(provider_id),
         AppType::Mcode => crate::mcode_config::remove_provider(provider_id),
+        AppType::WorkBuddy => crate::workbuddy_config::remove_provider(provider_id),
         AppType::Claude
         | AppType::ClaudeDesktop
         | AppType::Codex
@@ -420,7 +423,8 @@ fn settings_contain_common_config(app_type: &AppType, settings: &Value, snippet:
         | AppType::Dsh
         | AppType::Agy
         | AppType::Copilot
-        | AppType::Omp => false,
+        | AppType::Omp
+        | AppType::WorkBuddy => false,
     }
 }
 
@@ -500,7 +504,8 @@ pub(crate) fn remove_common_config_from_settings(
         | AppType::Dsh
         | AppType::Agy
         | AppType::Copilot
-        | AppType::Omp => Ok(settings.clone()),
+        | AppType::Omp
+        | AppType::WorkBuddy => Ok(settings.clone()),
     }
 }
 
@@ -565,7 +570,8 @@ fn apply_common_config_to_settings(
         | AppType::Dsh
         | AppType::Agy
         | AppType::Copilot
-        | AppType::Omp => Ok(settings.clone()),
+        | AppType::Omp
+        | AppType::WorkBuddy => Ok(settings.clone()),
     }
 }
 
@@ -998,6 +1004,13 @@ pub(crate) fn write_live_snapshot(app_type: &AppType, provider: &Provider) -> Re
         AppType::Dsh => {
             crate::dsh_config::set_provider(&provider.id, provider.settings_config.clone())?
         }
+        AppType::WorkBuddy => {
+            // 官方登录卡只绑定账号，没有模型条目：任何写 live 的路径（全量同步等）都跳过它
+            if crate::workbuddy_config::is_official_provider(provider) {
+                return Ok(());
+            }
+            crate::workbuddy_config::set_provider(&provider.id, &provider.settings_config)?
+        }
         AppType::Agy => {
             // 卡片只作用于它打开的终端，真实的 settings.json 不写（见 agy_config 模块说明）
             return Err(AppError::Config(
@@ -1322,6 +1335,7 @@ pub fn read_live_settings(app_type: AppType) -> Result<Value, AppError> {
         AppType::Agy => crate::agy_config::read_live_settings(),
         AppType::Omp => Ok(json!(crate::omp_config::get_providers()?)),
         AppType::Dsh => Ok(json!(crate::dsh_config::get_providers()?)),
+        AppType::WorkBuddy => Ok(json!(crate::workbuddy_config::get_providers()?)),
         AppType::Copilot => crate::copilot_config::read_live_settings(),
     }
 }
@@ -1454,7 +1468,8 @@ pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool
         | AppType::Mcode
         | AppType::Kimi
         | AppType::Dsh
-        | AppType::Omp => {
+        | AppType::Omp
+        | AppType::WorkBuddy => {
             unreachable!("additive mode apps are handled by early return")
         }
     };

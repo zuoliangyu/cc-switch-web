@@ -57,6 +57,8 @@ pub struct VisibleApps {
     pub dsh: bool,
     #[serde(default = "default_true")]
     pub copilot: bool,
+    #[serde(default = "default_true")]
+    pub workbuddy: bool,
 }
 
 impl Default for VisibleApps {
@@ -76,6 +78,7 @@ impl Default for VisibleApps {
             omp: true,
             dsh: true,
             copilot: true,
+            workbuddy: true,
         }
     }
 }
@@ -1018,7 +1021,8 @@ pub fn get_override_dir(app: &AppType) -> Option<PathBuf> {
         | AppType::Mcode
         | AppType::Kimi
         | AppType::Agy
-        | AppType::Copilot => return None,
+        | AppType::Copilot
+        | AppType::WorkBuddy => return None,
     };
     dir.as_deref().map(resolve_override_path)
 }
@@ -1225,7 +1229,12 @@ pub fn get_current_provider(app_type: &AppType) -> Option<String> {
         AppType::Agy => settings.current_provider_agy.clone(),
         AppType::Copilot => settings.current_provider_copilot.clone(),
         AppType::Hermes => None,
-        AppType::Pi | AppType::Mcode | AppType::Kimi | AppType::Dsh | AppType::Omp => None,
+        AppType::Pi
+        | AppType::Mcode
+        | AppType::Kimi
+        | AppType::Dsh
+        | AppType::Omp
+        | AppType::WorkBuddy => None,
     }
 }
 
@@ -1253,7 +1262,8 @@ pub fn set_current_provider(app_type: &AppType, id: Option<&str>) -> Result<(), 
         | AppType::Mcode
         | AppType::Kimi
         | AppType::Dsh
-        | AppType::Omp => {}
+        | AppType::Omp
+        | AppType::WorkBuddy => {}
     }
 
     update_settings(settings)

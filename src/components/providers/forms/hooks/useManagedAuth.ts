@@ -63,7 +63,15 @@ export function useManagedAuth(
     ...(authProvider === "agy_oauth"
       ? { refetchOnWindowFocus: "always" as const }
       : {}),
-    refetchInterval: authProvider === "xai_oauth" ? 15_000 : false,
+    // WorkBuddy auto-absorbs the desktop app's current sign-in on every status
+    // read, so poll while the Auth Center is open to surface a freshly logged-in
+    // account (and refresh its snapshot) without a manual "import" click.
+    refetchInterval:
+      authProvider === "xai_oauth"
+        ? 15_000
+        : authProvider === "workbuddy_account"
+          ? 5_000
+          : false,
   });
 
   const stopPolling = useCallback(() => {

@@ -45,6 +45,9 @@ vi.mock("@/components/providers/KimiAccountLogin", () => ({
     <div data-testid="kimi" data-help-side={helpSide} />
   ),
 }));
+vi.mock("@/components/settings/auth/WorkBuddyAccountSection", () => ({
+  WorkBuddyAccountSection: () => <div data-testid="workbuddy" />,
+}));
 vi.mock("@/components/providers/DshAccount", () => ({
   DshAccountLogin: ({ helpSide }: { helpSide?: string }) => (
     <div data-testid="dsh" data-help-side={helpSide} />
@@ -163,7 +166,7 @@ describe("AuthCenterPanel scroll target", () => {
   });
 });
 
-const CARD_TEST_ID = /^(claude|copilot|codex|xai|kimi|dsh|agy)$/;
+const CARD_TEST_ID = /^(claude|copilot|codex|xai|kimi|dsh|agy|workbuddy)$/;
 
 const renderedCards = () => screen.queryAllByTestId(CARD_TEST_ID);
 
@@ -181,7 +184,6 @@ const onlyVisibleApps = (
   ) as Settings["visibleApps"];
 };
 
-// Web 版没有 WorkBuddy 账号卡（新应用另有批次），上游用例去掉这一张
 describe("AuthCenterPanel card order and visibility", () => {
   afterEach(() => {
     mocks.settings = undefined;
@@ -198,6 +200,7 @@ describe("AuthCenterPanel card order and visibility", () => {
       "kimi",
       "dsh",
       "agy",
+      "workbuddy",
     ]);
   });
 
@@ -216,6 +219,7 @@ describe("AuthCenterPanel card order and visibility", () => {
       "xai",
       "kimi",
       "dsh",
+      "workbuddy",
       "claude",
     ]);
   });
@@ -232,7 +236,7 @@ describe("AuthCenterPanel card order and visibility", () => {
     render(<AuthCenterPanel />);
     // Copilot CLI 还显示着：Copilot 卡留下，排到 Copilot CLI 的位置；
     // ChatGPT、xAI、Claude 官方、Kimi 的应用全藏了
-    expect(cardOrder()).toEqual(["dsh", "agy", "copilot"]);
+    expect(cardOrder()).toEqual(["dsh", "agy", "copilot", "workbuddy"]);
   });
 
   it("always shows the card a provider form jumps to", () => {

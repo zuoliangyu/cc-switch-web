@@ -42,11 +42,13 @@ macro_rules! app_flags {
             pub omp: bool,
             #[serde(default)]
             pub dsh: bool,
+            #[serde(default)]
+            pub workbuddy: bool,
         }
 
         impl $name {
             /// [`Self::enabled_apps`] 的顺序：同步、移除都按它走，不要随意调整
-            const ORDER: [AppType; 13] = [
+            const ORDER: [AppType; 14] = [
                 AppType::Claude,
                 AppType::Codex,
                 AppType::Gemini,
@@ -56,6 +58,7 @@ macro_rules! app_flags {
                 AppType::Hermes,
                 AppType::Pi,
                 AppType::Kimi,
+                AppType::WorkBuddy,
                 AppType::Agy,
                 AppType::Copilot,
                 AppType::Omp,
@@ -77,6 +80,7 @@ macro_rules! app_flags {
                     AppType::Copilot => Some(&mut self.copilot),
                     AppType::Omp => Some(&mut self.omp),
                     AppType::Dsh => Some(&mut self.dsh),
+                    AppType::WorkBuddy => Some(&mut self.workbuddy),
                     AppType::OpenClaw | AppType::ClaudeDesktop => None,
                 }
             }
@@ -313,6 +317,7 @@ pub enum AppType {
     Omp,
     Dsh,
     Copilot,
+    WorkBuddy,
 }
 
 /// 一个应用支持哪些功能。每个应用都在 [`AppType::spec`] 里写全每一项，新增应用时漏写
@@ -446,6 +451,13 @@ impl AppType {
                 route_mode: false,
                 stack: false,
             },
+            AppType::WorkBuddy => AppSpec {
+                id: "workbuddy",
+                additive: true,
+                local_proxy: false,
+                route_mode: false,
+                stack: false,
+            },
         }
     }
 
@@ -454,7 +466,7 @@ impl AppType {
     }
 
     /// 所有应用（含 Claude Desktop），按默认顺序（与上游一致）。
-    pub const ALL: [AppType; 15] = [
+    pub const ALL: [AppType; 16] = [
         AppType::Claude,
         AppType::ClaudeDesktop,
         AppType::Codex,
@@ -470,6 +482,7 @@ impl AppType {
         AppType::Agy,
         AppType::Omp,
         AppType::Copilot,
+        AppType::WorkBuddy,
     ];
 
     /// 通用 CLI 同步目标：[`Self::ALL`] 去掉 Claude Desktop（它用独立的 profile 写入入口）。
@@ -511,10 +524,11 @@ impl FromStr for AppType {
             "copilot" | "copilot-cli" | "github-copilot" | "github-copilot-cli" => {
                 Ok(AppType::Copilot)
             }
+            "workbuddy" | "work-buddy" | "work_buddy" => Ok(AppType::WorkBuddy),
             other => Err(AppError::localized(
                 "unsupported_app",
-                format!("不支持的应用标识: '{other}'。可选值: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot。"),
-                format!("Unsupported app id: '{other}'. Allowed: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot."),
+                format!("不支持的应用标识: '{other}'。可选值: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy。"),
+                format!("Unsupported app id: '{other}'. Allowed: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy."),
             )),
         }
     }
@@ -855,7 +869,8 @@ impl MultiAppConfig {
             | AppType::Dsh
             | AppType::Agy
             | AppType::Omp
-            | AppType::Copilot => return Ok(false),
+            | AppType::Copilot
+            | AppType::WorkBuddy => return Ok(false),
         };
 
         prompts.insert(id, prompt);
@@ -906,7 +921,8 @@ impl MultiAppConfig {
                 | AppType::Dsh
                 | AppType::Agy
                 | AppType::Omp
-                | AppType::Copilot => continue,
+                | AppType::Copilot
+                | AppType::WorkBuddy => continue,
             };
 
             for (id, entry) in old_servers {

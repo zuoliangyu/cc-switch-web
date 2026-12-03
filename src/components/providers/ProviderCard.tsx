@@ -7,6 +7,9 @@ import type { Provider } from "@/types";
 import { authApi, type AppId } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { ProviderCardActions } from "@/components/providers/ProviderCardActions";
+import { isWorkBuddyOfficial } from "@/components/providers/workbuddyOfficial";
+import { WorkBuddyOfficialAccountLine } from "@/components/providers/WorkBuddyOfficialAccountLine";
+import { WorkBuddyQuotaFooter } from "@/components/providers/WorkBuddyQuotaFooter";
 import type {
   CardChip as CardChipSpec,
   CardPresentation,
@@ -548,7 +551,9 @@ export function ProviderCard({
             )}
           </div>
 
-          {codexOfficialIdentity === "native_login" || isCodexOauth ? (
+          {appId === "workbuddy" && isWorkBuddyOfficial(provider) ? (
+            <WorkBuddyOfficialAccountLine provider={provider} onEdit={onEdit} />
+          ) : codexOfficialIdentity === "native_login" || isCodexOauth ? (
             <div className="mt-0.5 flex min-w-0 items-center text-xs text-muted-foreground">
               {codexOfficialIdentity === "native_login" ? (
                 <>
@@ -770,6 +775,9 @@ export function ProviderCard({
                     }
                   />
                 ) : null
+              ) : appId === "workbuddy" && isWorkBuddyOfficial(provider) ? (
+                // 官方登录卡的额度按卡上绑定的账号查（只有 WorkBuddy 运行时当前账号能刷新）
+                <WorkBuddyQuotaFooter provider={provider} />
               ) : appId === "kimi" && isOfficial ? (
                 // 每张 Kimi 官方卡就是授权中心里的一个账号，额度按卡上那个号查
                 <KimiAccountQuotaFooter

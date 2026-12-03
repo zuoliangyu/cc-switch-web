@@ -1378,6 +1378,79 @@ async fn agy_account_supported() -> Json<bool> {
     Json(crate::commands::agy_account_supported())
 }
 
+/// WorkBuddy 官方账号：账号快照与 WorkBuddy 数据目录都在服务端这台机器上（列表、切换、删除
+/// 走通用的 `/api/auth/*`，provider id `workbuddy_account`）。
+async fn workbuddy_account_live_state(
+) -> Result<Json<crate::services::workbuddy_account::WorkBuddyLiveState>, ApiError> {
+    crate::commands::workbuddy_account_live_state_internal()
+        .await
+        .map(Json)
+        .map_err(ApiError::internal)
+}
+
+async fn workbuddy_account_import_current(
+) -> Result<Json<crate::commands::WorkBuddyImportResult>, ApiError> {
+    crate::commands::workbuddy_account_import_current_internal()
+        .await
+        .map(Json)
+        .map_err(ApiError::bad_request)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkBuddyPrepareLoginRequest {
+    #[serde(default)]
+    reauth_account_id: Option<String>,
+}
+
+async fn workbuddy_account_prepare_new_login(
+    Json(payload): Json<WorkBuddyPrepareLoginRequest>,
+) -> Result<Json<Option<crate::commands::ManagedAuthAccount>>, ApiError> {
+    crate::commands::workbuddy_account_prepare_new_login_internal(payload.reauth_account_id)
+        .await
+        .map(Json)
+        .map_err(ApiError::bad_request)
+}
+
+/// 在服务端这台机器上打开 WorkBuddy 桌面端。
+async fn workbuddy_account_open_app() -> Result<Json<()>, ApiError> {
+    crate::commands::workbuddy_account_open_app_internal()
+        .await
+        .map(Json)
+        .map_err(ApiError::bad_request)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkBuddyQuotaQuery {
+    account_id: String,
+    #[serde(default)]
+    force: Option<bool>,
+}
+
+async fn workbuddy_account_quota(
+    Query(query): Query<WorkBuddyQuotaQuery>,
+) -> Result<Json<crate::services::workbuddy_account::WorkBuddyQuota>, ApiError> {
+    crate::commands::workbuddy_account_quota_internal(query.account_id, query.force)
+        .await
+        .map(Json)
+        .map_err(ApiError::internal)
+}
+
+/// WorkBuddy models.json 里已有的模型 id 及归属（表单据此跳过 / 标出被占用的 id）。
+async fn workbuddy_model_owners(
+) -> Result<Json<Vec<crate::workbuddy_config::WorkBuddyModelOwner>>, ApiError> {
+    crate::commands::workbuddy_model_owners_internal()
+        .await
+        .map(Json)
+        .map_err(ApiError::internal)
+}
+
+/// 「应用」页 WorkBuddy 行的接入状态（服务端这台机器上有没有 models.json）。
+async fn workbuddy_config_status() -> Json<crate::commands::WorkBuddyConfigStatus> {
+    Json(crate::commands::workbuddy_config_status_internal())
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct AgyModelsRequest {
@@ -5589,6 +5662,25 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
         .route("/api/auth/claude/login-switch", get(claude_login_switch))
         .route("/api/auth/agy/running", get(agy_account_is_running))
         .route("/api/auth/agy/supported", get(agy_account_supported))
+        .route(
+            "/api/auth/workbuddy/live-state",
+            get(workbuddy_account_live_state),
+        )
+        .route(
+            "/api/auth/workbuddy/import-current",
+            post(workbuddy_account_import_current),
+        )
+        .route(
+            "/api/auth/workbuddy/prepare-new-login",
+            post(workbuddy_account_prepare_new_login),
+        )
+        .route(
+            "/api/auth/workbuddy/open-app",
+            post(workbuddy_account_open_app),
+        )
+        .route("/api/auth/workbuddy/quota", get(workbuddy_account_quota))
+        .route("/api/workbuddy/model-owners", get(workbuddy_model_owners))
+        .route("/api/workbuddy/config-status", get(workbuddy_config_status))
         .route("/api/providers/agy/models", post(get_agy_models))
         .route("/api/auth/kimi/status", get(kimi_oauth_status))
         .route("/api/auth/kimi/start", post(kimi_oauth_start))

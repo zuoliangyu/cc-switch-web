@@ -142,6 +142,7 @@ impl SkillService {
                 || (matches!(app, AppType::Dsh) && !skill.apps.dsh)
                 || (matches!(app, AppType::Agy) && !skill.apps.agy)
                 || (matches!(app, AppType::Copilot) && !skill.apps.copilot)
+                || (matches!(app, AppType::WorkBuddy) && !skill.apps.workbuddy)
             {
                 continue;
             }

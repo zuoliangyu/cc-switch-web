@@ -23,11 +23,13 @@ export const PROVIDER_LINK_APPS: readonly AppId[] = [
   "kimi",
   "dsh",
   "omp",
+  "workbuddy",
 ];
 
 /**
  * 这几家的节点没有模型就选不到任何模型：链接必须带 `model`。Copilot CLI 不调上游 /models
  * 也要模型，但模型可以来自内嵌 config，合并后构建卡片时再查（上游 required_link_model）。
+ * WorkBuddy 的卡至少要一个模型才能保存。
  */
 export const MODEL_REQUIRED_LINK_APPS: readonly AppId[] = [
   "pi",
@@ -35,6 +37,7 @@ export const MODEL_REQUIRED_LINK_APPS: readonly AppId[] = [
   "kimi",
   "dsh",
   "omp",
+  "workbuddy",
 ];
 
 /** 可以通过链接导入提示词的应用 */
@@ -67,6 +70,7 @@ export const MCP_LINK_APPS: readonly AppId[] = [
   "mcode",
   "omp",
   "copilot",
+  "workbuddy",
 ];
 
 /**
@@ -92,7 +96,8 @@ const API_FORMAT_VALUES: readonly DeepLinkApiFormat[] = [
  *
  * Claude Code、Codex、Grok Build 写进 `meta.apiFormat`（非原生格式由本地路由转换）；
  * 其余应用写进各自配置里选择协议的字段：OpenCode 的 `npm`、OpenClaw / Pi 的 `api`、
- * Hermes 的 `api_mode`。Gemini CLI 只有原生接口。
+ * Hermes 的 `api_mode`。Gemini CLI 只有原生接口。WorkBuddy 的自定义模型只走
+ * Chat Completions，卡片不写协议字段，这里只用来放行这一种格式。
  */
 const NATIVE_VALUES: Partial<
   Record<AppId, Partial<Record<DeepLinkApiFormat, string>>>
@@ -172,6 +177,7 @@ const NATIVE_VALUES: Partial<
     openai_chat: "chat_completions",
     openai_responses: "codex_responses",
   },
+  workbuddy: { openai_chat: "openai-completions" },
 };
 
 /** 链接没写 `apiFormat` 时各应用用的格式（保持旧链接的行为） */

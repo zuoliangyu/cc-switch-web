@@ -230,6 +230,12 @@ impl StreamCheckService {
                 "Kimi Code providers do not support stream checks".to_string(),
             ));
         }
+        // WorkBuddy 的模型由桌面端自己直连，同样不做连通性测试。
+        if matches!(app_type, AppType::WorkBuddy) {
+            return Err(AppError::InvalidInput(
+                "WorkBuddy providers do not support stream checks".to_string(),
+            ));
+        }
 
         if matches!(
             app_type,
@@ -358,6 +364,9 @@ impl StreamCheckService {
             }
             AppType::Dsh => {
                 unreachable!("DeepSeek Harness 在入口处已拒绝")
+            }
+            AppType::WorkBuddy => {
+                unreachable!("WorkBuddy 在入口处已拒绝")
             }
             AppType::Copilot => {
                 unreachable!("Copilot CLI 已通过 check_once_without_adapter 处理")
@@ -1526,7 +1535,12 @@ impl StreamCheckService {
             AppType::Hermes => {
                 Self::extract_openclaw_model(provider).unwrap_or_else(|| config.codex_model.clone())
             }
-            AppType::Pi | AppType::Mcode | AppType::Kimi | AppType::Dsh | AppType::Omp => {
+            AppType::Pi
+            | AppType::Mcode
+            | AppType::Kimi
+            | AppType::Dsh
+            | AppType::Omp
+            | AppType::WorkBuddy => {
                 Self::extract_openclaw_model(provider).unwrap_or_else(|| config.codex_model.clone())
             }
         }

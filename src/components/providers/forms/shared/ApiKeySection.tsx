@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import ApiKeyInput from "../ApiKeyInput";
 import type { ProviderCategory } from "@/types";
@@ -17,6 +18,8 @@ interface ApiKeySectionProps {
   disabled?: boolean;
   /** 仅在保存时校验 Key 非空的表单启用。 */
   required?: boolean;
+  /** 输入框下方的说明（WorkBuddy 表单用） */
+  hint?: ReactNode;
 }
 
 export function ApiKeySection({
@@ -30,6 +33,7 @@ export function ApiKeySection({
   placeholder,
   disabled,
   required = false,
+  hint,
 }: ApiKeySectionProps) {
   const { t } = useTranslation();
 
@@ -65,6 +69,7 @@ export function ApiKeySection({
         disabled={isDisabled}
         required={isRequired}
       />
+      {hint && <p className="pl-1 text-xs text-muted-foreground">{hint}</p>}
       {/* API Key 获取链接 */}
       {shouldShowLink && websiteUrl && (
         <div className="space-y-2 -mt-1 pl-1">

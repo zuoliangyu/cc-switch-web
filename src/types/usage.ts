@@ -243,7 +243,8 @@ export type AppType =
   | "dsh"
   | "agy"
   | "omp"
-  | "copilot";
+  | "copilot"
+  | "workbuddy";
 
 export type AppTypeFilter = "all" | AppType;
 
@@ -260,6 +261,7 @@ export const KNOWN_APP_TYPES: ReadonlyArray<AppType> = [
   "agy",
   "omp",
   "copilot",
+  "workbuddy",
 ];
 
 const NO_CACHE_WRITE_APP_TYPES: ReadonlySet<string> = new Set([

@@ -48,9 +48,16 @@ const mocks = vi.hoisted(() => ({
   updateSettings: vi.fn(),
   autoSaveSettings: vi.fn(async () => null),
   dragEndHandlers: [] as ((event: DragEndEvent) => void)[],
+  getWorkBuddyConfigStatus: vi.fn(async () => ({
+    exists: true,
+    path: "/home/me/.workbuddy",
+  })),
 }));
 
 vi.mock("@/lib/api", () => ({ settingsApi: mocks }));
+vi.mock("@/lib/api/providers", () => ({
+  providersApi: { getWorkBuddyConfigStatus: mocks.getWorkBuddyConfigStatus },
+}));
 vi.mock("@/lib/api/claudeDesktop", () => ({
   claudeDesktopApi: {
     getStatus: async () => ({ supported: true, configured: true }),
@@ -2372,5 +2379,30 @@ describe("AppsPage visibility column", () => {
       expect(element).toHaveAccessibleName();
       expect(element).toBeChecked();
     }
+  });
+
+  // 上游 d0da1349
+  it("gives WorkBuddy only the sidebar switch, like Claude Desktop", async () => {
+    vi.resetModules();
+    await renderApps();
+    const row = screen
+      .getByText("WorkBuddy", { selector: "span" })
+      .closest("[data-tool-row]") as HTMLElement;
+    expect(row).not.toBeNull();
+    expect(within(row).getByRole("switch")).toBeInTheDocument();
+    // 和 Claude Desktop 一样：接入状态 + 说明，没有操作按钮
+    expect(
+      await within(row).findByText("appsPage.desktopConnected"),
+    ).toBeInTheDocument();
+    expect(mocks.getWorkBuddyConfigStatus).toHaveBeenCalled();
+    // 除了「已安装」组的拖动把手，唯一的按钮是说明的问号
+    expect(
+      within(row)
+        .getAllByRole("button")
+        .filter(
+          (button) =>
+            button.getAttribute("aria-label") !== "appsPage.dragHandle",
+        ),
+    ).toEqual([within(row).getByRole("button", { name: "WorkBuddy" })]);
   });
 });

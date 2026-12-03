@@ -437,6 +437,9 @@ const mergeAdditiveConfig = (
       request.endpoint = options.baseURL;
     } else if (typeof provider?.base_url === "string") {
       request.endpoint = provider.base_url;
+    } else if (typeof config.url === "string") {
+      // WorkBuddy 的卡把地址存在 `url`
+      request.endpoint = config.url;
     }
   }
 };
@@ -474,6 +477,7 @@ const mergeProviderConfig = (
     case "kimi":
     case "dsh":
     case "omp":
+    case "workbuddy":
       mergeAdditiveConfig(merged, payload.value);
       // 从 config 里补来的地址和 Key 同样要查，让确认框当场报错
       checkLinkValues(merged);

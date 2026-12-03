@@ -135,6 +135,12 @@ export const APP_ICON_MAP: Record<AppId, AppConfig> = {
     activeClass: "theme-chip-neutral",
     badgeClass: "theme-chip-neutral border-0 gap-1.5",
   },
+  workbuddy: {
+    label: "WorkBuddy",
+    icon: <ProviderIcon icon="workbuddy" name="WorkBuddy" size={14} />,
+    activeClass: "theme-chip-tertiary",
+    badgeClass: "theme-chip-tertiary border-0 gap-1.5",
+  },
 };
 
 export const DEFAULT_VISIBLE_APPS = Object.fromEntries(

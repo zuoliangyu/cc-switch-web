@@ -20,6 +20,7 @@ import {
   dshAccountPreset,
   DSH_ACCOUNT_PRESET_ID,
 } from "@/config/dshProviderPresets";
+import { workbuddyOfficialPreset } from "@/config/workbuddyProviderPresets";
 import zh from "@/i18n/locales/zh.json";
 import en from "@/i18n/locales/en.json";
 import ja from "@/i18n/locales/ja.json";
@@ -296,6 +297,31 @@ describe("ProviderPresetSelector", () => {
         within(host).getByRole("button", { name: "dsh.account.presetName" }),
       );
     expect(onPresetChange).toHaveBeenCalledWith(DSH_ACCOUNT_PRESET_ID);
+  });
+
+  // 上游 d0da1349
+  it("shows the WorkBuddy account subtitle for the WorkBuddy official preset", async () => {
+    render(
+      <TwoSteps
+        appId="workbuddy"
+        onPresetChange={vi.fn()}
+        presetEntries={[
+          { id: "workbuddy-official", preset: workbuddyOfficialPreset },
+        ]}
+      />,
+    );
+    const host = await screen.findByTestId("host");
+    expect(
+      within(host).getByText("providerPreset.loginWith.workbuddy"),
+    ).toBeInTheDocument();
+    expect(
+      within(host).queryByText("providerPreset.loginWith.claude"),
+    ).not.toBeInTheDocument();
+    for (const locale of [zh, en, ja]) {
+      expect(
+        (locale.providerPreset.loginWith as Record<string, string>).workbuddy,
+      ).toContain("WorkBuddy");
+    }
   });
 
   it("filters by category and keeps the search text when clicking around", async () => {

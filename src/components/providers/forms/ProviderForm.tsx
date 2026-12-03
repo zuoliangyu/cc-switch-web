@@ -111,6 +111,7 @@ import { ClaudeAccountSelect } from "./ClaudeOfficialSection";
 import { usesGeminiStyleForm } from "@/config/appConfig";
 import { KimiProviderForm } from "./KimiProviderForm";
 import { CopilotProviderForm } from "./CopilotProviderForm";
+import { WorkBuddyProviderForm } from "./WorkBuddyProviderForm";
 import { OmoFormFields } from "./OmoFormFields";
 import { parseOmoOtherFieldsObject } from "@/types/omo";
 import { ProviderAdvancedConfig } from "./ProviderAdvancedConfig";
@@ -2924,6 +2925,7 @@ export function ProviderForm(props: ProviderFormProps) {
     return <McodeProviderForm {...props} />;
   if (props.appId === "kimi") return <KimiProviderForm {...props} />;
   if (props.appId === "copilot") return <CopilotProviderForm {...props} />;
+  if (props.appId === "workbuddy") return <WorkBuddyProviderForm {...props} />;
   if (props.appId === "pi" || props.appId === "omp") {
     return <PiProviderForm {...props} />;
   }

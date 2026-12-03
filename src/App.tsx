@@ -346,6 +346,7 @@ function App() {
     agy: true,
     omp: true,
     copilot: true,
+    workbuddy: true,
   };
 
   // 默认打开的应用跟应用页拖出来的顺序走
@@ -848,6 +849,14 @@ function App() {
     } else if (activeApp === "agy") {
       // 复制启动配置，不切 agy 的全局登录（后端只在 addToLive 时按绑定切号）
       duplicatedProvider.addToLive = false;
+    } else if (activeApp === "workbuddy") {
+      // WorkBuddy model IDs are unique across models.json, so a copy that kept
+      // the same models would collide; keep it out of the file until edited.
+      duplicatedProvider.providerKey = generateUniqueProviderCopyKey(
+        provider.id,
+        Object.keys(providers),
+      );
+      duplicatedProvider.addToLive = false;
     } else if (activeApp === "copilot") {
       // 自带模型卡的 id 就是 providers.json 里的供应商名，副本另起一个；官方卡仍用随机 id。
       // 副本都先不写进 providers.json（官方卡本来就不写）
@@ -1252,6 +1261,7 @@ function App() {
             {currentView === "providers" &&
               activeApp !== "mcode" &&
               activeApp !== "dsh" &&
+              activeApp !== "workbuddy" &&
               (settingsData?.showProfileSwitcher ?? false) && (
                 <div className="flex shrink-0 items-center">
                   <ProfileSwitcher activeApp={activeApp} />

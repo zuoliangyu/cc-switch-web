@@ -1,3 +1,4 @@
+use crate::commands::workbuddy_account::run_workbuddy;
 use crate::proxy::providers::codex_oauth_auth::CodexOAuthError;
 use crate::proxy::providers::copilot_auth::{
     CopilotAuthError, GitHubAccount, GitHubDeviceCodeResponse,
@@ -10,6 +11,7 @@ const AUTH_PROVIDER_GITHUB_COPILOT: &str = "github_copilot";
 const AUTH_PROVIDER_CODEX_OAUTH: &str = "codex_oauth";
 const AUTH_PROVIDER_XAI_OAUTH: &str = "xai_oauth";
 const AUTH_PROVIDER_AGY_OAUTH: &str = "agy_oauth";
+const AUTH_PROVIDER_WORKBUDDY_ACCOUNT: &str = "workbuddy_account";
 const AUTH_PROVIDER_CLAUDE_OFFICIAL: &str = "claude_official";
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -24,6 +26,9 @@ pub struct ManagedAuthAccount {
     /// Codex 旧账号缺少写入原生 auth.json 所需的 id_token。
     pub reauth_required: bool,
     pub requires_reauth: bool,
+    /// WorkBuddy 专用：版型 / 套餐（明文画像的 `editionType`），没有时退回账号类型（`account.type`）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account_kind: Option<String>,
     /// Claude 官方专用：不在 Claude Code 默认登录里的账号，登录约什么时候过期（毫秒）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub login_expires_at: Option<i64>,
@@ -60,6 +65,7 @@ fn ensure_auth_provider(auth_provider: &str) -> Result<&str, String> {
         AUTH_PROVIDER_CODEX_OAUTH => Ok(AUTH_PROVIDER_CODEX_OAUTH),
         AUTH_PROVIDER_XAI_OAUTH => Ok(AUTH_PROVIDER_XAI_OAUTH),
         AUTH_PROVIDER_AGY_OAUTH => Ok(AUTH_PROVIDER_AGY_OAUTH),
+        AUTH_PROVIDER_WORKBUDDY_ACCOUNT => Ok(AUTH_PROVIDER_WORKBUDDY_ACCOUNT),
         AUTH_PROVIDER_CLAUDE_OFFICIAL => Ok(AUTH_PROVIDER_CLAUDE_OFFICIAL),
         _ => Err(format!("Unsupported auth provider: {auth_provider}")),
     }
@@ -80,6 +86,7 @@ fn map_account(
         github_domain: account.github_domain,
         reauth_required: account.reauth_required,
         requires_reauth: false,
+        account_kind: None,
         login_expires_at: None,
         plan: None,
         rate_limit_tier: None,
@@ -100,6 +107,7 @@ fn map_xai_account(
         github_domain: account.github_domain,
         reauth_required: false,
         requires_reauth: account.requires_reauth,
+        account_kind: None,
         login_expires_at: None,
         plan: None,
         rate_limit_tier: None,
@@ -120,10 +128,39 @@ fn map_agy_account(
         requires_reauth: account.requires_reauth,
         provider: AUTH_PROVIDER_AGY_OAUTH.to_string(),
         id: account.id,
+        account_kind: None,
         login_expires_at: None,
         plan: None,
         rate_limit_tier: None,
     }
+}
+
+/// WorkBuddy 的「默认」是桌面端现在登着的那个号；明文刷新期限已过的标成需要重新登录。
+pub(crate) fn map_workbuddy_account(
+    account: crate::services::workbuddy_account::WorkBuddyAccount,
+    current_account_id: Option<&str>,
+) -> ManagedAuthAccount {
+    ManagedAuthAccount {
+        is_default: current_account_id == Some(account.id.as_str()),
+        login: account.label(),
+        avatar_url: None,
+        authenticated_at: account.added_at,
+        github_domain: "workbuddy".to_string(),
+        reauth_required: false,
+        requires_reauth: account.expired,
+        provider: AUTH_PROVIDER_WORKBUDDY_ACCOUNT.to_string(),
+        // 优先显示版型 / 套餐（editionType，如 free / pro），没有时退回账号类型（personal 等）。
+        // 两者都是 WorkBuddy 明文字段，前端按已知 code 本地化、未知 code 原样显示。
+        account_kind: account.plan.or(account.kind),
+        login_expires_at: None,
+        plan: None,
+        rate_limit_tier: None,
+        id: account.id,
+    }
+}
+
+fn workbuddy_login_unsupported() -> String {
+    "WorkBuddy accounts are added from the desktop app's current sign-in".to_string()
 }
 
 /// Claude 官方账号没有「默认账号」：用哪个号由绑定它的官方卡决定。
@@ -138,6 +175,7 @@ fn map_claude_account(
         github_domain: "claude.ai".to_string(),
         reauth_required: false,
         requires_reauth: account.requires_reauth,
+        account_kind: None,
         login_expires_at: account.login_expires_at,
         plan: account.plan.clone(),
         rate_limit_tier: account.rate_limit_tier.clone(),
@@ -249,6 +287,7 @@ pub(crate) async fn auth_start_login_internal(
                 interval: 1,
             })
         }
+        AUTH_PROVIDER_WORKBUDDY_ACCOUNT => Err(workbuddy_login_unsupported()),
         _ => unreachable!(),
     }
 }
@@ -326,6 +365,7 @@ pub(crate) async fn auth_poll_for_account_internal(
                 .and_then(|status| status.current_account_id);
             Ok(Some(map_agy_account(account, current.as_deref())))
         }
+        AUTH_PROVIDER_WORKBUDDY_ACCOUNT => Err(workbuddy_login_unsupported()),
         AUTH_PROVIDER_CLAUDE_OFFICIAL => {
             let account = crate::commands::claude_account_manager()
                 .poll_login(device_code)
@@ -422,6 +462,15 @@ pub(crate) async fn auth_list_accounts_internal(
                 .map(|account| map_agy_account(account, current.as_deref()))
                 .collect())
         }
+        AUTH_PROVIDER_WORKBUDDY_ACCOUNT => {
+            let status = run_workbuddy(|manager| manager.status()).await?;
+            let current = status.current_account_id;
+            Ok(status
+                .accounts
+                .into_iter()
+                .map(|account| map_workbuddy_account(account, current.as_deref()))
+                .collect())
+        }
         AUTH_PROVIDER_CLAUDE_OFFICIAL => Ok(crate::commands::claude_account_manager()
             .list()
             .await
@@ -511,6 +560,22 @@ pub(crate) async fn auth_get_status_internal(
                     .collect(),
             })
         }
+        // 「默认账号」是 WorkBuddy 桌面端当前登录的那个号
+        AUTH_PROVIDER_WORKBUDDY_ACCOUNT => {
+            let status = run_workbuddy(|manager| manager.status()).await?;
+            let current = status.current_account_id;
+            Ok(ManagedAuthStatus {
+                provider: auth_provider.to_string(),
+                authenticated: !status.accounts.is_empty(),
+                default_account_id: current.clone(),
+                migration_error: None,
+                accounts: status
+                    .accounts
+                    .into_iter()
+                    .map(|account| map_workbuddy_account(account, current.as_deref()))
+                    .collect(),
+            })
+        }
         AUTH_PROVIDER_CLAUDE_OFFICIAL => {
             let accounts = crate::commands::claude_account_manager().list().await;
             Ok(ManagedAuthStatus {
@@ -576,6 +641,11 @@ pub(crate) async fn auth_remove_account_internal(
             .remove(account_id)
             .await
             .map_err(|e| e.to_string()),
+        // 只删 CC Switch 里的副本，不替 WorkBuddy 登出
+        AUTH_PROVIDER_WORKBUDDY_ACCOUNT => {
+            let account_id = account_id.to_string();
+            run_workbuddy(move |manager| manager.remove(&account_id)).await
+        }
         // 删目录和钥匙串条目（不吊销、不登出）；正在用它的官方卡退回默认登录
         AUTH_PROVIDER_CLAUDE_OFFICIAL => {
             crate::commands::claude_account_manager()
@@ -627,6 +697,11 @@ pub(crate) async fn auth_set_default_account_internal(
             .switch_to(account_id)
             .await
             .map_err(|e| e.to_string()),
+        // 还原这个账号的那组凭据文件（要求 WorkBuddy 已退出）
+        AUTH_PROVIDER_WORKBUDDY_ACCOUNT => {
+            let account_id = account_id.to_string();
+            run_workbuddy(move |manager| manager.switch_to(&account_id)).await
+        }
         AUTH_PROVIDER_CLAUDE_OFFICIAL => {
             let _ = account_id;
             Err("Claude accounts are used through the official provider card bound to them".into())
@@ -679,6 +754,8 @@ pub(crate) async fn auth_logout_internal(
             .await
             .map(|_| ())
             .map_err(|e| e.to_string()),
+        // WorkBuddy 账号只能逐个删除，没有「删除全部」
+        AUTH_PROVIDER_WORKBUDDY_ACCOUNT => Err("WorkBuddy 账号请逐个删除".to_string()),
         AUTH_PROVIDER_CLAUDE_OFFICIAL => {
             crate::commands::claude_account_manager()
                 .remove_all()

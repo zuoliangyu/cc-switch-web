@@ -140,7 +140,8 @@ pub fn get_adapter(app_type: &AppType) -> Box<dyn ProviderAdapter> {
         | AppType::Kimi
         | AppType::Dsh
         | AppType::Omp
-        | AppType::Copilot => Box::new(CodexAdapter::new()),
+        | AppType::Copilot
+        | AppType::WorkBuddy => Box::new(CodexAdapter::new()),
     }
 }
 

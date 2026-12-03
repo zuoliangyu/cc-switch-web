@@ -51,6 +51,8 @@ import { HelpTip } from "@/components/ui/help-tip";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { isHermesReadOnlyProvider } from "@/config/hermesProviderMeta";
 import { invalidatePiProviderCaches, usePiCurrentState } from "@/lib/query/pi";
+import { isWorkBuddyOfficial } from "@/components/providers/workbuddyOfficial";
+import { useWorkBuddyOfficial } from "@/components/providers/useWorkBuddyOfficial";
 
 /** 切换式应用（Claude Code / Claude Desktop / Codex / Gemini CLI / Grok Build）由模式面板算好的模式状态与操作 */
 export type SwitchModeProps = Omit<SwitchModeInput, "app" | "t" | "providers">;
@@ -149,6 +151,12 @@ export function ProviderList({
     error: hermesLiveIdsError,
   } = useHermesLiveProviderIds(appId === "hermes");
   const { data: hermesModelConfig } = useHermesModelConfig(appId === "hermes");
+  // WorkBuddy 官方登录卡：有这种卡时才去读账号和运行状态
+  const hasWorkBuddyOfficial =
+    appId === "workbuddy" &&
+    Object.values(providers).some((provider) => isWorkBuddyOfficial(provider));
+  const { state: workbuddyOfficial, switchTo: switchWorkBuddyAccount } =
+    useWorkBuddyOfficial(hasWorkBuddyOfficial);
 
   // 累加应用：供应商是否已写进应用自己的配置
   const isInConfig = useCallback(
@@ -158,6 +166,7 @@ export function ProviderList({
         case "kimi":
         case "dsh":
         case "copilot":
+        case "workbuddy":
           return provider.meta?.liveConfigManaged === true;
         case "opencode":
           return opencodeLiveIds?.includes(provider.id) ?? false;
@@ -436,6 +445,7 @@ export function ProviderList({
           !!hermesLiveIdsError ||
           hermesLiveIds.includes(provider.id)),
       kimiCurrentId: currentProviderId,
+      workbuddyOfficial,
       copilotDefaultId: appId === "copilot" ? currentProviderId : null,
       extraAdded: showDshAccountCard ? 1 : 0,
       actions: {
@@ -449,6 +459,7 @@ export function ProviderList({
             ? onDisableOmoSlim?.()
             : onDisableOmo?.(),
         setDefault: (provider, modelId) => onSetAsDefault?.(provider, modelId),
+        switchAccount: (provider) => void switchWorkBuddyAccount(provider),
         openTerminal: (provider) => onOpenTerminal?.(provider),
       },
     });
@@ -475,6 +486,8 @@ export function ProviderList({
     onDisableOmo,
     onDisableOmoSlim,
     onSetAsDefault,
+    workbuddyOfficial,
+    switchWorkBuddyAccount,
   ]);
 
   const claudeDesktopStatusMessages = useMemo(() => {
@@ -562,7 +575,10 @@ export function ProviderList({
         appId={appId}
         onCreate={onCreate}
         onImport={
-          appId === "mcode" || appId === "kimi" || appId === "dsh"
+          appId === "mcode" ||
+          appId === "kimi" ||
+          appId === "dsh" ||
+          appId === "workbuddy"
             ? undefined
             : () => importMutation.mutate()
         }

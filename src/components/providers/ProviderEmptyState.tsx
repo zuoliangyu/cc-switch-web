@@ -22,9 +22,14 @@ export function ProviderEmptyState({
   const { t } = useTranslation();
   // MiniMax Code 自动合并原生自定义供应商，不提供手动导入入口。
   // Kimi 的列表同样直接读原生 config.toml，没有可导入的“当前配置”；
-  // Oh My Pi、DeepSeek Harness 的空状态提示从 + 添加 API Key 供应商
+  // Oh My Pi、DeepSeek Harness 的空状态提示从 + 添加 API Key 供应商；
+  // WorkBuddy 只把 CC Switch 的供应商写进 models.json，同样没有可导入的内容
   const emptyCopyNs =
-    appId === "mcode" || appId === "kimi" || appId === "omp" || appId === "dsh"
+    appId === "mcode" ||
+    appId === "kimi" ||
+    appId === "omp" ||
+    appId === "dsh" ||
+    appId === "workbuddy"
       ? appId
       : null;
   // 只有切换时写关键字段的应用说这句；Antigravity 没有切换，不成立

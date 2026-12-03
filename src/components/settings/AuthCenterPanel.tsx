@@ -10,6 +10,7 @@ import {
   useAgyAccountSupported,
 } from "@/components/providers/forms/AgyOAuthSection";
 import { ClaudeOfficialSection } from "@/components/providers/forms/ClaudeOfficialSection";
+import { WorkBuddyAccountSection } from "@/components/settings/auth/WorkBuddyAccountSection";
 import { Switch } from "@/components/ui/switch";
 import { useAuthOpenBrowser, writeAuthOpenBrowser } from "@/lib/authLoginLink";
 import type { AuthCenterTarget } from "@/lib/api";
@@ -134,6 +135,12 @@ const AUTH_CARDS: readonly AuthCard[] = [
     render: (helpSide) => <AgyOAuthSection helpSide={helpSide} />,
     needsAgySupport: true,
   },
+  {
+    // WorkBuddy 收录服务端这台机器上桌面端登录的快照再切换
+    target: "workbuddy_account",
+    apps: ["workbuddy"],
+    render: () => <WorkBuddyAccountSection helpSide="top" />,
+  },
 ];
 
 /**
@@ -169,9 +176,10 @@ function useOrderedAuthCards(
 }
 
 /**
- * 授权中心：Claude 官方账号、GitHub Copilot、ChatGPT、xAI、Kimi Code、DeepSeek Harness，一组一张卡片；
+ * 授权中心：Claude 官方账号、GitHub Copilot、ChatGPT、xAI、Kimi Code、DeepSeek Harness、WorkBuddy，一组一张卡片；
  * 服务端支持时另有 Antigravity 一组（切 agy 的官方登录：macOS 钥匙串、Windows 凭据管理器、
- * Linux Secret Service）。卡片的顺序和显示跟侧栏的应用设置走（见 `useOrderedAuthCards`）。
+ * Linux Secret Service）。WorkBuddy 收录服务端桌面端登录的快照再切换（macOS 已确认路径，
+ * Windows / Linux 按推断路径）。卡片的顺序和显示跟侧栏的应用设置走（见 `useOrderedAuthCards`）。
  * 侧栏的「授权中心」页和供应商表单里「管理账号」打开的全屏页共用。
  */
 export function AuthCenterPanel({

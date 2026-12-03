@@ -40,6 +40,7 @@ const PromptFormPanel: React.FC<PromptFormPanelProps> = ({
     agy: "~/.gemini/config/AGENTS.md",
     omp: "~/.omp/agent/AGENTS.md",
     copilot: "~/.copilot/copilot-instructions.md",
+    workbuddy: "~/.workbuddy/MEMORY.md",
   };
   const filename = filenameMap[appId];
   const [name, setName] = useState("");

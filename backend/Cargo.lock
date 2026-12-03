@@ -597,6 +597,7 @@ dependencies = [
  "env_logger",
  "flate2",
  "futures",
+ "hmac",
  "http",
  "http-body",
  "http-body-util",

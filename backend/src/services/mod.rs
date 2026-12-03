@@ -33,6 +33,7 @@ pub mod session_usage_mcode;
 pub mod session_usage_omp;
 pub(crate) mod session_usage_opencode;
 pub(crate) mod session_usage_pi;
+pub mod session_usage_workbuddy;
 pub(crate) mod skill;
 pub(crate) mod speedtest;
 pub(crate) mod sql_helpers;
@@ -44,6 +45,7 @@ pub(crate) mod usage_stats;
 pub(crate) mod webdav;
 pub(crate) mod webdav_auto_sync;
 pub(crate) mod webdav_sync;
+pub(crate) mod workbuddy_account;
 
 pub(crate) mod code_assist_plan;
 pub mod codex_oauth_models;

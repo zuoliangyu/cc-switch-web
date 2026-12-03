@@ -105,7 +105,8 @@ impl Database {
             enabled_agy BOOLEAN NOT NULL DEFAULT 0,
             enabled_omp BOOLEAN NOT NULL DEFAULT 0,
             enabled_dsh BOOLEAN NOT NULL DEFAULT 0,
-            enabled_copilot BOOLEAN NOT NULL DEFAULT 0
+            enabled_copilot BOOLEAN NOT NULL DEFAULT 0,
+            enabled_workbuddy BOOLEAN NOT NULL DEFAULT 0
         )",
             [],
         )
@@ -140,6 +141,7 @@ impl Database {
             enabled_agy BOOLEAN NOT NULL DEFAULT 0,
             enabled_dsh BOOLEAN NOT NULL DEFAULT 0,
             enabled_copilot BOOLEAN NOT NULL DEFAULT 0,
+            enabled_workbuddy BOOLEAN NOT NULL DEFAULT 0,
             installed_at INTEGER NOT NULL DEFAULT 0,
             content_hash TEXT,
             updated_at INTEGER NOT NULL DEFAULT 0
@@ -441,6 +443,8 @@ impl Database {
             ("skills", "enabled_dsh"),
             ("mcp_servers", "enabled_copilot"),
             ("skills", "enabled_copilot"),
+            ("mcp_servers", "enabled_workbuddy"),
+            ("skills", "enabled_workbuddy"),
         ] {
             if Self::table_exists(conn, table)? {
                 Self::add_column_if_missing(conn, table, column, "BOOLEAN NOT NULL DEFAULT 0")?;
@@ -617,6 +621,11 @@ impl Database {
                         );
                         Self::migrate_v22_to_v23(conn)?;
                         Self::set_user_version(conn, 23)?;
+                    }
+                    23 => {
+                        log::info!("迁移数据库从 v23 到 v24（Skills/MCP 添加 WorkBuddy 支持）");
+                        Self::migrate_v23_to_v24(conn)?;
+                        Self::set_user_version(conn, 24)?;
                     }
                     _ => {
                         return Err(AppError::Database(format!(
@@ -1611,6 +1620,22 @@ impl Database {
                     conn,
                     table,
                     "enabled_copilot",
+                    "BOOLEAN NOT NULL DEFAULT 0",
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    /// v23 -> v24 迁移：为 mcp_servers、skills 添加 enabled_workbuddy 列（WorkBuddy 的 MCP 与
+    /// Skills 开关）。上游 d0da1349，上游编号 v25 -> v26
+    fn migrate_v23_to_v24(conn: &Connection) -> Result<(), AppError> {
+        for table in ["mcp_servers", "skills"] {
+            if Self::table_exists(conn, table)? {
+                Self::add_column_if_missing(
+                    conn,
+                    table,
+                    "enabled_workbuddy",
                     "BOOLEAN NOT NULL DEFAULT 0",
                 )?;
             }

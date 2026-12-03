@@ -496,7 +496,8 @@ impl ProxyService {
             | AppType::Dsh
             | AppType::Agy
             | AppType::Copilot
-            | AppType::Omp => return Err("该应用不支持代理功能".to_string()),
+            | AppType::Omp
+            | AppType::WorkBuddy => return Err("该应用不支持代理功能".to_string()),
         };
 
         self.sync_live_config_to_provider(app_type, &live_config)
@@ -766,7 +767,8 @@ impl ProxyService {
             | AppType::Dsh
             | AppType::Agy
             | AppType::Copilot
-            | AppType::Omp => {}
+            | AppType::Omp
+            | AppType::WorkBuddy => {}
         }
 
         Ok(())
@@ -865,7 +867,8 @@ impl ProxyService {
             | AppType::Dsh
             | AppType::Agy
             | AppType::Copilot
-            | AppType::Omp => return Err("该应用不支持代理功能".to_string()),
+            | AppType::Omp
+            | AppType::WorkBuddy => return Err("该应用不支持代理功能".to_string()),
         };
 
         if Self::live_has_proxy_placeholder_for_app(&self.db, app_type, &config) {
@@ -1240,7 +1243,8 @@ impl ProxyService {
             | AppType::Dsh
             | AppType::Agy
             | AppType::Copilot
-            | AppType::Omp => return Err("该应用不支持代理功能".to_string()),
+            | AppType::Omp
+            | AppType::WorkBuddy => return Err("该应用不支持代理功能".to_string()),
         }
 
         Ok(())
@@ -1308,7 +1312,8 @@ impl ProxyService {
             | AppType::Dsh
             | AppType::Agy
             | AppType::Copilot
-            | AppType::Omp => {}
+            | AppType::Omp
+            | AppType::WorkBuddy => {}
         }
 
         Ok(())
@@ -1447,7 +1452,8 @@ impl ProxyService {
             | AppType::Dsh
             | AppType::Agy
             | AppType::Copilot
-            | AppType::Omp => Err("该应用不支持代理功能".to_string()),
+            | AppType::Omp
+            | AppType::WorkBuddy => Err("该应用不支持代理功能".to_string()),
         }
     }
 
@@ -1488,7 +1494,8 @@ impl ProxyService {
             | AppType::Dsh
             | AppType::Agy
             | AppType::Copilot
-            | AppType::Omp => false,
+            | AppType::Omp
+            | AppType::WorkBuddy => false,
         }
     }
 
@@ -1562,7 +1569,8 @@ impl ProxyService {
             | AppType::Dsh
             | AppType::Agy
             | AppType::Copilot
-            | AppType::Omp => Ok(()),
+            | AppType::Omp
+            | AppType::WorkBuddy => Ok(()),
         }
     }
 
@@ -1885,7 +1893,8 @@ impl ProxyService {
             | AppType::Dsh
             | AppType::Agy
             | AppType::Copilot
-            | AppType::Omp => {
+            | AppType::Omp
+            | AppType::WorkBuddy => {
                 return Err(format!("未知的应用类型: {app_type}"));
             }
         };

@@ -102,6 +102,28 @@ vi.mock("@/components/UsageFooter", () => ({
   default: () => <div data-testid="usage-footer" />,
 }));
 
+// WorkBuddy 官方登录卡：账号状态与切换由 useWorkBuddyOfficial 提供（它自己的用例在
+// WorkBuddyAccountSection 里），这里只看 ProviderList 怎么用它
+const workbuddyOfficialMock = vi.hoisted(() => ({
+  state: {
+    accountIds: null as ReadonlySet<string> | null,
+    currentAccountId: null as string | null,
+    running: false,
+    switching: false,
+  },
+  switchTo: vi.fn(async () => {}),
+  enabled: [] as boolean[],
+}));
+vi.mock("@/components/providers/useWorkBuddyOfficial", () => ({
+  useWorkBuddyOfficial: (enabled: boolean) => {
+    workbuddyOfficialMock.enabled.push(enabled);
+    return {
+      state: workbuddyOfficialMock.state,
+      switchTo: workbuddyOfficialMock.switchTo,
+    };
+  },
+}));
+
 // Mock hooks that use QueryClient
 vi.mock("@/hooks/useStreamCheck", () => ({
   useStreamCheck: () => ({
@@ -195,6 +217,88 @@ function directSwitchMode(
 }
 
 describe("ProviderList Component", () => {
+  // 上游 d0da1349（改写：Web 的用例用 ProviderCard 桩和 useWorkBuddyOfficial 桩，不走 MSW）
+  describe("WorkBuddy official sign-in cards", () => {
+    const bound = (id: string, accountId: string) =>
+      createProvider({
+        id,
+        name: id,
+        category: "official",
+        meta: {
+          authBinding: {
+            source: "managed_account",
+            authProvider: "workbuddy_account",
+            accountId,
+          },
+        },
+      });
+    const lastProps = (id: string) =>
+      providerCardRenderSpy.mock.calls
+        .map(([props]) => props)
+        .filter((props) => props.provider.id === id)
+        .at(-1);
+
+    function setup(running: boolean) {
+      workbuddyOfficialMock.state = {
+        accountIds: new Set(["u-1", "u-2"]),
+        currentAccountId: "u-1",
+        running,
+        switching: false,
+      };
+      workbuddyOfficialMock.switchTo.mockClear();
+      workbuddyOfficialMock.enabled = [];
+      const a = bound("card-a", "u-1");
+      const b = bound("card-b", "u-2");
+      const custom = createProvider({
+        id: "custom",
+        meta: { liveConfigManaged: true },
+      });
+      const onSwitch = vi.fn();
+      renderWithQueryClient(
+        <ProviderList
+          providers={{ "card-a": a, "card-b": b, custom }}
+          currentProviderId=""
+          appId="workbuddy"
+          onSwitch={onSwitch}
+          onEdit={vi.fn()}
+          onDelete={vi.fn()}
+          onDuplicate={vi.fn()}
+          onOpenWebsite={vi.fn()}
+          onRemoveFromConfig={vi.fn()}
+        />,
+      );
+      return { b, onSwitch };
+    }
+
+    it("adds another official card through the account switch, never through models.json", async () => {
+      const { b, onSwitch } = setup(false);
+      await screen.findByTestId("provider-card-card-b");
+      // 有官方卡时才去读账号和运行状态
+      expect(workbuddyOfficialMock.enabled).toContain(true);
+      expect(lastProps("card-a")?.presentation.buttons[0].disabledReason).toBe(
+        "workbuddy.official.onlyOne",
+      );
+      expect(
+        lastProps("card-b")?.presentation.buttons[0].disabledReason,
+      ).toBeUndefined();
+      fireEvent.click(screen.getByTestId("switch-card-b"));
+      expect(workbuddyOfficialMock.switchTo).toHaveBeenCalledWith(b);
+      // 官方卡不走「添加到配置」；自定义模型卡照旧可以移除
+      expect(onSwitch).not.toHaveBeenCalled();
+      expect(
+        lastProps("custom")?.presentation.buttons[0].disabledReason,
+      ).toBeUndefined();
+    });
+
+    it("disables adding while WorkBuddy is running", async () => {
+      setup(true);
+      await screen.findByTestId("provider-card-card-b");
+      expect(lastProps("card-b")?.presentation.buttons[0].disabledReason).toBe(
+        "workbuddy.official.quitFirst",
+      );
+      expect(workbuddyOfficialMock.switchTo).not.toHaveBeenCalled();
+    });
+  });
   it("MiniMax 空列表说明自动读取原生配置，不提示不存在的导入按钮", async () => {
     renderWithQueryClient(
       <ProviderList

@@ -7,6 +7,8 @@ pub(crate) mod claude_direct;
 pub(crate) mod claude_editor;
 pub(crate) use claude_editor::{switch_drops as claude_switch_drops, SwitchDrops};
 pub(crate) mod claude_official;
+#[cfg(test)]
+mod codebuddy_tests;
 pub(crate) mod codex_client_catalog;
 pub(crate) mod codex_direct;
 pub(crate) mod codex_editor;
@@ -1920,13 +1922,15 @@ impl ProviderService {
         if app_type == AppType::Copilot {
             return Self::list_copilot(state);
         }
-        if matches!(app_type, AppType::Mcode | AppType::Kimi | AppType::Dsh) {
-            let native = if app_type == AppType::Dsh {
-                crate::dsh_config::get_providers()?
-            } else if app_type == AppType::Kimi {
-                crate::kimi_config::get_providers()?
-            } else {
-                crate::mcode_config::get_providers()?
+        if matches!(
+            app_type,
+            AppType::Mcode | AppType::Kimi | AppType::Dsh | AppType::Codebuddy
+        ) {
+            let native = match app_type {
+                AppType::Dsh => crate::dsh_config::get_providers()?,
+                AppType::Kimi => crate::kimi_config::get_providers()?,
+                AppType::Codebuddy => crate::codebuddy_config::get_providers()?,
+                _ => crate::mcode_config::get_providers()?,
             };
             let mut saved = state.db.get_all_providers(&app_type)?;
             let nicknames = if app_type == AppType::Kimi {
@@ -2183,30 +2187,53 @@ impl ProviderService {
         .map(|opt| opt.unwrap_or_default())
     }
 
+    /// MCode 与 CodeBuddy 都是「一张卡 = models 文件里一个条目」：先存行再写文件，写失败就把
+    /// 行恢复原样（上游 e6fd4acc 把这里改成按应用分派）。
     fn save_mcode_provider(
         state: &AppState,
+        app_type: &AppType,
         provider: &Provider,
         write_live: bool,
         create: bool,
     ) -> Result<bool, AppError> {
-        let previous = state.db.get_provider_by_id(&provider.id, &AppType::Mcode)?;
-        state.db.save_provider(&AppType::Mcode, provider)?;
+        // CodeBuddy 官方登录卡只绑定账号，永远不写进 models.json
+        let write_live = write_live && !Self::is_codebuddy_official(app_type, provider);
+        let previous = state.db.get_provider_by_id(&provider.id, app_type)?;
+        state.db.save_provider(app_type, provider)?;
         if write_live {
             let config = provider.settings_config.clone();
-            let written = if create {
-                crate::mcode_config::add_provider(&provider.id, config)
-            } else {
-                crate::mcode_config::set_provider(&provider.id, config)
+            let written = match (app_type, create) {
+                (AppType::Codebuddy, true) => {
+                    crate::codebuddy_config::add_provider(&provider.id, config)
+                }
+                (AppType::Codebuddy, false) => {
+                    crate::codebuddy_config::set_provider(&provider.id, config)
+                }
+                (_, true) => crate::mcode_config::add_provider(&provider.id, config),
+                (_, false) => crate::mcode_config::set_provider(&provider.id, config),
             };
             if let Err(error) = written {
                 match previous {
-                    Some(previous) => state.db.save_provider(&AppType::Mcode, &previous)?,
-                    None => state.db.delete_provider(&AppType::Mcode, &provider.id)?,
+                    Some(previous) => state.db.save_provider(app_type, &previous)?,
+                    None => state.db.delete_provider(app_type, &provider.id)?,
                 }
                 return Err(error);
             }
         }
         Ok(true)
+    }
+
+    /// CodeBuddy 官方登录卡：绑定一个托管账号，切的是 CodeBuddy 的全局登录，不进 models.json。
+    fn is_codebuddy_official(app_type: &AppType, provider: &Provider) -> bool {
+        *app_type == AppType::Codebuddy && crate::codebuddy_config::is_official_provider(provider)
+    }
+
+    fn codebuddy_official_not_a_model() -> AppError {
+        AppError::localized(
+            "codebuddy.official.not_a_model",
+            "CodeBuddy 官方登录卡不会写进 models.json，请在供应商列表里点这张卡的「添加」切换到它的账号",
+            "CodeBuddy official sign-in cards are not written to models.json; click Add on the card in the provider list to sign in with its account",
+        )
     }
 
     fn save_dsh_provider(
@@ -2387,6 +2414,8 @@ impl ProviderService {
         Self::normalize_provider_if_claude(&app_type, &mut provider);
         Self::validate_provider_settings(&app_type, &provider)?;
         normalize_provider_common_config_for_storage(state.db.as_ref(), &app_type, &mut provider)?;
+        // CodeBuddy 官方登录卡只绑定账号，永远不写进 models.json
+        let add_to_live = add_to_live && !Self::is_codebuddy_official(&app_type, &provider);
         if app_type.spec().additive {
             Self::set_provider_live_config_managed(&mut provider, add_to_live);
         }
@@ -2453,7 +2482,33 @@ impl ProviderService {
                     provider.id
                 )));
             }
-            return Self::save_mcode_provider(state, &provider, add_to_live, true);
+            return Self::save_mcode_provider(state, &AppType::Mcode, &provider, add_to_live, true);
+        }
+
+        if app_type == AppType::Codebuddy {
+            // 模型 id 就是 models.json 的键，用户自己定：先串行，再查行与文件里有没有重名
+            let _guard = futures::executor::block_on(
+                state.proxy_service.lock_switch_for_app(app_type.as_str()),
+            );
+            if state
+                .db
+                .get_provider_by_id(&provider.id, &AppType::Codebuddy)?
+                .is_some()
+                || (!Self::is_codebuddy_official(&app_type, &provider)
+                    && crate::codebuddy_config::provider_key_exists(&provider.id)?)
+            {
+                return Err(AppError::InvalidInput(format!(
+                    "CodeBuddy provider key '{}' already exists",
+                    provider.id
+                )));
+            }
+            return Self::save_mcode_provider(
+                state,
+                &AppType::Codebuddy,
+                &provider,
+                add_to_live,
+                true,
+            );
         }
 
         if app_type == AppType::Dsh {
@@ -2886,6 +2941,11 @@ impl ProviderService {
                 state.db.save_provider(&app_type, &provider)?;
                 return Ok(true);
             }
+            if Self::is_codebuddy_official(&app_type, &provider) {
+                Self::set_provider_live_config_managed(&mut provider, false);
+                state.db.save_provider(&app_type, &provider)?;
+                return Ok(true);
+            }
             let live_config_managed = Self::check_live_config_exists(
                 &app_type,
                 &provider.id,
@@ -2896,8 +2956,14 @@ impl ProviderService {
                 }),
             )?;
             Self::set_provider_live_config_managed(&mut provider, live_config_managed);
-            if app_type == AppType::Mcode {
-                return Self::save_mcode_provider(state, &provider, live_config_managed, false);
+            if matches!(app_type, AppType::Mcode | AppType::Codebuddy) {
+                return Self::save_mcode_provider(
+                    state,
+                    &app_type,
+                    &provider,
+                    live_config_managed,
+                    false,
+                );
             }
             if app_type == AppType::Kimi {
                 return Self::save_kimi_provider(state, &provider, live_config_managed, false);
@@ -3042,7 +3108,13 @@ impl ProviderService {
                 && existing
                     .as_ref()
                     .is_some_and(crate::workbuddy_config::is_official_provider);
-            if !workbuddy_official && Self::check_live_config_exists(&app_type, id, live_managed)? {
+            let codebuddy_official = existing
+                .as_ref()
+                .is_some_and(|provider| Self::is_codebuddy_official(&app_type, provider));
+            if !workbuddy_official
+                && !codebuddy_official
+                && Self::check_live_config_exists(&app_type, id, live_managed)?
+            {
                 remove_provider_from_live(&app_type, id)?;
             }
             state.db.delete_provider(&app_type, id)?;
@@ -3170,6 +3242,14 @@ impl ProviderService {
                     return Ok(());
                 }
             }
+        }
+        if app_type == AppType::Codebuddy
+            && state
+                .db
+                .get_provider_by_id(id, &app_type)?
+                .is_some_and(|provider| crate::codebuddy_config::is_official_provider(&provider))
+        {
+            return Err(Self::codebuddy_official_not_a_model());
         }
         let omo_variant = if app_type == AppType::OpenCode {
             let provider_category = state
@@ -3304,6 +3384,9 @@ impl ProviderService {
                 "WorkBuddy 官方登录卡不写进模型配置；在供应商列表点这张卡的「添加」会切换到它绑定的账号",
                 "WorkBuddy official sign-in cards are not written to the model config; click Add on the card in the provider list to switch to its account",
             ));
+        }
+        if Self::is_codebuddy_official(&app_type, _provider) {
+            return Err(Self::codebuddy_official_not_a_model());
         }
 
         if app_type == AppType::Dsh {
@@ -4095,7 +4178,8 @@ impl ProviderService {
             | AppType::Agy
             | AppType::Omp
             | AppType::Copilot
-            | AppType::WorkBuddy => Ok(String::new()),
+            | AppType::WorkBuddy
+            | AppType::Codebuddy => Ok(String::new()),
         }
     }
 
@@ -4121,7 +4205,8 @@ impl ProviderService {
             | AppType::Agy
             | AppType::Omp
             | AppType::Copilot
-            | AppType::WorkBuddy => Ok(String::new()),
+            | AppType::WorkBuddy
+            | AppType::Codebuddy => Ok(String::new()),
         }
     }
 
@@ -4656,6 +4741,11 @@ impl ProviderService {
             }
             AppType::WorkBuddy => {
                 crate::workbuddy_config::validate_provider(&provider.settings_config)?
+            }
+            // 官方登录卡没有模型配置，只绑定账号
+            AppType::Codebuddy if crate::codebuddy_config::is_official_provider(provider) => {}
+            AppType::Codebuddy => {
+                crate::codebuddy_config::validate_provider(&provider.id, &provider.settings_config)?
             }
             AppType::Copilot => {
                 crate::copilot_config::validate_provider(&provider.id, &provider.settings_config)?

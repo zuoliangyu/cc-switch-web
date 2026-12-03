@@ -360,7 +360,7 @@ export const SessionReaderHeader = memo(function SessionReaderHeader({
           {t("sessionManager.deleteEllipsis", { defaultValue: "删除…" })}
         </DropdownMenuItem>
         {!deletable &&
-          ["mcode", "agy", "dsh", "copilot", "workbuddy"].includes(
+          ["mcode", "agy", "dsh", "copilot", "workbuddy", "codebuddy"].includes(
             session.providerId,
           ) && (
             <p className="px-2.5 pb-1.5 text-xs text-muted-foreground">

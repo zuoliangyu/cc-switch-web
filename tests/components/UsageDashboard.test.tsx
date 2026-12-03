@@ -401,6 +401,7 @@ describe("UsageDashboard", () => {
         dsh: false,
         copilot: false,
         workbuddy: false,
+        codebuddy: false,
       },
     });
     renderDashboard({ initialAppType: "gemini" });

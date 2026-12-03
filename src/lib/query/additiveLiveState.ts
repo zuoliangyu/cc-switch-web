@@ -41,9 +41,10 @@ export async function refreshAdditiveLiveState(
     app === "kimi" ||
     app === "dsh" ||
     app === "copilot" ||
-    app === "workbuddy"
+    app === "workbuddy" ||
+    app === "codebuddy"
   ) {
-    // MiniMax Code / Kimi Code / DeepSeek Harness / Copilot CLI / WorkBuddy 的“已添加”状态来自
+    // MiniMax Code / Kimi Code / DeepSeek Harness / Copilot CLI / WorkBuddy / CodeBuddy 的“已添加”状态来自
     // meta.liveConfigManaged（上游 09c5d39d）。
     await queryClient.invalidateQueries({ queryKey: ["providers", app] });
   }

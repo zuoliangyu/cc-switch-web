@@ -89,6 +89,7 @@ pub(crate) fn get_config_dir_internal(app: String) -> Result<String, String> {
         AppType::Omp => crate::omp_config::get_omp_agent_dir().map_err(|e| e.to_string())?,
         AppType::Copilot => crate::copilot_config::copilot_dir(),
         AppType::WorkBuddy => crate::workbuddy_config::data_dir(),
+        AppType::Codebuddy => crate::codebuddy_config::data_dir(),
     };
 
     Ok(dir.to_string_lossy().to_string())
@@ -119,6 +120,7 @@ pub(crate) fn get_default_config_dir_internal(app: String) -> Result<String, Str
         AppType::Copilot => crate::copilot_config::copilot_dir(),
         // WorkBuddy 没有设备级目录覆盖，默认目录即 `WORKBUDDY_CONFIG_DIR` 或 `~/.workbuddy`。
         AppType::WorkBuddy => crate::workbuddy_config::data_dir(),
+        AppType::Codebuddy => crate::codebuddy_config::data_dir(),
     };
 
     Ok(dir.to_string_lossy().to_string())

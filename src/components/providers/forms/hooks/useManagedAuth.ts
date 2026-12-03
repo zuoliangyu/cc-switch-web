@@ -15,6 +15,7 @@ import { subscribeWindowFocus } from "@/lib/windowActivity";
 import { CODEX_OAUTH_DUPLICATE_ACCOUNT_ERROR } from "@/lib/api/auth";
 import type { ManagedLoginMethod } from "@/lib/api/auth";
 import type {
+  ManagedAuthAccount,
   ManagedAuthProvider,
   ManagedAuthStatus,
   ManagedAuthDeviceCodeResponse,
@@ -27,13 +28,21 @@ type LoginRequest = {
   loginMethod?: ManagedLoginMethod;
 };
 
+export interface ManagedAuthOptions {
+  /** 登录完成、账号已收录（状态已刷新）后回调，参数是这次登上的账号 */
+  onLoginComplete?: (account: ManagedAuthAccount) => void;
+}
+
 export function useManagedAuth(
   authProvider: ManagedAuthProvider,
   loginMethod?: ManagedLoginMethod,
+  options?: ManagedAuthOptions,
 ) {
   const queryClient = useQueryClient();
   const { t } = useTranslation();
   const queryKey = ["managed-auth-status", authProvider];
+  const onLoginCompleteRef = useRef(options?.onLoginComplete);
+  onLoginCompleteRef.current = options?.onLoginComplete;
 
   const [pollingState, setPollingState] = useState<PollingState>("idle");
   const [deviceCode, setDeviceCode] =
@@ -67,8 +76,9 @@ export function useManagedAuth(
     // WorkBuddy auto-absorbs the desktop app's current sign-in on every status
     // read, so poll while the Auth Center is open to surface a freshly logged-in
     // account (and refresh its snapshot) without a manual "import" click.
+    // CodeBuddy 的当前账号可能在 CLI 里被换掉（/login、/logout），同样定期刷新。
     refetchInterval:
-      authProvider === "xai_oauth"
+      authProvider === "xai_oauth" || authProvider === "codebuddy_oauth"
         ? 15_000
         : authProvider === "workbuddy_account"
           ? 5_000
@@ -88,11 +98,12 @@ export function useManagedAuth(
 
   const cancelBackendFlow = useCallback(
     async (deviceCode: string | null): Promise<boolean> => {
-      // Codex（设备码）、Antigravity（等服务端终端里的 agy 登录）和 Claude 官方账号（服务端的
-      // claude 进程）在后端占着资源，要通知取消
+      // Codex（设备码）、Antigravity（等服务端终端里的 agy 登录）、CodeBuddy（等凭据文件变化，
+      // 取消时恢复原来的登录）和 Claude 官方账号（服务端的 claude 进程）在后端记着这次登录，要通知取消
       if (
         (authProvider !== "codex_oauth" &&
           authProvider !== "agy_oauth" &&
+          authProvider !== "codebuddy_oauth" &&
           authProvider !== "claude_official") ||
         !deviceCode
       )
@@ -224,6 +235,7 @@ export function useManagedAuth(
             const refreshedStatus = await refetchStatus();
             await queryClient.invalidateQueries({ queryKey });
             if (completionGeneration !== flowGenerationRef.current) return;
+            onLoginCompleteRef.current?.(newAccount);
             if (authProvider === "agy_oauth") {
               // 在 agy 里登录了新号：agy 当前号变了，按新的当前号失效额度缓存
               const nextStatus =
@@ -429,7 +441,8 @@ export function useManagedAuth(
     [beginLogin],
   );
 
-  const cancelAuth = useCallback(() => {
+  /** 取消这次登录，返回后端取消完成的 Promise（CodeBuddy 取消时要恢复原来的登录，调用方可以等它） */
+  const cancelAuthAndWait = useCallback(() => {
     flowGenerationRef.current += 1;
     const previousDeviceCode = activeDeviceCodeRef.current;
     activeDeviceCodeRef.current = null;
@@ -438,8 +451,12 @@ export function useManagedAuth(
     setPollingState("idle");
     setDeviceCode(null);
     setError(null);
-    void queueBackendCancellation(previousDeviceCode);
+    return queueBackendCancellation(previousDeviceCode);
   }, [queueBackendCancellation, stopPolling]);
+
+  const cancelAuth = useCallback(() => {
+    void cancelAuthAndWait();
+  }, [cancelAuthAndWait]);
 
   const logout = useCallback(() => {
     logoutMutation.mutate();
@@ -483,6 +500,7 @@ export function useManagedAuth(
     reauthAccount,
     retryAuth,
     cancelAuth,
+    cancelAuthAndWait,
     logout,
     removeAccount,
     setDefaultAccount,

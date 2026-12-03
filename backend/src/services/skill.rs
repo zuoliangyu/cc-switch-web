@@ -648,6 +648,8 @@ impl SkillService {
             AppType::Copilot => return Ok(crate::copilot_config::skills_dir()),
             // WorkBuddy 的用户级 Skills：`<data dir>/skills`（默认 `~/.workbuddy/skills`）
             AppType::WorkBuddy => return Ok(crate::workbuddy_config::data_dir().join("skills")),
+            // CodeBuddy Code 的用户级 Skills：`<data dir>/skills`（默认 `~/.codebuddy/skills`）
+            AppType::Codebuddy => return Ok(crate::codebuddy_config::data_dir().join("skills")),
         }
 
         // 默认路径：回退到用户主目录下的标准位置
@@ -669,6 +671,7 @@ impl SkillService {
             AppType::Omp => crate::omp_config::get_omp_agent_dir()?.join("skills"),
             AppType::Copilot => crate::copilot_config::skills_dir(),
             AppType::WorkBuddy => crate::workbuddy_config::data_dir().join("skills"),
+            AppType::Codebuddy => crate::codebuddy_config::data_dir().join("skills"),
         })
     }
 
@@ -1233,6 +1236,7 @@ impl SkillService {
                         | AppType::Copilot
                         | AppType::Omp
                         | AppType::WorkBuddy
+                        | AppType::Codebuddy
                 ) || !apps.is_enabled_for(&app)
                     || exists_in_app
                 {

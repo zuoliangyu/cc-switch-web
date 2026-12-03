@@ -50,6 +50,11 @@ vi.mock("@/components/settings/auth/WorkBuddyAccountSection", () => ({
     <div data-testid="workbuddy" data-help-side={helpSide} />
   ),
 }));
+vi.mock("@/components/providers/forms/CodebuddyAccountSection", () => ({
+  CodebuddyAccountSection: ({ helpSide }: { helpSide?: string }) => (
+    <div data-testid="codebuddy" data-help-side={helpSide} />
+  ),
+}));
 vi.mock("@/components/providers/DshAccount", () => ({
   DshAccountLogin: ({ helpSide }: { helpSide?: string }) => (
     <div data-testid="dsh" data-help-side={helpSide} />
@@ -171,7 +176,8 @@ describe("AuthCenterPanel scroll target", () => {
   });
 });
 
-const CARD_TEST_ID = /^(claude|copilot|codex|xai|kimi|dsh|agy|workbuddy)$/;
+const CARD_TEST_ID =
+  /^(claude|copilot|codex|xai|kimi|dsh|agy|workbuddy|codebuddy)$/;
 
 const renderedCards = () => screen.queryAllByTestId(CARD_TEST_ID);
 
@@ -206,6 +212,7 @@ describe("AuthCenterPanel card order and visibility", () => {
       "dsh",
       "agy",
       "workbuddy",
+      "codebuddy",
     ]);
   });
 
@@ -225,6 +232,7 @@ describe("AuthCenterPanel card order and visibility", () => {
       "kimi",
       "dsh",
       "workbuddy",
+      "codebuddy",
       "claude",
     ]);
   });
@@ -242,7 +250,13 @@ describe("AuthCenterPanel card order and visibility", () => {
     render(<AuthCenterPanel />);
     // Copilot CLI 还显示着：Copilot 卡留下，排到 Copilot CLI 的位置；
     // ChatGPT、xAI（含 Grok Build）、Claude 官方、Kimi 的应用全藏了
-    expect(cardOrder()).toEqual(["dsh", "agy", "copilot", "workbuddy"]);
+    expect(cardOrder()).toEqual([
+      "dsh",
+      "agy",
+      "copilot",
+      "workbuddy",
+      "codebuddy",
+    ]);
   });
 
   it("keeps the xAI card visible when Grok Build is shown", () => {
@@ -300,7 +314,8 @@ describe("AuthCenterPanel card order and visibility", () => {
       ["kimi", "bottom"],
       ["dsh", "bottom"],
       ["agy", "bottom"],
-      ["workbuddy", "top"],
+      ["workbuddy", "bottom"],
+      ["codebuddy", "top"],
     ]);
 
     // 拖拽排序后：Antigravity 排在最前改为向下弹，Claude 排在最后改为向上弹

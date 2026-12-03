@@ -10,6 +10,7 @@ import {
 import { extractCodexBaseUrl } from "@/utils/codexConfigUtils";
 import type { OpenCodeModel } from "@/types";
 import { codexProviderPresets } from "./codexProviderPresets";
+import { codebuddyProviderPresets } from "./codebuddyProviderPresets";
 import { hermesProviderPresets } from "./hermesProviderPresets";
 import { kimiProviderPresets } from "./kimiProviderPresets";
 import { mcodeProviderPresets } from "./mcodeProviderPresets";
@@ -127,6 +128,24 @@ export const mcodePresetModelSources = lazy(() =>
       openCodeModelMetadata,
     ),
   ),
+);
+
+// CodeBuddy 的一张卡片就是一个模型，卡片 key 即模型 ID。
+export const codebuddyPresetModelSources = lazy(() =>
+  codebuddyProviderPresets
+    .filter((preset) => preset.category !== "official")
+    .flatMap((preset) =>
+      buildSources(
+        [preset.settingsConfig.url],
+        [[preset.providerKey, preset.settingsConfig] as const],
+        (model) => ({
+          contextWindow: positiveInteger(model.maxInputTokens),
+          maxOutputTokens: positiveInteger(model.maxOutputTokens),
+          reasoning: model.supportsReasoning,
+          inputModalities: model.supportsImages ? ["text", "image"] : undefined,
+        }),
+      ),
+    ),
 );
 
 export const piPresetModelSources = lazy(() =>

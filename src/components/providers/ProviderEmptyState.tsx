@@ -29,7 +29,8 @@ export function ProviderEmptyState({
     appId === "kimi" ||
     appId === "omp" ||
     appId === "dsh" ||
-    appId === "workbuddy"
+    appId === "workbuddy" ||
+    appId === "codebuddy"
       ? appId
       : null;
   // 只有切换时写关键字段的应用说这句；Antigravity 没有切换，不成立

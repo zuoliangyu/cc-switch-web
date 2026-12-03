@@ -10,7 +10,10 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { ManagedAuthStatus } from "@/lib/api/auth";
 import { DSH_ACCOUNT_STATUS_KEY } from "@/components/providers/DshAccount";
-import { agyAuthStatusQuery } from "@/lib/query/subscription";
+import {
+  agyAuthStatusQuery,
+  markCodebuddyQuotaForceRefresh,
+} from "@/lib/query/subscription";
 
 /** 授权中心各组账号行的额度缓存：`[服务, "quota", 账号]` */
 const QUOTA_SERVICES = new Set([
@@ -20,6 +23,7 @@ const QUOTA_SERVICES = new Set([
   "xai_oauth",
   "kimi_oauth",
   "agy_oauth",
+  "codebuddy_oauth",
 ]);
 
 function isAccountQuotaQuery({ queryKey }: Query): boolean {
@@ -77,7 +81,9 @@ export function RefreshAllQuotaButton() {
       size="sm"
       disabled={fetching}
       className="hover:bg-black/5 dark:hover:bg-white/5"
-      onClick={() =>
+      onClick={() => {
+        // CodeBuddy 额度后端缓存 5 分钟：全部刷新时让下一次查询跳过缓存
+        markCodebuddyQuotaForceRefresh();
         void Promise.all(
           queryClient
             .getQueryCache()
@@ -86,8 +92,8 @@ export function RefreshAllQuotaButton() {
                 isShownAccountQuotaQuery(query, queryClient),
             })
             .map((query) => query.fetch().catch(() => undefined)),
-        )
-      }
+        );
+      }}
     >
       <RefreshCw
         className={cn("mr-2 h-4 w-4", fetching && "motion-safe:animate-spin")}

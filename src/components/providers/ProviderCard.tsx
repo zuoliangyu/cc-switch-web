@@ -10,6 +10,11 @@ import { ProviderCardActions } from "@/components/providers/ProviderCardActions"
 import { isWorkBuddyOfficial } from "@/components/providers/workbuddyOfficial";
 import { WorkBuddyOfficialAccountLine } from "@/components/providers/WorkBuddyOfficialAccountLine";
 import { WorkBuddyQuotaFooter } from "@/components/providers/WorkBuddyQuotaFooter";
+import {
+  CodebuddyOfficialAccountLine,
+  CodebuddyOfficialQuota,
+} from "@/components/providers/CodebuddyOfficialAccountLine";
+import { resolveManagedAccountId as resolveCodebuddyAccountId } from "@/lib/authBinding";
 import type {
   CardChip as CardChipSpec,
   CardPresentation,
@@ -592,7 +597,19 @@ export function ProviderCard({
             )}
           </div>
 
-          {appId === "workbuddy" && isWorkBuddyOfficial(provider) ? (
+          {appId === "codebuddy" && provider.category === "official" ? (
+            // CodeBuddy 官方登录卡：第二行写绑定的账号
+            <CodebuddyOfficialAccountLine
+              provider={provider}
+              accountId={
+                resolveCodebuddyAccountId(
+                  provider.meta,
+                  "codebuddy_oauth",
+                )?.trim() || null
+              }
+              onEdit={onEdit}
+            />
+          ) : appId === "workbuddy" && isWorkBuddyOfficial(provider) ? (
             <WorkBuddyOfficialAccountLine provider={provider} onEdit={onEdit} />
           ) : codexOfficialIdentity === "native_login" || isCodexOauth ? (
             <div className="mt-0.5 flex min-w-0 items-center text-xs text-muted-foreground">
@@ -830,6 +847,16 @@ export function ProviderCard({
                     }
                   />
                 ) : null
+              ) : appId === "codebuddy" && provider.category === "official" ? (
+                // CodeBuddy 官方登录卡右侧写这个号的套餐积分
+                <CodebuddyOfficialQuota
+                  accountId={
+                    resolveCodebuddyAccountId(
+                      provider.meta,
+                      "codebuddy_oauth",
+                    )?.trim() || null
+                  }
+                />
               ) : appId === "workbuddy" && isWorkBuddyOfficial(provider) ? (
                 // 官方登录卡的额度按卡上绑定的账号查（只有 WorkBuddy 运行时当前账号能刷新）
                 <WorkBuddyQuotaFooter provider={provider} />
@@ -897,7 +924,11 @@ export function ProviderCard({
             onEdit={() => onEdit(provider)}
             onDelete={() => onDelete(provider)}
             onDuplicate={
-              onDuplicate && !(appId === "kimi" && isOfficial)
+              // CodeBuddy 的卡片 ID 就是 models.json 里的模型 id（发给上游的模型名），副本只能换一个
+              // 不存在的 id 且编辑时改不了；官方登录卡另建即可，所以 CodeBuddy 不提供复制
+              onDuplicate &&
+              !(appId === "kimi" && isOfficial) &&
+              appId !== "codebuddy"
                 ? () => onDuplicate(provider)
                 : undefined
             }

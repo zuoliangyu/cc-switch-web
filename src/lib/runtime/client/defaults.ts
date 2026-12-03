@@ -23,6 +23,7 @@ const visibleApps: VisibleApps = {
   omp: true,
   copilot: true,
   workbuddy: true,
+  codebuddy: true,
 };
 
 export const getDefaultSettings = (): Settings => ({

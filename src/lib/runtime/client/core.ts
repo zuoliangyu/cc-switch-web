@@ -234,6 +234,7 @@ import {
   kimiOAuthWeb,
   agyWeb,
   workbuddyWeb,
+  codebuddyWeb,
   claudeAccountWeb,
   dshWeb,
   fetchWebModelsDev,
@@ -673,6 +674,22 @@ export async function invoke<T>(
       return workbuddyWeb.modelOwners<T>();
     case "get_workbuddy_config_status":
       return workbuddyWeb.configStatus<T>();
+    case "codebuddy_account_live":
+      return codebuddyWeb.live<T>();
+    case "codebuddy_account_import_current":
+      return codebuddyWeb.importCurrent<T>();
+    case "codebuddy_account_open_login_terminal":
+      return codebuddyWeb.openLoginTerminal<T>();
+    case "codebuddy_account_switch_provider":
+      return codebuddyWeb.switchProvider<T>(args?.providerId as string);
+    case "codebuddy_account_quota":
+      return codebuddyWeb.quota<T>(
+        args?.accountId as string,
+        (args?.lang as string | undefined) ?? "zh",
+        Boolean(args?.force),
+      );
+    case "get_codebuddy_config_status":
+      return codebuddyWeb.configStatus<T>();
     case "get_agy_models":
       return agyWeb.models<T>(args ?? {});
     case "dsh_account_status":

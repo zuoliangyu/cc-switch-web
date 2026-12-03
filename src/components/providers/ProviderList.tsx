@@ -53,6 +53,7 @@ import { isHermesReadOnlyProvider } from "@/config/hermesProviderMeta";
 import { invalidatePiProviderCaches, usePiCurrentState } from "@/lib/query/pi";
 import { isWorkBuddyOfficial } from "@/components/providers/workbuddyOfficial";
 import { useWorkBuddyOfficial } from "@/components/providers/useWorkBuddyOfficial";
+import { useCodebuddyOfficialCards } from "@/lib/query/codebuddy";
 
 /** 切换式应用（Claude Code / Claude Desktop / Codex / Gemini CLI / Grok Build）由模式面板算好的模式状态与操作 */
 export type SwitchModeProps = Omit<SwitchModeInput, "app" | "t" | "providers">;
@@ -157,6 +158,14 @@ export function ProviderList({
     Object.values(providers).some((provider) => isWorkBuddyOfficial(provider));
   const { state: workbuddyOfficial, switchTo: switchWorkBuddyAccount } =
     useWorkBuddyOfficial(hasWorkBuddyOfficial);
+  // CodeBuddy 官方登录卡：绑定的账号是不是 CodeBuddy 现在登着的号（决定「已添加 / 可添加」）、卡片上的「添加」
+  const hasCodebuddyOfficial =
+    appId === "codebuddy" &&
+    Object.values(providers).some(
+      (provider) => provider.category === "official",
+    );
+  const { state: codebuddyAccounts, switchAccount: switchCodebuddyAccount } =
+    useCodebuddyOfficialCards(hasCodebuddyOfficial);
 
   // 累加应用：供应商是否已写进应用自己的配置
   const isInConfig = useCallback(
@@ -167,6 +176,7 @@ export function ProviderList({
         case "dsh":
         case "copilot":
         case "workbuddy":
+        case "codebuddy":
           return provider.meta?.liveConfigManaged === true;
         case "opencode":
           return opencodeLiveIds?.includes(provider.id) ?? false;
@@ -446,6 +456,7 @@ export function ProviderList({
           hermesLiveIds.includes(provider.id)),
       kimiCurrentId: currentProviderId,
       workbuddyOfficial,
+      codebuddyAccounts,
       copilotDefaultId: appId === "copilot" ? currentProviderId : null,
       extraAdded: showDshAccountCard ? 1 : 0,
       actions: {
@@ -459,7 +470,10 @@ export function ProviderList({
             ? onDisableOmoSlim?.()
             : onDisableOmo?.(),
         setDefault: (provider, modelId) => onSetAsDefault?.(provider, modelId),
-        switchAccount: (provider) => void switchWorkBuddyAccount(provider),
+        switchAccount: (provider) =>
+          appId === "codebuddy"
+            ? switchCodebuddyAccount(provider)
+            : void switchWorkBuddyAccount(provider),
         openTerminal: (provider) => onOpenTerminal?.(provider),
       },
     });
@@ -488,6 +502,8 @@ export function ProviderList({
     onSetAsDefault,
     workbuddyOfficial,
     switchWorkBuddyAccount,
+    codebuddyAccounts,
+    switchCodebuddyAccount,
   ]);
 
   const claudeDesktopStatusMessages = useMemo(() => {
@@ -578,7 +594,8 @@ export function ProviderList({
           appId === "mcode" ||
           appId === "kimi" ||
           appId === "dsh" ||
-          appId === "workbuddy"
+          appId === "workbuddy" ||
+          appId === "codebuddy"
             ? undefined
             : () => importMutation.mutate()
         }

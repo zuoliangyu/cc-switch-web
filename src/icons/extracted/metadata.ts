@@ -439,6 +439,13 @@ export const iconMetadata: Record<string, IconMetadata> = {
     keywords: [],
     defaultColor: "currentColor",
   },
+  codebuddy: {
+    name: "codebuddy",
+    displayName: "CodeBuddy",
+    category: "ai-provider",
+    keywords: ["codebuddy", "tencent", "cbc"],
+    defaultColor: "currentColor",
+  },
   workbuddy: {
     name: "workbuddy",
     displayName: "WorkBuddy",

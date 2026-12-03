@@ -60,6 +60,8 @@ export interface GroupLoginFlow {
   > | null;
   error: string | null;
   onCancel: () => void;
+  /** 等待块里「取消」按钮的文案（CodeBuddy 取消时会恢复原来的登录，写明这一点） */
+  cancelLabel?: string;
   onRetry: () => void;
   /** 没有验证码时等待块里的说明（默认是「已在浏览器打开登录页」；Antigravity 是在终端里登录） */
   pendingNote?: string;
@@ -376,7 +378,8 @@ export function ManagedAccountsGroup({
                 size="sm"
                 onClick={login.onCancel}
               >
-                {t("common.cancel", { defaultValue: "取消" })}
+                {login.cancelLabel ??
+                  t("common.cancel", { defaultValue: "取消" })}
               </Button>
             </div>
             {login.deviceCode && !login.deviceCode.user_code && (

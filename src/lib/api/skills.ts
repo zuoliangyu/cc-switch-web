@@ -18,7 +18,8 @@ export type AppType =
   | "agy"
   | "omp"
   | "copilot"
-  | "workbuddy";
+  | "workbuddy"
+  | "codebuddy";
 
 /** Skill 应用启用状态 */
 export interface SkillApps {
@@ -38,6 +39,7 @@ export interface SkillApps {
   omp?: boolean;
   copilot?: boolean;
   workbuddy?: boolean;
+  codebuddy?: boolean;
 }
 
 /** 已安装的 Skill（v3.10.0+ 统一结构） */

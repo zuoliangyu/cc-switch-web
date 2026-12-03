@@ -17,8 +17,8 @@ use std::time::{Duration, Instant};
 // 其余模型类型从 `session_manager::model` 引用
 pub use model::SessionMessage;
 use providers::{
-    agy, claude, codex, copilot, dsh, gemini, grokbuild, hermes, kimi, mcode, omp, openclaw,
-    opencode, pi, workbuddy,
+    agy, claude, codebuddy, codex, copilot, dsh, gemini, grokbuild, hermes, kimi, mcode, omp,
+    openclaw, opencode, pi, workbuddy,
 };
 
 #[derive(Debug, Clone, Serialize)]
@@ -96,7 +96,7 @@ pub(crate) struct SessionScan {
 pub(crate) fn scan_sessions_with_status() -> SessionScan {
     use providers::utils::ScanStatus;
     type Scanner = fn(&mut ScanStatus) -> Vec<SessionMeta>;
-    let scanners: [(&str, Scanner); 15] = [
+    let scanners: [(&str, Scanner); 16] = [
         ("codex", codex::scan_sessions_with_status),
         ("claude", claude::scan_sessions_with_status),
         ("opencode", opencode::scan_sessions_with_status),
@@ -113,6 +113,7 @@ pub(crate) fn scan_sessions_with_status() -> SessionScan {
         ("dsh", |_| dsh::scan_sessions()),
         ("agy", |_| agy::scan_sessions()),
         ("workbuddy", |_| workbuddy::scan_sessions()),
+        ("codebuddy", |_| codebuddy::scan_sessions()),
     ];
     let mut scan = SessionScan {
         sessions: Vec::new(),
@@ -178,6 +179,7 @@ pub fn load_messages(provider_id: &str, source_path: &str) -> Result<Vec<Session
         "agy" => agy::load_messages(path),
         "copilot" => copilot::load_messages(path),
         "workbuddy" => workbuddy::load_messages(path),
+        "codebuddy" => codebuddy::load_messages(path),
         _ => Err(format!("Unsupported provider: {provider_id}")),
     }
 }
@@ -251,6 +253,12 @@ fn delete_session_source(
                 .into(),
         );
     }
+    if provider_id == "codebuddy" {
+        return Err(
+            "Manage this session in CodeBuddy: background jobs, teammates and file history refer to its transcript"
+                .into(),
+        );
+    }
     if provider_id == "opencode" && source_path.starts_with("sqlite:") {
         return opencode::delete_session_sqlite(session_id, source_path);
     }
@@ -314,6 +322,7 @@ fn provider_roots(provider_id: &str) -> Result<Vec<PathBuf>, String> {
         // Copilot CLI：`~/.copilot/session-state`（跟随 `COPILOT_HOME`）
         "copilot" => copilot::session_roots(),
         "workbuddy" => workbuddy::session_roots(),
+        "codebuddy" => codebuddy::session_roots(),
         _ => return Err(format!("Unsupported provider: {provider_id}")),
     };
 

@@ -58,6 +58,7 @@ pub(crate) fn merge_imported_server(
                 dsh: false,
                 copilot: false,
                 workbuddy: false,
+                codebuddy: false,
             },
             description: None,
             homepage: None,
@@ -84,6 +85,7 @@ pub(crate) use opencode::{
 };
 
 pub(crate) mod agy;
+pub(crate) mod codebuddy;
 pub(crate) mod copilot;
 pub(crate) mod dsh;
 mod json_file;

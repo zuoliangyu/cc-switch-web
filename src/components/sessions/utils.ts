@@ -22,6 +22,7 @@ export const SESSION_APP_IDS = [
   "agy",
   "copilot",
   "workbuddy",
+  "codebuddy",
 ] as const satisfies readonly AppId[];
 
 export type SessionAppId = (typeof SESSION_APP_IDS)[number];
@@ -51,6 +52,7 @@ export const SESSION_SOURCE_PATHS: Record<SessionAppId, string[]> = {
   ],
   copilot: ["~/.copilot/session-state/<session>/events.jsonl"],
   workbuddy: ["~/.workbuddy/projects"],
+  codebuddy: ["~/.codebuddy/projects"],
 };
 
 /** 这些应用的会话只能在原软件里删（后端也会拒绝）：只删文件会让它们自己的索引失效。 */
@@ -59,6 +61,7 @@ const NATIVE_DELETE_HINT_KEYS: Record<string, string> = {
   dsh: "dsh.deleteSessionHint",
   copilot: "sessionManager.copilotDeleteHint",
   workbuddy: "workbuddy.deleteSessionHint",
+  codebuddy: "sessionManager.codebuddyDeleteHint",
 };
 
 /** Antigravity 只有 CLI 的会话能在这里删（后端连索引一起清）；IDE（`antigravity/brain`）

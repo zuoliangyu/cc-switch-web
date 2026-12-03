@@ -32,6 +32,7 @@ fn commits_with_db(app: &AppType) -> bool {
             | AppType::Copilot
             | AppType::Omp
             | AppType::WorkBuddy
+            | AppType::Codebuddy
     )
 }
 
@@ -147,15 +148,26 @@ impl McpService {
                 save_with_omp()
             }
         };
+        let save_with_codebuddy = || {
+            if server.apps.codebuddy || prev_apps.codebuddy {
+                mcp::codebuddy::sync_and_commit(
+                    &server.id,
+                    server.apps.codebuddy.then_some(&server.server),
+                    save_with_workbuddy,
+                )
+            } else {
+                save_with_workbuddy()
+            }
+        };
         let save_with_dsh = || {
             if server.apps.dsh || prev_apps.dsh {
                 mcp::dsh::sync_and_commit(
                     &server.id,
                     server.apps.dsh.then_some(&server.server),
-                    save_with_workbuddy,
+                    save_with_codebuddy,
                 )
             } else {
-                save_with_workbuddy()
+                save_with_codebuddy()
             }
         };
         let save_with_kimi = || {
@@ -234,11 +246,18 @@ impl McpService {
                     delete_with_copilot()
                 }
             };
-            let delete_with_dsh = || {
-                if server.apps.dsh {
-                    mcp::dsh::sync_and_commit(id, None, delete_with_workbuddy)
+            let delete_with_codebuddy = || {
+                if server.apps.codebuddy {
+                    mcp::codebuddy::sync_and_commit(id, None, delete_with_workbuddy)
                 } else {
                     delete_with_workbuddy()
+                }
+            };
+            let delete_with_dsh = || {
+                if server.apps.dsh {
+                    mcp::dsh::sync_and_commit(id, None, delete_with_codebuddy)
+                } else {
+                    delete_with_codebuddy()
                 }
             };
             let delete_with_kimi = || {
@@ -343,6 +362,8 @@ impl McpService {
                     mcp::copilot::sync_and_commit(server_id, spec, commit)?;
                 } else if app == AppType::WorkBuddy {
                     mcp::workbuddy::sync_and_commit(server_id, spec, commit)?;
+                } else if app == AppType::Codebuddy {
+                    mcp::codebuddy::sync_and_commit(server_id, spec, commit)?;
                 } else if app == AppType::Agy {
                     mcp::agy::sync_and_commit(
                         server_id,
@@ -431,6 +452,7 @@ impl McpService {
             AppType::Agy => mcp::agy::sync(&server.id, Some(&server.server))?,
             AppType::Copilot => mcp::copilot::sync(&server.id, Some(&server.server))?,
             AppType::WorkBuddy => mcp::workbuddy::sync(&server.id, Some(&server.server))?,
+            AppType::Codebuddy => mcp::codebuddy::sync(&server.id, Some(&server.server))?,
             AppType::Omp => mcp::omp::sync_single_server_to_omp(&server.id, &server.server)?,
             AppType::ClaudeDesktop => {
                 // C-Phase0：claude-desktop 运行时尚未实现，跳过 MCP 同步
@@ -482,6 +504,7 @@ impl McpService {
             AppType::Agy => mcp::agy::sync(id, None)?,
             AppType::Copilot => mcp::copilot::sync(id, None)?,
             AppType::WorkBuddy => mcp::workbuddy::sync(id, None)?,
+            AppType::Codebuddy => mcp::codebuddy::sync(id, None)?,
             AppType::Omp => mcp::omp::remove_server_from_omp(id)?,
             AppType::ClaudeDesktop => {
                 // C-Phase0：claude-desktop 运行时尚未实现，跳过 MCP 移除
@@ -615,6 +638,7 @@ impl McpService {
             AppType::Omp => return mcp::omp::import(state),
             AppType::Copilot => return mcp::copilot::import(state),
             AppType::WorkBuddy => return mcp::workbuddy::import(state),
+            AppType::Codebuddy => return mcp::codebuddy::import(state),
             // Web 后端还没有 Hermes 的 MCP 同步（见 `sync_server_to_app`），不导入。
             AppType::ClaudeDesktop | AppType::OpenClaw | AppType::Hermes => return Ok(0),
         };
@@ -642,6 +666,7 @@ impl McpService {
             AppType::Kimi,
             AppType::Dsh,
             AppType::WorkBuddy,
+            AppType::Codebuddy,
             AppType::Agy,
             AppType::Omp,
             AppType::Copilot,

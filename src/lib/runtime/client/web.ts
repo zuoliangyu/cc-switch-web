@@ -1136,6 +1136,27 @@ export const workbuddyWeb = {
   configStatus: <T>() => requestJson<T>("/api/workbuddy/config-status"),
 };
 
+/**
+ * CodeBuddy 官方账号（`/api/auth/codebuddy/*`，账号副本、CodeBuddy 凭据文件与登录终端都在服务端
+ * 这台机器上）；列表、终端登录、切换、删除走通用 `/api/auth/*`（provider `codebuddy_oauth`）。
+ */
+export const codebuddyWeb = {
+  live: <T>() => requestJson<T>("/api/auth/codebuddy/live"),
+  importCurrent: <T>() =>
+    requestWithBody<T>("/api/auth/codebuddy/import-current", "POST"),
+  openLoginTerminal: <T>() =>
+    requestWithBody<T>("/api/auth/codebuddy/open-login-terminal", "POST"),
+  switchProvider: <T>(providerId: string) =>
+    requestWithBody<T>("/api/auth/codebuddy/switch-provider", "POST", {
+      providerId,
+    }),
+  quota: <T>(accountId: string, lang: string, force: boolean) =>
+    requestJson<T>(
+      `/api/auth/codebuddy/quota?accountId=${encodeURIComponent(accountId)}&lang=${encodeURIComponent(lang)}&force=${force ? "true" : "false"}`,
+    ),
+  configStatus: <T>() => requestJson<T>("/api/codebuddy/config-status"),
+};
+
 /** Claude Code 官方订阅账号（`/api/auth/claude/*`）；加号、列表、删号走通用 `/api/auth/*` */
 export const claudeAccountWeb = {
   submitPaste: <T>(flowId: string, pasted: string) =>

@@ -435,6 +435,41 @@ export function useAgyAccountLastQuota(accountId: string, enabled = true) {
   });
 }
 
+let codebuddyForceRefreshEpoch = 0;
+
+/** 授权中心「全部刷新」时调用：让下一次 CodeBuddy 额度重查同样跳过后端 5 分钟缓存。 */
+export function markCodebuddyQuotaForceRefresh() {
+  codebuddyForceRefreshEpoch += 1;
+}
+
+/**
+ * CodeBuddy 账号的套餐与积分（按授权中心账号 ID，用该账号副本里的令牌只读查询）。
+ * 后端 5 分钟内走缓存；`refresh()` 与授权中心「全部刷新」会跳过缓存重查。
+ * Web 还没有「自动查询额度」开关（上游 9d464634），打开就查；开关合入后在这里接门控。
+ */
+export function useCodebuddyAccountQuota(accountId: string, lang: string) {
+  const force = useRef(false);
+  const seenForceEpoch = useRef(codebuddyForceRefreshEpoch);
+  const query = useQuery({
+    queryKey: ["codebuddy_oauth", "quota", accountId, lang],
+    queryFn: () => {
+      const skipCache =
+        force.current || seenForceEpoch.current !== codebuddyForceRefreshEpoch;
+      force.current = false;
+      seenForceEpoch.current = codebuddyForceRefreshEpoch;
+      return authApi.codebuddyAccountQuota(accountId, lang, skipCache);
+    },
+    staleTime: REFETCH_INTERVAL,
+    refetchOnWindowFocus: false,
+    retry: 1,
+  });
+  const refresh = () => {
+    force.current = true;
+    return query.refetch();
+  };
+  return { ...query, refresh };
+}
+
 /**
  * 绑了账号的 Claude 官方卡额度（按账号查）：在用的号读默认登录，没在用的读它自己的账号目录。
  * 令牌过期时后端会在那个目录里跑一次 `claude -p /usage`（Claude Code 自己刷新），可能要几秒。

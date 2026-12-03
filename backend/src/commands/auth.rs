@@ -12,6 +12,7 @@ const AUTH_PROVIDER_CODEX_OAUTH: &str = "codex_oauth";
 const AUTH_PROVIDER_XAI_OAUTH: &str = "xai_oauth";
 const AUTH_PROVIDER_AGY_OAUTH: &str = "agy_oauth";
 const AUTH_PROVIDER_WORKBUDDY_ACCOUNT: &str = "workbuddy_account";
+const AUTH_PROVIDER_CODEBUDDY_OAUTH: &str = "codebuddy_oauth";
 const AUTH_PROVIDER_CLAUDE_OFFICIAL: &str = "claude_official";
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -66,6 +67,7 @@ fn ensure_auth_provider(auth_provider: &str) -> Result<&str, String> {
         AUTH_PROVIDER_XAI_OAUTH => Ok(AUTH_PROVIDER_XAI_OAUTH),
         AUTH_PROVIDER_AGY_OAUTH => Ok(AUTH_PROVIDER_AGY_OAUTH),
         AUTH_PROVIDER_WORKBUDDY_ACCOUNT => Ok(AUTH_PROVIDER_WORKBUDDY_ACCOUNT),
+        AUTH_PROVIDER_CODEBUDDY_OAUTH => Ok(AUTH_PROVIDER_CODEBUDDY_OAUTH),
         AUTH_PROVIDER_CLAUDE_OFFICIAL => Ok(AUTH_PROVIDER_CLAUDE_OFFICIAL),
         _ => Err(format!("Unsupported auth provider: {auth_provider}")),
     }
@@ -161,6 +163,29 @@ pub(crate) fn map_workbuddy_account(
 
 fn workbuddy_login_unsupported() -> String {
     "WorkBuddy accounts are added from the desktop app's current sign-in".to_string()
+}
+
+/// CodeBuddy 账号：`github_domain` 放 `auth.domain`（国内版 / 国际版），`requires_reauth` 表示
+/// refresh token 已过期。
+pub(crate) fn map_codebuddy_account(
+    account: crate::services::codebuddy_account::CodebuddyAccount,
+    current_account_id: Option<&str>,
+) -> ManagedAuthAccount {
+    ManagedAuthAccount {
+        is_default: current_account_id == Some(account.id.as_str()),
+        login: account.label(),
+        avatar_url: None,
+        authenticated_at: account.authenticated_at,
+        github_domain: account.domain.clone().unwrap_or_default(),
+        reauth_required: false,
+        requires_reauth: account.expired,
+        login_expires_at: None,
+        plan: None,
+        rate_limit_tier: None,
+        account_kind: None,
+        provider: AUTH_PROVIDER_CODEBUDDY_OAUTH.to_string(),
+        id: account.id,
+    }
 }
 
 /// Claude 官方账号没有「默认账号」：用哪个号由绑定它的官方卡决定。
@@ -288,6 +313,29 @@ pub(crate) async fn auth_start_login_internal(
             })
         }
         AUTH_PROVIDER_WORKBUDDY_ACCOUNT => Err(workbuddy_login_unsupported()),
+        // 终端登录：在服务端这台机器上打开终端跑 `codebuddy`，凭据文件变了就收录。已经登着号时
+        // 先写登出标记，CLI 才会直接进登录界面（见 `CodebuddyAccountManager::start_login`）。
+        // 重新登录就是普通的终端登录：收录时按 uid + 站点覆盖旧副本，所以 target_account_id
+        // 不需要单独处理。既没有用户码也没有授权页，device_code 放这次登录的 id。
+        AUTH_PROVIDER_CODEBUDDY_OAUTH => {
+            let manager = crate::commands::codebuddy_account_manager();
+            let start = manager.start_login().await.map_err(|e| e.to_string())?;
+            if let Err(error) = crate::commands::open_codebuddy_login_terminal().await {
+                // 终端没打开：把刚写的登出标记收回去，原来的登录不受影响
+                if let Err(restore) = manager.cancel_login(&start.flow_id).await {
+                    log::warn!("[CodebuddyAccount] 终端打开失败后恢复原登录失败: {restore}");
+                }
+                return Err(error);
+            }
+            Ok(ManagedAuthDeviceCodeResponse {
+                provider: auth_provider.to_string(),
+                device_code: start.flow_id,
+                user_code: String::new(),
+                verification_uri: String::new(),
+                expires_in: start.expires_in,
+                interval: 2,
+            })
+        }
         _ => unreachable!(),
     }
 }
@@ -366,6 +414,22 @@ pub(crate) async fn auth_poll_for_account_internal(
             Ok(Some(map_agy_account(account, current.as_deref())))
         }
         AUTH_PROVIDER_WORKBUDDY_ACCOUNT => Err(workbuddy_login_unsupported()),
+        AUTH_PROVIDER_CODEBUDDY_OAUTH => {
+            let manager = crate::commands::codebuddy_account_manager();
+            let Some(account) = manager
+                .poll_login(device_code)
+                .await
+                .map_err(|e| e.to_string())?
+            else {
+                return Ok(None);
+            };
+            let current = manager
+                .status()
+                .await
+                .ok()
+                .and_then(|status| status.current_account_id);
+            Ok(Some(map_codebuddy_account(account, current.as_deref())))
+        }
         AUTH_PROVIDER_CLAUDE_OFFICIAL => {
             let account = crate::commands::claude_account_manager()
                 .poll_login(device_code)
@@ -401,6 +465,13 @@ pub(crate) async fn auth_cancel_login_internal(
         return Ok(crate::commands::claude_account_manager()
             .cancel_login(device_code)
             .await);
+    }
+    // 放弃 CodeBuddy 登录：开始时为了让 CLI 进登录界面写的登出标记也删掉，原来的登录回来
+    if auth_provider == AUTH_PROVIDER_CODEBUDDY_OAUTH {
+        return crate::commands::codebuddy_account_manager()
+            .cancel_login(device_code)
+            .await
+            .map_err(|e| e.to_string());
     }
     if auth_provider != AUTH_PROVIDER_CODEX_OAUTH {
         return Err("Login cancellation is only supported for Codex OAuth".to_string());
@@ -469,6 +540,18 @@ pub(crate) async fn auth_list_accounts_internal(
                 .accounts
                 .into_iter()
                 .map(|account| map_workbuddy_account(account, current.as_deref()))
+                .collect())
+        }
+        AUTH_PROVIDER_CODEBUDDY_OAUTH => {
+            let status = crate::commands::codebuddy_account_manager()
+                .status()
+                .await
+                .map_err(|e| e.to_string())?;
+            let current = status.current_account_id;
+            Ok(status
+                .accounts
+                .into_iter()
+                .map(|account| map_codebuddy_account(account, current.as_deref()))
                 .collect())
         }
         AUTH_PROVIDER_CLAUDE_OFFICIAL => Ok(crate::commands::claude_account_manager()
@@ -576,6 +659,25 @@ pub(crate) async fn auth_get_status_internal(
                     .collect(),
             })
         }
+        // 「默认账号」在这里是 CodeBuddy 当前登录的那个号
+        AUTH_PROVIDER_CODEBUDDY_OAUTH => {
+            let status = crate::commands::codebuddy_account_manager()
+                .status()
+                .await
+                .map_err(|e| e.to_string())?;
+            let current = status.current_account_id;
+            Ok(ManagedAuthStatus {
+                provider: auth_provider.to_string(),
+                authenticated: !status.accounts.is_empty(),
+                default_account_id: current.clone(),
+                migration_error: None,
+                accounts: status
+                    .accounts
+                    .into_iter()
+                    .map(|account| map_codebuddy_account(account, current.as_deref()))
+                    .collect(),
+            })
+        }
         AUTH_PROVIDER_CLAUDE_OFFICIAL => {
             let accounts = crate::commands::claude_account_manager().list().await;
             Ok(ManagedAuthStatus {
@@ -648,6 +750,11 @@ pub(crate) async fn auth_remove_account_internal(
             let account_id = account_id.to_string();
             run_workbuddy(move |manager| manager.remove(&account_id)).await
         }
+        // 只删 CC Switch 里的副本，不替 CodeBuddy 登出
+        AUTH_PROVIDER_CODEBUDDY_OAUTH => crate::commands::codebuddy_account_manager()
+            .remove(account_id)
+            .await
+            .map_err(|e| e.to_string()),
         // 删目录和钥匙串条目（不吊销、不登出）；正在用它的官方卡退回默认登录
         AUTH_PROVIDER_CLAUDE_OFFICIAL => {
             crate::commands::claude_account_manager()
@@ -704,6 +811,11 @@ pub(crate) async fn auth_set_default_account_internal(
             let account_id = account_id.to_string();
             run_workbuddy(move |manager| manager.switch_to(&account_id)).await
         }
+        // 切 CodeBuddy 的全局登录（写凭据文件，运行中的 CLI 会自己换号）
+        AUTH_PROVIDER_CODEBUDDY_OAUTH => crate::commands::codebuddy_account_manager()
+            .switch_to(account_id)
+            .await
+            .map_err(|e| e.to_string()),
         AUTH_PROVIDER_CLAUDE_OFFICIAL => {
             let _ = account_id;
             Err("Claude accounts are used through the official provider card bound to them".into())
@@ -759,6 +871,8 @@ pub(crate) async fn auth_logout_internal(
             .map_err(|e| e.to_string()),
         // WorkBuddy 账号只能逐个删除，没有「删除全部」
         AUTH_PROVIDER_WORKBUDDY_ACCOUNT => Err("WorkBuddy 账号请逐个删除".to_string()),
+        // CodeBuddy 账号只能逐个删除，没有「删除全部」
+        AUTH_PROVIDER_CODEBUDDY_OAUTH => Err("CodeBuddy 账号请逐个删除".to_string()),
         AUTH_PROVIDER_CLAUDE_OFFICIAL => {
             crate::commands::claude_account_manager()
                 .remove_all()

@@ -9,6 +9,7 @@ import {
   type WorkBuddyModel,
 } from "@/config/workbuddyProviderPresets";
 import type { KimiProviderConfig } from "@/config/kimiProviderPresets";
+import type { CodebuddyModelConfig } from "@/config/codebuddyProviderPresets";
 import {
   PI_THINKING_LEVELS,
   type PiThinkingLevelMap,
@@ -82,6 +83,26 @@ export function fillOpenClawModel(
   if (!model.cost && metadata.cost) {
     next.cost = { ...metadata.cost };
   }
+  return next;
+}
+
+/**
+ * CodeBuddy models.json 的一条模型：上下文窗口当作最大输入，空着的 token 上限才补；
+ * 图片输入和推理只往「支持」方向补。
+ */
+export function fillCodebuddyModel(
+  model: CodebuddyModelConfig,
+  metadata: KnownModelMetadata,
+): CodebuddyModelConfig {
+  const next = { ...model };
+  if (isBlank(model.maxInputTokens) && metadata.contextWindow) {
+    next.maxInputTokens = metadata.contextWindow;
+  }
+  if (isBlank(model.maxOutputTokens) && metadata.maxOutputTokens) {
+    next.maxOutputTokens = metadata.maxOutputTokens;
+  }
+  if (metadata.inputModalities?.includes("image")) next.supportsImages = true;
+  if (metadata.reasoning === true) next.supportsReasoning = true;
   return next;
 }
 

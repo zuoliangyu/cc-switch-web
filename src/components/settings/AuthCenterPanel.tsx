@@ -13,6 +13,7 @@ import { ClaudeOfficialSection } from "@/components/providers/forms/ClaudeOffici
 import { WorkBuddyAccountSection } from "@/components/settings/auth/WorkBuddyAccountSection";
 import { ToggleCard } from "@/components/settings/auth/ToggleCard";
 import { AutoQuotaToggle } from "@/components/settings/auth/AutoQuotaToggle";
+import { CodebuddyAccountSection } from "@/components/providers/forms/CodebuddyAccountSection";
 import { useAuthOpenBrowser, writeAuthOpenBrowser } from "@/lib/authLoginLink";
 import type { AuthCenterTarget } from "@/lib/api";
 import type { AppId } from "@/lib/api/types";
@@ -129,6 +130,12 @@ const AUTH_CARDS: readonly AuthCard[] = [
     target: "workbuddy_account",
     apps: ["workbuddy"],
     render: (helpSide) => <WorkBuddyAccountSection helpSide={helpSide} />,
+  },
+  {
+    // CodeBuddy：在服务端这台机器的终端里登录 CLI，收录凭据文件的副本再切换
+    target: "codebuddy_oauth",
+    apps: ["codebuddy"],
+    render: (helpSide) => <CodebuddyAccountSection helpSide={helpSide} />,
   },
 ];
 

@@ -7,6 +7,7 @@ mod auto_launch;
 mod claude_desktop_config;
 mod claude_mcp;
 mod claude_plugin;
+mod codebuddy_config;
 mod codex_config;
 // 写回与同名路径接口随 8641cd1d 的会话管理、历史迁移部分接入（批次 5a）
 mod codex_history_migration;

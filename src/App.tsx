@@ -348,6 +348,7 @@ function App() {
     omp: true,
     copilot: true,
     workbuddy: true,
+    codebuddy: true,
   };
 
   // 默认打开的应用跟应用页拖出来的顺序走
@@ -721,6 +722,10 @@ function App() {
   };
 
   const handleDuplicateProvider = async (provider: Provider) => {
+    // CodeBuddy's provider key is the model id sent upstream and is locked in
+    // the editor, so a "-copy" key would be an unusable model. Cards hide the
+    // action; this guards any other caller.
+    if (activeApp === "codebuddy") return;
     if (
       activeApp === "opencode" &&
       provider.category !== "omo" &&
@@ -1260,6 +1265,7 @@ function App() {
               activeApp !== "mcode" &&
               activeApp !== "dsh" &&
               activeApp !== "workbuddy" &&
+              activeApp !== "codebuddy" &&
               (settingsData?.showProfileSwitcher ?? false) && (
                 <div className="flex shrink-0 items-center">
                   <ProfileSwitcher activeApp={activeApp} />

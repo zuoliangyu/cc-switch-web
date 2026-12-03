@@ -236,6 +236,12 @@ impl StreamCheckService {
                 "WorkBuddy providers do not support stream checks".to_string(),
             ));
         }
+        // CodeBuddy 同样由 CLI 自己直连模型（前端 supportsConnectivityCheck 也排除了它）。
+        if matches!(app_type, AppType::Codebuddy) {
+            return Err(AppError::InvalidInput(
+                "CodeBuddy providers do not support stream checks".to_string(),
+            ));
+        }
 
         if matches!(
             app_type,
@@ -367,6 +373,9 @@ impl StreamCheckService {
             }
             AppType::WorkBuddy => {
                 unreachable!("WorkBuddy 在入口处已拒绝")
+            }
+            AppType::Codebuddy => {
+                unreachable!("CodeBuddy 在入口处已拒绝")
             }
             AppType::Copilot => {
                 unreachable!("Copilot CLI 已通过 check_once_without_adapter 处理")
@@ -1540,7 +1549,8 @@ impl StreamCheckService {
             | AppType::Kimi
             | AppType::Dsh
             | AppType::Omp
-            | AppType::WorkBuddy => {
+            | AppType::WorkBuddy
+            | AppType::Codebuddy => {
                 Self::extract_openclaw_model(provider).unwrap_or_else(|| config.codex_model.clone())
             }
         }

@@ -1451,6 +1451,76 @@ async fn workbuddy_config_status() -> Json<crate::commands::WorkBuddyConfigStatu
     Json(crate::commands::workbuddy_config_status_internal())
 }
 
+/// CodeBuddy 官方账号：账号副本、CodeBuddy 凭据文件和登录终端都在服务端这台机器上（列表、
+/// 终端登录、切换、删除走通用的 `/api/auth/*`，provider id `codebuddy_oauth`）。
+async fn codebuddy_account_live(
+) -> Result<Json<crate::services::codebuddy_account::CodebuddyLiveSummary>, ApiError> {
+    crate::commands::codebuddy_account_live_internal()
+        .await
+        .map(Json)
+        .map_err(ApiError::internal)
+}
+
+async fn codebuddy_account_import_current(
+) -> Result<Json<crate::commands::ManagedAuthAccount>, ApiError> {
+    crate::commands::codebuddy_account_import_current_internal()
+        .await
+        .map(Json)
+        .map_err(ApiError::bad_request)
+}
+
+/// 登录等待中「重新打开终端」（在服务端这台机器上）。
+async fn codebuddy_account_open_login_terminal() -> Result<Json<()>, ApiError> {
+    crate::commands::codebuddy_account_open_login_terminal_internal()
+        .await
+        .map(Json)
+        .map_err(ApiError::bad_request)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CodebuddySwitchProviderRequest {
+    provider_id: String,
+}
+
+/// 供应商列表里 CodeBuddy 官方登录卡的「添加」：切到卡片绑定的账号，返回账号 ID。
+async fn codebuddy_account_switch_provider(
+    State(state): State<WebApiState>,
+    Json(payload): Json<CodebuddySwitchProviderRequest>,
+) -> Result<Json<String>, ApiError> {
+    crate::commands::codebuddy_account_switch_provider_internal(
+        state.app_state.as_ref(),
+        payload.provider_id,
+    )
+    .await
+    .map(Json)
+    .map_err(ApiError::bad_request)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CodebuddyQuotaQuery {
+    account_id: String,
+    #[serde(default)]
+    lang: Option<String>,
+    #[serde(default)]
+    force: Option<bool>,
+}
+
+async fn codebuddy_account_quota(
+    Query(query): Query<CodebuddyQuotaQuery>,
+) -> Result<Json<crate::services::codebuddy_account::CodebuddyQuota>, ApiError> {
+    crate::commands::codebuddy_account_quota_internal(query.account_id, query.lang, query.force)
+        .await
+        .map(Json)
+        .map_err(ApiError::internal)
+}
+
+/// 「应用」页 CodeBuddy 行的接入状态（服务端这台机器上有没有 models.json / settings.json）。
+async fn codebuddy_config_status() -> Json<crate::commands::CodebuddyConfigStatus> {
+    Json(crate::commands::codebuddy_config_status_internal())
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct AgyModelsRequest {
@@ -5444,6 +5514,8 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
     }
     crate::services::webdav_auto_sync::start_worker(app_state.db.clone());
     crate::services::session_usage::start_background_sync_worker(app_state.db.clone());
+    // CodeBuddy 官方账号：上次退出时终端登录没登完，恢复原来的登录（上游在 Tauri setup 里做）
+    crate::commands::init_codebuddy_account_manager();
     let db_for_codex_history_migration = app_state.db.clone();
     tokio::task::spawn_blocking(move || {
         match crate::codex_history_migration::maybe_migrate_codex_third_party_history_provider_bucket() {
@@ -5683,6 +5755,21 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
         .route("/api/auth/workbuddy/quota", get(workbuddy_account_quota))
         .route("/api/workbuddy/model-owners", get(workbuddy_model_owners))
         .route("/api/workbuddy/config-status", get(workbuddy_config_status))
+        .route("/api/auth/codebuddy/live", get(codebuddy_account_live))
+        .route(
+            "/api/auth/codebuddy/import-current",
+            post(codebuddy_account_import_current),
+        )
+        .route(
+            "/api/auth/codebuddy/open-login-terminal",
+            post(codebuddy_account_open_login_terminal),
+        )
+        .route(
+            "/api/auth/codebuddy/switch-provider",
+            post(codebuddy_account_switch_provider),
+        )
+        .route("/api/auth/codebuddy/quota", get(codebuddy_account_quota))
+        .route("/api/codebuddy/config-status", get(codebuddy_config_status))
         .route("/api/providers/agy/models", post(get_agy_models))
         .route("/api/auth/kimi/status", get(kimi_oauth_status))
         .route("/api/auth/kimi/start", post(kimi_oauth_start))

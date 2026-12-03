@@ -238,6 +238,18 @@ export const APP_SPECS = {
     piFamily: false,
     officialSubscription: false,
   },
+  codebuddy: {
+    localProxy: false,
+    routeMode: false,
+    stack: false,
+    additive: true,
+    skills: true,
+    mcp: true,
+    plugins: false,
+    managedAccount: true,
+    piFamily: false,
+    officialSubscription: false,
+  },
 } as const satisfies Record<AppId, AppCaps>;
 
 /** `APP_SPECS` 里 `cap` 为 true 的应用 ID */

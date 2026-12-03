@@ -20,6 +20,7 @@ const SESSION_PROVIDER_APPS: Record<string, AppId> = {
   "Antigravity (Session)": "agy",
   "Copilot CLI (Session)": "copilot",
   "WorkBuddy (Session)": "workbuddy",
+  "CodeBuddy (Session)": "codebuddy",
   "DeepSeek Harness (Session)": "dsh",
 };
 

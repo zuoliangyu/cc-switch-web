@@ -109,6 +109,7 @@ export function SkillImportDialog({
               agy: chosen.has("agy"),
               copilot: chosen.has("copilot"),
               workbuddy: chosen.has("workbuddy"),
+              codebuddy: chosen.has("codebuddy"),
             },
           };
         }),

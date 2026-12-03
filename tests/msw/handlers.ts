@@ -392,6 +392,15 @@ export const handlers = [
   http.post(`${RUNTIME_ENDPOINT}/workbuddy_model_owners`, () =>
     success(getWorkBuddyModelOwners()),
   ),
+  // 授权中心的 CodeBuddy 分区一打开就读服务端的登录状态：默认没装 / 没登录
+  http.post(`${RUNTIME_ENDPOINT}/codebuddy_account_live`, () =>
+    success({
+      state: "none",
+      account_id: null,
+      label: null,
+      domain: null,
+    }),
+  ),
 
   http.post(`${RUNTIME_ENDPOINT}/get_workbuddy_config_status`, () =>
     success({ exists: false, path: "/home/mock/.workbuddy" }),

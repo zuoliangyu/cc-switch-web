@@ -1962,9 +1962,9 @@ fn migration_v21_to_v22_adds_usage_dimensions_and_keeps_web_input_semantics() {
     assert_usage_dimensions_upgraded(&conn);
 }
 
-/// Web v22 -> v23（上游 v24 -> v25）-> v24（WorkBuddy，上游 v25 -> v26）：mcp_servers、skills
-/// 补上 `enabled_copilot` 与 `enabled_workbuddy`，默认关，其余应用的开关原样保留；重复执行
-/// 迁移不改动已经打开的开关。
+/// Web v22 -> v23（上游 v24 -> v25）-> v24（WorkBuddy，上游 v25 -> v26）-> v25（CodeBuddy，
+/// 上游 v27 -> v28）：mcp_servers、skills 补上 `enabled_copilot`、`enabled_workbuddy` 与
+/// `enabled_codebuddy`，默认关，其余应用的开关原样保留；重复执行迁移不改动已经打开的开关。
 #[test]
 fn migration_from_v22_adds_copilot_and_workbuddy_flags_without_changing_dsh_state() {
     let conn = Connection::open_in_memory().expect("open memory db");
@@ -1974,6 +1974,8 @@ fn migration_from_v22_adds_copilot_and_workbuddy_flags_without_changing_dsh_stat
          ALTER TABLE skills DROP COLUMN enabled_copilot;
          ALTER TABLE mcp_servers DROP COLUMN enabled_workbuddy;
          ALTER TABLE skills DROP COLUMN enabled_workbuddy;
+         ALTER TABLE mcp_servers DROP COLUMN enabled_codebuddy;
+         ALTER TABLE skills DROP COLUMN enabled_codebuddy;
          INSERT INTO mcp_servers (id, name, server_config, enabled_dsh)
          VALUES ('shared', 'Shared MCP', '{}', 1);
          INSERT INTO skills (id, name, directory, enabled_dsh)
@@ -1983,17 +1985,19 @@ fn migration_from_v22_adds_copilot_and_workbuddy_flags_without_changing_dsh_stat
     Database::set_user_version(&conn, 22).expect("set user_version=22");
 
     Database::apply_schema_migrations_on_conn(&conn).expect("upgrade v22 database");
-    assert_eq!(Database::get_user_version(&conn).unwrap(), 24);
-    assert_eq!(SCHEMA_VERSION, 24);
+    assert_eq!(Database::get_user_version(&conn).unwrap(), 25);
+    assert_eq!(SCHEMA_VERSION, 25);
     for table in ["mcp_servers", "skills"] {
-        let flags: (bool, bool, bool) = conn
+        let flags: (bool, bool, bool, bool) = conn
             .query_row(
-                &format!("SELECT enabled_dsh, enabled_copilot, enabled_workbuddy FROM {table}"),
+                &format!(
+                    "SELECT enabled_dsh, enabled_copilot, enabled_workbuddy, enabled_codebuddy FROM {table}"
+                ),
                 [],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .expect("read migrated flags");
-        assert_eq!(flags, (true, false, false), "{table}");
+        assert_eq!(flags, (true, false, false, false), "{table}");
     }
 
     conn.execute("UPDATE skills SET enabled_copilot = 1", [])
@@ -2005,7 +2009,8 @@ fn migration_from_v22_adds_copilot_and_workbuddy_flags_without_changing_dsh_stat
         .unwrap());
 }
 
-/// 全新安装：先建表，再从 user_version=0 跑迁移，两张表都有 DSH、Copilot 与 WorkBuddy 的开关列。
+/// 全新安装：先建表，再从 user_version=0 跑迁移，两张表都有 DSH、Copilot、WorkBuddy 与
+/// CodeBuddy 的开关列。
 #[test]
 fn fresh_install_has_dsh_copilot_and_workbuddy_flags_at_current_version() {
     let conn = Connection::open_in_memory().expect("open memory db");
@@ -2013,7 +2018,12 @@ fn fresh_install_has_dsh_copilot_and_workbuddy_flags_at_current_version() {
     Database::apply_schema_migrations_on_conn(&conn).expect("apply migrations");
     assert_eq!(Database::get_user_version(&conn).unwrap(), SCHEMA_VERSION);
     for table in ["mcp_servers", "skills"] {
-        for column in ["enabled_dsh", "enabled_copilot", "enabled_workbuddy"] {
+        for column in [
+            "enabled_dsh",
+            "enabled_copilot",
+            "enabled_workbuddy",
+            "enabled_codebuddy",
+        ] {
             assert!(
                 Database::has_column(&conn, table, column).expect("inspect column"),
                 "{table}.{column} missing on fresh install"
@@ -2067,6 +2077,79 @@ fn workbuddy_flags_persist_independently_of_other_apps() {
     db.update_skill_apps("s", &apps).unwrap();
     let saved = &db.get_all_installed_skills().unwrap()["s"];
     assert!(saved.apps.workbuddy && !saved.apps.dsh && saved.apps.claude);
+}
+
+/// Web v24 -> v25（CodeBuddy，上游 e6fd4acc 的 v27 -> v28）：只补 `enabled_codebuddy`，默认关，
+/// 已有的 WorkBuddy 开关不变；已打开的 CodeBuddy 开关在重复迁移后仍保留，且与 WorkBuddy 各自读写。
+/// 上游另有「开发版 v27 补 GitLab 列」的用例，Web 版本链不同，不迁。
+#[test]
+fn migration_v24_to_v25_adds_codebuddy_flags_independently_of_workbuddy() {
+    let conn = Connection::open_in_memory().expect("open memory db");
+    Database::create_tables_on_conn(&conn).expect("create tables");
+    conn.execute_batch(
+        "ALTER TABLE mcp_servers DROP COLUMN enabled_codebuddy;
+         ALTER TABLE skills DROP COLUMN enabled_codebuddy;
+         INSERT INTO mcp_servers (id, name, server_config, enabled_workbuddy)
+         VALUES ('shared', 'Shared MCP', '{}', 1);
+         INSERT INTO skills (id, name, directory, enabled_workbuddy)
+         VALUES ('skill', 'Skill', 'skill', 1);",
+    )
+    .expect("rewind to v24 shape");
+    Database::set_user_version(&conn, 24).expect("set user_version=24");
+
+    Database::apply_schema_migrations_on_conn(&conn).expect("upgrade v24 database");
+    assert_eq!(Database::get_user_version(&conn).unwrap(), SCHEMA_VERSION);
+    for table in ["mcp_servers", "skills"] {
+        let flags: (bool, bool) = conn
+            .query_row(
+                &format!("SELECT enabled_workbuddy, enabled_codebuddy FROM {table}"),
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("read migrated flags");
+        assert_eq!(flags, (true, false), "{table}");
+        conn.execute(&format!("UPDATE {table} SET enabled_codebuddy = 1"), [])
+            .unwrap();
+    }
+
+    Database::set_user_version(&conn, 24).unwrap();
+    Database::apply_schema_migrations_on_conn(&conn).expect("re-run v24 -> v25");
+    for table in ["mcp_servers", "skills"] {
+        let enabled: bool = conn
+            .query_row(
+                &format!("SELECT enabled_codebuddy FROM {table}"),
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(enabled, "{table}");
+    }
+
+    let db = Database::memory().expect("memory db");
+    let server: crate::app_config::McpServer = serde_json::from_value(json!({
+        "id": "m", "name": "m", "server": {"command": "echo"},
+        "apps": {"codebuddy": true, "workbuddy": true}
+    }))
+    .unwrap();
+    db.save_mcp_server(&server).unwrap();
+    db.update_mcp_server_app_enabled("m", &AppType::Codebuddy, false)
+        .unwrap();
+    let saved = db.get_all_mcp_servers().unwrap();
+    assert!(!saved["m"].apps.codebuddy && saved["m"].apps.workbuddy);
+
+    let skill: crate::app_config::InstalledSkill = serde_json::from_value(json!({
+        "id": "s", "name": "s", "description": "", "directory": "s",
+        "apps": {"codebuddy": true}, "installedAt": 0
+    }))
+    .unwrap();
+    db.save_skill(&skill).unwrap();
+    let mut apps = db.get_installed_skill("s").unwrap().unwrap().apps;
+    assert!(apps.codebuddy && !apps.workbuddy);
+    apps.codebuddy = false;
+    apps.workbuddy = true;
+    db.update_skill_apps("s", &apps).unwrap();
+    let saved = &db.get_all_installed_skills().unwrap()["s"];
+    assert!(!saved.apps.codebuddy && saved.apps.workbuddy);
 }
 
 /// 桌面端快照（版本号被改写为 Web 当前版本、不再走迁移）缺 `enabled_copilot` 时由建表阶段补上，

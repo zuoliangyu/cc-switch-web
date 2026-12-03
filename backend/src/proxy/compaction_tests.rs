@@ -127,7 +127,7 @@ async fn opaque_retry_is_bounded_and_keeps_aggregation_state_neutral() {
             .forward_with_retry(
                 &AppType::Codex,
                 "/responses",
-                body,
+                super::forwarder::ForwardBody::from_value(body),
                 HeaderMap::new(),
                 Extensions::new(),
                 ctx.get_providers(),
@@ -254,7 +254,7 @@ async fn repeated_classifier_errors_stop_claude_requests_before_any_upstream_cal
                 .forward_with_retry(
                     &AppType::Claude,
                     "/v1/messages",
-                    body,
+                    super::forwarder::ForwardBody::from_value(body),
                     HeaderMap::new(),
                     Extensions::new(),
                     ctx.get_providers(),
@@ -341,7 +341,7 @@ async fn failed_request_reports_the_mapped_upstream_model() {
         .forward_with_retry(
             &AppType::Claude,
             "/v1/messages",
-            body,
+            super::forwarder::ForwardBody::from_value(body),
             HeaderMap::new(),
             Extensions::new(),
             ctx.get_providers(),

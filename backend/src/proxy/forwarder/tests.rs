@@ -1923,8 +1923,8 @@ fn copilot_request_detection_ignores_legacy_env_url() {
     }
 }
 
-/// 上游 fcff029c：首次发送交出正文，出错后同一家的整流器共用一份按需重建的正文。Web 从
-/// `forward_with_retry` 持有的客户端正文重建（上游从原始字节重新解析）。
+/// 上游 fcff029c：首次发送交出正文，出错后同一家的整流器共用一份按需重建的正文（从客户端
+/// 原始字节重新解析）。
 #[test]
 fn retry_body_prepares_one_shared_replay_without_touching_the_client_body() {
     let state = crate::proxy::server::ProxyState::for_test(Arc::new(
@@ -1953,13 +1953,48 @@ fn retry_body_prepares_one_shared_replay_without_touching_the_client_body() {
         "model": "m",
         "messages": [{ "role": "user", "content": "hi" }]
     });
+    let body = ForwardBody::from_value(original.clone());
 
-    let mut retry = RetryBody::new(&forwarder, &original, &provider);
-    assert_eq!(*retry.get(), original);
-    retry.get()["messages"][0]["content"] = json!("rectified");
-    // 后面的整流器看得到前面的改写；客户端正文不动，下一家仍从原文准备。
-    assert_eq!(retry.get()["messages"][0]["content"], "rectified");
-    assert_eq!(original["messages"][0]["content"], "hi");
+    let mut retry = RetryBody::new(&forwarder, &body, &provider);
+    assert_eq!(*retry.get().unwrap(), original);
+    retry.get().unwrap()["messages"][0]["content"] = json!("rectified");
+    // 后面的整流器看得到前面的改写，而且共用一份重建（只解析一次）；客户端正文不动，
+    // 下一家仍从原文准备。
+    assert_eq!(retry.get().unwrap()["messages"][0]["content"], "rectified");
+    assert_eq!(
+        body.replay_count.load(std::sync::atomic::Ordering::Relaxed),
+        1
+    );
+    assert_eq!(body.replay().unwrap(), original);
+}
+
+/// 上游 fcff029c：首次发送直接拿走 handler 解析好的正文（不复制），之后从原始字节重建，
+/// 并带回 handler 转发前改过的 `model`（Stack 解析）。
+#[test]
+fn owned_attempt_moves_history_and_replay_restores_the_resolved_model() {
+    let original = json!({"model": "stack-alias", "messages": [{"role":"user", "content": "x".repeat(1024 * 1024)}]});
+    let bytes = Bytes::from(serde_json::to_vec(&original).unwrap());
+    let mut resolved = original.clone();
+    resolved["model"] = json!("upstream-model");
+    let pointer = resolved["messages"][0]["content"]
+        .as_str()
+        .unwrap()
+        .as_ptr();
+    let mut replay = ForwardBody::from_parsed(resolved, bytes);
+    let mut first = replay.next().unwrap();
+    assert_eq!(
+        first["messages"][0]["content"].as_str().unwrap().as_ptr(),
+        pointer,
+        "the first attempt must take the original allocation"
+    );
+    first["messages"][0]["content"] = json!("rewritten for the first provider");
+    first["model"] = json!("provider-specific-model");
+    let retried = replay.next().unwrap();
+    assert_eq!(retried["model"], "upstream-model");
+    assert_eq!(retried["messages"], original["messages"]);
+    let mut empty = ForwardBody::from_parsed(Value::Null, Bytes::new());
+    assert_eq!(empty.next().unwrap(), Value::Null);
+    assert_eq!(empty.next().unwrap(), Value::Null);
 }
 
 /// `OutboundHeaderPlan` 从 `forward()` 抽出（上游 3493be84）后行为不变：托管头在客户端
@@ -2057,6 +2092,49 @@ fn outbound_header_plan_drops_client_copilot_fingerprint_headers() {
     assert!(built.get("anthropic-version").is_none());
 }
 
+/// 上游 03a0f966：Claude 转 OpenAI / Gemini 格式时不把 Anthropic 专有头发给非 Anthropic
+/// 上游——客户端的 `anthropic-beta` / `anthropic-version` 都丢掉，也不补默认值。
+#[test]
+fn outbound_header_plan_drops_anthropic_headers_for_non_anthropic_formats() {
+    let mut headers = HeaderMap::new();
+    headers.insert("anthropic-beta", HeaderValue::from_static("tools-2024"));
+    headers.insert("anthropic-version", HeaderValue::from_static("2023-01-01"));
+    headers.insert("x-custom", HeaderValue::from_static("kept"));
+    let auth = [(
+        http::HeaderName::from_static("authorization"),
+        http::HeaderValue::from_static("Bearer upstream"),
+    )];
+    let plan = |send_anthropic: bool| OutboundHeaderPlan {
+        upstream_host: None,
+        auth_headers: &auth,
+        codex_official_auth_passthrough: false,
+        codex_impersonate_claude_code: false,
+        codex_responses_to_anthropic: false,
+        codex_responses_to_chat: false,
+        codex_stack_request: false,
+        codex_unmanaged_upstream: false,
+        endpoint: "/v1/messages",
+        force_identity_encoding: true,
+        is_copilot: false,
+        custom_user_agent: None,
+        opencode_fallback_user_agent: None,
+        anthropic_beta_value: anthropic_beta_value(&headers, send_anthropic, false, false),
+        should_send_anthropic_headers: send_anthropic,
+    };
+
+    let openai = plan(false).build(&headers);
+    assert!(openai.get("anthropic-beta").is_none());
+    assert!(openai.get("anthropic-version").is_none());
+    assert_eq!(openai["x-custom"], "kept");
+
+    let anthropic = plan(true).build(&headers);
+    assert_eq!(
+        anthropic["anthropic-beta"],
+        "claude-code-20250219,tools-2024"
+    );
+    assert_eq!(anthropic["anthropic-version"], "2023-01-01");
+}
+
 #[test]
 fn upstream_header_timeout_uses_first_byte_timeout_only_for_streaming() {
     use std::time::Duration;
@@ -2126,4 +2204,356 @@ async fn streaming_header_wait_uses_first_byte_timeout_on_hyper_path() {
     );
     // 不 join：服务端连接可能仍被客户端连接池保活，有界等待结束后线程自行退出。
     drop(server);
+}
+
+fn timeout_test_forwarder(
+    non_streaming_timeout_secs: u64,
+    streaming_first_byte_timeout_secs: u64,
+) -> RequestForwarder {
+    let state = crate::proxy::server::ProxyState::for_test(Arc::new(
+        crate::database::Database::memory().expect("memory db"),
+    ));
+    RequestForwarder::new(
+        state.provider_router.clone(),
+        non_streaming_timeout_secs,
+        state.status.clone(),
+        state.current_providers.clone(),
+        state.gemini_shadow.clone(),
+        state.failover_manager.clone(),
+        state.copilot_auth_state.clone(),
+        state.codex_oauth_state.clone(),
+        state.xai_oauth_state.clone(),
+        String::new(),
+        "session".to_string(),
+        false,
+        streaming_first_byte_timeout_secs,
+        0,
+        RectifierConfig::default(),
+        OptimizerConfig::default(),
+    )
+}
+
+// 上游 b642ef06：成功只看响应头不够，非流式先读完 body、流式先等到首包，读失败回到重试循环。
+#[tokio::test]
+async fn non_streaming_success_is_buffered_before_marking_provider_successful() {
+    let forwarder = timeout_test_forwarder(1, 1);
+    let response = ProxyResponse::streamed(
+        http::StatusCode::OK,
+        HeaderMap::new(),
+        futures::stream::once(async {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            Ok::<Bytes, std::io::Error>(Bytes::from_static(b"{\"ok\":true}"))
+        }),
+    );
+
+    let prepared = forwarder
+        .prepare_success_response_for_failover(response, false)
+        .await
+        .expect("response should be buffered");
+
+    assert!(matches!(prepared, ProxyResponse::Buffered { .. }));
+    assert_eq!(
+        prepared.bytes_with_limit(usize::MAX).await.unwrap(),
+        Bytes::from_static(b"{\"ok\":true}")
+    );
+}
+
+#[tokio::test]
+async fn non_streaming_body_read_error_is_retryable_before_success_record() {
+    let forwarder = timeout_test_forwarder(1, 1);
+    let response = ProxyResponse::streamed(
+        http::StatusCode::OK,
+        HeaderMap::new(),
+        futures::stream::once(async {
+            Err::<Bytes, std::io::Error>(std::io::Error::other("body boom"))
+        }),
+    );
+
+    let err = match forwarder
+        .prepare_success_response_for_failover(response, false)
+        .await
+    {
+        Ok(_) => panic!("body read errors should fail the attempt"),
+        Err(err) => err,
+    };
+
+    assert!(matches!(err, ProxyError::ForwardFailed(_)));
+}
+
+#[tokio::test]
+async fn streaming_success_primes_first_chunk_and_replays_it() {
+    let forwarder = timeout_test_forwarder(1, 1);
+    let response = ProxyResponse::streamed(
+        http::StatusCode::OK,
+        HeaderMap::new(),
+        futures::stream::iter(vec![
+            Ok::<Bytes, std::io::Error>(Bytes::from_static(b"first")),
+            Ok::<Bytes, std::io::Error>(Bytes::from_static(b"second")),
+        ]),
+    );
+
+    let prepared = forwarder
+        .prepare_success_response_for_failover(response, true)
+        .await
+        .expect("stream should be primed");
+
+    assert_eq!(
+        prepared.bytes_with_limit(usize::MAX).await.unwrap(),
+        Bytes::from_static(b"firstsecond")
+    );
+}
+
+#[tokio::test]
+async fn streaming_first_chunk_error_is_retryable_before_success_record() {
+    let forwarder = timeout_test_forwarder(1, 1);
+    let response = ProxyResponse::streamed(
+        http::StatusCode::OK,
+        HeaderMap::new(),
+        futures::stream::once(async {
+            Err::<Bytes, std::io::Error>(std::io::Error::other("first chunk boom"))
+        }),
+    );
+
+    let err = match forwarder
+        .prepare_success_response_for_failover(response, true)
+        .await
+    {
+        Ok(_) => panic!("first chunk errors should fail the attempt"),
+        Err(err) => err,
+    };
+
+    assert!(matches!(err, ProxyError::ForwardFailed(_)));
+}
+
+/// 上游 1a0e8c7a：非 2xx 的错误体按 content-encoding 解压后再取文本，压缩过的限流 / 鉴权
+/// 详情不再因非 UTF-8 被丢掉；不支持的编码退回原始字节。
+#[tokio::test]
+async fn upstream_error_decodes_compressed_error_body() {
+    let payload = br#"{"error":{"type":"rate_limit_error","message":"slow down"}}"#;
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    std::io::Write::write_all(&mut encoder, payload).unwrap();
+    let compressed = encoder.finish().unwrap();
+    let mut headers = HeaderMap::new();
+    headers.insert("content-encoding", HeaderValue::from_static("gzip"));
+
+    let error = upstream_error(ProxyResponse::buffered(
+        http::StatusCode::TOO_MANY_REQUESTS,
+        headers,
+        Bytes::from(compressed),
+    ))
+    .await
+    .unwrap();
+    match error {
+        ProxyError::UpstreamError { status, body } => {
+            assert_eq!(status, 429);
+            assert_eq!(body.as_deref().map(str::as_bytes), Some(&payload[..]));
+        }
+        other => panic!("expected upstream error, got {other:?}"),
+    }
+
+    let mut headers = HeaderMap::new();
+    headers.insert("content-encoding", HeaderValue::from_static("snappy"));
+    let error = upstream_error(ProxyResponse::buffered(
+        http::StatusCode::BAD_REQUEST,
+        headers,
+        Bytes::from_static(b"plain"),
+    ))
+    .await
+    .unwrap();
+    assert!(matches!(
+        error,
+        ProxyError::UpstreamError { status: 400, body: Some(ref body) } if body == "plain"
+    ));
+}
+
+/// 起一个只回固定状态码的 Anthropic 上游，返回它的 Claude 供应商与收到的请求数。
+async fn claude_status_upstream(
+    id: &str,
+    status: http::StatusCode,
+) -> (
+    Provider,
+    Arc<std::sync::atomic::AtomicUsize>,
+    tokio::task::JoinHandle<()>,
+) {
+    let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = hits.clone();
+    let router = axum::Router::new().fallback(move || {
+        let counter = counter.clone();
+        async move {
+            counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            (
+                status,
+                [(http::header::CONTENT_TYPE, "application/json")],
+                r#"{"id":"m","type":"message","role":"assistant","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":1,"output_tokens":1}}"#,
+            )
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let task = tokio::spawn(async move {
+        axum::serve(listener, router).await.unwrap();
+    });
+    let provider = Provider::with_id(
+        id.to_string(),
+        id.to_string(),
+        json!({"env": {
+            "ANTHROPIC_BASE_URL": format!("http://{address}"),
+            "ANTHROPIC_AUTH_TOKEN": "test-key"
+        }}),
+        None,
+    );
+    (provider, hits, task)
+}
+
+/// 上游 206125b4e：`active_connections` 从进入转发起加一，成功时 guard 随响应交给调用方
+/// （流式响应要等 body 读完），响应丢掉才减回；失败时随返回值归还。上游 fcff029c：普通失败
+/// 只在换到下一家时才从原始字节重建一次正文，没有下一家就不重建。
+#[tokio::test]
+#[serial_test::serial]
+async fn active_connection_guard_follows_the_response_and_failures_replay_only_for_failover() {
+    let _home = crate::mode::controller::tests::Fixture::new();
+    for failover in [false, true] {
+        let (failed, failed_hits, failed_task) =
+            claude_status_upstream("p1", http::StatusCode::BAD_GATEWAY).await;
+        let (healthy, healthy_hits, healthy_task) =
+            claude_status_upstream("p2", http::StatusCode::OK).await;
+        let state = crate::proxy::server::ProxyState::for_test(Arc::new(
+            crate::database::Database::memory().expect("memory db"),
+        ));
+        let forwarder = RequestForwarder::new(
+            state.provider_router.clone(),
+            5,
+            state.status.clone(),
+            state.current_providers.clone(),
+            state.gemini_shadow.clone(),
+            state.failover_manager.clone(),
+            state.copilot_auth_state.clone(),
+            state.codex_oauth_state.clone(),
+            state.xai_oauth_state.clone(),
+            "p1".to_string(),
+            "session".to_string(),
+            false,
+            5,
+            0,
+            RectifierConfig::default(),
+            OptimizerConfig::default(),
+        );
+        let mut providers = vec![failed];
+        if failover {
+            providers.push(healthy);
+        }
+        let body = ForwardBody::from_value(json!({
+            "model": "claude-test",
+            "max_tokens": 16,
+            "messages": [{"role": "user", "content": "x".repeat(64 * 1024)}]
+        }));
+        let replay_count = body.replay_count.clone();
+
+        let result = forwarder
+            .forward_with_retry(
+                &AppType::Claude,
+                "/v1/messages",
+                body,
+                HeaderMap::new(),
+                Extensions::new(),
+                providers,
+            )
+            .await;
+
+        assert_eq!(result.is_ok(), failover);
+        assert_eq!(
+            replay_count.load(std::sync::atomic::Ordering::Relaxed),
+            usize::from(failover),
+            "failover={failover}"
+        );
+        assert_eq!(failed_hits.load(std::sync::atomic::Ordering::Relaxed), 1);
+        assert_eq!(
+            healthy_hits.load(std::sync::atomic::Ordering::Relaxed),
+            usize::from(failover)
+        );
+        if let Ok(result) = result {
+            assert!(result.connection_guard.is_some());
+            assert_eq!(state.status.read().await.active_connections, 1);
+            drop(result);
+        }
+        assert_eq!(state.status.read().await.active_connections, 0);
+        failed_task.abort();
+        healthy_task.abort();
+    }
+}
+
+/// Stack 模型的请求不碰代理状态，也不计活动连接。
+#[tokio::test]
+#[serial_test::serial]
+async fn stack_requests_do_not_count_active_connections() {
+    let _home = crate::mode::controller::tests::Fixture::new();
+    let (provider, hits, task) = claude_status_upstream("stack", http::StatusCode::OK).await;
+    let state = crate::proxy::server::ProxyState::for_test(Arc::new(
+        crate::database::Database::memory().expect("memory db"),
+    ));
+    let forwarder = RequestForwarder::new(
+        state.provider_router.clone(),
+        5,
+        state.status.clone(),
+        state.current_providers.clone(),
+        state.gemini_shadow.clone(),
+        state.failover_manager.clone(),
+        state.copilot_auth_state.clone(),
+        state.codex_oauth_state.clone(),
+        state.xai_oauth_state.clone(),
+        String::new(),
+        "session".to_string(),
+        false,
+        5,
+        0,
+        RectifierConfig::default(),
+        OptimizerConfig::default(),
+    )
+    .stack_request(true);
+    let result = forwarder
+        .forward_with_retry(
+            &AppType::Claude,
+            "/v1/messages",
+            ForwardBody::from_value(
+                json!({"model": "claude-test", "max_tokens": 16, "messages": []}),
+            ),
+            HeaderMap::new(),
+            Extensions::new(),
+            vec![provider],
+        )
+        .await;
+    let result = match result {
+        Ok(result) => result,
+        Err(error) => panic!("stack request should succeed: {:?}", error.error),
+    };
+    assert!(result.connection_guard.is_none());
+    assert_eq!(state.status.read().await.active_connections, 0);
+    assert_eq!(hits.load(std::sync::atomic::Ordering::Relaxed), 1);
+    task.abort();
+}
+
+/// 流式响应：guard 被移进透传流，流读完（或丢掉）时才归还。
+#[tokio::test]
+async fn passthrough_stream_holds_the_connection_guard_until_dropped() {
+    let status = Arc::new(RwLock::new(ProxyStatus::default()));
+    let guard = ActiveConnectionGuard::acquire(status.clone()).await;
+    assert_eq!(status.read().await.active_connections, 1);
+    let stream = crate::proxy::response_processor::create_logged_passthrough_stream(
+        futures::stream::iter(vec![Ok::<Bytes, std::io::Error>(Bytes::from_static(
+            b"data: {}\n\n",
+        ))]),
+        "test",
+        None,
+        crate::proxy::handler_context::StreamingTimeoutConfig {
+            first_byte_timeout: 0,
+            idle_timeout: 0,
+        },
+        Some(guard),
+    );
+    futures::pin_mut!(stream);
+    assert!(stream.next().await.is_some());
+    assert_eq!(status.read().await.active_connections, 1);
+    assert!(stream.next().await.is_none());
+    drop(stream);
+    assert_eq!(status.read().await.active_connections, 0);
 }

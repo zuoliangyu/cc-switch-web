@@ -198,6 +198,78 @@ pub(super) fn inspect_responses_start_event(block: &str) -> Option<Result<(), Pr
 }
 
 impl RequestForwarder {
+    /// 故障转移开启时，成功不能只看上游响应头（上游 `b642ef06`）。
+    ///
+    /// - 非流式：先把完整 body 读到内存，读超时/连接中断会回到 retry loop 尝试下一家。
+    /// - 流式：至少等首个 chunk 到达，避免上游返回 200 后一直不吐 SSE 时被误记成功。
+    ///
+    /// 上游这里还有 Copilot Auto 的整体截止时间（`deadline`），Web 未迁 Copilot Auto，没有这个参数。
+    pub(super) async fn prepare_success_response_for_failover(
+        &self,
+        response: ProxyResponse,
+        request_is_streaming: bool,
+    ) -> Result<ProxyResponse, ProxyError> {
+        if request_is_streaming {
+            return self.prime_streaming_response(response).await;
+        }
+
+        if self.non_streaming_timeout.is_zero() {
+            return Ok(response);
+        }
+
+        let status = response.status();
+        let headers = response.headers().clone();
+        let body_timeout = self.non_streaming_timeout;
+        let body = tokio::time::timeout(
+            body_timeout,
+            response.bytes_with_limit(crate::proxy::hyper_client::MAX_RESPONSE_BODY_BYTES),
+        )
+        .await
+        .map_err(|_| {
+            ProxyError::Timeout(format!(
+                "响应体读取超时: {}s（上游发完响应头后 body 未到达）",
+                body_timeout.as_secs()
+            ))
+        })??;
+
+        Ok(ProxyResponse::buffered(status, headers, body))
+    }
+
+    pub(super) async fn prime_streaming_response(
+        &self,
+        response: ProxyResponse,
+    ) -> Result<ProxyResponse, ProxyError> {
+        if self.streaming_first_byte_timeout.is_zero() {
+            return Ok(response);
+        }
+
+        let status = response.status();
+        let headers = response.headers().clone();
+        let timeout = self.streaming_first_byte_timeout;
+        let mut stream = Box::pin(response.bytes_stream());
+
+        let first = tokio::time::timeout(timeout, stream.next())
+            .await
+            .map_err(|_| {
+                ProxyError::Timeout(format!(
+                    "流式响应首包超时: {}s（上游已返回响应头但未返回数据）",
+                    timeout.as_secs()
+                ))
+            })?;
+
+        let Some(first) = first else {
+            return Err(ProxyError::ForwardFailed(
+                "流式响应在首包到达前结束".to_string(),
+            ));
+        };
+
+        let first =
+            first.map_err(|e| ProxyError::ForwardFailed(format!("读取流式响应首包失败: {e}")))?;
+
+        let replay = futures::stream::once(async move { Ok(first) }).chain(stream);
+        Ok(ProxyResponse::streamed(status, headers, replay))
+    }
+
     /// 原样转发的 Responses 请求带着上游签发的状态时（推理条目、加密片段、压缩条目，见
     /// `opaque_state_rectifier::carries_opaque_state`），先看到第一个不是生命周期的事件
     /// 再交出流：上游解不开密文时会先回 HTTP 200、再在输出之前回 `response.failed`（#9476：
@@ -258,21 +330,36 @@ impl RequestForwarder {
         Ok(ProxyResponse::streamed(status, headers, replay))
     }
 
+    /// Some Anthropic-compatible gateways return an Anthropic error envelope with
+    /// HTTP 2xx. Validate it inside the retry loop so the request can fail over to
+    /// the next provider; the response transformer runs too late for that.
     pub(super) async fn validate_codex_anthropic_success_response(
         &self,
         response: ProxyResponse,
     ) -> Result<ProxyResponse, ProxyError> {
+        use crate::proxy::content_encoding::{decompress_body_with_limit, get_content_encoding};
+        use crate::proxy::hyper_client::MAX_RESPONSE_BODY_BYTES;
+
         let status = response.status();
         let headers = response.headers().clone();
-        let body = response
-            .bytes_with_limit(crate::proxy::hyper_client::MAX_RESPONSE_BODY_BYTES)
-            .await?;
-        if let Some(message) = codex_anthropic_error_envelope_message(&body) {
+        let encoding = get_content_encoding(&headers);
+        let raw = response.bytes_with_limit(MAX_RESPONSE_BODY_BYTES).await?;
+        let decoded = match encoding {
+            Some(encoding) => {
+                match decompress_body_with_limit(&encoding, &raw, MAX_RESPONSE_BODY_BYTES) {
+                    Ok(Some(decompressed)) => decompressed,
+                    _ => raw.to_vec(),
+                }
+            }
+            None => raw.to_vec(),
+        };
+
+        if let Some(message) = codex_anthropic_error_envelope_message(&decoded) {
             return Err(ProxyError::TransformError(format!(
                 "Anthropic upstream returned a 2xx failure: {message}"
             )));
         }
-        Ok(ProxyResponse::buffered(status, headers, body))
+        Ok(ProxyResponse::buffered(status, headers, raw))
     }
 
     /// Claude 转 Responses 的网关也可能在 HTTP 2xx 的 Response 对象里报失败（`status:
@@ -395,9 +482,6 @@ impl RequestForwarder {
 
     /// Hold back a 2xx response until it is known not to be a semantic
     /// failure, so such a failure stays inside the retry loop.
-    ///
-    /// Web 没有上游的 `prepare_success_response_for_failover`（上游 `b642ef06` 起的成功响应
-    /// 预处理，不在本轮台账），只做下面三种检查。
     pub(super) async fn validate_success_response(
         &self,
         response: ProxyResponse,
@@ -406,6 +490,9 @@ impl RequestForwarder {
         resolved_claude_api_format: Option<&str>,
         opaque_state_request: Option<&Value>,
     ) -> Result<ProxyResponse, ProxyError> {
+        let response = self
+            .prepare_success_response_for_failover(response, request_is_streaming)
+            .await?;
         // 流式请求通常回 SSE；兼容网关明确回 JSON 时也在重试循环里缓冲检查，2xx 的失败
         // 信封仍能换下一家。类型不明的不缓冲：有的网关不带 SSE 头。
         Ok(
@@ -431,20 +518,30 @@ impl RequestForwarder {
     }
 }
 
-/// The `UpstreamError` for a non-2xx response, with its (size-capped) body kept
-/// when it is UTF-8.
-///
-/// 上游这里还按 content-encoding 解压错误体（上游 `1a0e8c7a`，不在本轮台账）；Web 一直
-/// 按原始字节取，沿用。
+/// The `UpstreamError` for a non-2xx response, with its (decoded, size-capped)
+/// body kept when it is UTF-8.
 pub(super) async fn upstream_error(response: ProxyResponse) -> Result<ProxyError, ProxyError> {
+    use crate::proxy::content_encoding::{decompress_body_with_limit, get_content_encoding};
+    use crate::proxy::hyper_client::MAX_RESPONSE_BODY_BYTES;
+
     let status_code = response.status().as_u16();
-    let body_text = String::from_utf8(
-        response
-            .bytes_with_limit(crate::proxy::hyper_client::MAX_RESPONSE_BODY_BYTES)
-            .await?
-            .to_vec(),
-    )
-    .ok();
+    // 错误响应同样可能被上游压缩（content-encoding，上游 1a0e8c7a）。reqwest 未启用任何
+    // 自动解压 feature，这里拿到的是原始字节；不解压的话，压缩过的错误体会
+    // 在 from_utf8 处变成非 UTF-8 而被丢弃，隐藏掉上游的限流/鉴权等详情。
+    let encoding = get_content_encoding(response.headers());
+    let raw = response.bytes_with_limit(MAX_RESPONSE_BODY_BYTES).await?;
+    let decoded = match encoding {
+        Some(encoding) => {
+            match decompress_body_with_limit(&encoding, &raw, MAX_RESPONSE_BODY_BYTES) {
+                Ok(Some(decompressed)) => decompressed,
+                // 不支持的编码 / 解压失败 / 解压后超限：退回（已有上限的）
+                // 原始字节，尽量保留可读信息
+                _ => raw.to_vec(),
+            }
+        }
+        None => raw.to_vec(),
+    };
+    let body_text = String::from_utf8(decoded).ok();
 
     Ok(ProxyError::UpstreamError {
         status: status_code,

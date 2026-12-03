@@ -1,17 +1,70 @@
 use super::*;
 
+/// Own the parsed request on its first attempt. Keep the already-read wire bytes
+/// for lazy reconstruction after an error instead of cloning the JSON tree on
+/// every successful request. Before forwarding, handlers only rewrite `model`
+/// (Stack resolution); remember that resolved value for retries as well.
+pub struct ForwardBody {
+    first: Option<Value>,
+    bytes: Bytes,
+    model: Option<Value>,
+    #[cfg(test)]
+    pub(crate) replay_count: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl ForwardBody {
+    pub fn from_parsed(body: Value, bytes: Bytes) -> Self {
+        let model = body.get("model").cloned();
+        Self {
+            first: Some(body),
+            bytes,
+            model,
+            #[cfg(test)]
+            replay_count: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+        }
+    }
+
+    /// 测试用：没有客户端原始字节时按 JSON 序列化一份当作「已读到的字节」。
+    #[cfg(test)]
+    pub(crate) fn from_value(body: Value) -> Self {
+        let bytes = Bytes::from(serde_json::to_vec(&body).expect("serialize test body"));
+        Self::from_parsed(body, bytes)
+    }
+
+    pub(super) fn initial(&self) -> &Value {
+        self.first.as_ref().expect("initial body has not been sent")
+    }
+
+    pub(super) fn replay(&self) -> Result<Value, ProxyError> {
+        #[cfg(test)]
+        self.replay_count
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut body: Value = if self.bytes.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&self.bytes)
+                .map_err(|e| ProxyError::Internal(format!("Failed to replay request body: {e}")))?
+        };
+        if let Some(model) = &self.model {
+            body["model"] = model.clone();
+        }
+        Ok(body)
+    }
+
+    pub(super) fn next(&mut self) -> Result<Value, ProxyError> {
+        self.first.take().map(Ok).unwrap_or_else(|| self.replay())
+    }
+}
+
 /// All rectifiers for one provider share a single, lazily prepared replay.
 ///
 /// 首次发送把准备好的正文交给 [`RequestForwarder::forward`]（不再在里面整段复制）；只有
-/// 某个整流器按错误预判命中后，才从客户端正文重新准备一份（[`RequestForwarder::prepare_provider_body`]），
-/// 之后同一家的各个整流器共用、累积修改这一份。普通失败直接换下一家，不重建。
-///
-/// 上游 `fcff029c` 另有 `ForwardBody`：handler 解析一次后把原始字节交给转发器、重试时从字节
-/// 重新解析，连 handler 那一份也不复制。Web 的 handler 转发后还要用请求体（响应转换、日志），
-/// 那一段没有迁，这里从 `forward_with_retry` 持有的客户端正文复制。
+/// 某个整流器按错误预判命中后，才从客户端原始字节重新解析并准备一份
+/// （[`ForwardBody::replay`] + [`RequestForwarder::prepare_provider_body`]），之后同一家的
+/// 各个整流器共用、累积修改这一份。普通失败直接换下一家，不重建。
 pub(super) struct RetryBody<'a> {
     forwarder: &'a RequestForwarder,
-    original: &'a Value,
+    original: &'a ForwardBody,
     provider: &'a Provider,
     prepared: Option<Value>,
 }
@@ -19,7 +72,7 @@ pub(super) struct RetryBody<'a> {
 impl<'a> RetryBody<'a> {
     pub(super) fn new(
         forwarder: &'a RequestForwarder,
-        original: &'a Value,
+        original: &'a ForwardBody,
         provider: &'a Provider,
     ) -> Self {
         Self {
@@ -30,13 +83,17 @@ impl<'a> RetryBody<'a> {
         }
     }
 
-    pub(super) fn get(&mut self) -> &mut Value {
-        self.prepared.get_or_insert_with(|| {
-            let mut body = self.original.clone();
+    pub(super) fn get(&mut self) -> Result<&mut Value, ProxyError> {
+        if self.prepared.is_none() {
+            let mut body = self.original.replay()?;
             self.forwarder
                 .prepare_provider_body(&mut body, self.provider);
-            body
-        })
+            self.prepared = Some(body);
+        }
+        Ok(self
+            .prepared
+            .as_mut()
+            .expect("retry body has been prepared"))
     }
 }
 /// Shared request pipeline after native Responses transport selection.

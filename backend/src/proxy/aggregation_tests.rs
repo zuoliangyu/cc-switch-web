@@ -89,7 +89,7 @@ async fn aggregation_preserves_model_and_routing_state_on_success_failure_and_re
             .forward_with_retry(
                 &AppType::Claude,
                 "/v1/messages",
-                body,
+                super::forwarder::ForwardBody::from_value(body),
                 HeaderMap::new(),
                 Extensions::new(),
                 ctx.get_providers(),

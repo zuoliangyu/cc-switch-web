@@ -285,12 +285,13 @@ pub(super) fn headers_contain_proxy_placeholder(headers: &http::HeaderMap) -> bo
     })
 }
 
-/// The `anthropic-beta` value to send. A Claude route always carries the
-/// `claude-code` marker (prepended to the client's value when it is missing);
-/// Codex→Anthropic gets the emulation and `[1m]` markers it needs.
+/// The `anthropic-beta` value to send. A native Anthropic route always
+/// carries the `claude-code` marker (prepended to the client's value when it is
+/// missing); Codex→Anthropic gets the emulation and `[1m]` markers it needs.
 ///
-/// 上游按「Claude 且解析出的 api_format 是 anthropic」判断 `should_send_anthropic_headers`；
-/// Web 一直按 Claude 适配器判断（转 OpenAI / Gemini 格式时也带），这里沿用 Web 的传值。
+/// `should_send_anthropic_headers` 只在「Claude 且解析出的 api_format 是 anthropic」时为真
+/// （上游 `03a0f966`）：Claude 转 OpenAI Chat / Responses / Gemini 时不把 Anthropic 专有头
+/// 发给非 Anthropic 上游。
 pub(super) fn anthropic_beta_value(
     headers: &http::HeaderMap,
     should_send_anthropic_headers: bool,
@@ -365,7 +366,8 @@ pub(super) struct OutboundHeaderPlan<'a> {
     pub(super) custom_user_agent: Option<http::HeaderValue>,
     pub(super) opencode_fallback_user_agent: Option<http::HeaderValue>,
     pub(super) anthropic_beta_value: Option<String>,
-    /// 缺 `anthropic-version` 时补默认值（Web 传 Claude 适配器，见 [`anthropic_beta_value`]）。
+    /// 原生 Anthropic 路由：透传客户端的 `anthropic-version`、缺失时补默认值（见
+    /// [`anthropic_beta_value`]）。
     pub(super) should_send_anthropic_headers: bool,
 }
 
@@ -532,11 +534,12 @@ impl OutboundHeaderPlan<'_> {
                 continue;
             }
 
-            // --- anthropic-version — 透传客户端值 ---
-            // 上游只在 `should_send_anthropic_headers` 时透传；Web 一直原样透传，沿用。
+            // --- anthropic-version — 原生 Anthropic 路由透传客户端值，其他格式丢掉 ---
             if key_str.eq_ignore_ascii_case("anthropic-version") {
-                saw_anthropic_version = true;
-                ordered_headers.append(key.clone(), value.clone());
+                if self.should_send_anthropic_headers {
+                    saw_anthropic_version = true;
+                    ordered_headers.append(key.clone(), value.clone());
+                }
                 continue;
             }
 

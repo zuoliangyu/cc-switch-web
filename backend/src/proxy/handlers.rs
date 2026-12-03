@@ -9,7 +9,7 @@
 
 use super::{
     error_mapper::{get_error_message, map_proxy_error_to_status},
-    forwarder::CodexUpstreamFormat,
+    forwarder::{ActiveConnectionGuard, CodexUpstreamFormat, ForwardBody},
     handler_config::{
         CLAUDE_PARSER_CONFIG, CODEX_PARSER_CONFIG, GEMINI_PARSER_CONFIG, OPENAI_PARSER_CONFIG,
     },
@@ -303,13 +303,15 @@ async fn handle_messages_for_app(
         .get("stream")
         .and_then(|s| s.as_bool())
         .unwrap_or(false);
+    // 响应转换只要这几项，转发前取出来，请求体整个交给转发器（上游 fcff029c）。
+    let response_context = ClaudeResponseContext::from_request(&body);
     // 转发请求
     let forwarder = ctx.create_forwarder(&state);
-    let result = match forwarder
+    let mut result = match forwarder
         .forward_with_retry(
             &app_type,
             endpoint,
-            body.clone(),
+            ForwardBody::from_parsed(body, body_bytes),
             headers,
             extensions,
             ctx.get_providers(),
@@ -327,6 +329,7 @@ async fn handle_messages_for_app(
         }
     };
 
+    let connection_guard = result.connection_guard.take();
     let resolved_api_format = result.claude_api_format.is_some();
     ctx.provider = result.provider;
     let api_format = result
@@ -345,12 +348,49 @@ async fn handle_messages_for_app(
 
     // Claude 特有：格式转换处理
     if needs_transform {
-        return handle_claude_transform(response, &ctx, &state, &body, is_stream, &api_format)
-            .await;
+        return handle_claude_transform(
+            response,
+            &ctx,
+            &state,
+            response_context,
+            is_stream,
+            &api_format,
+            connection_guard,
+        )
+        .await;
     }
 
     // 通用响应处理（透传模式）
-    process_response(response, &ctx, &state, &CLAUDE_PARSER_CONFIG, is_stream).await
+    process_response(
+        response,
+        &ctx,
+        &state,
+        &CLAUDE_PARSER_CONFIG,
+        is_stream,
+        connection_guard,
+    )
+    .await
+}
+
+/// Keep only the metadata needed to translate the response. In particular, resolve
+/// hosted search selection while `tool_choice` is still available, without cloning
+/// the conversation or complete tool schemas on the passthrough path.
+struct ClaudeResponseContext {
+    tool_schema_hints: Option<transform_gemini::AnthropicToolSchemaHints>,
+    hosted_web_search_name: Option<String>,
+    hosted_web_search_max_uses: Option<u64>,
+}
+
+impl ClaudeResponseContext {
+    fn from_request(body: &Value) -> Self {
+        let hints = transform_gemini::extract_anthropic_tool_schema_hints(body);
+        Self {
+            tool_schema_hints: (!hints.is_empty()).then_some(hints),
+            hosted_web_search_name: transform_responses::anthropic_web_search_tool_name(body)
+                .map(ToString::to_string),
+            hosted_web_search_max_uses: transform_responses::anthropic_web_search_max_uses(body),
+        }
+    }
 }
 
 /// Claude 格式转换处理（独有逻辑）
@@ -360,9 +400,10 @@ async fn handle_claude_transform(
     response: super::hyper_client::ProxyResponse,
     ctx: &RequestContext,
     state: &ProxyState,
-    original_body: &Value,
+    response_context: ClaudeResponseContext,
     is_stream: bool,
     api_format: &str,
+    connection_guard: Option<ActiveConnectionGuard>,
 ) -> Result<axum::response::Response, ProxyError> {
     let status = response.status();
     let is_codex_oauth = ProviderKind::declared(&ctx.provider) == Some(ProviderKind::CodexOAuth);
@@ -373,12 +414,11 @@ async fn handle_claude_transform(
         !is_stream && api_format == "openai_responses" && (is_codex_oauth || response.is_sse());
     let use_streaming =
         should_use_claude_transform_streaming(is_stream, response.is_sse(), api_format);
-    let tool_schema_hints = transform_gemini::extract_anthropic_tool_schema_hints(original_body);
-    let tool_schema_hints = (!tool_schema_hints.is_empty()).then_some(tool_schema_hints);
-    let hosted_web_search_name =
-        transform_responses::anthropic_web_search_tool_name(original_body).map(ToString::to_string);
-    let hosted_web_search_max_uses =
-        transform_responses::anthropic_web_search_max_uses(original_body);
+    let ClaudeResponseContext {
+        tool_schema_hints,
+        hosted_web_search_name,
+        hosted_web_search_max_uses,
+    } = response_context;
 
     if use_streaming {
         // 根据 api_format 选择流式转换器
@@ -466,6 +506,7 @@ async fn handle_claude_transform(
             "Claude/OpenRouter",
             Some(usage_collector),
             timeout_config,
+            connection_guard,
         );
 
         let mut headers = axum::http::HeaderMap::new();
@@ -486,7 +527,8 @@ async fn handle_claude_transform(
         return Ok((headers, body).into_response());
     }
 
-    // 非流式响应转换 (OpenAI/Responses → Anthropic)
+    // 非流式响应转换 (OpenAI/Responses → Anthropic)；guard 持有到整包读完、转换完成。
+    let _connection_guard = connection_guard;
     let body_timeout =
         if ctx.app_config.auto_failover_enabled && ctx.app_config.non_streaming_timeout > 0 {
             std::time::Duration::from_secs(ctx.app_config.non_streaming_timeout as u64)
@@ -1148,11 +1190,11 @@ pub async fn handle_chat_completions(
         .unwrap_or(false);
 
     let forwarder = ctx.create_forwarder(&state);
-    let result = match forwarder
+    let mut result = match forwarder
         .forward_with_retry(
             &AppType::Codex,
             &endpoint,
-            body,
+            ForwardBody::from_parsed(body, body_bytes),
             headers,
             extensions,
             ctx.get_providers(),
@@ -1170,10 +1212,19 @@ pub async fn handle_chat_completions(
         }
     };
 
+    let connection_guard = result.connection_guard.take();
     ctx.provider = result.provider;
     let response = result.response;
 
-    process_response(response, &ctx, &state, &OPENAI_PARSER_CONFIG, is_stream).await
+    process_response(
+        response,
+        &ctx,
+        &state,
+        &OPENAI_PARSER_CONFIG,
+        is_stream,
+        connection_guard,
+    )
+    .await
 }
 
 /// Responses 的 WebSocket 握手（GET 升级请求）：本地代理只讲 HTTP/SSE，回 426。Codex 内置
@@ -1287,7 +1338,7 @@ async fn handle_responses_for_app(
         .forward_with_retry(
             &app_type,
             &endpoint,
-            body,
+            ForwardBody::from_parsed(body, body_bytes),
             headers,
             extensions,
             ctx.get_providers(),
@@ -1315,6 +1366,7 @@ async fn handle_responses_for_app(
         }
     };
 
+    let connection_guard = result.connection_guard.take();
     let codex_upstream_format = result.codex_upstream_format;
     ctx.outbound_model = result.outbound_model.take();
     ctx.provider = result.provider;
@@ -1330,6 +1382,7 @@ async fn handle_responses_for_app(
             &state,
             is_stream,
             codex_tool_context,
+            connection_guard,
         )
         .await;
     }
@@ -1340,6 +1393,7 @@ async fn handle_responses_for_app(
             &state,
             is_stream,
             codex_tool_context,
+            connection_guard,
         )
         .await;
     }
@@ -1347,7 +1401,8 @@ async fn handle_responses_for_app(
         && matches!(app_type, AppType::Codex)
         && !super::providers::is_codex_official_provider(&ctx.provider)
     {
-        return handle_codex_native_compaction_response(response, &ctx, &state).await;
+        return handle_codex_native_compaction_response(response, &ctx, &state, connection_guard)
+            .await;
     }
     // 原生 Responses 直连严格网关（xAI）：还原展开的 function-call 名称，并改写
     // 整数值浮点工具参数；后者在请求没有 namespace 工具时同样需要执行。
@@ -1360,15 +1415,31 @@ async fn handle_responses_for_app(
             &ctx,
             &state,
             namespace_restore_map,
+            connection_guard,
         )
         .await;
     }
 
     if super::providers::provider_needs_responses_late_arguments_repair(&ctx.provider) {
-        return handle_codex_late_arguments_repair(response, &ctx, &state, is_stream).await;
+        return handle_codex_late_arguments_repair(
+            response,
+            &ctx,
+            &state,
+            is_stream,
+            connection_guard,
+        )
+        .await;
     }
 
-    process_response(response, &ctx, &state, &CODEX_PARSER_CONFIG, is_stream).await
+    process_response(
+        response,
+        &ctx,
+        &state,
+        &CODEX_PARSER_CONFIG,
+        is_stream,
+        connection_guard,
+    )
+    .await
 }
 
 /// 处理 /v1/responses/compact 请求（OpenAI Responses Compact API - Codex CLI 透传）
@@ -1448,11 +1519,11 @@ async fn handle_codex_standalone_passthrough(
     let endpoint = endpoint_with_query(&uri, canonical_endpoint);
 
     let forwarder = ctx.create_forwarder(&state);
-    let result = match forwarder
+    let mut result = match forwarder
         .forward_with_retry(
             &AppType::Codex,
             &endpoint,
-            body,
+            ForwardBody::from_parsed(body, body_bytes),
             headers,
             extensions,
             ctx.get_providers(),
@@ -1470,8 +1541,17 @@ async fn handle_codex_standalone_passthrough(
         }
     };
 
+    let connection_guard = result.connection_guard.take();
     ctx.provider = result.provider;
-    process_response(result.response, &ctx, &state, &CODEX_PARSER_CONFIG, false).await
+    process_response(
+        result.response,
+        &ctx,
+        &state,
+        &CODEX_PARSER_CONFIG,
+        false,
+        connection_guard,
+    )
+    .await
 }
 
 pub async fn handle_grokbuild_responses_compact(
@@ -1509,11 +1589,20 @@ async fn handle_codex_native_compaction_response(
     response: super::hyper_client::ProxyResponse,
     ctx: &RequestContext,
     state: &ProxyState,
+    connection_guard: Option<ActiveConnectionGuard>,
 ) -> Result<axum::response::Response, ProxyError> {
     let status = response.status();
     // 错误体和非流式响应照常透传：Codex 的压缩请求总是流式，错误交给它按原样重试。
     if !status.is_success() || !response.is_sse() {
-        return process_response(response, ctx, state, &CODEX_PARSER_CONFIG, false).await;
+        return process_response(
+            response,
+            ctx,
+            state,
+            &CODEX_PARSER_CONFIG,
+            false,
+            connection_guard,
+        )
+        .await;
     }
 
     let mut headers = response.headers().clone();
@@ -1533,6 +1622,7 @@ async fn handle_codex_native_compaction_response(
         ctx.tag,
         Some(usage_collector),
         ctx.streaming_timeout_config(),
+        connection_guard,
     );
 
     builder
@@ -1550,10 +1640,19 @@ async fn handle_codex_late_arguments_repair(
     ctx: &RequestContext,
     state: &ProxyState,
     is_stream: bool,
+    connection_guard: Option<ActiveConnectionGuard>,
 ) -> Result<axum::response::Response, ProxyError> {
     let status = response.status();
     if !status.is_success() || !response.is_sse() {
-        return process_response(response, ctx, state, &CODEX_PARSER_CONFIG, is_stream).await;
+        return process_response(
+            response,
+            ctx,
+            state,
+            &CODEX_PARSER_CONFIG,
+            is_stream,
+            connection_guard,
+        )
+        .await;
     }
     let mut headers = response.headers().clone();
     strip_entity_headers_for_rebuilt_body(&mut headers);
@@ -1570,6 +1669,7 @@ async fn handle_codex_late_arguments_repair(
         ctx.tag,
         Some(usage_collector),
         ctx.streaming_timeout_config(),
+        connection_guard,
     );
     builder
         .body(axum::body::Body::from_stream(logged_stream))
@@ -1586,10 +1686,19 @@ async fn handle_codex_xai_native_responses_rewrite(
         String,
         transform_codex_responses_namespace::NamespacedName,
     >,
+    connection_guard: Option<ActiveConnectionGuard>,
 ) -> Result<axum::response::Response, ProxyError> {
     let status = response.status();
     if !status.is_success() {
-        return process_response(response, ctx, state, &CODEX_PARSER_CONFIG, false).await;
+        return process_response(
+            response,
+            ctx,
+            state,
+            &CODEX_PARSER_CONFIG,
+            false,
+            connection_guard,
+        )
+        .await;
     }
 
     if response.is_sse() {
@@ -1626,6 +1735,7 @@ async fn handle_codex_xai_native_responses_rewrite(
             ctx.tag,
             Some(usage_collector),
             ctx.streaming_timeout_config(),
+            connection_guard,
         );
         return builder
             .body(axum::body::Body::from_stream(stream))
@@ -1661,6 +1771,7 @@ async fn handle_codex_xai_native_responses_rewrite(
         state,
         &CODEX_PARSER_CONFIG,
         false,
+        connection_guard,
     )
     .await
 }
@@ -1676,7 +1787,6 @@ async fn handle_codex_xai_native_responses_rewrite(
 // 简化点（vs 上游 src-tauri）：
 // - 暂不接入 usage 收集（先走透传），待后续在 SseUsageCollector 上补 codex 流
 //   事件解析器 + 非流式 TokenUsage 记录
-// - 没有 ActiveConnectionGuard 概念（cc-switch-web 当前 handler 不传 guard）
 // ---------------------------------------------------------------------------
 /// Codex 只把 `response.failed` 流里的上下文超限当成要压缩的信号：光是 HTTP 400，即使错误码
 /// 对，在它看来也只是无效请求。上游输入超限（HTTP 400，错误体规整后是
@@ -1739,12 +1849,21 @@ async fn handle_codex_chat_to_responses_transform(
     state: &ProxyState,
     is_stream: bool,
     codex_tool_context: transform_codex_chat::CodexToolContext,
+    connection_guard: Option<ActiveConnectionGuard>,
 ) -> Result<axum::response::Response, ProxyError> {
     let status = response.status();
 
     // 失败响应原样透传（让客户端看到真实上游错误）
     if !status.is_success() {
-        return process_response(response, ctx, state, &CODEX_PARSER_CONFIG, false).await;
+        return process_response(
+            response,
+            ctx,
+            state,
+            &CODEX_PARSER_CONFIG,
+            false,
+            connection_guard,
+        )
+        .await;
     }
 
     if is_stream || response.is_sse() {
@@ -1764,6 +1883,7 @@ async fn handle_codex_chat_to_responses_transform(
             ctx.tag,
             usage_collector,
             ctx.streaming_timeout_config(),
+            connection_guard,
         );
 
         let mut headers = axum::http::HeaderMap::new();
@@ -1780,7 +1900,8 @@ async fn handle_codex_chat_to_responses_transform(
         return Ok((headers, body).into_response());
     }
 
-    // 非流式：读 body → 解析 Chat JSON → 转 Responses JSON → 返回
+    // 非流式：读 body → 解析 Chat JSON → 转 Responses JSON → 返回；guard 持有到转换完成。
+    let _connection_guard = connection_guard;
     let body_timeout =
         if ctx.app_config.auto_failover_enabled && ctx.app_config.non_streaming_timeout > 0 {
             std::time::Duration::from_secs(ctx.app_config.non_streaming_timeout as u64)
@@ -1830,10 +1951,19 @@ async fn handle_codex_anthropic_to_responses_transform(
     state: &ProxyState,
     is_stream: bool,
     codex_tool_context: transform_codex_chat::CodexToolContext,
+    connection_guard: Option<ActiveConnectionGuard>,
 ) -> Result<axum::response::Response, ProxyError> {
     let status = response.status();
     if !status.is_success() {
-        return process_response(response, ctx, state, &CODEX_PARSER_CONFIG, false).await;
+        return process_response(
+            response,
+            ctx,
+            state,
+            &CODEX_PARSER_CONFIG,
+            false,
+            connection_guard,
+        )
+        .await;
     }
 
     if response.is_sse() || (is_stream && !response.is_json()) {
@@ -1850,6 +1980,7 @@ async fn handle_codex_anthropic_to_responses_transform(
                 &CODEX_PARSER_CONFIG,
             )),
             ctx.streaming_timeout_config(),
+            connection_guard,
         );
         let mut headers = axum::http::HeaderMap::new();
         headers.insert(
@@ -1906,6 +2037,7 @@ async fn handle_codex_anthropic_to_responses_transform(
                 &CODEX_PARSER_CONFIG,
             )),
             ctx.streaming_timeout_config(),
+            connection_guard,
         );
         let mut headers = axum::http::HeaderMap::new();
         headers.insert(
@@ -1919,6 +2051,8 @@ async fn handle_codex_anthropic_to_responses_transform(
         return Ok((headers, axum::body::Body::from_stream(logged_stream)).into_response());
     }
 
+    // 非流式：guard 持有到转换完成。
+    let _connection_guard = connection_guard;
     let responses_response =
         transform_codex_anthropic::anthropic_response_to_responses_with_context(
             anthropic_response,
@@ -1975,11 +2109,11 @@ pub async fn handle_gemini(
         .unwrap_or(false);
 
     let forwarder = ctx.create_forwarder(&state);
-    let result = match forwarder
+    let mut result = match forwarder
         .forward_with_retry(
             &AppType::Gemini,
             endpoint,
-            body,
+            ForwardBody::from_parsed(body, body_bytes),
             headers,
             extensions,
             ctx.get_providers(),
@@ -1997,10 +2131,19 @@ pub async fn handle_gemini(
         }
     };
 
+    let connection_guard = result.connection_guard.take();
     ctx.provider = result.provider;
     let response = result.response;
 
-    process_response(response, &ctx, &state, &GEMINI_PARSER_CONFIG, is_stream).await
+    process_response(
+        response,
+        &ctx,
+        &state,
+        &GEMINI_PARSER_CONFIG,
+        is_stream,
+        connection_guard,
+    )
+    .await
 }
 
 // ============================================================================
@@ -3449,6 +3592,7 @@ mod copilot_native_responses_tests {
             &ctx,
             &state,
             true,
+            None,
         )
         .await
         .unwrap();
@@ -3473,9 +3617,10 @@ mod copilot_native_responses_tests {
     async fn other_native_providers_keep_their_original_events() {
         let (state, ctx) = context(false).await;
         let input = changing_message_ids();
-        let response = handle_codex_late_arguments_repair(upstream(&input), &ctx, &state, true)
-            .await
-            .unwrap();
+        let response =
+            handle_codex_late_arguments_repair(upstream(&input), &ctx, &state, true, None)
+                .await
+                .unwrap();
         let (body, _) = body_and_events(response).await;
 
         assert_eq!(body.as_ref(), input.as_bytes());
@@ -3488,6 +3633,7 @@ mod copilot_native_responses_tests {
             upstream(&changing_message_ids()),
             &ctx,
             &state,
+            None,
         )
         .await
         .unwrap();
@@ -3546,9 +3692,10 @@ mod copilot_native_responses_tests {
         .into_iter()
         .map(|event| format!("data: {event}\n\n"))
         .collect();
-        let response = handle_codex_late_arguments_repair(upstream(&input), &ctx, &state, true)
-            .await
-            .unwrap();
+        let response =
+            handle_codex_late_arguments_repair(upstream(&input), &ctx, &state, true, None)
+                .await
+                .unwrap();
         let (_, events) = body_and_events(response).await;
 
         assert_eq!(events.len(), 10);
@@ -3590,6 +3737,7 @@ mod copilot_native_responses_tests {
             &ctx,
             &state,
             true,
+            None,
         )
         .await
         .unwrap();
@@ -3613,9 +3761,10 @@ mod copilot_native_responses_tests {
             "data: { \"type\": \"response.output_item.done\", \"output_index\": 0, \"item\": { \"type\": \"message\", \"id\": \"stable\" } }\n\n",
             "data: [DONE]\n\n"
         );
-        let response = handle_codex_late_arguments_repair(upstream(input), &ctx, &state, true)
-            .await
-            .unwrap();
+        let response =
+            handle_codex_late_arguments_repair(upstream(input), &ctx, &state, true, None)
+                .await
+                .unwrap();
         let body = response.into_body().collect().await.unwrap().to_bytes();
 
         assert_eq!(body.as_ref(), input.as_bytes());
@@ -3638,6 +3787,7 @@ mod copilot_native_responses_tests {
             &ctx,
             &state,
             true,
+            None,
         )
         .await
         .unwrap();
@@ -3676,6 +3826,7 @@ mod copilot_native_responses_tests {
             &ctx,
             &state,
             true,
+            None,
         )
         .await
         .unwrap();
@@ -3709,9 +3860,10 @@ mod copilot_native_responses_tests {
         .into_iter()
         .map(|event| format!("data: {event}\n\n"))
         .collect();
-        let response = handle_codex_late_arguments_repair(upstream(&input), &ctx, &state, true)
-            .await
-            .unwrap();
+        let response =
+            handle_codex_late_arguments_repair(upstream(&input), &ctx, &state, true, None)
+                .await
+                .unwrap();
         let (_, events) = body_and_events(response).await;
 
         assert_eq!(events.len(), 6);
@@ -3742,9 +3894,10 @@ mod copilot_native_responses_tests {
         .into_iter()
         .map(|event| format!("data: {event}\n\n"))
         .collect();
-        let response = handle_codex_late_arguments_repair(upstream(&input), &ctx, &state, true)
-            .await
-            .unwrap();
+        let response =
+            handle_codex_late_arguments_repair(upstream(&input), &ctx, &state, true, None)
+                .await
+                .unwrap();
         let (_, events) = body_and_events(response).await;
 
         assert_eq!(events.len(), 5);
@@ -3767,9 +3920,10 @@ mod copilot_native_responses_tests {
             "data: {\"type\":\"response.output_item.done\",\"sequence_number\":7,\n",
             "data: \"output_index\":0,\"item\":{\"type\":\"message\",\"id\":\"done\"}}\n\n"
         );
-        let response = handle_codex_late_arguments_repair(upstream(input), &ctx, &state, true)
-            .await
-            .unwrap();
+        let response =
+            handle_codex_late_arguments_repair(upstream(input), &ctx, &state, true, None)
+                .await
+                .unwrap();
         let (body, events) = body_and_events(response).await;
         let text = std::str::from_utf8(&body).unwrap();
 
@@ -3888,10 +4042,15 @@ mod copilot_grok_responses_tests {
         .into_iter()
         .map(|event| format!("data: {event}\n\n"))
         .collect();
-        let response =
-            handle_codex_xai_native_responses_rewrite(upstream(&input), &ctx, &state, restore_map)
-                .await
-                .unwrap();
+        let response = handle_codex_xai_native_responses_rewrite(
+            upstream(&input),
+            &ctx,
+            &state,
+            restore_map,
+            None,
+        )
+        .await
+        .unwrap();
         let (_, events) = body_and_events(response).await;
 
         assert_eq!(events.len(), 5);
@@ -3946,6 +4105,7 @@ mod copilot_grok_responses_tests {
             &ctx,
             &state,
             grok_namespace_restore_map(),
+            None,
         )
         .await
         .unwrap();
@@ -3996,6 +4156,7 @@ mod copilot_grok_responses_tests {
             &ctx,
             &state,
             grok_namespace_restore_map(),
+            None,
         )
         .await
         .unwrap();
@@ -4024,6 +4185,7 @@ mod copilot_grok_responses_tests {
             &ctx,
             &state,
             grok_namespace_restore_map(),
+            None,
         )
         .await
         .unwrap();

@@ -12,6 +12,8 @@ mod request_body;
 mod response_check;
 mod send;
 
+pub use request_body::ForwardBody;
+
 use super::hyper_client::ProxyResponse;
 use super::{
     body_filter::filter_private_params_with_whitelist,
@@ -83,6 +85,9 @@ pub struct ForwardResult {
     /// 本次实际发往上游的模型（请求体定稿后的 `model`）。同一张 Copilot 卡可能按模型
     /// 走不同的兼容处理，响应侧要按它判断，而不是按卡片默认模型。
     pub outbound_model: Option<String>,
+    /// 活跃连接 RAII guard：随响应一起流转到 response_processor / handle_claude_transform，
+    /// 最终被 move 进流式 body future（或非流式响应作用域），覆盖整个响应生命周期。
+    pub(crate) connection_guard: Option<ActiveConnectionGuard>,
 }
 
 pub struct ForwardError {
@@ -91,6 +96,47 @@ pub struct ForwardError {
     /// 最后一次尝试发往上游的模型名（映射之后）。错误行记这个，不记客户端别名：
     /// 路由下 Desktop 的 claude-haiku-* 实际发的是映射后的模型，记别名会被当成调错了模型。
     pub outbound_model: Option<String>,
+}
+
+/// 活跃连接 RAII guard（上游 `206125b4e`）
+///
+/// 构造时把 `ProxyStatus.active_connections` +1；Drop 时优先直接 -1，锁被占用才调度
+/// 异步任务，从而支持把 guard move 进流式 body future（stream 自然结束时 guard 与
+/// future 一起 drop）。
+///
+/// 上游的 `acquire` 还在这里按客户端请求记 `total_requests` / `last_request_at`
+/// （上游 `f2ae9823c`，配合 `c26e6ec3` 的失败按请求计）；Web 的成功 / 失败数仍按每次
+/// 尝试记，总数也留在重试循环里按尝试记，guard 只管活动连接数。
+pub(crate) struct ActiveConnectionGuard {
+    status: Arc<RwLock<ProxyStatus>>,
+}
+
+impl ActiveConnectionGuard {
+    pub(crate) async fn acquire(status: Arc<RwLock<ProxyStatus>>) -> Self {
+        {
+            let mut s = status.write().await;
+            s.active_connections = s.active_connections.saturating_add(1);
+        }
+        Self { status }
+    }
+}
+
+impl Drop for ActiveConnectionGuard {
+    fn drop(&mut self) {
+        if let Ok(mut status) = self.status.try_write() {
+            status.active_connections = status.active_connections.saturating_sub(1);
+            return;
+        }
+        // Drop 不能 await：把减量操作调度到 tokio runtime
+        let status = self.status.clone();
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                let mut s = status.write().await;
+                s.active_connections = s.active_connections.saturating_sub(1);
+            });
+        }
+        // 没有 runtime 时静默丢失计数（仅 UI 展示用，可接受最终一致性）
+    }
 }
 
 /// The provider and client request one failover attempt sends; the attempt
@@ -469,6 +515,10 @@ impl RequestForwarder {
 
     /// 转发请求（带故障转移）
     ///
+    /// 这是 thin wrapper：在客户端请求维度挂上 [`ActiveConnectionGuard`]，成功时把它交给
+    /// 响应（流式响应在 body 读完时才归还），失败时随返回值落地归还。Stack 模型的请求不碰
+    /// 代理状态（[`Self::routing_state_enabled`]），也不计活动连接。
+    ///
     /// # Arguments
     /// * `app_type` - 应用类型
     /// * `endpoint` - API 端点
@@ -479,7 +529,35 @@ impl RequestForwarder {
         &self,
         app_type: &AppType,
         endpoint: &str,
-        body: Value,
+        body: ForwardBody,
+        headers: axum::http::HeaderMap,
+        extensions: Extensions,
+        providers: Vec<Provider>,
+    ) -> Result<ForwardResult, ForwardError> {
+        if !self.routing_state_enabled() {
+            return self
+                .forward_with_retry_inner(app_type, endpoint, body, headers, extensions, providers)
+                .await;
+        }
+        let guard = ActiveConnectionGuard::acquire(self.status.clone()).await;
+        let result = self
+            .forward_with_retry_inner(app_type, endpoint, body, headers, extensions, providers)
+            .await;
+        // 把 guard 注入到 Ok 结果，让它随响应一起流转到 response_processor，
+        // 在流式 body 的 future 内才真正 drop。
+        // Err 路径：guard 在函数 scope 内随返回值落地时自动 drop。
+        result.map(|mut fr| {
+            fr.connection_guard = Some(guard);
+            fr
+        })
+    }
+
+    /// 实际转发逻辑（不包含客户端维度的活动连接计数）
+    async fn forward_with_retry_inner(
+        &self,
+        app_type: &AppType,
+        endpoint: &str,
+        mut body: ForwardBody,
         headers: axum::http::HeaderMap,
         extensions: Extensions,
         providers: Vec<Provider>,
@@ -487,7 +565,7 @@ impl RequestForwarder {
         // 连续三轮工具结果都报 auto mode 安全分类器不可用：本地直接 400，不再发往上游，
         // 避免坏掉的分类器映射驱动高额重试循环；用户发新消息即可恢复。
         if matches!(app_type, AppType::Claude | AppType::ClaudeDesktop)
-            && super::classifier_guard::classifier_retry_loop(&body)
+            && super::classifier_guard::classifier_retry_loop(body.initial())
         {
             return Err(ForwardError {
                 error: ProxyError::InvalidRequest(
@@ -550,9 +628,14 @@ impl RequestForwarder {
                 continue;
             }
 
-            // PRE-SEND 准备：每个 provider 独立决定是否优化（从客户端正文复制一份，Bedrock 优化
-            // 字段不漏给故障转移的下一家），再做图片预防。
-            let mut provider_body = body.clone();
+            // PRE-SEND 准备：每个 provider 独立决定是否优化（首家直接用 handler 解析好的正文，
+            // 之后各家从客户端原始字节重新解析一份，Bedrock 优化字段不漏给故障转移的下一家），
+            // 再做图片预防。
+            let mut provider_body = body.next().map_err(|error| ForwardError {
+                error,
+                provider: Some(provider.clone()),
+                outbound_model: None,
+            })?;
             self.prepare_provider_body(&mut provider_body, provider);
 
             attempted_providers += 1;
@@ -580,6 +663,11 @@ impl RequestForwarder {
             // 换下一家。
             let mut forwarded = self.forward(&attempt, provider_body).await;
             let mut provider_body = RetryBody::new(self, &body, provider);
+            let replay_error = |error| ForwardError {
+                error,
+                provider: Some(provider.clone()),
+                outbound_model: None,
+            };
             // 压缩回合被原生 Responses 第三方拒绝：有的上游不收 `tool_choice: "none"`
             // （见 `compaction_retry_without_tool_choice`），去掉它对同一家重试一次。
             if let Err(error) = &forwarded {
@@ -593,7 +681,7 @@ impl RequestForwarder {
                         app_type,
                         provider,
                         self.last_codex_upstream_format(),
-                        provider_body.get(),
+                        provider_body.get().map_err(replay_error)?,
                         error,
                     )
                 } else {
@@ -631,7 +719,7 @@ impl RequestForwarder {
                         app_type,
                         provider,
                         opaque_rectifier_retried,
-                        Some(provider_body.get()),
+                        Some(provider_body.get().map_err(replay_error)?),
                         error,
                     )
                 } else {
@@ -641,9 +729,9 @@ impl RequestForwarder {
                     // 这一轮是派给子 agent 的加密任务：整流不动它（见
                     // `opaque_state_rectifier`），去掉别家的状态后仍被拒，就是任务本身解不开。
                     let agent_task = super::opaque_state_rectifier::carries_encrypted_agent_task(
-                        provider_body.get(),
+                        provider_body.get().map_err(replay_error)?,
                     );
-                    let mut retry_body = provider_body.get().clone();
+                    let mut retry_body = provider_body.get().map_err(replay_error)?.clone();
                     let rectified = if matches!(app_type, AppType::Claude | AppType::ClaudeDesktop)
                     {
                         super::opaque_state_rectifier::rectify_claude_responses_replay(
@@ -750,20 +838,26 @@ impl RequestForwarder {
                         claude_api_format,
                         codex_upstream_format: self.last_codex_upstream_format(),
                         outbound_model: self.last_outbound_model(),
+                        connection_guard: None,
                     });
                 }
                 Err(mut e) => {
                     if self.media_retry_should_trigger(adapter.name(), media_retried, None, &e)
-                        && super::media_sanitizer::contains_image_blocks(provider_body.get())
+                        && super::media_sanitizer::contains_image_blocks(
+                            provider_body.get().map_err(replay_error)?,
+                        )
                     {
                         media_retried = true;
                         let replaced = super::media_sanitizer::replace_image_blocks_with_marker(
-                            provider_body.get(),
+                            provider_body.get().map_err(replay_error)?,
                         );
                         log::info!(
                             "[{app_type_str}] 图片输入被上游拒绝，替换 {replaced} 个图片块后重试"
                         );
-                        match self.forward(&attempt, provider_body.get().clone()).await {
+                        match self
+                            .forward(&attempt, provider_body.get().map_err(replay_error)?.clone())
+                            .await
+                        {
                             Ok((response, claude_api_format)) => {
                                 if self.routing_state_enabled() {
                                     let _ = self
@@ -799,6 +893,7 @@ impl RequestForwarder {
                                     claude_api_format,
                                     codex_upstream_format: self.last_codex_upstream_format(),
                                     outbound_model: self.last_outbound_model(),
+                                    connection_guard: None,
                                 });
                             }
                             Err(retry_error) => e = retry_error,
@@ -843,7 +938,9 @@ impl RequestForwarder {
                             }
 
                             // 首次触发：整流请求体
-                            let rectified = rectify_anthropic_request(provider_body.get());
+                            let rectified = rectify_anthropic_request(
+                                provider_body.get().map_err(replay_error)?,
+                            );
 
                             // 整流未生效：继续尝试 budget 整流路径，避免误判后短路
                             if !rectified.applied {
@@ -864,7 +961,13 @@ impl RequestForwarder {
                                 let _ = std::mem::replace(&mut rectifier_retried, true);
 
                                 // 使用同一供应商重试（不计入熔断器）
-                                match self.forward(&attempt, provider_body.get().clone()).await {
+                                match self
+                                    .forward(
+                                        &attempt,
+                                        provider_body.get().map_err(replay_error)?.clone(),
+                                    )
+                                    .await
+                                {
                                     Ok((response, claude_api_format)) => {
                                         log::info!("[{app_type_str}] [RECT-002] 整流重试成功");
                                         // 记录成功
@@ -917,6 +1020,7 @@ impl RequestForwarder {
                                             codex_upstream_format: self
                                                 .last_codex_upstream_format(),
                                             outbound_model: self.last_outbound_model(),
+                                            connection_guard: None,
                                         });
                                     }
                                     Err(retry_err) => {
@@ -1014,9 +1118,11 @@ impl RequestForwarder {
                             }
 
                             let budget_rectified = if budget_hit {
-                                rectify_thinking_budget(provider_body.get())
+                                rectify_thinking_budget(provider_body.get().map_err(replay_error)?)
                             } else {
-                                rectify_thinking_disabled(provider_body.get())
+                                rectify_thinking_disabled(
+                                    provider_body.get().map_err(replay_error)?,
+                                )
                             };
                             if !budget_rectified.applied {
                                 log::warn!(
@@ -1051,7 +1157,13 @@ impl RequestForwarder {
                             let _ = std::mem::replace(&mut budget_rectifier_retried, true);
 
                             // 使用同一供应商重试（不计入熔断器）
-                            match self.forward(&attempt, provider_body.get().clone()).await {
+                            match self
+                                .forward(
+                                    &attempt,
+                                    provider_body.get().map_err(replay_error)?.clone(),
+                                )
+                                .await
+                            {
                                 Ok((response, claude_api_format)) => {
                                     log::info!("[{app_type_str}] [RECT-011] budget 整流重试成功");
                                     if self.routing_state_enabled() {
@@ -1094,6 +1206,7 @@ impl RequestForwarder {
                                         claude_api_format,
                                         codex_upstream_format: self.last_codex_upstream_format(),
                                         outbound_model: self.last_outbound_model(),
+                                        connection_guard: None,
                                     });
                                 }
                                 Err(retry_err) => {
@@ -1990,7 +2103,9 @@ impl RequestForwarder {
             }
         }
 
-        let should_send_anthropic_headers = adapter.name() == "Claude";
+        // 只有发往 Anthropic 格式上游时才带 anthropic-beta / anthropic-version（上游 03a0f966）。
+        let should_send_anthropic_headers = adapter.name() == "Claude"
+            && matches!(resolved_claude_api_format.as_deref(), Some("anthropic"));
         let anthropic_beta_value = anthropic_beta_value(
             headers,
             should_send_anthropic_headers,

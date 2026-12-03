@@ -4,6 +4,7 @@
 
 use super::{
     content_encoding::{decompress_body_with_limit, get_content_encoding, DecompressError},
+    forwarder::ActiveConnectionGuard,
     handler_config::{StreamUsageEventFilter, UsageParserConfig},
     handler_context::{RequestContext, StreamingTimeoutConfig},
     hyper_client::{ProxyResponse, MAX_RESPONSE_BODY_BYTES},
@@ -148,6 +149,7 @@ pub async fn handle_streaming(
     ctx: &RequestContext,
     state: &ProxyState,
     parser_config: &UsageParserConfig,
+    connection_guard: Option<ActiveConnectionGuard>,
 ) -> Response {
     let status = response.status();
     log::debug!(
@@ -182,8 +184,13 @@ pub async fn handle_streaming(
     let timeout_config = ctx.streaming_timeout_config();
 
     // 创建带日志和超时的透传流
-    let logged_stream =
-        create_logged_passthrough_stream(stream, ctx.tag, Some(usage_collector), timeout_config);
+    let logged_stream = create_logged_passthrough_stream(
+        stream,
+        ctx.tag,
+        Some(usage_collector),
+        timeout_config,
+        connection_guard,
+    );
 
     let body = axum::body::Body::from_stream(logged_stream);
     match builder.body(body) {
@@ -201,6 +208,8 @@ pub async fn handle_non_streaming(
     ctx: &RequestContext,
     state: &ProxyState,
     parser_config: &UsageParserConfig,
+    // guard 在函数 scope 内持有，整包响应读取完成后随函数返回一并 drop
+    _connection_guard: Option<ActiveConnectionGuard>,
 ) -> Result<Response, ProxyError> {
     // 整包超时：仅在故障转移开启且配置值非零时生效
     let body_timeout =
@@ -299,11 +308,12 @@ pub async fn process_response(
     state: &ProxyState,
     parser_config: &UsageParserConfig,
     request_is_stream: bool,
+    connection_guard: Option<ActiveConnectionGuard>,
 ) -> Result<Response, ProxyError> {
     if is_sse_response(&response, request_is_stream) {
-        Ok(handle_streaming(response, ctx, state, parser_config).await)
+        Ok(handle_streaming(response, ctx, state, parser_config, connection_guard).await)
     } else {
-        handle_non_streaming(response, ctx, state, parser_config).await
+        handle_non_streaming(response, ctx, state, parser_config, connection_guard).await
     }
 }
 
@@ -843,12 +853,14 @@ pub fn create_logged_passthrough_stream(
     tag: &'static str,
     usage_collector: Option<SseUsageCollector>,
     timeout_config: StreamingTimeoutConfig,
+    connection_guard: Option<ActiveConnectionGuard>,
 ) -> impl Stream<Item = Result<Bytes, std::io::Error>> + Send {
     create_logged_passthrough_stream_with_max_pending_bytes(
         stream,
         tag,
         usage_collector,
         timeout_config,
+        connection_guard,
         MAX_PENDING_SSE_BYTES,
     )
 }
@@ -858,9 +870,12 @@ fn create_logged_passthrough_stream_with_max_pending_bytes(
     tag: &'static str,
     usage_collector: Option<SseUsageCollector>,
     timeout_config: StreamingTimeoutConfig,
+    connection_guard: Option<ActiveConnectionGuard>,
     max_pending_sse_bytes: usize,
 ) -> impl Stream<Item = Result<Bytes, std::io::Error>> + Send {
     async_stream::stream! {
+        // 活动连接计数随流一起活到最后一个字节（或客户端断开丢掉流）。
+        let _conn_guard = connection_guard;
         let mut sse = SseBuffer::with_max_pending_bytes(max_pending_sse_bytes);
         let mut collector = usage_collector;
         let mut finish_guard = collector.clone().map(SseUsageFinishGuard::new);
@@ -1281,6 +1296,7 @@ mod tests {
                 first_byte_timeout: 0,
                 idle_timeout: 0,
             },
+            None,
         );
         futures::pin_mut!(stream);
         while stream.next().await.is_some() {}
@@ -1324,6 +1340,7 @@ mod tests {
                 first_byte_timeout: 0,
                 idle_timeout: 0,
             },
+            None,
         );
         futures::pin_mut!(stream);
         while stream.next().await.is_some() {}
@@ -1458,6 +1475,7 @@ mod tests {
                 first_byte_timeout: 0,
                 idle_timeout: 0,
             },
+            None,
         );
         futures::pin_mut!(stream);
         while stream.next().await.is_some() {}
@@ -1846,6 +1864,7 @@ mod tests {
                 first_byte_timeout: 0,
                 idle_timeout: 0,
             },
+            None,
         );
         futures::pin_mut!(passthrough);
         while let Some(chunk) = passthrough.next().await {
@@ -1956,6 +1975,7 @@ mod tests {
                 first_byte_timeout: 0,
                 idle_timeout: 0,
             },
+            None,
             1024,
         );
         futures::pin_mut!(passthrough);
@@ -2008,6 +2028,7 @@ mod tests {
                 first_byte_timeout: 0,
                 idle_timeout: 0,
             },
+            None,
         );
         futures::pin_mut!(passthrough);
         let mut client_bytes = 0usize;

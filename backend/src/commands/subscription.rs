@@ -3,9 +3,14 @@ use crate::services::subscription::SubscriptionQuota;
 pub(crate) async fn get_subscription_quota_internal(
     tool: String,
 ) -> Result<SubscriptionQuota, String> {
-    // Antigravity 官方登录：用 CC Switch 存的令牌直接问 Google，认不出 agy 的登录时再问 agy
+    // Antigravity 官方登录：只问 agy 自己的 `/usage`，短时间内重复的查询共用一次 agy 运行
     if tool == "agy" {
-        return crate::commands::agy_quota(&crate::commands::agy_account_manager(), None).await;
+        return crate::commands::agy_quota(
+            &crate::commands::agy_account_manager(),
+            None,
+            crate::commands::QUOTA_REUSE_INTERACTIVE,
+        )
+        .await;
     }
     crate::services::subscription::get_subscription_quota(&tool).await
 }

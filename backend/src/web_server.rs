@@ -1310,6 +1310,21 @@ async fn agy_account_quota(
         .map_err(ApiError::internal)
 }
 
+/// 只读本地保存的上次额度快照（不读钥匙串、不启动 agy），授权中心的非当前账号用。
+async fn agy_account_last_quota(
+    Query(query): Query<AgyAccountQuery>,
+) -> Json<Option<crate::services::subscription::SubscriptionQuota>> {
+    Json(crate::commands::agy_account_last_quota_internal(&query.account_id).await)
+}
+
+/// 「添加账号」等待中「重新打开终端」：在服务端这台机器上再开一个跑 agy 的终端。
+async fn agy_account_open_login_terminal() -> Result<Json<()>, ApiError> {
+    crate::commands::agy_account_open_login_terminal_internal()
+        .await
+        .map(Json)
+        .map_err(ApiError::bad_request)
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ClaudeAccountPasteRequest {
@@ -1358,7 +1373,7 @@ async fn agy_account_is_running() -> Result<Json<bool>, ApiError> {
         .map_err(ApiError::internal)
 }
 
-/// 服务端能不能管理 Antigravity 官方账号（只有 macOS 钥匙串，且登录回调只监听服务端本机）
+/// 服务端能不能管理 Antigravity 官方账号（服务端要有系统钥匙串；Linux 要有 D-Bus 会话总线）
 async fn agy_account_supported() -> Json<bool> {
     Json(crate::commands::agy_account_supported())
 }
@@ -5563,6 +5578,11 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
         .route("/api/auth/xai_oauth/models", get(fetch_xai_oauth_models))
         .route("/api/usage/models-dev", get(fetch_models_dev))
         .route("/api/auth/agy/quota", get(agy_account_quota))
+        .route("/api/auth/agy/last-quota", get(agy_account_last_quota))
+        .route(
+            "/api/auth/agy/open-login-terminal",
+            post(agy_account_open_login_terminal),
+        )
         .route("/api/auth/claude/paste", post(claude_account_submit_paste))
         .route("/api/auth/claude/quota", get(claude_account_quota))
         .route("/api/auth/claude/default-plan", get(claude_default_plan))

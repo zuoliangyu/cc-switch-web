@@ -327,6 +327,67 @@ describe("useManagedAuth", () => {
     },
   );
 
+  it("waits for agy's terminal sign-in without opening or copying a link, then resets cached agy quotas", async () => {
+    const { settingsApi } = await import("@/lib/api");
+    const { copyText } = await import("@/lib/clipboard");
+    vi.mocked(settingsApi.openExternal).mockClear();
+    vi.mocked(copyText).mockClear();
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+    // 之前作为非当前号缓存的 not_found，登录完成后要清掉重查
+    queryClient.setQueryData(["agy_oauth", "quota", "b"], {
+      tool: "agy",
+      credentialStatus: "not_found",
+      credentialMessage: null,
+      success: false,
+      tiers: [],
+      extraUsage: null,
+      error: null,
+      queriedAt: null,
+    });
+    apiMocks.authGetStatus.mockResolvedValue({
+      provider: "agy_oauth",
+      authenticated: true,
+      default_account_id: "b",
+      accounts: [],
+    });
+    apiMocks.authStartLogin.mockResolvedValue({
+      provider: "agy_oauth",
+      device_code: "flow",
+      user_code: "",
+      verification_uri: "",
+      expires_in: 600,
+      interval: 2,
+    });
+    apiMocks.authPollForAccount
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: "b" });
+    const { result, unmount } = renderHook(() => useManagedAuth("agy_oauth"), {
+      wrapper: createWrapper(queryClient),
+    });
+    await waitFor(() => expect(result.current.isStatusSuccess).toBe(true));
+    vi.useFakeTimers();
+    try {
+      await act(async () => result.current.startAuth());
+      expect(settingsApi.openExternal).not.toHaveBeenCalled();
+      expect(copyText).not.toHaveBeenCalled();
+      await act(() => vi.advanceTimersByTimeAsync(1500));
+      expect(apiMocks.authPollForAccount).toHaveBeenCalledTimes(2);
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(result.current.pollingState).toBe("idle");
+      expect(
+        queryClient.getQueryData(["agy_oauth", "quota", "b"]),
+      ).toBeUndefined();
+    } finally {
+      unmount();
+      vi.useRealTimers();
+    }
+  });
+
   it.each([
     [1, 8000],
     [10, 13000],

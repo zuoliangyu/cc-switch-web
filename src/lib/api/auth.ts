@@ -142,6 +142,11 @@ export async function agyAccountIsRunning(): Promise<boolean> {
   return invoke<boolean>("agy_account_is_running");
 }
 
+/** 「添加账号」等待中在服务端再开一个跑 `agy` 的终端（不重置这次登录）。 */
+export async function agyAccountOpenLoginTerminal(): Promise<void> {
+  return invoke("agy_account_open_login_terminal");
+}
+
 /** Claude 官方账号登录：浏览器回不到服务端本机时，把落地页地址或页面上的代码交给正在等待的登录。 */
 export async function claudeAccountSubmitPaste(
   flowId: string,

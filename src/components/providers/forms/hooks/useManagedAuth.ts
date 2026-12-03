@@ -5,7 +5,12 @@ import { toast } from "sonner";
 import { authApi } from "@/lib/api";
 import { deliverLoginLink } from "@/lib/authLoginLink";
 import { copyText } from "@/lib/clipboard";
-import { invalidateAgyLoginCaches } from "@/lib/query/subscription";
+import {
+  invalidateAgyLoginCaches,
+  invalidateAgyQuotaCaches,
+  syncAgyLoginOnWindowFocus,
+} from "@/lib/query/subscription";
+import { subscribeWindowFocus } from "@/lib/windowActivity";
 import { CODEX_OAUTH_DUPLICATE_ACCOUNT_ERROR } from "@/lib/api/auth";
 import type { ManagedLoginMethod } from "@/lib/api/auth";
 import type {
@@ -53,6 +58,11 @@ export function useManagedAuth(
     queryKey,
     queryFn: () => authApi.authGetStatus(authProvider),
     staleTime: 30000,
+    // agy 的登录可能在服务端终端里被 /logout、/login 换掉：回到页面时重读钥匙串同步「agy 在用」徽标
+    // （与 agyAuthStatusQuery 一致）。
+    ...(authProvider === "agy_oauth"
+      ? { refetchOnWindowFocus: "always" as const }
+      : {}),
     refetchInterval: authProvider === "xai_oauth" ? 15_000 : false,
   });
 
@@ -69,8 +79,8 @@ export function useManagedAuth(
 
   const cancelBackendFlow = useCallback(
     async (deviceCode: string | null): Promise<boolean> => {
-      // Codex（设备码）、Antigravity（服务端本机回调）和 Claude 官方账号（服务端的 claude 进程）
-      // 在后端占着资源，要通知取消
+      // Codex（设备码）、Antigravity（等服务端终端里的 agy 登录）和 Claude 官方账号（服务端的
+      // claude 进程）在后端占着资源，要通知取消
       if (
         (authProvider !== "codex_oauth" &&
           authProvider !== "agy_oauth" &&
@@ -113,6 +123,14 @@ export function useManagedAuth(
   );
 
   useEffect(() => {
+    if (authProvider !== "agy_oauth") return;
+    // windowActivity 只在页面失焦 / 隐藏时切换状态，从服务端终端切回页面时需显式监听回焦。
+    return subscribeWindowFocus(() => {
+      void syncAgyLoginOnWindowFocus(queryClient);
+    });
+  }, [authProvider, queryClient]);
+
+  useEffect(() => {
     return () => {
       flowGenerationRef.current += 1;
       void cancelBackendFlow(activeDeviceCodeRef.current);
@@ -136,8 +154,11 @@ export function useManagedAuth(
       setPollingState("polling");
       setError(null);
 
-      // 按授权中心的偏好在用户的浏览器里打开登录页，或只复制登录链接
-      const { linkOnly } = await deliverLoginLink(response.verification_uri, t);
+      // 按授权中心的偏好在用户的浏览器里打开登录页，或只复制登录链接。Antigravity 在服务端
+      // 终端里的 agy 登录，没有登录页地址，什么都不做
+      const { linkOnly } = response.verification_uri
+        ? await deliverLoginLink(response.verification_uri, t)
+        : { linkOnly: false };
       if (request.generation !== flowGenerationRef.current) return;
 
       // 浏览器登录（ChatGPT 浏览器登录、Antigravity、Claude 官方账号）没有用户码，不复制；
@@ -191,9 +212,20 @@ export function useManagedAuth(
             flowGenerationRef.current += 1;
             const completionGeneration = flowGenerationRef.current;
             setPollingState("success");
-            await refetchStatus();
+            const refreshedStatus = await refetchStatus();
             await queryClient.invalidateQueries({ queryKey });
             if (completionGeneration !== flowGenerationRef.current) return;
+            if (authProvider === "agy_oauth") {
+              // 在 agy 里登录了新号：agy 当前号变了，按新的当前号失效额度缓存
+              const nextStatus =
+                refreshedStatus.data ??
+                queryClient.getQueryData<ManagedAuthStatus>(queryKey);
+              await invalidateAgyQuotaCaches(
+                queryClient,
+                nextStatus?.default_account_id ?? null,
+              );
+              if (completionGeneration !== flowGenerationRef.current) return;
+            }
             setPollingState("idle");
             setDeviceCode(null);
           }

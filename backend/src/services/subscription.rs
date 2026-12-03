@@ -1237,7 +1237,7 @@ async fn query_gemini_quota(access_token: &str) -> SubscriptionQuota {
         error: None,
         reset_credits: None,
         credits_balance: None,
-        plan_name: crate::services::agy_account::quota::code_assist_plan(&load_raw),
+        plan_name: crate::services::code_assist_plan::code_assist_plan(&load_raw),
         queried_at: Some(now_millis()),
     }
 }

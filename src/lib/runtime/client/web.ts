@@ -1103,6 +1103,12 @@ export const agyWeb = {
     requestJson<T>(
       `/api/auth/agy/quota?accountId=${encodeURIComponent(accountId)}`,
     ),
+  lastQuota: <T>(accountId: string) =>
+    requestJson<T>(
+      `/api/auth/agy/last-quota?accountId=${encodeURIComponent(accountId)}`,
+    ),
+  openLoginTerminal: <T>() =>
+    requestWithBody<T>("/api/auth/agy/open-login-terminal", "POST"),
   running: <T>() => requestJson<T>("/api/auth/agy/running"),
   supported: <T>() => requestJson<T>("/api/auth/agy/supported"),
   models: <T>(payload: Record<string, unknown>) =>

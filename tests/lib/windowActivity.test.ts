@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { initializeWindowActivity } from "@/lib/windowActivity";
+import {
+  initializeWindowActivity,
+  subscribeWindowFocus,
+} from "@/lib/windowActivity";
 
 let visible = true;
 
@@ -35,5 +38,34 @@ describe("initializeWindowActivity", () => {
     document.dispatchEvent(new Event("visibilitychange"));
     vi.advanceTimersByTime(1000);
     expect(document.documentElement.dataset.statusHeartbeat).toBe("true");
+  });
+
+  it("页面从失焦回到激活时只通知一次回焦订阅者（合并 focus 与 visibilitychange）", () => {
+    visible = true;
+    const focused = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(document.documentElement.dataset.windowActive).toBe("true");
+
+    const onFocus = vi.fn();
+    const off = subscribeWindowFocus(onFocus);
+    try {
+      // 切到服务端终端（页面仍可见但失焦），再切回来：focus 与 visibilitychange 只触发一次
+      focused.mockReturnValue(false);
+      window.dispatchEvent(new Event("blur"));
+      expect(onFocus).not.toHaveBeenCalled();
+
+      focused.mockReturnValue(true);
+      window.dispatchEvent(new Event("focus"));
+      document.dispatchEvent(new Event("visibilitychange"));
+      expect(onFocus).toHaveBeenCalledTimes(1);
+    } finally {
+      off();
+    }
+
+    focused.mockReturnValue(false);
+    window.dispatchEvent(new Event("blur"));
+    focused.mockReturnValue(true);
+    window.dispatchEvent(new Event("focus"));
+    expect(onFocus).toHaveBeenCalledTimes(1);
   });
 });

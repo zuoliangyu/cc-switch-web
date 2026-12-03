@@ -23,9 +23,16 @@ export const subscriptionApi = {
   getClaudeDefaultPlan(): Promise<ClaudeAccountPlan | null> {
     return invoke("get_claude_default_plan");
   },
-  /** Antigravity 某个账号的剩余额度：用它自己的令牌直接查，不用先切号 */
+  /**
+   * Antigravity 某个账号的剩余额度：agy 正登着这个号时问 agy 的 `/usage`，
+   * 别的号返回切走前最后一次查到的
+   */
   getAgyAccountQuota(accountId: string): Promise<SubscriptionQuota> {
     return invoke("agy_account_quota", { accountId });
+  },
+  /** 只读本地保存的 Antigravity 额度快照，不读钥匙串、不启动 `agy`。 */
+  getAgyAccountLastQuota(accountId: string): Promise<SubscriptionQuota | null> {
+    return invoke("agy_account_last_quota", { accountId });
   },
   getCodingPlanQuota(
     baseUrl: string,

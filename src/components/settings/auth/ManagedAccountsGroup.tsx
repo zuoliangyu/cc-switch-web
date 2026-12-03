@@ -61,6 +61,11 @@ export interface GroupLoginFlow {
   error: string | null;
   onCancel: () => void;
   onRetry: () => void;
+  /** 没有验证码时等待块里的说明（默认是「已在浏览器打开登录页」；Antigravity 是在终端里登录） */
+  pendingNote?: string;
+  /** 等待块里「重新打开」按钮的文案和动作（默认重新打开登录页） */
+  reopenLabel?: string;
+  onReopen?: () => void;
   /** 等待块里浏览器说明下面的附加内容（Claude 官方账号：浏览器回不到服务端本机时粘贴代码） */
   extra?: React.ReactNode;
 }
@@ -375,44 +380,49 @@ export function ManagedAccountsGroup({
               </Button>
             </div>
             {login.deviceCode && !login.deviceCode.user_code && (
-              // 浏览器登录（Antigravity）没有验证码：说明一句，并可重新打开登录页
+              // 没有验证码的登录：浏览器登录说明一句、可重新打开登录页；Antigravity 是在服务端
+              // 终端里的 agy 登录，说明换成它的、按钮是重新打开终端
               <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                 <span className="min-w-0 flex-1">
-                  {linkOnly
-                    ? t("authCenter.pending.linkNote", {
-                        defaultValue:
-                          "登录链接已复制。在你要用的浏览器里打开，登录并同意授权后这里会自动更新。",
-                      })
-                    : t("authCenter.pending.browserNote", {
-                        defaultValue:
-                          "已在浏览器打开 {{service}} 的登录页，登录并同意授权后这里会自动更新。",
-                        service: name,
-                      })}
+                  {login.pendingNote ??
+                    (linkOnly
+                      ? t("authCenter.pending.linkNote", {
+                          defaultValue:
+                            "登录链接已复制。在你要用的浏览器里打开，登录并同意授权后这里会自动更新。",
+                        })
+                      : t("authCenter.pending.browserNote", {
+                          defaultValue:
+                            "已在浏览器打开 {{service}} 的登录页，登录并同意授权后这里会自动更新。",
+                          service: name,
+                        }))}
                 </span>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="gap-1"
-                  onClick={() => void copyLink()}
-                >
-                  <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
-                  {t("authCenter.pending.copyLink", {
-                    defaultValue: "复制登录链接",
-                  })}
-                </Button>
-                {!linkOnly && (
+                {verificationUri && (
                   <Button
                     type="button"
                     variant="ghost"
                     size="sm"
                     className="gap-1"
-                    onClick={openPage}
+                    onClick={() => void copyLink()}
+                  >
+                    <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
+                    {t("authCenter.pending.copyLink", {
+                      defaultValue: "复制登录链接",
+                    })}
+                  </Button>
+                )}
+                {(login.onReopen || !linkOnly) && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="gap-1"
+                    onClick={login.onReopen ?? openPage}
                   >
                     <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.5} />
-                    {t("authCenter.pending.reopen", {
-                      defaultValue: "重新打开登录页",
-                    })}
+                    {login.reopenLabel ??
+                      t("authCenter.pending.reopen", {
+                        defaultValue: "重新打开登录页",
+                      })}
                   </Button>
                 )}
               </div>

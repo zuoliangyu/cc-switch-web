@@ -4,10 +4,13 @@ import {
   useIsFetching,
   useQueryClient,
   type Query,
+  type QueryClient,
 } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import type { ManagedAuthStatus } from "@/lib/api/auth";
 import { DSH_ACCOUNT_STATUS_KEY } from "@/components/providers/DshAccount";
+import { agyAuthStatusQuery } from "@/lib/query/subscription";
 
 /** 授权中心各组账号行的额度缓存：`[服务, "quota", 账号]` */
 const QUOTA_SERVICES = new Set([
@@ -29,6 +32,20 @@ function isAccountQuotaQuery({ queryKey }: Query): boolean {
   );
 }
 
+/** Antigravity 只能查 agy 当前登着的号；登录状态已知时，非当前号直接跳过，免得多读钥匙串。 */
+function isNonCurrentAgyQuotaQuery(
+  query: Query,
+  queryClient: QueryClient,
+): boolean {
+  const [service, kind, accountId] = query.queryKey;
+  if (service !== "agy_oauth" || kind !== "quota") return false;
+  const status = queryClient.getQueryData<ManagedAuthStatus>(
+    agyAuthStatusQuery.queryKey,
+  );
+  if (!status) return false;
+  return status.default_account_id !== accountId;
+}
+
 /**
  * 授权中心页头的「全部刷新」：重查当前页面上所有账号行的额度（DeepSeek 是余额），
  * 跟每行自己的 ↻ 走同一份缓存，所以各行也会一起转圈。
@@ -48,7 +65,9 @@ export function RefreshAllQuotaButton() {
       onClick={() =>
         void queryClient.refetchQueries({
           type: "active",
-          predicate: isAccountQuotaQuery,
+          predicate: (query) =>
+            isAccountQuotaQuery(query) &&
+            !isNonCurrentAgyQuotaQuery(query, queryClient),
         })
       }
     >

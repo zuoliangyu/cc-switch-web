@@ -634,6 +634,10 @@ export async function invoke<T>(
       )) as T;
     case "agy_account_quota":
       return agyWeb.quota<T>(args?.accountId as string);
+    case "agy_account_last_quota":
+      return agyWeb.lastQuota<T>(args?.accountId as string);
+    case "agy_account_open_login_terminal":
+      return agyWeb.openLoginTerminal<T>();
     case "claude_account_submit_paste":
       return claudeAccountWeb.submitPaste<T>(
         args?.flowId as string,

@@ -5,6 +5,36 @@ use crate::test_support::EnvVars;
 use rusqlite::Connection;
 use serial_test::serial;
 
+#[test]
+#[serial]
+fn backups_recover_after_poisoned_file_operation() {
+    if !crate::sync_utils::in_isolated_process(
+        "database::backup::tests::backups_recover_after_poisoned_file_operation",
+    ) {
+        return;
+    }
+    let _home = TestHomeGuard::new();
+    let db = Database::memory().unwrap();
+    db.set_setting("kept", "yes").unwrap();
+    assert!(std::panic::catch_unwind(|| {
+        let _guard = lock_backup_file_operations();
+        panic!("backup operation interrupted");
+    })
+    .is_err());
+    let path = db
+        .backup_database_file()
+        .expect("backup after panic")
+        .expect("snapshot file");
+    let saved = Connection::open(path).unwrap();
+    let value: String = saved
+        .query_row("SELECT value FROM settings WHERE key = 'kept'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(value, "yes");
+    assert!(!super::BACKUP_FILE_OPERATION_LOCK.is_poisoned());
+}
+
 struct TestHomeGuard {
     _env: EnvVars,
     temp_dir: tempfile::TempDir,
@@ -1551,7 +1581,7 @@ fn failed_backup_publish_leaves_no_visible_or_temporary_file() -> Result<(), App
     visible_before.sort();
 
     let error = {
-        let backup_file_guard = lock_backup_file_operations()?;
+        let backup_file_guard = lock_backup_file_operations();
         let conn = crate::database::lock_conn!(db.conn);
         Database::backup_database_file_from_conn_with_hook(
             &backup_file_guard,
@@ -1602,7 +1632,7 @@ fn backup_publish_retries_a_noclobber_name_collision() -> Result<(), AppError> {
     let mut claimed_path = None;
 
     let published_path = {
-        let backup_file_guard = lock_backup_file_operations()?;
+        let backup_file_guard = lock_backup_file_operations();
         let conn = crate::database::lock_conn!(db.conn);
         Database::backup_database_file_from_conn_with_hook(
             &backup_file_guard,
@@ -1983,7 +2013,7 @@ fn size_limit_is_off_unless_the_user_sets_one() -> Result<(), AppError> {
         let _settings = SettingsGuard::with_backup_limits(10, max_total_mb);
         assert_eq!(crate::settings::effective_backup_max_total_bytes(), None);
         Database::tidy_backup_dir()?;
-        let guard = lock_backup_file_operations()?;
+        let guard = lock_backup_file_operations();
         Database::cleanup_db_backups(&guard, &dir, &[])?;
         drop(guard);
         for backup in &backups {
@@ -2040,7 +2070,7 @@ fn size_limit_never_deletes_a_protected_restore_source() -> Result<(), AppError>
     let middle = write_aged_file(&dir, "b.db", MIB, 2 * 3600)?;
     let newest = write_aged_file(&dir, "c.db", MIB, 3600)?;
 
-    let guard = lock_backup_file_operations()?;
+    let guard = lock_backup_file_operations();
     Database::cleanup_db_backups(&guard, &dir, &[source.as_path()])?;
     drop(guard);
 
@@ -2105,7 +2135,7 @@ fn removing_a_backup_also_removes_its_sqlite_sidecars() -> Result<(), AppError> 
     let kept = write_aged_file(&dir, "kept.db", 16, 3600)?;
     let kept_wal = write_aged_file(&dir, "kept.db-wal", 16, 3600)?;
 
-    let guard = lock_backup_file_operations()?;
+    let guard = lock_backup_file_operations();
     Database::cleanup_db_backups(&guard, &dir, &[])?;
     drop(guard);
 

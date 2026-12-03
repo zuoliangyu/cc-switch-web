@@ -93,11 +93,7 @@ impl PromptService {
             return delete_pi_prompt(state, id);
         }
         let _guard = if app == AppType::Mcode {
-            Some(
-                MCODE_PROMPT_LOCK
-                    .lock()
-                    .map_err(|error| AppError::Message(error.to_string()))?,
-            )
+            Some(crate::sync_utils::lock_file_operation(&MCODE_PROMPT_LOCK))
         } else {
             None
         };
@@ -249,9 +245,7 @@ fn upsert_mcode_prompt(
     prompt: Prompt,
     target_path: &Path,
 ) -> Result<(), AppError> {
-    let _guard = MCODE_PROMPT_LOCK
-        .lock()
-        .map_err(|error| AppError::Message(error.to_string()))?;
+    let _guard = crate::sync_utils::lock_file_operation(&MCODE_PROMPT_LOCK);
     validate_prompt_content(&AppType::Mcode, &prompt.content)?;
     let prompts = state.db.get_prompts(&AppType::Mcode)?;
     let clear_live = !prompt.enabled
@@ -271,9 +265,7 @@ fn upsert_mcode_prompt(
 }
 
 fn enable_mcode_prompt(state: &AppState, id: &str, target_path: &Path) -> Result<(), AppError> {
-    let _guard = MCODE_PROMPT_LOCK
-        .lock()
-        .map_err(|error| AppError::Message(error.to_string()))?;
+    let _guard = crate::sync_utils::lock_file_operation(&MCODE_PROMPT_LOCK);
     let mut prompts = state.db.get_prompts(&AppType::Mcode)?;
     let target = prompts
         .get(id)
@@ -365,20 +357,38 @@ fn upsert_pi_prompt(state: &AppState, id: &str, mut prompt: Prompt) -> Result<()
             "Pi AGENTS.md changed outside CC Switch; reload before editing it".to_string(),
         ));
     }
-    state.db.save_prompt(&AppType::Pi, &prompt)?;
-    let native_result = if requested_active {
-        guard.replace(&snapshot.revision, &prompt.content)
-    } else if was_active {
-        guard.delete(&snapshot.revision)
-    } else {
-        Ok(())
-    };
-    if let Err(error) = native_result {
-        match previous {
-            Some(previous) => state.db.save_prompt(&AppType::Pi, &previous)?,
-            None => state.db.delete_prompt(&AppType::Pi, id)?,
+    persist_pi_prompt_with_native_update(state, id, &prompt, previous.as_ref(), || {
+        if requested_active {
+            guard.replace(&snapshot.revision, &prompt.content)
+        } else if was_active {
+            guard.delete(&snapshot.revision)
+        } else {
+            Ok(())
         }
-        return Err(error);
+    })
+}
+
+/// 先存库再改 AGENTS.md；改文件失败或中途 panic 时把库里的提示词改回去（上游 761b4c02）。
+fn persist_pi_prompt_with_native_update(
+    state: &AppState,
+    id: &str,
+    stored: &Prompt,
+    previous: Option<&Prompt>,
+    update_native: impl FnOnce() -> Result<(), AppError>,
+) -> Result<(), AppError> {
+    state.db.save_prompt(&AppType::Pi, stored)?;
+    let rollback = || match previous {
+        Some(previous) => state.db.save_prompt(&AppType::Pi, previous),
+        None => state.db.delete_prompt(&AppType::Pi, id),
+    };
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(update_native));
+    if let Err(native_error) = crate::sync_utils::resume_after_rollback(outcome, rollback) {
+        if let Err(rollback_error) = rollback() {
+            return Err(AppError::Message(format!(
+                "Pi prompt update failed ({native_error}); database rollback also failed: {rollback_error}"
+            )));
+        }
+        return Err(native_error);
     }
     Ok(())
 }
@@ -625,6 +635,40 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(agent_dir.join("AGENTS.md")).unwrap(),
             "external change"
+        );
+    }
+
+    /// 上游 761b4c02：改 AGENTS.md 时 panic，库里的提示词改回原样。
+    #[test]
+    #[serial]
+    fn panicking_pi_native_update_restores_the_database_prompt() {
+        let _agent = TestAgentDir::new();
+        let state = memory_state();
+        let previous = Prompt {
+            id: "test-prompt".to_string(),
+            name: "Test".to_string(),
+            content: "managed content".to_string(),
+            description: None,
+            enabled: false,
+            created_at: None,
+            updated_at: None,
+        };
+        state.db.save_prompt(&AppType::Pi, &previous).unwrap();
+        let mut edited = previous.clone();
+        edited.content = "interrupted edit".to_string();
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = persist_pi_prompt_with_native_update(
+                &state,
+                &edited.id,
+                &edited,
+                Some(&previous),
+                || panic!("native write interrupted"),
+            );
+        }))
+        .is_err());
+        assert_eq!(
+            state.db.get_prompts(&AppType::Pi).unwrap()[&previous.id].content,
+            previous.content
         );
     }
 

@@ -51,10 +51,7 @@ pub(crate) fn sync_and_commit<T>(
     spec: Option<&Value>,
     commit: impl FnOnce() -> Result<T, AppError>,
 ) -> Result<T, AppError> {
-    // Web 还没有上游 761b4c02 的 `lock_file_operation`（panic 后可恢复的文件锁），按 agy 的写法取锁
-    let _guard = WRITE_LOCK
-        .lock()
-        .map_err(|e| AppError::Message(e.to_string()))?;
+    let _guard = crate::sync_utils::lock_file_operation(&WRITE_LOCK);
     let path = config_path();
     crate::mcode_config::write_and_commit(&path, || sync_file(&path, id, spec), commit)
 }

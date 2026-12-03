@@ -13,7 +13,7 @@ use crate::proxy::server::ProxyServer;
 use crate::proxy::switch_lock::SwitchLockManager;
 use crate::proxy::types::*;
 use crate::services::provider::{
-    build_effective_settings_with_common_config, write_live_with_common_config,
+    build_effective_settings_with_common_config, write_live_with_login,
 };
 use serde_json::{json, Map, Value};
 use std::str::FromStr;
@@ -1519,7 +1519,7 @@ impl ProxyService {
             )
             .map_err(|e| e.to_string())?;
         } else {
-            write_live_with_common_config(self.db.as_ref(), app_type, &prepared)
+            write_live_with_login(self.db.as_ref(), &self.xai_oauth_state, app_type, &prepared)
                 .map_err(|e| format!("写入 {app_type:?} Live 配置失败: {e}"))?;
         }
 

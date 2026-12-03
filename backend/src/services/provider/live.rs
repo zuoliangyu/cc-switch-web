@@ -607,8 +607,26 @@ pub(crate) fn build_effective_settings_with_common_config(
     Ok(effective_settings)
 }
 
+/// 把 `provider` 写进 live（live 当前对应的就是它）。Grok Build 和上游 `write_live_for_state`
+/// 一样带状态：绑了账号的官方卡会同时换 Grok CLI 登录，跟随 CLI 登录的官方卡还原暂存。
 pub(crate) fn write_live_with_common_config(
+    state: &AppState,
+    app_type: &AppType,
+    provider: &Provider,
+) -> Result<(), AppError> {
+    write_live_with_login(
+        state.db.as_ref(),
+        &state.xai_oauth_state,
+        app_type,
+        provider,
+    )
+}
+
+/// 同 [`write_live_with_common_config`]，给手里只有数据库和 xAI 账号管理器的调用方
+/// （旧代理接管的恢复路径在 `ProxyService` 里，没有 `AppState`）。
+pub(crate) fn write_live_with_login(
     db: &Database,
+    xai: &super::grok_direct::XaiManager,
     app_type: &AppType,
     provider: &Provider,
 ) -> Result<(), AppError> {
@@ -628,17 +646,7 @@ pub(crate) fn write_live_with_common_config(
     if *app_type == AppType::GrokBuild {
         crate::mode::operation::settle(db, "grokbuild")?;
         let previous = super::grok_direct::current_provider(db)?;
-        // 这条路径只有数据库，不换 Grok CLI 登录（切换、编辑保存走带 AppState 的路径）。
-        let projection = super::grok_direct::projection(provider)?;
-        super::grok_direct::run(
-            db,
-            crate::mode::state::op::APPLY,
-            previous.as_ref(),
-            Some(&projection),
-            crate::mode::state::PendingTarget::pointer(None),
-            None,
-            None,
-        )?;
+        super::grok_direct::reapply_with(db, xai, previous.as_ref(), provider)?;
         return Ok(());
     }
     if matches!(app_type, AppType::ClaudeDesktop) {
@@ -1078,7 +1086,7 @@ fn sync_all_providers_to_live(state: &AppState, app_type: &AppType) -> Result<()
             continue;
         }
 
-        if let Err(e) = write_live_with_common_config(state.db.as_ref(), app_type, provider) {
+        if let Err(e) = write_live_with_common_config(state, app_type, provider) {
             log::warn!(
                 "Failed to sync {:?} provider '{}' to live: {e}",
                 app_type,

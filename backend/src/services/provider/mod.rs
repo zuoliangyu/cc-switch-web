@@ -79,7 +79,7 @@ pub(crate) use live::initialize_dsh_profiles;
 pub(crate) use live::{
     build_effective_settings_with_common_config, normalize_provider_common_config_for_storage,
     provider_exists_in_live_config, strip_common_config_from_live_settings,
-    sync_current_provider_for_app_to_live, write_live_with_common_config,
+    sync_current_provider_for_app_to_live, write_live_with_common_config, write_live_with_login,
 };
 
 // Internal re-exports
@@ -288,7 +288,7 @@ pub(crate) fn sync_live_for_provider_respecting_takeover(
         let previous = codex_direct::current_provider(&state.db)?;
         codex_direct::write_direct(state, previous.as_ref(), provider, false, None)?;
     } else {
-        write_live_with_common_config(state.db.as_ref(), app_type, provider)?;
+        write_live_with_common_config(state, app_type, provider)?;
     }
     Ok(true)
 }
@@ -443,8 +443,7 @@ mod tests {
             .expect("set current provider");
         crate::settings::set_current_provider(&AppType::Claude, Some("p1"))
             .expect("set local current provider");
-        write_live_with_common_config(state.db.as_ref(), &AppType::Claude, &original)
-            .expect("seed live file");
+        write_live_with_common_config(&state, &AppType::Claude, &original).expect("seed live file");
 
         let mut updated = original.clone();
         updated.settings_config["env"]["ANTHROPIC_BASE_URL"] =
@@ -487,8 +486,7 @@ mod tests {
             .expect("set current provider");
         crate::settings::set_current_provider(&AppType::Claude, Some("p1"))
             .expect("set local current provider");
-        write_live_with_common_config(state.db.as_ref(), &AppType::Claude, &original)
-            .expect("seed live file");
+        write_live_with_common_config(&state, &AppType::Claude, &original).expect("seed live file");
         db.save_live_backup(
             &AppType::Claude,
             &serde_json::to_string(&original.settings_config).expect("serialize backup"),
@@ -545,8 +543,7 @@ mod tests {
             .expect("set current provider");
         crate::settings::set_current_provider(&AppType::Claude, Some("p1"))
             .expect("set local current provider");
-        write_live_with_common_config(state.db.as_ref(), &AppType::Claude, &original)
-            .expect("seed live file");
+        write_live_with_common_config(&state, &AppType::Claude, &original).expect("seed live file");
         let mut config = db
             .get_proxy_config_for_app(&AppType::Claude)
             .await
@@ -2403,7 +2400,7 @@ impl ProviderService {
                 .expect("managed Codex preflight must return a provider");
             let snapshot = crate::codex_config::CodexLiveStateSnapshot::capture()?;
             let live_result = (|| {
-                write_live_with_common_config(state.db.as_ref(), &app_type, &prepared)?;
+                write_live_with_common_config(state, &app_type, &prepared)?;
                 if let (Some(auth), Some(account_id)) = (
                     prepared.settings_config.get("auth"),
                     Self::managed_codex_oauth_account_id(&prepared),
@@ -2516,7 +2513,7 @@ impl ProviderService {
             // WorkBuddy: models.json may refuse the entries (model ID owned by someone else);
             // write it first so a refusal leaves no orphan row behind.
             if add_to_live {
-                write_live_with_common_config(state.db.as_ref(), &app_type, &provider)?;
+                write_live_with_common_config(state, &app_type, &provider)?;
                 if let Err(error) = state.db.save_provider(&app_type, &provider) {
                     if let Err(rollback) = crate::workbuddy_config::remove_provider(&provider.id) {
                         log::warn!("Failed to roll back WorkBuddy models.json: {rollback}");
@@ -2566,9 +2563,7 @@ impl ProviderService {
             if !add_to_live {
                 return Ok(true);
             }
-            if let Err(error) =
-                write_live_with_common_config(state.db.as_ref(), &app_type, &provider)
-            {
+            if let Err(error) = write_live_with_common_config(state, &app_type, &provider) {
                 // live 没写进去就不留这一行，免得界面显示已添加、配置文件里却没有
                 let rollback = match existing_row.as_ref() {
                     Some(existing) => state.db.save_provider(&app_type, existing),
@@ -2590,7 +2585,7 @@ impl ProviderService {
         if current.is_none() {
             // No current provider, set as current and sync
             state.db.set_current_provider(&app_type, &provider.id)?;
-            write_live_with_common_config(state.db.as_ref(), &app_type, &provider)?;
+            write_live_with_common_config(state, &app_type, &provider)?;
         }
 
         Ok(true)
@@ -2751,7 +2746,7 @@ impl ProviderService {
                 ) {
                     guard.ensure_unchanged(account_id)?;
                 }
-                write_live_with_common_config(state.db.as_ref(), &app_type, provider_for_live)?;
+                write_live_with_common_config(state, &app_type, provider_for_live)?;
                 if let Some(account_id) = target_managed_codex_account_id.as_deref() {
                     if let Some(auth) = provider_for_live.settings_config.get("auth") {
                         crate::codex_config::record_codex_managed_oauth_live_auth(
@@ -2914,7 +2909,7 @@ impl ProviderService {
             // models.json) without touching the file: write it first so a refusal
             // leaves the saved row unchanged too.
             if app_type == AppType::WorkBuddy && live_config_managed {
-                write_live_with_common_config(state.db.as_ref(), &app_type, &provider)?;
+                write_live_with_common_config(state, &app_type, &provider)?;
                 state.db.save_provider(&app_type, &provider)?;
                 return Ok(true);
             }
@@ -2922,7 +2917,7 @@ impl ProviderService {
             if !live_config_managed {
                 return Ok(true);
             }
-            write_live_with_common_config(state.db.as_ref(), &app_type, &provider)?;
+            write_live_with_common_config(state, &app_type, &provider)?;
             return Ok(true);
         }
 
@@ -3626,7 +3621,7 @@ impl ProviderService {
                 ) {
                     guard.ensure_unchanged(account_id)?;
                 }
-                write_live_with_common_config(state.db.as_ref(), &app_type, provider_for_live)?;
+                write_live_with_common_config(state, &app_type, provider_for_live)?;
                 if let Some(account_id) = target_managed_codex_account_id.as_deref() {
                     if let Some(auth) = provider_for_live.settings_config.get("auth") {
                         crate::codex_config::record_codex_managed_oauth_live_auth(
@@ -3683,7 +3678,7 @@ impl ProviderService {
             // providers: map entries are owned by Hermes and must not be rewritten as custom providers.
             if !matches!(app_type, AppType::Hermes) || !Self::is_hermes_read_only_provider(provider)
             {
-                write_live_with_common_config(state.db.as_ref(), &app_type, provider_for_live)?;
+                write_live_with_common_config(state, &app_type, provider_for_live)?;
             }
         }
         if matches!(app_type, AppType::Codex)

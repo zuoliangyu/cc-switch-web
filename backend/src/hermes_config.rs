@@ -13,11 +13,9 @@ pub const PROVIDER_SOURCE_DICT: &str = "providers_dict";
 
 static HERMES_WRITE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
-fn hermes_write_guard() -> Result<MutexGuard<'static, ()>, AppError> {
-    HERMES_WRITE_LOCK
-        .get_or_init(|| Mutex::new(()))
-        .lock()
-        .map_err(|_| AppError::Message("Hermes config write lock is poisoned".to_string()))
+/// 写 Hermes 配置的文件操作锁：持锁时 panic 不让后续写入一直失败（上游 761b4c02）。
+fn hermes_write_guard() -> MutexGuard<'static, ()> {
+    crate::sync_utils::lock_file_operation(HERMES_WRITE_LOCK.get_or_init(|| Mutex::new(())))
 }
 
 pub fn get_hermes_dir() -> PathBuf {
@@ -317,7 +315,7 @@ pub fn get_providers() -> Result<serde_json::Map<String, serde_json::Value>, App
 }
 
 pub fn set_provider(name: &str, provider_config: serde_json::Value) -> Result<(), AppError> {
-    let _guard = hermes_write_guard()?;
+    let _guard = hermes_write_guard();
     let config = read_hermes_config()?;
     if dict_only_provider(&config, name) {
         return Err(AppError::Config(format!(
@@ -352,7 +350,7 @@ pub fn remove_provider(name: &str) -> Result<(), AppError> {
         .and_then(declared_title_generation_model)
         .map(String::from);
     {
-        let _guard = hermes_write_guard()?;
+        let _guard = hermes_write_guard();
         let config = read_hermes_config()?;
         if dict_only_provider(&config, name) {
             return Err(AppError::Config(format!(
@@ -424,7 +422,7 @@ fn write_switch_model_defaults(
     provider_id: &str,
     settings_config: &serde_json::Value,
 ) -> Result<(), AppError> {
-    let _guard = hermes_write_guard()?;
+    let _guard = hermes_write_guard();
     let config = read_hermes_config()?;
     let mut model = config
         .get("model")
@@ -478,7 +476,7 @@ fn sync_title_generation_model(
     wanted: Option<&str>,
     released: Option<&str>,
 ) -> Result<(), AppError> {
-    let _guard = hermes_write_guard()?;
+    let _guard = hermes_write_guard();
     let config = read_hermes_config()?;
     let mut aux = config
         .get("auxiliary")
@@ -831,7 +829,7 @@ pub fn read_memory_limits() -> Result<HermesMemoryLimits, AppError> {
 }
 
 pub fn set_memory_enabled(kind: MemoryKind, enabled: bool) -> Result<(), AppError> {
-    let _guard = hermes_write_guard()?;
+    let _guard = hermes_write_guard();
     let config = read_hermes_config()?;
     let mut memory = match config.get("memory") {
         Some(serde_yaml::Value::Mapping(mapping)) => mapping.clone(),
@@ -910,7 +908,7 @@ mod tests {
     }
 
     fn write_section(key: &str, yaml: &str) {
-        let _guard = hermes_write_guard().unwrap();
+        let _guard = hermes_write_guard();
         write_yaml_section_to_config_locked(key, &serde_yaml::from_str(yaml).unwrap()).unwrap();
     }
 

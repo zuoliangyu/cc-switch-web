@@ -320,6 +320,16 @@ pub(crate) fn reapply(
     write(state, op::APPLY, live_owner, target, None)
 }
 
+/// 同 [`reapply`]，给手里只有数据库和 xAI 账号管理器的调用方（同样换 Grok CLI 登录）。
+pub(crate) fn reapply_with(
+    db: &Database,
+    manager: &XaiManager,
+    live_owner: Option<&Provider>,
+    target: &Provider,
+) -> Result<OperationReport, AppError> {
+    write_with(db, manager, op::APPLY, live_owner, target, None)
+}
+
 fn write(
     state: &AppState,
     op: &str,
@@ -327,10 +337,28 @@ fn write(
     target: &Provider,
     pointer: Option<&str>,
 ) -> Result<OperationReport, AppError> {
-    let projection = projection(target)?;
-    let login = prepare_login(&state.xai_oauth_state, target)?;
-    run(
+    write_with(
         &state.db,
+        &state.xai_oauth_state,
+        op,
+        live_owner,
+        target,
+        pointer,
+    )
+}
+
+fn write_with(
+    db: &Database,
+    manager: &XaiManager,
+    op: &str,
+    live_owner: Option<&Provider>,
+    target: &Provider,
+    pointer: Option<&str>,
+) -> Result<OperationReport, AppError> {
+    let projection = projection(target)?;
+    let login = prepare_login(manager, target)?;
+    run(
+        db,
         op,
         live_owner,
         Some(&projection),
@@ -587,5 +615,52 @@ mod tests {
             .unwrap();
         assert_eq!(after.user_id, "bound");
         assert_eq!(after.refresh_token.as_deref(), Some("rt-bound-2"));
+    }
+
+    /// 只拿得到数据库和账号管理器的写 live 路径（全量同步、旧代理接管的恢复）也和上游
+    /// `write_live_for_state` 一样换 Grok CLI 登录，并记下 CLI 原来的登录。
+    #[test]
+    #[serial]
+    fn write_live_without_app_state_still_switches_the_grok_cli_login() {
+        let home = TestHome::new();
+        write_auth("cli-user", "rt-1");
+        let manager = manager_with(
+            &home,
+            vec![
+                (None, tokens("at-cli", "rt-absorbed")),
+                (None, tokens("at-bound", "rt-bound-2")),
+            ],
+        );
+        let db = Database::memory().unwrap();
+        let mut card = Provider::with_id(
+            "official".into(),
+            "Grok Official".into(),
+            serde_json::json!({"config": ""}),
+            None,
+        );
+        card.category = Some("official".into());
+        card.meta = Some(
+            serde_json::from_value(serde_json::json!({
+                "authBinding": {
+                    "source": "managed_account",
+                    "authProvider": "xai_oauth",
+                    "accountId": "bound"
+                }
+            }))
+            .unwrap(),
+        );
+        db.save_provider(&AppType::GrokBuild, &card).unwrap();
+
+        crate::services::provider::write_live_with_login(&db, &manager, &AppType::GrokBuild, &card)
+            .unwrap();
+
+        let path = crate::grok_auth::auth_path();
+        let after = crate::grok_auth::read_live_login(&path, Some(&disk_auth()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(after.user_id, "bound");
+        assert_eq!(after.refresh_token.as_deref(), Some("rt-bound-2"));
+        let stash = crate::grok_auth::read_stash().unwrap().unwrap();
+        assert_eq!(stash.user_id.as_deref(), Some("cli-user"));
     }
 }

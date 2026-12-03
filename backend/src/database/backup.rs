@@ -38,10 +38,8 @@ const INSERT_BATCH_MAX_BYTES: usize = 1024 * 1024;
 static BACKUP_FILE_OPERATION_LOCK: Mutex<()> = Mutex::new(());
 type BackupFileOperationGuard = MutexGuard<'static, ()>;
 
-fn lock_backup_file_operations() -> Result<BackupFileOperationGuard, AppError> {
-    BACKUP_FILE_OPERATION_LOCK
-        .lock()
-        .map_err(|e| AppError::Database(format!("Backup file operation lock failed: {e}")))
+fn lock_backup_file_operations() -> BackupFileOperationGuard {
+    crate::sync_utils::lock_file_operation(&BACKUP_FILE_OPERATION_LOCK)
 }
 
 /// Backups are built under this prefix with a `.tmp` suffix, then published
@@ -224,7 +222,7 @@ impl Database {
         Self::validate_imported_schema(snapshot)?;
         Self::validate_sqlite_integrity(snapshot)?;
 
-        let backup_file_guard = lock_backup_file_operations()?;
+        let backup_file_guard = lock_backup_file_operations();
         let backup_path = {
             let mut main_conn = lock_conn!(self.conn);
             let backup_path =
@@ -359,7 +357,7 @@ impl Database {
         crate::services::provider::icon::strip_invalid_custom_icons(&temp_conn)?;
         on_staging_ready()?;
 
-        let backup_file_guard = lock_backup_file_operations()?;
+        let backup_file_guard = lock_backup_file_operations();
         // Keep one main-DB guard across the safety snapshot, local-table read,
         // and final replacement so neither the rollback point nor preserved
         // device-local rows can miss writes that arrived during staging.
@@ -548,7 +546,7 @@ impl Database {
     fn backup_if_needed(&self) -> Result<(), AppError> {
         let interval_hours = crate::settings::effective_backup_interval_hours();
         if interval_hours > 0 {
-            let backup_file_guard = lock_backup_file_operations()?;
+            let backup_file_guard = lock_backup_file_operations();
             let backup_dir = get_app_config_dir().join("backups");
             if !backup_dir.exists() {
                 self.backup_database_file_locked(&backup_file_guard)?;
@@ -611,7 +609,7 @@ impl Database {
 
     /// 生成一致性快照备份，返回备份文件路径（不存在主库时返回 None）
     pub(crate) fn backup_database_file(&self) -> Result<Option<PathBuf>, AppError> {
-        let backup_file_guard = lock_backup_file_operations()?;
+        let backup_file_guard = lock_backup_file_operations();
         self.backup_database_file_locked(&backup_file_guard)
     }
 
@@ -825,7 +823,7 @@ impl Database {
     /// 不创建新备份时的备份目录整理：清掉崩溃遗留的临时文件；用户设置了总大小
     /// 上限时再执行一次保留策略。未设置上限时不按数量清理，保持升级前的行为。
     fn tidy_backup_dir() -> Result<(), AppError> {
-        let backup_file_guard = lock_backup_file_operations()?;
+        let backup_file_guard = lock_backup_file_operations();
         let backup_dir = get_app_config_dir().join("backups");
         if !backup_dir.exists() {
             return Ok(());
@@ -1206,7 +1204,7 @@ impl Database {
 
     /// List all database backup files, sorted by creation time (newest first)
     pub fn list_backups() -> Result<Vec<BackupEntry>, AppError> {
-        let _backup_file_guard = lock_backup_file_operations()?;
+        let _backup_file_guard = lock_backup_file_operations();
         let backup_dir = get_app_config_dir().join("backups");
         if !backup_dir.exists() {
             return Ok(vec![]);
@@ -1281,7 +1279,7 @@ impl Database {
         // Security: validate filename to prevent path traversal and drive-relative paths
         Self::validate_backup_filename(filename)?;
 
-        let backup_file_guard = lock_backup_file_operations()?;
+        let backup_file_guard = lock_backup_file_operations();
         let backup_dir = get_app_config_dir().join("backups");
         let backup_path = backup_dir.join(filename);
 
@@ -1387,7 +1385,7 @@ impl Database {
         let new_filename = format!("{name_part}.db");
         Self::validate_backup_filename(&new_filename)?;
 
-        let _backup_file_guard = lock_backup_file_operations()?;
+        let _backup_file_guard = lock_backup_file_operations();
         let backup_dir = get_app_config_dir().join("backups");
         let old_path = backup_dir.join(old_filename);
         let new_path = backup_dir.join(&new_filename);
@@ -1414,7 +1412,7 @@ impl Database {
         // Validate filename (path traversal, drive prefix, + .db suffix)
         Self::validate_backup_filename(filename)?;
 
-        let backup_file_guard = lock_backup_file_operations()?;
+        let backup_file_guard = lock_backup_file_operations();
         let backup_path = get_app_config_dir().join("backups").join(filename);
         if !backup_path.exists() {
             return Err(AppError::InvalidInput(format!(

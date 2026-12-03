@@ -1057,6 +1057,7 @@ describe("UnifiedSkillsPanel", () => {
           kimi: false,
           dsh: false,
           workbuddy: false,
+          codebuddy: false,
           agy: false,
           copilot: false,
         },

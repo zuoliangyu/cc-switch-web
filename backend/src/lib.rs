@@ -25,6 +25,7 @@ mod events;
 mod frontend_parity_tests;
 mod gemini_config;
 mod gemini_mcp;
+mod grok_auth;
 mod grok_config;
 mod hermes_config;
 mod jsonc_document;

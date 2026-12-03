@@ -20,6 +20,7 @@ import { authApi } from "@/lib/api";
 import { resolveManagedAccountId } from "@/lib/authBinding";
 import { PROVIDER_TYPES } from "@/config/constants";
 import { resolveDisplayUsage, type LastGoodSnapshot } from "./usageDisplay";
+import { isManualIdle, useQuotaPolicy, type QuotaPolicy } from "./quotaPolicy";
 import { extractErrorMessage } from "@/utils/errorUtils";
 
 const REFETCH_INTERVAL = 5 * 60 * 1000; // 5 minutes
@@ -28,6 +29,21 @@ export const subscriptionKeys = {
   all: ["subscription"] as const,
   quota: (appId: AppId) => [...subscriptionKeys.all, "quota", appId] as const,
 };
+
+/**
+ * Grok 的 CLI 登录（服务端 ~/.grok/auth.json）可能被后端改写之后要重读的缓存：
+ * 切到/保存绑了 xAI 账号的 Grok 官方卡会把原登录收进授权中心再换号，
+ * 移除/登出 xAI 账号也可能把 CLI 登录换掉。授权中心的 xAI 列表和
+ * 没绑号的 Grok 官方卡（查 CLI 当前登录的号）都要重读。
+ */
+export async function invalidateGrokCliLoginCaches(queryClient: QueryClient) {
+  await queryClient.invalidateQueries({
+    queryKey: ["managed-auth-status", "xai_oauth"],
+  });
+  await queryClient.invalidateQueries({
+    queryKey: subscriptionKeys.quota("grokbuild"),
+  });
+}
 
 /**
  * 授权中心 Antigravity 组的状态（收录的号与 agy 当前登录）：表单、卡片、打开终端共用一个缓存。
@@ -168,6 +184,7 @@ const QUERY_REJECTED_PLACEHOLDER: SubscriptionQuota = {
 function useQuotaKeepLastGood(
   query: UseQueryResult<SubscriptionQuota>,
   scopeKey: string,
+  policy: QuotaPolicy,
 ) {
   const lastGoodRef = useRef<{
     key: string;
@@ -186,6 +203,8 @@ function useQuotaKeepLastGood(
   lastGoodRef.current.snap = lastGood;
   return {
     ...query,
+    /** 只手动查询、还没查过：给界面放「点刷新查询额度」 */
+    manualIdle: isManualIdle(policy, query),
     data:
       data ??
       (query.isError
@@ -223,11 +242,13 @@ export function useSubscriptionQuota(
   autoQuery = false,
   autoQueryIntervalMinutes = 5,
 ) {
+  const policy = useQuotaPolicy();
+  const autoAllowed = policy.autoAllowed;
   const query = useQuery({
     queryKey: subscriptionKeys.quota(appId),
     queryFn: () => subscriptionApi.getQuota(appId),
-    enabled: enabled && appHas(appId, "officialSubscription"),
-    ...autoRefetch(autoQuery, autoQueryIntervalMinutes),
+    enabled: autoAllowed && enabled && appHas(appId, "officialSubscription"),
+    ...autoRefetch(autoAllowed && autoQuery, autoQueryIntervalMinutes),
     staleTime:
       autoQueryIntervalMinutes > 0
         ? Math.max(autoQueryIntervalMinutes, 1) * 60 * 1000
@@ -235,7 +256,7 @@ export function useSubscriptionQuota(
     retry: 1,
   });
 
-  return useQuotaKeepLastGood(query, appId);
+  return useQuotaKeepLastGood(query, appId, policy);
 }
 
 export interface UseCodexOauthQuotaOptions {
@@ -262,11 +283,13 @@ export function useCodexOauthQuotaByAccountId(
     autoQuery = false,
     autoQueryIntervalMinutes = 5,
   } = options;
+  const policy = useQuotaPolicy();
+  const autoAllowed = policy.autoAllowed;
   const query = useQuery({
     queryKey: ["codex_oauth", "quota", accountId ?? "default"],
     queryFn: () => subscriptionApi.getCodexOauthQuota(accountId),
-    enabled,
-    ...autoRefetch(autoQuery, autoQueryIntervalMinutes),
+    enabled: autoAllowed && enabled,
+    ...autoRefetch(autoAllowed && autoQuery, autoQueryIntervalMinutes),
     staleTime:
       autoQueryIntervalMinutes > 0
         ? Math.max(autoQueryIntervalMinutes, 1) * 60 * 1000
@@ -274,7 +297,7 @@ export function useCodexOauthQuotaByAccountId(
     retry: 1,
   });
 
-  return useQuotaKeepLastGood(query, accountId ?? "default");
+  return useQuotaKeepLastGood(query, accountId ?? "default", policy);
 }
 
 /**
@@ -315,19 +338,26 @@ export function useXaiOauthQuotaByAccountId(
   accountId: string | null,
   options: UseCodexOauthQuotaOptions = {},
 ) {
-  const { enabled = true, autoQuery = false } = options;
+  const {
+    enabled = true,
+    autoQuery = false,
+    autoQueryIntervalMinutes = 5,
+  } = options;
+  const policy = useQuotaPolicy();
+  const autoAllowed = policy.autoAllowed;
   const query = useQuery({
     queryKey: ["xai_oauth", "quota", accountId ?? "default"],
     queryFn: () => subscriptionApi.getXaiOauthQuota(accountId),
-    enabled,
-    refetchInterval: autoQuery ? REFETCH_INTERVAL : false,
-    refetchIntervalInBackground: autoQuery,
-    refetchOnWindowFocus: autoQuery,
-    staleTime: REFETCH_INTERVAL,
+    enabled: autoAllowed && enabled,
+    ...autoRefetch(autoAllowed && autoQuery, autoQueryIntervalMinutes),
+    staleTime:
+      autoQueryIntervalMinutes > 0
+        ? Math.max(autoQueryIntervalMinutes, 1) * 60 * 1000
+        : REFETCH_INTERVAL,
     retry: 1,
   });
 
-  return useQuotaKeepLastGood(query, accountId ?? "default");
+  return useQuotaKeepLastGood(query, accountId ?? "default", policy);
 }
 
 /**
@@ -343,16 +373,18 @@ export function useKimiAccountQuota(
     autoQuery = false,
     autoQueryIntervalMinutes = 5,
   } = options;
+  const policy = useQuotaPolicy();
+  const autoAllowed = policy.autoAllowed;
   const query = useQuery({
     queryKey: ["kimi_oauth", "quota", accountId],
     queryFn: () => kimiOAuthApi.quota(accountId),
-    enabled,
-    ...autoRefetch(autoQuery, autoQueryIntervalMinutes),
+    enabled: autoAllowed && enabled,
+    ...autoRefetch(autoAllowed && autoQuery, autoQueryIntervalMinutes),
     staleTime: REFETCH_INTERVAL,
     retry: 1,
   });
 
-  return useQuotaKeepLastGood(query, accountId);
+  return useQuotaKeepLastGood(query, accountId, policy);
 }
 
 /**
@@ -369,11 +401,13 @@ export function useAgyAccountQuota(
     autoQuery = false,
     autoQueryIntervalMinutes = 5,
   } = options;
+  const policy = useQuotaPolicy();
+  const autoAllowed = policy.autoAllowed;
   const query = useQuery({
     queryKey: ["agy_oauth", "quota", accountId],
     queryFn: () => subscriptionApi.getAgyAccountQuota(accountId),
-    enabled,
-    ...autoRefetch(autoQuery, autoQueryIntervalMinutes),
+    enabled: autoAllowed && enabled,
+    ...autoRefetch(autoAllowed && autoQuery, autoQueryIntervalMinutes),
     // 缓存里如果是之前作为非当前号拿到的 not_found，成为当前号重新挂载时立刻重查，不等 5 分钟。
     staleTime: (current) =>
       current.state.data?.credentialStatus === "not_found"
@@ -383,12 +417,12 @@ export function useAgyAccountQuota(
     retry: false,
   });
 
-  return useQuotaKeepLastGood(query, accountId);
+  return useQuotaKeepLastGood(query, accountId, policy);
 }
 
 /**
  * 只读 Antigravity 账号本地保存的上次额度快照（不读钥匙串、不启动 `agy`），
- * 供授权中心非当前账号展示切走前的历史额度。
+ * 供授权中心非当前账号展示切走前的历史额度，不受手动查询开关限制。
  */
 export function useAgyAccountLastQuota(accountId: string, enabled = true) {
   return useQuery({
@@ -414,6 +448,8 @@ export function useClaudeAccountQuota(
     autoQuery = false,
     autoQueryIntervalMinutes = 5,
   } = options;
+  const policy = useQuotaPolicy();
+  const autoAllowed = policy.autoAllowed;
   const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: ["claude_official", "quota", accountId],
@@ -422,13 +458,13 @@ export function useClaudeAccountQuota(
       refreshAccountsOnPlanChange(queryClient, accountId, quota.plan);
       return quota;
     },
-    enabled,
-    ...autoRefetch(autoQuery, autoQueryIntervalMinutes),
+    enabled: autoAllowed && enabled,
+    ...autoRefetch(autoAllowed && autoQuery, autoQueryIntervalMinutes),
     staleTime: REFETCH_INTERVAL,
     retry: 1,
   });
 
-  return useQuotaKeepLastGood(query, accountId);
+  return useQuotaKeepLastGood(query, accountId, policy);
 }
 
 /**

@@ -3524,7 +3524,7 @@ impl ProviderService {
         }
         if app_type == AppType::GrokBuild {
             let previous = grok_direct::current_provider(&state.db)?;
-            grok_direct::switch_to(&state.db, previous.as_ref(), provider)?;
+            grok_direct::switch_to(state, previous.as_ref(), provider)?;
             return Ok(SwitchResult::default());
         }
         if app_type == AppType::Codex {

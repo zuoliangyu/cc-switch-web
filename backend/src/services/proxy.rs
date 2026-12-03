@@ -1673,6 +1673,8 @@ impl ProxyService {
             owner.as_ref(),
             Some(&crate::live::project::grok::GrokProjection { table: None }),
             crate::mode::state::PendingTarget::default(),
+            None,
+            None,
         )
         .map(|_| ())
         .map_err(|e| e.to_string())

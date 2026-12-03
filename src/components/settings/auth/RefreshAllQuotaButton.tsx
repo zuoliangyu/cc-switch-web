@@ -32,6 +32,21 @@ function isAccountQuotaQuery({ queryKey }: Query): boolean {
   );
 }
 
+/**
+ * 当前页面上（有组件在用）的账号额度。只手动查询时这些 query 是 disabled 的，
+ * `queryClient.refetchQueries` 会把 disabled 的过滤掉，所以要直接对 query 调 `fetch()`。
+ */
+function isShownAccountQuotaQuery(
+  query: Query,
+  queryClient: QueryClient,
+): boolean {
+  return (
+    query.getObserversCount() > 0 &&
+    isAccountQuotaQuery(query) &&
+    !isNonCurrentAgyQuotaQuery(query, queryClient)
+  );
+}
+
 /** Antigravity 只能查 agy 当前登着的号；登录状态已知时，非当前号直接跳过，免得多读钥匙串。 */
 function isNonCurrentAgyQuotaQuery(
   query: Query,
@@ -63,12 +78,15 @@ export function RefreshAllQuotaButton() {
       disabled={fetching}
       className="hover:bg-black/5 dark:hover:bg-white/5"
       onClick={() =>
-        void queryClient.refetchQueries({
-          type: "active",
-          predicate: (query) =>
-            isAccountQuotaQuery(query) &&
-            !isNonCurrentAgyQuotaQuery(query, queryClient),
-        })
+        void Promise.all(
+          queryClient
+            .getQueryCache()
+            .findAll({
+              predicate: (query) =>
+                isShownAccountQuotaQuery(query, queryClient),
+            })
+            .map((query) => query.fetch().catch(() => undefined)),
+        )
       }
     >
       <RefreshCw

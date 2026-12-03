@@ -36,30 +36,57 @@ pub(crate) async fn get_xai_oauth_quota_internal(
     };
 
     // 套餐（SuperGrok / Heavy）另问 Grok CLI 的设置接口，和额度并行；问不到只是不显示。
-    // 上游托盘轮询不问套餐（`with_plan = false`），Web 只有前端这一处调用，总是问。
-    let (quota, plan) = tokio::join!(
-        crate::services::subscription_grok::query_grok_quota(
-            &token,
-            "xai_oauth",
-            "Please re-login via cc-switch.",
-        ),
-        crate::services::subscription_grok::query_grok_plan(&token),
-    );
-    let mut quota = quota?;
-    if quota.success {
-        quota.plan_name = plan;
-    }
-    Ok(quota)
+    // 上游托盘轮询不问套餐（`with_plan = false`），Web 只有前端调用，总是问。
+    crate::services::subscription_grok::query_grok_quota_with_plan(
+        &token,
+        "xai_oauth",
+        "Please re-login via cc-switch.",
+        true,
+    )
+    .await
 }
 
 fn is_transient_token_error(error: &XaiOAuthError) -> bool {
-    matches!(
-        error,
-        XaiOAuthError::NetworkError(_)
-            | XaiOAuthError::TokenFetchFailed(_)
-            | XaiOAuthError::ParseError(_)
-            | XaiOAuthError::IoError(_)
-    )
+    error.is_transient()
+}
+
+/// Grok Build 官方卡的订阅额度：先读 Grok CLI 凭据，查不到时用授权中心的同一账号兜底
+///
+/// Grok CLI 只在自己运行时刷新 ~/.grok/auth.json 的访问令牌（约 6 小时过期），
+/// 几天不用 Grok 卡片就会一直「令牌待刷新」。授权中心的 xAI 账号与 Grok CLI 是
+/// 同一个 OAuth client，令牌由 CC Switch 自己刷新；只要账号 id 与 Grok CLI 登录的
+/// `user_id` 一致，查到的就是同一份订阅额度。不切换 Grok CLI 登录的账号；只有兜底刷新
+/// 轮换了两边共用的 refresh token 时，才把新令牌写回 `auth.json`，让 Grok CLI 保持登录。
+/// 瞬时失败（`Err`）不兜底，保持前端 retry + 保留上次成功值的语义（上游 77592e14）。
+pub(crate) async fn query_grokbuild_quota_with_managed_fallback(
+    state: Option<&Arc<RwLock<XaiOAuthManager>>>,
+) -> Result<SubscriptionQuota, String> {
+    let primary =
+        crate::services::subscription_grok::get_grok_subscription_quota_with_plan(true).await?;
+    if primary.success {
+        return Ok(primary);
+    }
+    let (Some(state), Some(live)) = (state, crate::grok_auth::read_live_login_from_disk()) else {
+        return Ok(primary);
+    };
+    let managed = get_xai_oauth_quota_internal(Some(live.user_id), state).await;
+    pick_grokbuild_quota(primary, managed)
+}
+
+/// 兜底查询的取舍：授权中心查到了就用它；没有这个号或要重新登录（`Ok` 但不成功）时回到
+/// Grok CLI 凭据的结果；兜底时网络 / 刷新端点暂时失败（`Err`）照样往上传，前端 retry
+/// 并保留上次成功值，不用 Grok CLI 那份「令牌过期」盖掉。
+fn pick_grokbuild_quota(
+    primary: SubscriptionQuota,
+    managed: Result<SubscriptionQuota, String>,
+) -> Result<SubscriptionQuota, String> {
+    match managed? {
+        mut quota if quota.success => {
+            quota.tool = "grokbuild".to_string();
+            Ok(quota)
+        }
+        _ => Ok(primary),
+    }
 }
 
 #[cfg(test)]
@@ -67,6 +94,44 @@ mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
+
+    #[test]
+    fn grokbuild_fallback_propagates_transient_errors_and_keeps_cli_result_otherwise() {
+        let primary = || {
+            SubscriptionQuota::error(
+                "grokbuild",
+                CredentialStatus::Expired,
+                "cli token expired".to_string(),
+            )
+        };
+
+        let err = pick_grokbuild_quota(
+            primary(),
+            Err("xAI OAuth token unavailable: timeout".into()),
+        )
+        .expect_err("transient managed failure must propagate");
+        assert!(err.contains("timeout"));
+
+        let kept = pick_grokbuild_quota(
+            primary(),
+            Ok(SubscriptionQuota::error(
+                "xai_oauth",
+                CredentialStatus::Expired,
+                "reauth".to_string(),
+            )),
+        )
+        .unwrap();
+        assert_eq!(kept.tool, "grokbuild");
+        assert_eq!(kept.error.as_deref(), Some("cli token expired"));
+
+        let mut managed = SubscriptionQuota::not_found("xai_oauth");
+        managed.success = true;
+        managed.plan_name = Some("SuperGrok Heavy".to_string());
+        let used = pick_grokbuild_quota(primary(), Ok(managed)).unwrap();
+        assert!(used.success);
+        assert_eq!(used.tool, "grokbuild");
+        assert_eq!(used.plan_name.as_deref(), Some("SuperGrok Heavy"));
+    }
 
     async fn serve_single_http_response(
         status_line: &'static str,

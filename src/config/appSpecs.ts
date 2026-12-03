@@ -31,8 +31,8 @@ export interface AppCaps {
   /** 在「插件」页管理插件（由各应用官方 CLI 提供，CLI 跑在服务端机器上） */
   plugins: boolean;
   /**
-   * 能用授权中心里的托管账号；其他应用的供应商不走代理注入的托管凭据。Antigravity 官方卡
-   * 只算明确绑了号的（没绑的跟着 agy 自己的登录）。
+   * 能用授权中心里的托管账号；其他应用的供应商不走代理注入的托管凭据。Antigravity、Grok 官方卡
+   * 只算明确绑了号的（没绑的跟着客户端自己的登录）。
    */
   managedAccount: boolean;
   /** Pi 一族：Oh My Pi 是 Pi 的分支，供应商表单、启用状态和用量脚本命令与 Pi 共用 */
@@ -102,7 +102,7 @@ export const APP_SPECS = {
     skills: true,
     mcp: true,
     plugins: true,
-    managedAccount: false,
+    managedAccount: true,
     piFamily: false,
     officialSubscription: true,
   },

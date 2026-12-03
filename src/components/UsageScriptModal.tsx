@@ -312,8 +312,19 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
       ? resolveManagedAccountId(provider.meta, "claude_official")?.trim() ||
         null
       : null;
-  // 绑了账号的官方卡（Codex / Claude）只用官方订阅额度模板，没保存过开关时默认开
-  const isBoundOfficial = isBoundCodexOfficial || Boolean(claudeBoundAccountId);
+  // 绑了授权中心 xAI 账号的 Grok 官方卡：额度按这个号查（同 ProviderCard 的 grokBoundAccountId）
+  const grokBoundAccountId =
+    appId === "grokbuild" && provider.category === "official"
+      ? resolveManagedAccountId(
+          provider.meta,
+          PROVIDER_TYPES.XAI_OAUTH,
+        )?.trim() || null
+      : null;
+  // 绑了账号的官方卡（Codex / Claude / Grok）只用官方订阅额度模板，没保存过开关时默认开
+  const isBoundOfficial =
+    isBoundCodexOfficial ||
+    Boolean(claudeBoundAccountId) ||
+    Boolean(grokBoundAccountId);
   // Copilot CLI 官方卡：只有 Copilot 额度一种查询；没设置过时，绑了授权中心账号的卡默认打开
   // （和卡片上的显示一致）。
   const isCopilotCliOfficial =
@@ -536,7 +547,9 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
         );
         const quota = claudeBoundAccountId
           ? await subscriptionApi.getClaudeAccountQuota(claudeBoundAccountId)
-          : await subscriptionApi.getCodexOauthQuota(accountId);
+          : grokBoundAccountId
+            ? await subscriptionApi.getXaiOauthQuota(grokBoundAccountId)
+            : await subscriptionApi.getCodexOauthQuota(accountId);
         if (quota.success && quota.tiers.length > 0) {
           const summary = quota.tiers
             .map((tier) => `${tier.name}: ${Math.round(tier.utilization)}%`)
@@ -548,7 +561,9 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           queryClient.setQueryData(
             claudeBoundAccountId
               ? ["claude_official", "quota", claudeBoundAccountId]
-              : ["codex_oauth", "quota", accountId ?? "default"],
+              : grokBoundAccountId
+                ? ["xai_oauth", "quota", grokBoundAccountId]
+                : ["codex_oauth", "quota", accountId ?? "default"],
             quota,
           );
         } else {

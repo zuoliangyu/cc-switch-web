@@ -70,6 +70,8 @@ interface AccountQuotaColumnProps {
   refreshDisabled?: boolean;
   /** 覆盖 ↻ 的悬停提示（如非当前账号说明为什么不能刷新） */
   refreshHint?: string;
+  /** 只手动查询、还没查过：写一句「点刷新查询额度」，留着 ↻ */
+  idle?: boolean;
 }
 
 /**
@@ -78,7 +80,7 @@ interface AccountQuotaColumnProps {
  * 条、数值、倒计时三格宽度由 .auth-quota-col 变量控制（随界面密度联动），倒计时格没有也留着，
  * 条的宽度只随分组卡片宽度变（见 index.css）；档名格按最长的档名放宽（56–112），
  * 短档名不再留出一大块空白、把账号名挤短。
- * 打开页面时查一次，不轮询；↻ 手动重查。
+ * 打开页面时查一次，不轮询；↻ 手动重查（「自动查询额度」关着时只在 ↻ /「全部刷新」时查）。
  */
 export function AccountQuotaColumn({
   login,
@@ -88,12 +90,20 @@ export function AccountQuotaColumn({
   onRefresh,
   refreshDisabled = false,
   refreshHint,
+  idle = false,
 }: AccountQuotaColumnProps) {
   const { t } = useTranslation();
   const now = useNow(
     Boolean(queriedAt) ||
       (state?.kind === "rows" && state.rows.some(({ line }) => line.resetsAt)),
   );
+  // 只手动查询、还没查过：留一句提示和 ↻，不然这一行什么都没有，看不出能查
+  if (!state && idle) {
+    state = {
+      kind: "note",
+      text: t("quota.manualIdle", { defaultValue: "点刷新查询额度" }),
+    };
+  }
   if (!state) return null;
   // 倒计时格始终留着（没有重置时间就空着），别的号的条才不会因此变宽或挪位
   const resetCell = (line: QuotaLine) => (
@@ -378,6 +388,7 @@ export function CopilotAccountQuota({
     <AccountQuotaColumn
       login={login}
       state={state}
+      idle={query.manualIdle}
       queriedAt={quota?.queriedAt ?? null}
       loading={loading}
       onRefresh={() => void query.refetch()}
@@ -394,6 +405,7 @@ function subscriptionAccountQuota(
     data: SubscriptionQuota | undefined;
     isFetching: boolean;
     refetch: () => unknown;
+    manualIdle: boolean;
   },
 ) {
   return function SubscriptionAccountQuota({
@@ -409,6 +421,7 @@ function subscriptionAccountQuota(
       data: quota,
       isFetching: loading,
       refetch,
+      manualIdle,
     } = useQuota(accountId, { enabled: true, autoQuery: false });
     return (
       <AccountQuotaColumn
@@ -423,6 +436,7 @@ function subscriptionAccountQuota(
         queriedAt={quota?.queriedAt ?? null}
         loading={loading}
         onRefresh={() => void refetch()}
+        idle={manualIdle}
       />
     );
   };
@@ -447,6 +461,7 @@ export function KimiAccountQuota({
     data: quota,
     isFetching: loading,
     refetch,
+    manualIdle,
   } = useKimiAccountQuota(accountId, { enabled: true, autoQuery: false });
   const state = subscriptionQuotaState(
     t,
@@ -467,6 +482,7 @@ export function KimiAccountQuota({
       queriedAt={quota?.queriedAt ?? null}
       loading={loading}
       onRefresh={() => void refetch()}
+      idle={manualIdle}
     />
   );
 }

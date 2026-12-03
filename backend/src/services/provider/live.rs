@@ -628,7 +628,17 @@ pub(crate) fn write_live_with_common_config(
     if *app_type == AppType::GrokBuild {
         crate::mode::operation::settle(db, "grokbuild")?;
         let previous = super::grok_direct::current_provider(db)?;
-        super::grok_direct::reapply(db, previous.as_ref(), provider)?;
+        // 这条路径只有数据库，不换 Grok CLI 登录（切换、编辑保存走带 AppState 的路径）。
+        let projection = super::grok_direct::projection(provider)?;
+        super::grok_direct::run(
+            db,
+            crate::mode::state::op::APPLY,
+            previous.as_ref(),
+            Some(&projection),
+            crate::mode::state::PendingTarget::pointer(None),
+            None,
+            None,
+        )?;
         return Ok(());
     }
     if matches!(app_type, AppType::ClaudeDesktop) {

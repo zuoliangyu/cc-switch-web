@@ -9,6 +9,8 @@ interface XaiOauthQuotaFooterProps {
   inline?: boolean;
   /** 是否为当前激活的供应商 */
   isCurrent?: boolean;
+  /** 自动查询间隔（分钟，0 关）：绑了 xAI 账号的 Grok 官方卡按卡上的额度配置传 */
+  autoQueryInterval?: number;
 }
 
 /**
@@ -22,19 +24,26 @@ const XaiOauthQuotaFooter: React.FC<XaiOauthQuotaFooterProps> = ({
   meta,
   inline = false,
   isCurrent = false,
+  autoQueryInterval = 5,
 }) => {
   const display = useQuotaDisplay();
   const {
     data: quota,
     isFetching: loading,
     refetch,
-  } = useXaiOauthQuota(meta, { enabled: true, autoQuery: isCurrent });
+    manualIdle,
+  } = useXaiOauthQuota(meta, {
+    enabled: true,
+    autoQuery: isCurrent && autoQueryInterval > 0,
+    autoQueryIntervalMinutes: autoQueryInterval,
+  });
 
   return (
     <SubscriptionQuotaView
       quota={quota}
       loading={loading}
       refetch={refetch}
+      idle={manualIdle}
       inline={inline}
       display={display}
     />

@@ -55,6 +55,9 @@ vi.mock("@/components/providers/DshAccount", () => ({
     <div data-testid="dsh" data-help-side={helpSide} />
   ),
 }));
+vi.mock("@/components/settings/auth/AutoQuotaToggle", () => ({
+  AutoQuotaToggle: () => null,
+}));
 
 let resizeCallbacks: Array<() => void> = [];
 
@@ -233,12 +236,28 @@ describe("AuthCenterPanel card order and visibility", () => {
         "claude-desktop": false,
         codex: false,
         kimi: false,
+        grokbuild: false,
       } as Settings["visibleApps"],
     };
     render(<AuthCenterPanel />);
     // Copilot CLI 还显示着：Copilot 卡留下，排到 Copilot CLI 的位置；
-    // ChatGPT、xAI、Claude 官方、Kimi 的应用全藏了
+    // ChatGPT、xAI（含 Grok Build）、Claude 官方、Kimi 的应用全藏了
     expect(cardOrder()).toEqual(["dsh", "agy", "copilot", "workbuddy"]);
+  });
+
+  it("keeps the xAI card visible when Grok Build is shown", () => {
+    // 只保留 Grok Build 一个应用时，xAI 卡仍然可见且只有这一张
+    mocks.settings = { visibleApps: onlyVisibleApps("grokbuild") };
+    render(<AuthCenterPanel />);
+    expect(cardOrder()).toEqual(["xai"]);
+  });
+
+  it("moves the xAI card to the top when Grok Build is dragged first", () => {
+    mocks.settings = {
+      appOrder: ["grokbuild", ...APP_IDS.filter((app) => app !== "grokbuild")],
+    };
+    render(<AuthCenterPanel />);
+    expect(cardOrder()[0]).toBe("xai");
   });
 
   it("always shows the card a provider form jumps to", () => {

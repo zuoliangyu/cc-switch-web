@@ -2,6 +2,11 @@ use crate::services::subscription::SubscriptionQuota;
 
 pub(crate) async fn get_subscription_quota_internal(
     tool: String,
+    xai: Option<
+        &std::sync::Arc<
+            tokio::sync::RwLock<crate::proxy::providers::xai_oauth_auth::XaiOAuthManager>,
+        >,
+    >,
 ) -> Result<SubscriptionQuota, String> {
     // Antigravity 官方登录：只问 agy 自己的 `/usage`，短时间内重复的查询共用一次 agy 运行
     if tool == "agy" {
@@ -11,6 +16,10 @@ pub(crate) async fn get_subscription_quota_internal(
             crate::commands::QUOTA_REUSE_INTERACTIVE,
         )
         .await;
+    }
+    // Grok Build：Grok CLI 凭据查不到时用授权中心里同一个 xAI 账号兜底（上游 77592e14）
+    if tool == "grokbuild" {
+        return crate::commands::xai_oauth::query_grokbuild_quota_with_managed_fallback(xai).await;
     }
     crate::services::subscription::get_subscription_quota(&tool).await
 }

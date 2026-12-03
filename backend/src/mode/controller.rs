@@ -351,7 +351,7 @@ async fn write_proxy_with_edits(
                 )?;
                 return Ok(false);
             }
-            grok_direct::run_with_edits(
+            grok_direct::run(
                 &state.db,
                 op_name,
                 owner.as_ref(),
@@ -361,6 +361,7 @@ async fn write_proxy_with_edits(
                     Some(EditorEdits::Grok(edits)) => Some(edits),
                     _ => None,
                 },
+                None,
             )?;
         }
         AppType::ClaudeDesktop => {
@@ -481,12 +482,28 @@ fn write_direct(state: &AppState, app: &AppType, detach: bool) -> Result<(), App
                     None
                 })
                 .unwrap_or(GrokProjection { table: None });
+            // 退出路由（不是关服务时的分离）回到直连的官方卡：和切换一样换好 Grok CLI 的登录
+            // （路由期间可能改过直连卡或它绑的号）。登录换不了不能让客户端一直指着代理：只写
+            // 配置，记日志（上游 77592e14）。
+            let login = direct
+                .as_ref()
+                .filter(|_| op_name == op::EXIT)
+                .and_then(|provider| {
+                    grok_direct::prepare_login(&state.xai_oauth_state, provider).unwrap_or_else(
+                        |error| {
+                            log::warn!("退出路由时换 Grok CLI 登录失败，只写回配置: {error}");
+                            None
+                        },
+                    )
+                });
             grok_direct::run(
                 &state.db,
                 op_name,
                 owner.as_ref(),
                 Some(&projection),
                 PendingTarget::mode(after),
+                None,
+                login.as_ref(),
             )?;
         }
         AppType::ClaudeDesktop => {

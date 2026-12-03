@@ -507,6 +507,10 @@ pub struct AppSettings {
     /// 授权中心一起变；余额、Credits、重置次数不受影响（#8024）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quota_display: Option<String>,
+    /// 官方账号额度只在手动刷新时查询（授权中心「自动查询额度」开关）：开着时界面不在
+    /// 挂载、定时、聚焦、重连时自动查；第三方余额脚本不受影响
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub official_quota_manual_only: bool,
 
     // ===== 主页面显示的应用 =====
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -640,6 +644,7 @@ impl Default for AppSettings {
             skip_claude_onboarding: None,
             language: None,
             quota_display: None,
+            official_quota_manual_only: false,
             visible_apps: None,
             app_order: None,
             claude_config_dir: None,
@@ -1643,6 +1648,20 @@ mod tests {
         }
         let saved = serde_json::to_value(AppSettings::default()).expect("serialize");
         assert!(saved.get("quotaDisplay").is_none());
+    }
+
+    #[test]
+    fn official_quota_manual_only_defaults_off_and_round_trips() {
+        let settings: AppSettings = serde_json::from_str("{}").unwrap();
+        assert!(!settings.official_quota_manual_only);
+        let saved = serde_json::to_value(AppSettings::default()).expect("serialize");
+        assert!(saved.get("officialQuotaManualOnly").is_none());
+
+        let manual: AppSettings =
+            serde_json::from_str(r#"{"officialQuotaManualOnly":true}"#).unwrap();
+        assert!(manual.official_quota_manual_only);
+        let saved = serde_json::to_value(&manual).expect("serialize");
+        assert_eq!(saved["officialQuotaManualOnly"], serde_json::json!(true));
     }
 
     #[test]

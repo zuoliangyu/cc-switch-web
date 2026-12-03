@@ -30,6 +30,7 @@ import KimiAccountQuotaFooter from "@/components/KimiAccountQuotaFooter";
 import AgyAccountQuotaFooter from "@/components/AgyAccountQuotaFooter";
 import ClaudeAccountQuotaFooter from "@/components/ClaudeAccountQuotaFooter";
 import { ClaudeBoundAccountLine } from "@/components/providers/forms/ClaudeOfficialSection";
+import { GrokBoundAccountLine } from "@/components/providers/forms/GrokOfficialAccount";
 import { claudePlanLabel } from "@/lib/claudePlan";
 import {
   agyAuthStatusQuery,
@@ -265,10 +266,20 @@ export function ProviderCard({
       ? resolveManagedAccountId(provider.meta, "claude_official")?.trim() ||
         null
       : null;
-  // 绑了账号的官方卡（Codex / Claude）默认查额度，和 Kimi、agy 的账号卡一样
+  // Grok 官方卡绑了授权中心的 xAI 账号：额度按这个号查，和 xai_oauth 卡同一份缓存
+  const grokBoundAccountId =
+    appId === "grokbuild" && isOfficial
+      ? resolveManagedAccountId(
+          provider.meta,
+          PROVIDER_TYPES.XAI_OAUTH,
+        )?.trim() || null
+      : null;
+  // 绑了账号的官方卡（Codex / Claude / Grok）默认查额度，和 Kimi、agy 的账号卡一样
   const usageEnabled =
     provider.meta?.usage_script?.enabled ??
-    (isBoundCodexOfficial || Boolean(claudeBoundAccountId));
+    (isBoundCodexOfficial ||
+      Boolean(claudeBoundAccountId) ||
+      Boolean(grokBoundAccountId));
   // 没绑账号的 Claude 官方卡用 Claude Code 的默认登录：开了官方订阅额度查询时，地址后面跟默认登录的套餐
   const showClaudeDefaultPlan =
     appId === "claude" &&
@@ -354,9 +365,12 @@ export function ProviderCard({
   const providerNameIncludesCopilotLogin = Boolean(
     copilotAccount?.login && provider.name.includes(copilotAccount.login),
   );
-  const isXaiOauth = provider.meta?.providerType === PROVIDER_TYPES.XAI_OAUTH;
+  const isXaiOauthProvider =
+    provider.meta?.providerType === PROVIDER_TYPES.XAI_OAUTH;
+  // 绑了 xAI 账号的 Grok 官方卡额度也走 xai_oauth；副标题另由 GrokBoundAccountLine 显示
+  const isXaiOauth = isXaiOauthProvider || Boolean(grokBoundAccountId);
   // xAI OAuth 卡的副标题同 Copilot / Codex OAuth 写账号
-  const xaiAccountId = isXaiOauth
+  const xaiAccountId = isXaiOauthProvider
     ? resolveManagedAccountId(
         provider.meta,
         PROVIDER_TYPES.XAI_OAUTH,
@@ -365,7 +379,7 @@ export function ProviderCard({
   const { data: xaiAuthStatus, isSuccess: isXaiAuthStatusSuccess } = useQuery({
     queryKey: ["managed-auth-status", "xai_oauth"],
     queryFn: () => authApi.authGetStatus("xai_oauth"),
-    enabled: isXaiOauth,
+    enabled: isXaiOauthProvider,
     staleTime: 30_000,
     // 代理那边可能让账号失效、换掉默认账号，不经授权中心：打开期间定时同步副标题和重新登录提示
     refetchInterval: 15_000,
@@ -420,14 +434,16 @@ export function ProviderCard({
             ]
           : null
         : isXaiOauth
-          ? [
-              "xai_oauth",
-              "quota",
-              resolveManagedAccountId(
-                provider.meta,
-                PROVIDER_TYPES.XAI_OAUTH,
-              ) ?? "default",
-            ]
+          ? !grokBoundAccountId || usageEnabled
+            ? [
+                "xai_oauth",
+                "quota",
+                resolveManagedAccountId(
+                  provider.meta,
+                  PROVIDER_TYPES.XAI_OAUTH,
+                ) ?? "default",
+              ]
+            : null
           : appId === "agy" && isOfficial
             ? agyBoundAccountId
               ? ["agy_oauth", "quota", agyBoundAccountId]
@@ -447,7 +463,8 @@ export function ProviderCard({
 
   // 脚本用量只在「已启用 + 非官方 + 非官方订阅模板 + 非托管 Codex 官方账号」时才查询；
   // 展开判定必须复用同一谓词，因为禁用的 React Query observer 仍会返回同 key 的旧缓存
-  // （上游 cc-switch 2c735bd9）。官方供应商走 SubscriptionQuotaFooter，不展示脚本用量。
+  // （上游 cc-switch 2c735bd9）。官方供应商走 SubscriptionQuotaFooter，不展示脚本用量；
+  // Copilot 额度由专用 footer 查询，不再重复跑脚本（上游 9d464634）。
   const isOfficialSubscriptionUsage =
     provider.meta?.usage_script?.templateType ===
     TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION;
@@ -455,7 +472,8 @@ export function ProviderCard({
     usageEnabled &&
     !isBoundCodexOfficial &&
     !isOfficial &&
-    !isOfficialSubscriptionUsage;
+    !isOfficialSubscriptionUsage &&
+    !isCopilot;
   const { data: usage } = useUsageQuery(provider.id, appId, {
     enabled: scriptUsageActive,
     autoQueryInterval,
@@ -623,6 +641,13 @@ export function ProviderCard({
                 </span>
               )}
             </div>
+          ) : grokBoundAccountId ? (
+            <GrokBoundAccountLine
+              accountId={grokBoundAccountId}
+              providerName={provider.name}
+              note={manualNote}
+              plan={quotaPlan}
+            />
           ) : claudeBoundAccountId ? (
             <ClaudeBoundAccountLine
               accountId={claudeBoundAccountId}
@@ -754,11 +779,18 @@ export function ProviderCard({
                   />
                 ) : null
               ) : isXaiOauth ? (
-                <XaiOauthQuotaFooter
-                  meta={provider.meta}
-                  inline={true}
-                  isCurrent={isCurrent}
-                />
+                !grokBoundAccountId || usageEnabled ? (
+                  <XaiOauthQuotaFooter
+                    meta={provider.meta}
+                    inline={true}
+                    isCurrent={isCurrent}
+                    autoQueryInterval={
+                      grokBoundAccountId
+                        ? (provider.meta?.usage_script?.autoQueryInterval ?? 5)
+                        : undefined
+                    }
+                  />
+                ) : null
               ) : appId === "agy" && isOfficial ? (
                 <AgyOfficialQuotaFooter
                   provider={provider}
@@ -855,10 +887,13 @@ export function ProviderCard({
             }
             isTesting={isTesting}
             onConfigureUsage={
-              (isOfficial && !isBoundCodexOfficial && !isCopilotCliOfficial) ||
+              (isOfficial &&
+                !isBoundCodexOfficial &&
+                !isCopilotCliOfficial &&
+                !grokBoundAccountId) ||
               isCopilot ||
               (isCodexOauth && !isBoundCodexOfficial) ||
-              isXaiOauth
+              (isXaiOauth && !grokBoundAccountId)
                 ? undefined
                 : () => onConfigureUsage(provider)
             }

@@ -436,7 +436,7 @@ describe("AccountQuotaColumn", () => {
     const { AccountQuotaColumn } =
       await import("@/components/settings/auth/AccountQuota");
     const longNote = "Wechsle zu diesem Konto, um sein Kontingent abzufragen";
-    const { container } = render(
+    const { container, rerender } = render(
       <AccountQuotaColumn
         login="me@example.com"
         loading={false}
@@ -457,6 +457,30 @@ describe("AccountQuotaColumn", () => {
       "self-end",
     );
     expect(note).not.toHaveClass("max-w-full");
+
+    // 「自动查询额度」关着、还没查过：同一个备注格写「点刷新查询额度」（用例环境 t 回落到 defaultValue）
+    rerender(
+      <AccountQuotaColumn
+        login="me@example.com"
+        loading={false}
+        onRefresh={vi.fn()}
+        state={null}
+        idle
+      />,
+    );
+
+    expect(container.querySelector(".auth-quota-col")).toHaveClass(
+      "auth-quota-col-static",
+    );
+    const idleNote = screen.getByText("点刷新查询额度");
+    expect(idleNote).toHaveAttribute("title", "点刷新查询额度");
+    expect(idleNote).toHaveClass(
+      "me-[calc(var(--auth-quota-reset)+var(--auth-quota-gap))]",
+      "max-w-[calc(100%-var(--auth-quota-reset)-var(--auth-quota-gap))]",
+      "truncate",
+      "self-end",
+    );
+    expect(idleNote).not.toHaveClass("max-w-full");
   });
 
   it("keeps the last-updated text while refreshing so the quota bar does not shift", async () => {

@@ -3984,11 +3984,13 @@ async fn get_copilot_cli_signed_in_account(
 }
 
 async fn get_subscription_quota(
+    State(state): State<WebApiState>,
     Path(tool): Path<String>,
 ) -> Result<Json<crate::services::subscription::SubscriptionQuota>, ApiError> {
-    let quota = crate::commands::get_subscription_quota_internal(tool)
-        .await
-        .map_err(|e| ApiError::internal(format!("failed to load subscription quota: {e}")))?;
+    let quota =
+        crate::commands::get_subscription_quota_internal(tool, Some(&state.xai_oauth_state))
+            .await
+            .map_err(|e| ApiError::internal(format!("failed to load subscription quota: {e}")))?;
     Ok(Json(quota))
 }
 

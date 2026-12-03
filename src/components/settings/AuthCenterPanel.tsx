@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { CopilotAuthSection } from "@/components/providers/forms/CopilotAuthSection";
 import { CodexOAuthSection } from "@/components/providers/forms/CodexOAuthSection";
@@ -11,7 +11,8 @@ import {
 } from "@/components/providers/forms/AgyOAuthSection";
 import { ClaudeOfficialSection } from "@/components/providers/forms/ClaudeOfficialSection";
 import { WorkBuddyAccountSection } from "@/components/settings/auth/WorkBuddyAccountSection";
-import { Switch } from "@/components/ui/switch";
+import { ToggleCard } from "@/components/settings/auth/ToggleCard";
+import { AutoQuotaToggle } from "@/components/settings/auth/AutoQuotaToggle";
 import { useAuthOpenBrowser, writeAuthOpenBrowser } from "@/lib/authLoginLink";
 import type { AuthCenterTarget } from "@/lib/api";
 import type { AppId } from "@/lib/api/types";
@@ -50,30 +51,18 @@ function findScrollContainer(element: HTMLElement): HTMLElement | null {
 function OpenBrowserToggle() {
   const { t } = useTranslation();
   const openBrowser = useAuthOpenBrowser();
-  const titleId = useId();
-  const descriptionId = useId();
   return (
-    <div className="flex shrink-0 items-center gap-4 rounded-xl border border-border bg-card py-3 pe-4 ps-4">
-      <div className="min-w-0 flex-1 space-y-0.5">
-        <p id={titleId} className="m-0 text-sm font-medium text-foreground">
-          {t("authCenter.openBrowser.title", {
-            defaultValue: "登录时自动打开浏览器",
-          })}
-        </p>
-        <p id={descriptionId} className="m-0 text-xs text-muted-foreground">
-          {t("authCenter.openBrowser.description", {
-            defaultValue:
-              "关掉后只复制登录链接，由你自己选浏览器打开，适合用独立的浏览器环境管理多个账号。",
-          })}
-        </p>
-      </div>
-      <Switch
-        checked={openBrowser}
-        onCheckedChange={writeAuthOpenBrowser}
-        aria-labelledby={titleId}
-        aria-describedby={descriptionId}
-      />
-    </div>
+    <ToggleCard
+      title={t("authCenter.openBrowser.title", {
+        defaultValue: "登录时自动打开浏览器",
+      })}
+      description={t("authCenter.openBrowser.description", {
+        defaultValue:
+          "关掉后只复制登录链接，由你自己选浏览器打开，适合用独立的浏览器环境管理多个账号。",
+      })}
+      checked={openBrowser}
+      onCheckedChange={writeAuthOpenBrowser}
+    />
   );
 }
 
@@ -114,7 +103,7 @@ const AUTH_CARDS: readonly AuthCard[] = [
   },
   {
     target: "xai_oauth",
-    apps: ["claude", "claude-desktop", "codex"],
+    apps: ["grokbuild", "claude", "claude-desktop", "codex"],
     render: (helpSide) => <XaiOAuthSection mode="manage" helpSide={helpSide} />,
   },
   {
@@ -275,6 +264,7 @@ export function AuthCenterPanel({
         </p>
       )}
       <OpenBrowserToggle />
+      <AutoQuotaToggle />
       {cards.map((card, index) => {
         // 多张卡片时，最后一张贴近底部，说明卡向上弹；只有一张时贴近顶部，照常向下弹
         const helpSide: HelpSide =

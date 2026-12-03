@@ -2,7 +2,6 @@ import type { Settings, VisibleApps } from "@/types";
 import type {
   AppProxyConfig,
   GlobalProxyConfig,
-  ProxyConfig,
   ProxyStatus,
   ProxyTakeoverStatus,
 } from "@/types/proxy";
@@ -67,18 +66,6 @@ export const getDefaultProxyTakeoverStatus = (): ProxyTakeoverStatus => ({
   codex: false,
   gemini: false,
   grokbuild: false,
-});
-
-export const getDefaultProxyConfig = (): ProxyConfig => ({
-  listen_address: "127.0.0.1",
-  listen_port: 8787,
-  max_retries: 3,
-  request_timeout: 60,
-  enable_logging: false,
-  live_takeover_active: false,
-  streaming_first_byte_timeout: 30,
-  streaming_idle_timeout: 300,
-  non_streaming_timeout: 120,
 });
 
 export const getDefaultGlobalProxyConfig = (): GlobalProxyConfig => ({

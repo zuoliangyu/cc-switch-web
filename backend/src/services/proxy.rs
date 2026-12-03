@@ -142,31 +142,6 @@ impl ProxyService {
         self.switch_locks.lock_for_app(app_type).await
     }
 
-    async fn load_proxy_config_view(&self) -> Result<ProxyConfig, String> {
-        let global_config = self
-            .db
-            .get_global_proxy_config()
-            .await
-            .map_err(|e| format!("获取全局代理配置失败: {e}"))?;
-        let claude_config = self
-            .db
-            .get_proxy_config_for_app(&AppType::Claude)
-            .await
-            .map_err(|e| format!("获取 Claude 代理配置失败: {e}"))?;
-
-        Ok(ProxyConfig {
-            listen_address: global_config.listen_address,
-            listen_port: global_config.listen_port,
-            max_retries: claude_config.max_retries.min(u8::MAX as u32) as u8,
-            request_timeout: claude_config.non_streaming_timeout as u64,
-            enable_logging: global_config.enable_logging,
-            live_takeover_active: self.is_takeover_active().await?,
-            streaming_first_byte_timeout: claude_config.streaming_first_byte_timeout as u64,
-            streaming_idle_timeout: claude_config.streaming_idle_timeout as u64,
-            non_streaming_timeout: claude_config.non_streaming_timeout as u64,
-        })
-    }
-
     async fn set_takeover_enabled_for_app(
         &self,
         app_type: &AppType,
@@ -247,7 +222,11 @@ impl ProxyService {
         }
 
         // 2. 获取配置
-        let config = self.load_proxy_config_view().await?;
+        let config = self
+            .db
+            .get_listen_config()
+            .await
+            .map_err(|e| format!("获取代理配置失败: {e}"))?;
 
         // 3. 若已在运行：确保持久化状态（如需要）并返回当前信息
         if let Some(server) = self.server.read().await.as_ref() {
@@ -889,7 +868,11 @@ impl ProxyService {
 
     /// 构造写入 Live 的代理地址（客户端地址、0.0.0.0 / IPv6 见 [`client_origin`]）
     pub(crate) async fn build_proxy_urls(&self) -> Result<(String, String), String> {
-        let config = self.load_proxy_config_view().await?;
+        let config = self
+            .db
+            .get_listen_config()
+            .await
+            .map_err(|e| format!("获取代理配置失败: {e}"))?;
 
         let proxy_origin = client_origin(&config.listen_address, config.listen_port);
         let proxy_url = proxy_origin.clone();
@@ -2377,7 +2360,11 @@ impl ProxyService {
 
     /// 更新代理配置
     pub(crate) async fn refresh_runtime_config(&self) -> Result<(), String> {
-        let config = self.load_proxy_config_view().await?;
+        let config = self
+            .db
+            .get_listen_config()
+            .await
+            .map_err(|e| format!("获取代理配置失败: {e}"))?;
         if let Some(server) = self.server.read().await.as_ref() {
             server.apply_runtime_config(&config).await;
         }

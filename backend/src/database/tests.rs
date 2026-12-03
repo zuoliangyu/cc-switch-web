@@ -2283,8 +2283,8 @@ fn keeps_the_lock_poisoned_when_rollback_fails() {
     assert!(db.conn.is_poisoned());
 }
 
-// 上游还覆盖 `is_live_takeover_active_sync` 与 `get_proxy_client_endpoint_sync`，Web 没有
-// 这两个 DAO；Web proxy DAO 里直接加锁的三处（读写代理开关、补建 proxy_config 行）都在这里。
+// 上游还覆盖 `get_proxy_client_endpoint_sync`（`is_live_takeover_active_sync` 已随上游
+// `8f465ebd` 删除），Web 没有这个 DAO；Web proxy DAO 里直接加锁的三处（读写代理开关、补建 proxy_config 行）都在这里。
 #[tokio::test]
 async fn proxy_dao_calls_survive_a_poisoned_lock() {
     let db = std::sync::Arc::new(Database::memory().expect("memory db"));

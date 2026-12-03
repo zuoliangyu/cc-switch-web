@@ -91,9 +91,6 @@ export function useAddToFailoverQueue() {
         queryKey: ["failoverQueue", variables.appType],
       });
       queryClient.invalidateQueries({
-        queryKey: ["availableProvidersForFailover", variables.appType],
-      });
-      queryClient.invalidateQueries({
         queryKey: ["providers", variables.appType],
       });
     },
@@ -125,9 +122,6 @@ export function useRemoveFromFailoverQueue() {
     onSuccess: (_, variables) => {
       queryClient.invalidateQueries({
         queryKey: ["failoverQueue", variables.appType],
-      });
-      queryClient.invalidateQueries({
-        queryKey: ["availableProvidersForFailover", variables.appType],
       });
       queryClient.invalidateQueries({
         queryKey: ["providers", variables.appType],
@@ -250,9 +244,6 @@ export function useSetAutoFailoverEnabled() {
       // - 队列为空时自动把当前供应商加入队列（队列内容变化）
       queryClient.invalidateQueries({
         queryKey: ["failoverQueue", variables.appType],
-      });
-      queryClient.invalidateQueries({
-        queryKey: ["availableProvidersForFailover", variables.appType],
       });
       queryClient.invalidateQueries({
         queryKey: ["providers", variables.appType],

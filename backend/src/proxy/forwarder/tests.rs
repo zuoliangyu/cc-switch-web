@@ -1,4 +1,4 @@
-use super::response_check::*;
+use super::send::upstream_header_timeout;
 use super::*;
 use axum::http::header::{HeaderValue, ACCEPT};
 use axum::http::HeaderMap;
@@ -1155,7 +1155,7 @@ fn claude_responses_2xx_opaque_failure_is_rectified_like_http_400() {
     let rejection = crate::proxy::opaque_state_rectifier::detect_opaque_state_rejection(
         &error,
         &RectifierConfig::default(),
-        &request,
+        Some(&request),
         false,
     )
     .expect("Claude path recognises the synthesized 400");
@@ -1923,6 +1923,140 @@ fn copilot_request_detection_ignores_legacy_env_url() {
     }
 }
 
+/// 上游 fcff029c：首次发送交出正文，出错后同一家的整流器共用一份按需重建的正文。Web 从
+/// `forward_with_retry` 持有的客户端正文重建（上游从原始字节重新解析）。
+#[test]
+fn retry_body_prepares_one_shared_replay_without_touching_the_client_body() {
+    let state = crate::proxy::server::ProxyState::for_test(Arc::new(
+        crate::database::Database::memory().expect("memory db"),
+    ));
+    let forwarder = RequestForwarder::new(
+        state.provider_router.clone(),
+        0,
+        state.status.clone(),
+        state.current_providers.clone(),
+        state.gemini_shadow.clone(),
+        state.failover_manager.clone(),
+        state.copilot_auth_state.clone(),
+        state.codex_oauth_state.clone(),
+        state.xai_oauth_state.clone(),
+        String::new(),
+        "session".to_string(),
+        false,
+        0,
+        0,
+        RectifierConfig::default(),
+        OptimizerConfig::default(),
+    );
+    let provider = Provider::with_id("p".to_string(), "P".to_string(), json!({}), None);
+    let original = json!({
+        "model": "m",
+        "messages": [{ "role": "user", "content": "hi" }]
+    });
+
+    let mut retry = RetryBody::new(&forwarder, &original, &provider);
+    assert_eq!(*retry.get(), original);
+    retry.get()["messages"][0]["content"] = json!("rectified");
+    // 后面的整流器看得到前面的改写；客户端正文不动，下一家仍从原文准备。
+    assert_eq!(retry.get()["messages"][0]["content"], "rectified");
+    assert_eq!(original["messages"][0]["content"], "hi");
+}
+
+/// `OutboundHeaderPlan` 从 `forward()` 抽出（上游 3493be84）后行为不变：托管头在客户端
+/// 原位替换，客户端没发的补在末尾，追踪 / CDN 头丢掉。
+#[test]
+fn outbound_header_plan_rewrites_headers_in_client_order() {
+    let mut headers = HeaderMap::new();
+    headers.insert("host", HeaderValue::from_static("127.0.0.1:15721"));
+    headers.insert("x-api-key", HeaderValue::from_static("client-key"));
+    headers.insert("anthropic-beta", HeaderValue::from_static("tools-2024"));
+    headers.insert("x-request-id", HeaderValue::from_static("trace"));
+    headers.insert("x-custom", HeaderValue::from_static("kept"));
+    let auth = [(
+        http::HeaderName::from_static("x-api-key"),
+        http::HeaderValue::from_static("upstream-key"),
+    )];
+    let built = OutboundHeaderPlan {
+        upstream_host: Some("api.example.com".to_string()),
+        auth_headers: &auth,
+        codex_official_auth_passthrough: false,
+        codex_impersonate_claude_code: false,
+        codex_responses_to_anthropic: false,
+        codex_responses_to_chat: false,
+        codex_stack_request: false,
+        codex_unmanaged_upstream: false,
+        endpoint: "/v1/messages",
+        force_identity_encoding: true,
+        is_copilot: false,
+        custom_user_agent: None,
+        opencode_fallback_user_agent: None,
+        anthropic_beta_value: anthropic_beta_value(&headers, true, false, false),
+        should_send_anthropic_headers: true,
+    }
+    .build(&headers);
+
+    let names: Vec<&str> = built.keys().map(|name| name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "host",
+            "x-api-key",
+            "anthropic-beta",
+            "x-custom",
+            "accept-encoding",
+            "anthropic-version"
+        ]
+    );
+    assert_eq!(built["host"], "api.example.com");
+    assert_eq!(built["x-api-key"], "upstream-key");
+    assert_eq!(built["anthropic-beta"], "claude-code-20250219,tools-2024");
+    assert_eq!(built["accept-encoding"], "identity");
+    assert_eq!(built["anthropic-version"], "2023-06-01");
+}
+
+#[test]
+fn outbound_header_plan_drops_client_copilot_fingerprint_headers() {
+    let mut headers = HeaderMap::new();
+    headers.insert("user-agent", HeaderValue::from_static("client-ua"));
+    headers.insert("editor-version", HeaderValue::from_static("client-editor"));
+    headers.insert("x-custom", HeaderValue::from_static("kept"));
+    let auth = [
+        (
+            http::HeaderName::from_static("authorization"),
+            http::HeaderValue::from_static("Bearer copilot"),
+        ),
+        (
+            http::HeaderName::from_static("editor-version"),
+            http::HeaderValue::from_static("vscode/1.0"),
+        ),
+    ];
+    let built = OutboundHeaderPlan {
+        upstream_host: None,
+        auth_headers: &auth,
+        codex_official_auth_passthrough: false,
+        codex_impersonate_claude_code: false,
+        codex_responses_to_anthropic: false,
+        codex_responses_to_chat: false,
+        codex_stack_request: false,
+        codex_unmanaged_upstream: false,
+        endpoint: "/chat/completions",
+        force_identity_encoding: false,
+        is_copilot: true,
+        custom_user_agent: None,
+        opencode_fallback_user_agent: None,
+        anthropic_beta_value: None,
+        should_send_anthropic_headers: false,
+    }
+    .build(&headers);
+
+    assert!(built.get("user-agent").is_none());
+    assert_eq!(built["x-custom"], "kept");
+    assert_eq!(built["authorization"], "Bearer copilot");
+    let editor: Vec<_> = built.get_all("editor-version").iter().collect();
+    assert_eq!(editor, ["vscode/1.0"]);
+    assert!(built.get("anthropic-version").is_none());
+}
+
 #[test]
 fn upstream_header_timeout_uses_first_byte_timeout_only_for_streaming() {
     use std::time::Duration;
@@ -1944,8 +2078,8 @@ fn upstream_header_timeout_uses_first_byte_timeout_only_for_streaming() {
 
 /// 流式请求在 hyper 路径上必须用 `streaming_first_byte_timeout` 等响应头，
 /// 不能沿用非流式超时：否则 Claude 供应商会卡到 10 分钟才触发故障转移。
-/// （上游 43a825fc 的同名用例经 `send_upstream` 驱动；Web 的发送逻辑在 `forward()`
-/// 里，这里用同一个超时值直接驱动 hyper 路径。）
+/// （上游 43a825fc 的同名用例经 `send_upstream` 驱动；Web 的 forwarder 测试没有构造
+/// `RequestForwarder` 的夹具，这里用 `send_upstream` 里同一个超时值直接驱动 hyper 路径。）
 #[tokio::test]
 async fn streaming_header_wait_uses_first_byte_timeout_on_hyper_path() {
     use std::time::Duration;

@@ -392,4 +392,62 @@ impl RequestForwarder {
             }
         }
     }
+
+    /// Hold back a 2xx response until it is known not to be a semantic
+    /// failure, so such a failure stays inside the retry loop.
+    ///
+    /// Web 没有上游的 `prepare_success_response_for_failover`（上游 `b642ef06` 起的成功响应
+    /// 预处理，不在本轮台账），只做下面三种检查。
+    pub(super) async fn validate_success_response(
+        &self,
+        response: ProxyResponse,
+        request_is_streaming: bool,
+        codex_responses_to_anthropic: bool,
+        resolved_claude_api_format: Option<&str>,
+        opaque_state_request: Option<&Value>,
+    ) -> Result<ProxyResponse, ProxyError> {
+        // 流式请求通常回 SSE；兼容网关明确回 JSON 时也在重试循环里缓冲检查，2xx 的失败
+        // 信封仍能换下一家。类型不明的不缓冲：有的网关不带 SSE 头。
+        Ok(
+            if codex_responses_to_anthropic && (!request_is_streaming || response.is_json()) {
+                self.validate_codex_anthropic_success_response(response)
+                    .await?
+            } else if matches!(resolved_claude_api_format, Some("openai_responses")) {
+                if !request_is_streaming || response.is_json() {
+                    // Claude 转 Responses 的网关也会在 HTTP 2xx 的 Response 对象里报失败，
+                    // 在重试循环里检查，早期失败还能选下一家。
+                    self.validate_responses_success_response(response).await?
+                } else {
+                    // 上游吐出有效输出或非失败的结局事件之前不交出流：输出前的
+                    // response.failed / error 仍可故障转移。
+                    self.validate_responses_stream_start(response).await?
+                }
+            } else if let Some(request) = opaque_state_request.filter(|_| !response.is_json()) {
+                self.hold_opaque_state_stream(response, request).await?
+            } else {
+                response
+            },
+        )
+    }
+}
+
+/// The `UpstreamError` for a non-2xx response, with its (size-capped) body kept
+/// when it is UTF-8.
+///
+/// 上游这里还按 content-encoding 解压错误体（上游 `1a0e8c7a`，不在本轮台账）；Web 一直
+/// 按原始字节取，沿用。
+pub(super) async fn upstream_error(response: ProxyResponse) -> Result<ProxyError, ProxyError> {
+    let status_code = response.status().as_u16();
+    let body_text = String::from_utf8(
+        response
+            .bytes_with_limit(crate::proxy::hyper_client::MAX_RESPONSE_BODY_BYTES)
+            .await?
+            .to_vec(),
+    )
+    .ok();
+
+    Ok(ProxyError::UpstreamError {
+        status: status_code,
+        body: body_text,
+    })
 }

@@ -2,7 +2,11 @@
 //!
 //! 支持 DeepSeek、StepFun、SiliconFlow、OpenRouter、Novita AI、小米 MiMo 的账户余额查询；
 //! 智谱 GLM 的余额只作为套餐查询的回落（见 `query_zhipu_balance`），不参与自动检测。
+//!
+//! 发送与回复处理走 [`super::usage_http::send_for_json`]。Web 的余额查询不区分瞬时错误：
+//! 发送失败、读体中断（`Err`）与确定性失败一样显示为 `success:false` 的错误文案。
 
+use super::usage_http::{parse_f64, send_for_json, JsonReply};
 use crate::codex_config::codex_url_host_matches_any;
 use crate::provider::{UsageData, UsageResult};
 use std::time::Duration;
@@ -81,31 +85,15 @@ fn make_auth_error(status: reqwest::StatusCode) -> UsageResult {
 async fn query_deepseek(api_key: &str) -> UsageResult {
     let client = crate::proxy::http_client::get();
 
-    let resp = client
+    let request = client
         .get("https://api.deepseek.com/user/balance")
         .header("Authorization", format!("Bearer {api_key}"))
         .header("Accept", "application/json")
-        .timeout(Duration::from_secs(10))
-        .send()
-        .await;
-
-    let resp = match resp {
-        Ok(resp) => resp,
-        Err(error) => return make_error(format!("Network error: {error}")),
-    };
-
-    let status = resp.status();
-    if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-        return make_auth_error(status);
-    }
-    if !status.is_success() {
-        let body = resp.text().await.unwrap_or_default();
-        return make_error(format!("API error (HTTP {status}): {body}"));
-    }
-
-    let body: serde_json::Value = match resp.json().await {
-        Ok(value) => value,
-        Err(error) => return make_error(format!("Failed to parse response: {error}")),
+        .timeout(Duration::from_secs(10));
+    let body = match send_for_json(request).await {
+        Ok(JsonReply::Body(body)) => body,
+        Ok(JsonReply::Denied(status)) => return make_auth_error(status),
+        Ok(JsonReply::Failed(message)) | Err(message) => return make_error(message),
     };
 
     parse_deepseek_balance(&body)
@@ -153,31 +141,15 @@ fn parse_deepseek_balance(body: &serde_json::Value) -> UsageResult {
 async fn query_stepfun(api_key: &str) -> UsageResult {
     let client = crate::proxy::http_client::get();
 
-    let resp = client
+    let request = client
         .get("https://api.stepfun.com/v1/accounts")
         .header("Authorization", format!("Bearer {api_key}"))
         .header("Accept", "application/json")
-        .timeout(Duration::from_secs(10))
-        .send()
-        .await;
-
-    let resp = match resp {
-        Ok(resp) => resp,
-        Err(error) => return make_error(format!("Network error: {error}")),
-    };
-
-    let status = resp.status();
-    if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-        return make_auth_error(status);
-    }
-    if !status.is_success() {
-        let body = resp.text().await.unwrap_or_default();
-        return make_error(format!("API error (HTTP {status}): {body}"));
-    }
-
-    let body: serde_json::Value = match resp.json().await {
-        Ok(value) => value,
-        Err(error) => return make_error(format!("Failed to parse response: {error}")),
+        .timeout(Duration::from_secs(10));
+    let body = match send_for_json(request).await {
+        Ok(JsonReply::Body(body)) => body,
+        Ok(JsonReply::Denied(status)) => return make_auth_error(status),
+        Ok(JsonReply::Failed(message)) | Err(message) => return make_error(message),
     };
 
     let balance = parse_f64_field(&body, "balance").unwrap_or(0.0);
@@ -207,31 +179,15 @@ async fn query_siliconflow(api_key: &str, is_cn: bool) -> UsageResult {
     };
     let url = format!("https://{domain}/v1/user/info");
 
-    let resp = client
+    let request = client
         .get(&url)
         .header("Authorization", format!("Bearer {api_key}"))
         .header("Accept", "application/json")
-        .timeout(Duration::from_secs(10))
-        .send()
-        .await;
-
-    let resp = match resp {
-        Ok(resp) => resp,
-        Err(error) => return make_error(format!("Network error: {error}")),
-    };
-
-    let status = resp.status();
-    if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-        return make_auth_error(status);
-    }
-    if !status.is_success() {
-        let body = resp.text().await.unwrap_or_default();
-        return make_error(format!("API error (HTTP {status}): {body}"));
-    }
-
-    let body: serde_json::Value = match resp.json().await {
-        Ok(value) => value,
-        Err(error) => return make_error(format!("Failed to parse response: {error}")),
+        .timeout(Duration::from_secs(10));
+    let body = match send_for_json(request).await {
+        Ok(JsonReply::Body(body)) => body,
+        Ok(JsonReply::Denied(status)) => return make_auth_error(status),
+        Ok(JsonReply::Failed(message)) | Err(message) => return make_error(message),
     };
 
     let data = match body.get("data") {
@@ -266,31 +222,15 @@ async fn query_siliconflow(api_key: &str, is_cn: bool) -> UsageResult {
 async fn query_openrouter(api_key: &str) -> UsageResult {
     let client = crate::proxy::http_client::get();
 
-    let resp = client
+    let request = client
         .get("https://openrouter.ai/api/v1/credits")
         .header("Authorization", format!("Bearer {api_key}"))
         .header("Accept", "application/json")
-        .timeout(Duration::from_secs(10))
-        .send()
-        .await;
-
-    let resp = match resp {
-        Ok(resp) => resp,
-        Err(error) => return make_error(format!("Network error: {error}")),
-    };
-
-    let status = resp.status();
-    if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-        return make_auth_error(status);
-    }
-    if !status.is_success() {
-        let body = resp.text().await.unwrap_or_default();
-        return make_error(format!("API error (HTTP {status}): {body}"));
-    }
-
-    let body: serde_json::Value = match resp.json().await {
-        Ok(value) => value,
-        Err(error) => return make_error(format!("Failed to parse response: {error}")),
+        .timeout(Duration::from_secs(10));
+    let body = match send_for_json(request).await {
+        Ok(JsonReply::Body(body)) => body,
+        Ok(JsonReply::Denied(status)) => return make_auth_error(status),
+        Ok(JsonReply::Failed(message)) | Err(message) => return make_error(message),
     };
 
     parse_openrouter_balance(&body)
@@ -332,31 +272,15 @@ fn parse_openrouter_balance(body: &serde_json::Value) -> UsageResult {
 async fn query_novita(api_key: &str) -> UsageResult {
     let client = crate::proxy::http_client::get();
 
-    let resp = client
+    let request = client
         .get("https://api.novita.ai/v3/user/balance")
         .header("Authorization", format!("Bearer {api_key}"))
         .header("Accept", "application/json")
-        .timeout(Duration::from_secs(10))
-        .send()
-        .await;
-
-    let resp = match resp {
-        Ok(resp) => resp,
-        Err(error) => return make_error(format!("Network error: {error}")),
-    };
-
-    let status = resp.status();
-    if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-        return make_auth_error(status);
-    }
-    if !status.is_success() {
-        let body = resp.text().await.unwrap_or_default();
-        return make_error(format!("API error (HTTP {status}): {body}"));
-    }
-
-    let body: serde_json::Value = match resp.json().await {
-        Ok(value) => value,
-        Err(error) => return make_error(format!("Failed to parse response: {error}")),
+        .timeout(Duration::from_secs(10));
+    let body = match send_for_json(request).await {
+        Ok(JsonReply::Body(body)) => body,
+        Ok(JsonReply::Denied(status)) => return make_auth_error(status),
+        Ok(JsonReply::Failed(message)) | Err(message) => return make_error(message),
     };
 
     parse_novita_balance(&body)
@@ -409,34 +333,18 @@ pub(crate) async fn query_zhipu_balance(base_url: &str, api_key: &str) -> UsageR
     };
     let client = crate::proxy::http_client::get();
 
-    let resp = client
+    let request = client
         .get(format!(
             "{host}/api/biz/account/query-customer-account-report"
         ))
         .header("Authorization", api_key) // 与套餐接口一致，不加 Bearer
         .header("Accept", "application/json")
         .header("Accept-Language", "en-US,en")
-        .timeout(Duration::from_secs(15))
-        .send()
-        .await;
-
-    let resp = match resp {
-        Ok(resp) => resp,
-        Err(error) => return make_error(format!("Network error: {error}")),
-    };
-
-    let status = resp.status();
-    if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-        return make_auth_error(status);
-    }
-    if !status.is_success() {
-        let body = resp.text().await.unwrap_or_default();
-        return make_error(format!("API error (HTTP {status}): {body}"));
-    }
-
-    let body: serde_json::Value = match resp.json().await {
-        Ok(value) => value,
-        Err(error) => return make_error(format!("Failed to parse response: {error}")),
+        .timeout(Duration::from_secs(15));
+    let body = match send_for_json(request).await {
+        Ok(JsonReply::Body(body)) => body,
+        Ok(JsonReply::Denied(status)) => return make_auth_error(status),
+        Ok(JsonReply::Failed(message)) | Err(message) => return make_error(message),
     };
 
     parse_zhipu_balance(&body, is_cn)
@@ -476,12 +384,9 @@ fn parse_zhipu_balance(body: &serde_json::Value, is_cn: bool) -> UsageResult {
     }
 }
 
+/// 解析 JSON 字段为 f64，兼容数字和字符串格式
 fn parse_f64_field(obj: &serde_json::Value, field: &str) -> Option<f64> {
-    obj.get(field).and_then(|value| {
-        value
-            .as_f64()
-            .or_else(|| value.as_str().and_then(|raw| raw.parse().ok()))
-    })
+    obj.get(field).and_then(parse_f64)
 }
 
 // ── 小米 MiMo ───────────────────────────────────────────────
@@ -492,31 +397,15 @@ fn parse_f64_field(obj: &serde_json::Value, field: &str) -> Option<f64> {
 async fn query_mimo(api_key: &str) -> UsageResult {
     let client = crate::proxy::http_client::get();
 
-    let resp = client
+    let request = client
         .get("https://api.xiaomimimo.com/v1/platform/balance")
         .header("Authorization", format!("Bearer {api_key}"))
         .header("Accept", "application/json")
-        .timeout(Duration::from_secs(15))
-        .send()
-        .await;
-
-    let resp = match resp {
-        Ok(resp) => resp,
-        Err(error) => return make_error(format!("Network error: {error}")),
-    };
-
-    let status = resp.status();
-    if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-        return make_auth_error(status);
-    }
-    if !status.is_success() {
-        let body = resp.text().await.unwrap_or_default();
-        return make_error(format!("API error (HTTP {status}): {body}"));
-    }
-
-    let body: serde_json::Value = match resp.json().await {
-        Ok(value) => value,
-        Err(error) => return make_error(format!("Failed to parse response: {error}")),
+        .timeout(Duration::from_secs(15));
+    let body = match send_for_json(request).await {
+        Ok(JsonReply::Body(body)) => body,
+        Ok(JsonReply::Denied(status)) => return make_auth_error(status),
+        Ok(JsonReply::Failed(message)) | Err(message) => return make_error(message),
     };
 
     parse_mimo_balance(&body)

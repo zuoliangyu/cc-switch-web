@@ -7,6 +7,7 @@ use super::subscription::{
     CredentialStatus, QuotaTier, SubscriptionQuota, TIER_CREDITS, TIER_FIVE_HOUR,
     TIER_KIMI_MONTHLY_CODE, TIER_KIMI_MONTHLY_TOTAL, TIER_MONTHLY, TIER_WEEKLY_LIMIT,
 };
+use super::usage_http::{parse_f64, send_for_json, JsonReply};
 use crate::codex_config::codex_url_host_matches_any;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -120,12 +121,6 @@ fn extract_reset_time(value: &serde_json::Value) -> Option<String> {
     None
 }
 
-fn parse_f64(value: &serde_json::Value) -> Option<f64> {
-    value
-        .as_f64()
-        .or_else(|| value.as_str().and_then(|raw| raw.parse().ok()))
-}
-
 fn make_error(message: String) -> SubscriptionQuota {
     SubscriptionQuota {
         tool: "coding_plan".to_string(),
@@ -135,6 +130,27 @@ fn make_error(message: String) -> SubscriptionQuota {
         tiers: vec![],
         extra_usage: None,
         error: Some(message),
+        reset_credits: None,
+        credits_balance: None,
+        plan_name: None,
+        queried_at: Some(now_millis()),
+    }
+}
+
+/// 凭据被拒（401/403）：标记为过期，错误文案带上状态码。
+fn auth_error(status: reqwest::StatusCode) -> SubscriptionQuota {
+    expired_key_error(format!("Authentication failed (HTTP {status})"))
+}
+
+fn expired_key_error(error: String) -> SubscriptionQuota {
+    SubscriptionQuota {
+        tool: "coding_plan".to_string(),
+        credential_status: CredentialStatus::Expired,
+        credential_message: Some("Invalid API key".to_string()),
+        success: false,
+        tiers: vec![],
+        extra_usage: None,
+        error: Some(error),
         reset_credits: None,
         credits_balance: None,
         plan_name: None,
@@ -190,43 +206,15 @@ pub(crate) async fn query_kimi_at(
 async fn query_kimi_with_base(base_url: &str, api_key: &str) -> SubscriptionQuota {
     let client = crate::proxy::http_client::get();
 
-    let resp = client
+    let request = client
         .get(format!("{}/usages", base_url.trim_end_matches('/')))
         .header("Authorization", format!("Bearer {api_key}"))
         .header("Accept", "application/json")
-        .timeout(std::time::Duration::from_secs(10))
-        .send()
-        .await;
-
-    let resp = match resp {
-        Ok(resp) => resp,
-        Err(error) => return make_error(format!("Network error: {error}")),
-    };
-
-    let status = resp.status();
-    if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-        return SubscriptionQuota {
-            tool: "coding_plan".to_string(),
-            credential_status: CredentialStatus::Expired,
-            credential_message: Some("Invalid API key".to_string()),
-            success: false,
-            tiers: vec![],
-            extra_usage: None,
-            error: Some(format!("Authentication failed (HTTP {status})")),
-            reset_credits: None,
-            credits_balance: None,
-            plan_name: None,
-            queried_at: Some(now_millis()),
-        };
-    }
-    if !status.is_success() {
-        let body = resp.text().await.unwrap_or_default();
-        return make_error(format!("API error (HTTP {status}): {body}"));
-    }
-
-    let body: serde_json::Value = match resp.json().await {
-        Ok(value) => value,
-        Err(error) => return make_error(format!("Failed to parse response: {error}")),
+        .timeout(std::time::Duration::from_secs(10));
+    let body = match send_for_json(request).await {
+        Ok(JsonReply::Body(body)) => body,
+        Ok(JsonReply::Denied(status)) => return auth_error(status),
+        Ok(JsonReply::Failed(message)) | Err(message) => return make_error(message),
     };
 
     let mut tiers = Vec::new();
@@ -404,44 +392,16 @@ async fn query_zhipu_at(url: &str, api_key: &str) -> CodingPlanOutcome {
     use CodingPlanOutcome::Quota;
     let client = crate::proxy::http_client::get();
 
-    let resp = client
+    let request = client
         .get(url)
         .header("Authorization", api_key)
         .header("Content-Type", "application/json")
         .header("Accept-Language", "en-US,en")
-        .timeout(std::time::Duration::from_secs(10))
-        .send()
-        .await;
-
-    let resp = match resp {
-        Ok(resp) => resp,
-        Err(error) => return Quota(make_error(format!("Network error: {error}"))),
-    };
-
-    let status = resp.status();
-    if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-        return Quota(SubscriptionQuota {
-            tool: "coding_plan".to_string(),
-            credential_status: CredentialStatus::Expired,
-            credential_message: Some("Invalid API key".to_string()),
-            success: false,
-            tiers: vec![],
-            extra_usage: None,
-            error: Some(format!("Authentication failed (HTTP {status})")),
-            reset_credits: None,
-            credits_balance: None,
-            plan_name: None,
-            queried_at: Some(now_millis()),
-        });
-    }
-    if !status.is_success() {
-        let body = resp.text().await.unwrap_or_default();
-        return Quota(make_error(format!("API error (HTTP {status}): {body}")));
-    }
-
-    let body: serde_json::Value = match resp.json().await {
-        Ok(value) => value,
-        Err(error) => return Quota(make_error(format!("Failed to parse response: {error}"))),
+        .timeout(std::time::Duration::from_secs(10));
+    let body = match send_for_json(request).await {
+        Ok(JsonReply::Body(body)) => body,
+        Ok(JsonReply::Denied(status)) => return Quota(auth_error(status)),
+        Ok(JsonReply::Failed(message)) | Err(message) => return Quota(make_error(message)),
     };
 
     zhipu_outcome_from_body(&body)
@@ -536,43 +496,15 @@ async fn query_minimax(api_key: &str, is_cn: bool) -> SubscriptionQuota {
     };
     let url = format!("https://{api_domain}/v1/api/openplatform/coding_plan/remains");
 
-    let resp = client
+    let request = client
         .get(&url)
         .header("Authorization", format!("Bearer {api_key}"))
         .header("Content-Type", "application/json")
-        .timeout(std::time::Duration::from_secs(10))
-        .send()
-        .await;
-
-    let resp = match resp {
-        Ok(resp) => resp,
-        Err(error) => return make_error(format!("Network error: {error}")),
-    };
-
-    let status = resp.status();
-    if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-        return SubscriptionQuota {
-            tool: "coding_plan".to_string(),
-            credential_status: CredentialStatus::Expired,
-            credential_message: Some("Invalid API key".to_string()),
-            success: false,
-            tiers: vec![],
-            extra_usage: None,
-            error: Some(format!("Authentication failed (HTTP {status})")),
-            reset_credits: None,
-            credits_balance: None,
-            plan_name: None,
-            queried_at: Some(now_millis()),
-        };
-    }
-    if !status.is_success() {
-        let body = resp.text().await.unwrap_or_default();
-        return make_error(format!("API error (HTTP {status}): {body}"));
-    }
-
-    let body: serde_json::Value = match resp.json().await {
-        Ok(value) => value,
-        Err(error) => return make_error(format!("Failed to parse response: {error}")),
+        .timeout(std::time::Duration::from_secs(10));
+    let body = match send_for_json(request).await {
+        Ok(JsonReply::Body(body)) => body,
+        Ok(JsonReply::Denied(status)) => return auth_error(status),
+        Ok(JsonReply::Failed(message)) | Err(message) => return make_error(message),
     };
 
     if let Some(base_resp) = body.get("base_resp") {
@@ -696,49 +628,22 @@ async fn query_opencode_go(api_key: &str) -> SubscriptionQuota {
 
     // 用量端点只认 `Authorization: Bearer`——与推理侧 /messages 只认
     // x-api-key 正好相反，不能互换。
-    let resp = match client
+    let request = client
         .get("https://opencode.ai/zen/go/v1/usage")
         .header("Authorization", format!("Bearer {api_key}"))
         .header("Accept", "application/json")
-        .timeout(std::time::Duration::from_secs(15))
-        .send()
-        .await
-    {
-        Ok(resp) => resp,
-        Err(error) => return make_error(format!("Network error: {error}")),
-    };
-
-    let status = resp.status();
-    // 403：key 本身有效（Zen 与 Go 共用同一把 workspace API key），但该 workspace
-    // 没有 Go 订阅——与 401 认证失败分开提示。
-    if status == reqwest::StatusCode::FORBIDDEN {
-        return make_error(
-            "API key is valid but has no OpenCode Go subscription (HTTP 403)".to_string(),
-        );
-    }
-    if status == reqwest::StatusCode::UNAUTHORIZED {
-        return SubscriptionQuota {
-            tool: "coding_plan".to_string(),
-            credential_status: CredentialStatus::Expired,
-            credential_message: Some("Invalid API key".to_string()),
-            success: false,
-            tiers: vec![],
-            extra_usage: None,
-            error: Some(format!("Authentication failed (HTTP {status})")),
-            reset_credits: None,
-            credits_balance: None,
-            plan_name: None,
-            queried_at: Some(now_millis()),
-        };
-    }
-    if !status.is_success() {
-        let body = resp.text().await.unwrap_or_default();
-        return make_error(format!("API error (HTTP {status}): {body}"));
-    }
-
-    let body: serde_json::Value = match resp.json().await {
-        Ok(value) => value,
-        Err(error) => return make_error(format!("Failed to parse response: {error}")),
+        .timeout(std::time::Duration::from_secs(15));
+    let body = match send_for_json(request).await {
+        Ok(JsonReply::Body(body)) => body,
+        // 403：key 本身有效（Zen 与 Go 共用同一把 workspace API key），但该 workspace
+        // 没有 Go 订阅——与 401 认证失败分开提示。
+        Ok(JsonReply::Denied(reqwest::StatusCode::FORBIDDEN)) => {
+            return make_error(
+                "API key is valid but has no OpenCode Go subscription (HTTP 403)".to_string(),
+            )
+        }
+        Ok(JsonReply::Denied(status)) => return auth_error(status),
+        Ok(JsonReply::Failed(message)) | Err(message) => return make_error(message),
     };
 
     let tiers = parse_opencode_go_tiers(&body);
@@ -852,58 +757,29 @@ fn parse_mimo_token_plan_tiers(body: &serde_json::Value) -> Vec<QuotaTier> {
     }]
 }
 
-fn mimo_rejected_key(message: String) -> SubscriptionQuota {
-    SubscriptionQuota {
-        tool: "coding_plan".to_string(),
-        credential_status: CredentialStatus::Expired,
-        credential_message: Some("Invalid API key".to_string()),
-        success: false,
-        tiers: vec![],
-        extra_usage: None,
-        reset_credits: None,
-        credits_balance: None,
-        plan_name: None,
-        error: Some(message),
-        queried_at: Some(now_millis()),
-    }
-}
-
 async fn query_mimo_token_plan(api_key: &str) -> Result<SubscriptionQuota, String> {
     let client = crate::proxy::http_client::get();
-    let resp = client
+    let request = client
         .get("https://token-plan-cn.xiaomimimo.com/v1/platform/token_plan")
         .header("Authorization", format!("Bearer {api_key}"))
         .header("Accept", "application/json")
-        .timeout(std::time::Duration::from_secs(15))
-        .send()
-        .await
-        .map_err(|e| format!("Network error: {e}"))?;
-
-    let status = resp.status();
-    // 401：Key 无效，或把按量付费的 sk- Key 用在了 Token Plan 上
-    if status == reqwest::StatusCode::UNAUTHORIZED {
-        return Ok(mimo_rejected_key(
-            "Authentication failed (HTTP 401): use the Token Plan API key (tp-...)".to_string(),
-        ));
-    }
-    // 403：地区不支持或 Key 被风控，官方建议换一个新 Key
-    if status == reqwest::StatusCode::FORBIDDEN {
-        return Ok(mimo_rejected_key(format!(
-            "MiMo rejected this API key: region not supported or blocked by risk control (HTTP {status})"
-        )));
-    }
-    if !status.is_success() {
-        let body = resp.text().await.unwrap_or_default();
-        return Ok(make_error(format!("API error (HTTP {status}): {body}")));
-    }
-
-    let raw = resp
-        .bytes()
-        .await
-        .map_err(|e| format!("Failed to read response: {e}"))?;
-    let body: serde_json::Value = match serde_json::from_slice(&raw) {
-        Ok(v) => v,
-        Err(e) => return Ok(make_error(format!("Failed to parse response: {e}"))),
+        .timeout(std::time::Duration::from_secs(15));
+    let body = match send_for_json(request).await? {
+        JsonReply::Body(body) => body,
+        // 401：Key 无效，或把按量付费的 sk- Key 用在了 Token Plan 上
+        JsonReply::Denied(reqwest::StatusCode::UNAUTHORIZED) => {
+            return Ok(expired_key_error(
+                "Authentication failed (HTTP 401): use the Token Plan API key (tp-...)"
+                    .to_string(),
+            ))
+        }
+        // 403：地区不支持或 Key 被风控，官方建议换一个新 Key
+        JsonReply::Denied(status) => {
+            return Ok(expired_key_error(format!(
+                "MiMo rejected this API key: region not supported or blocked by risk control (HTTP {status})"
+            )))
+        }
+        JsonReply::Failed(message) => return Ok(make_error(message)),
     };
 
     let tiers = parse_mimo_token_plan_tiers(&body);
@@ -930,52 +806,20 @@ async fn query_mimo_token_plan(api_key: &str) -> Result<SubscriptionQuota, Strin
 
 async fn query_ollama_cloud(api_key: &str) -> Result<SubscriptionQuota, String> {
     let client = crate::proxy::http_client::get();
-    let resp = client
+    let request = client
         .get("https://ollama.com/api/balance")
         .header("Authorization", format!("Bearer {api_key}"))
         .header("Accept", "application/json")
-        .timeout(std::time::Duration::from_secs(15))
-        .send()
-        .await;
-
-    let resp = match resp {
-        Ok(r) => r,
-        Err(e) => return Err(format!("Network error: {e}")),
-    };
-
-    let status = resp.status();
-    if status == reqwest::StatusCode::UNAUTHORIZED {
-        return Ok(SubscriptionQuota {
-            tool: "coding_plan".to_string(),
-            credential_status: CredentialStatus::Expired,
-            credential_message: Some("Invalid API key".to_string()),
-            success: false,
-            tiers: vec![],
-            extra_usage: None,
-            reset_credits: None,
-            credits_balance: None,
-            plan_name: None,
-            error: Some(format!("Authentication failed (HTTP {status})")),
-            queried_at: Some(now_millis()),
-        });
-    }
-    if status == reqwest::StatusCode::FORBIDDEN {
-        return Ok(make_error(
-            "Ollama account is suspended (HTTP 403)".to_string(),
-        ));
-    }
-    if !status.is_success() {
-        let body = resp.text().await.unwrap_or_default();
-        return Ok(make_error(format!("API error (HTTP {status}): {body}")));
-    }
-
-    let raw = match resp.bytes().await {
-        Ok(b) => b,
-        Err(e) => return Err(format!("Failed to read response: {e}")),
-    };
-    let body: serde_json::Value = match serde_json::from_slice(&raw) {
-        Ok(v) => v,
-        Err(e) => return Ok(make_error(format!("Failed to parse response: {e}"))),
+        .timeout(std::time::Duration::from_secs(15));
+    let body = match send_for_json(request).await? {
+        JsonReply::Body(body) => body,
+        JsonReply::Denied(reqwest::StatusCode::FORBIDDEN) => {
+            return Ok(make_error(
+                "Ollama account is suspended (HTTP 403)".to_string(),
+            ))
+        }
+        JsonReply::Denied(status) => return Ok(auth_error(status)),
+        JsonReply::Failed(message) => return Ok(make_error(message)),
     };
 
     let tiers = parse_ollama_cloud_tiers(&body);
@@ -1071,22 +915,6 @@ async fn fetch_command_code_json(
         Err(e) => Ok(CommandCodeFetch::Error(format!(
             "Failed to parse response: {e}"
         ))),
-    }
-}
-
-fn command_code_auth_error() -> SubscriptionQuota {
-    SubscriptionQuota {
-        tool: "coding_plan".to_string(),
-        credential_status: CredentialStatus::Expired,
-        credential_message: Some("Invalid API key".to_string()),
-        success: false,
-        tiers: vec![],
-        extra_usage: None,
-        error: Some("Authentication failed (HTTP 401 Unauthorized)".to_string()),
-        reset_credits: None,
-        credits_balance: None,
-        plan_name: None,
-        queried_at: Some(now_millis()),
     }
 }
 
@@ -1212,7 +1040,7 @@ async fn query_command_code_at(base_url: &str, api_key: &str) -> Result<Subscrip
     .await?
     {
         CommandCodeFetch::Body(body) => body,
-        CommandCodeFetch::AuthExpired => return Ok(command_code_auth_error()),
+        CommandCodeFetch::AuthExpired => return Ok(auth_error(reqwest::StatusCode::UNAUTHORIZED)),
         CommandCodeFetch::Error(error) => return Ok(make_error(error)),
     };
 
@@ -1236,7 +1064,7 @@ async fn query_command_code_at(base_url: &str, api_key: &str) -> Result<Subscrip
     .await?
     {
         CommandCodeFetch::Body(body) => body,
-        CommandCodeFetch::AuthExpired => return Ok(command_code_auth_error()),
+        CommandCodeFetch::AuthExpired => return Ok(auth_error(reqwest::StatusCode::UNAUTHORIZED)),
         CommandCodeFetch::Error(error) => return Ok(make_error(error)),
     };
 
@@ -1250,7 +1078,7 @@ async fn query_command_code_at(base_url: &str, api_key: &str) -> Result<Subscrip
     .await?
     {
         CommandCodeFetch::Body(body) => Some(body),
-        CommandCodeFetch::AuthExpired => return Ok(command_code_auth_error()),
+        CommandCodeFetch::AuthExpired => return Ok(auth_error(reqwest::StatusCode::UNAUTHORIZED)),
         CommandCodeFetch::Error(error) => return Ok(make_error(error)),
     };
 
@@ -1277,7 +1105,7 @@ async fn query_command_code_at(base_url: &str, api_key: &str) -> Result<Subscrip
     .await?
     {
         CommandCodeFetch::Body(body) => body,
-        CommandCodeFetch::AuthExpired => return Ok(command_code_auth_error()),
+        CommandCodeFetch::AuthExpired => return Ok(auth_error(reqwest::StatusCode::UNAUTHORIZED)),
         CommandCodeFetch::Error(error) => return Ok(make_error(error)),
     };
 

@@ -118,6 +118,16 @@ impl Database {
         Ok(())
     }
 
+    /// 代理服务器的监听配置（取自全局配置）
+    pub async fn get_listen_config(&self) -> Result<ProxyConfig, AppError> {
+        let global = self.get_global_proxy_config().await?;
+        Ok(ProxyConfig {
+            listen_address: global.listen_address,
+            listen_port: global.listen_port,
+            enable_logging: global.enable_logging,
+        })
+    }
+
     /// 获取计费模式来源
     pub async fn get_pricing_model_source(&self, app_type: &AppType) -> Result<String, AppError> {
         let result = {

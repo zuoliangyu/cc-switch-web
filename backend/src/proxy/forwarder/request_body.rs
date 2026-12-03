@@ -1,15 +1,54 @@
 use super::*;
 
+/// All rectifiers for one provider share a single, lazily prepared replay.
+///
+/// 首次发送把准备好的正文交给 [`RequestForwarder::forward`]（不再在里面整段复制）；只有
+/// 某个整流器按错误预判命中后，才从客户端正文重新准备一份（[`RequestForwarder::prepare_provider_body`]），
+/// 之后同一家的各个整流器共用、累积修改这一份。普通失败直接换下一家，不重建。
+///
+/// 上游 `fcff029c` 另有 `ForwardBody`：handler 解析一次后把原始字节交给转发器、重试时从字节
+/// 重新解析，连 handler 那一份也不复制。Web 的 handler 转发后还要用请求体（响应转换、日志），
+/// 那一段没有迁，这里从 `forward_with_retry` 持有的客户端正文复制。
+pub(super) struct RetryBody<'a> {
+    forwarder: &'a RequestForwarder,
+    original: &'a Value,
+    provider: &'a Provider,
+    prepared: Option<Value>,
+}
+
+impl<'a> RetryBody<'a> {
+    pub(super) fn new(
+        forwarder: &'a RequestForwarder,
+        original: &'a Value,
+        provider: &'a Provider,
+    ) -> Self {
+        Self {
+            forwarder,
+            original,
+            provider,
+            prepared: None,
+        }
+    }
+
+    pub(super) fn get(&mut self) -> &mut Value {
+        self.prepared.get_or_insert_with(|| {
+            let mut body = self.original.clone();
+            self.forwarder
+                .prepare_provider_body(&mut body, self.provider);
+            body
+        })
+    }
+}
 /// Shared request pipeline after native Responses transport selection.
 /// Normalize standalone receipts for third parties before the strict-Grok gate.
 pub(super) fn apply_native_responses_request_compat(
     provider: &Provider,
     body: &mut Value,
     keep_resolved_model: bool,
-) -> Result<(), ProxyError> {
-    if !crate::proxy::providers::is_codex_official_provider(provider)
-        && crate::proxy::providers::transform_codex_responses_xai_sanitize::rewrite_xai_call_id_less_tool_outputs(body)
-    {
+) -> Result<bool, ProxyError> {
+    let mut changed = !crate::proxy::providers::is_codex_official_provider(provider)
+        && crate::proxy::providers::transform_codex_responses_xai_sanitize::rewrite_xai_call_id_less_tool_outputs(body);
+    if changed {
         log::info!(
             "[Codex] Rewrote function_call_output items without call_id for native Responses upstream (provider={})",
             provider.id
@@ -19,11 +58,12 @@ pub(super) fn apply_native_responses_request_compat(
         provider,
         body.get("model").and_then(Value::as_str),
     ) {
-        return Ok(());
+        return Ok(changed);
     }
     if crate::proxy::providers::transform_codex_responses_namespace::flatten_request_namespaces(
         body,
     )? {
+        changed = true;
         log::debug!(
             "[Codex] Flattened namespace tools for native Responses upstream (provider={})",
             provider.id
@@ -36,13 +76,13 @@ pub(super) fn apply_native_responses_request_compat(
     } else {
         crate::proxy::providers::codex_provider_upstream_model(provider)
     };
-    crate::proxy::providers::transform_codex_responses_xai_sanitize::apply_xai_native_responses_request_compat(
+    changed |= crate::proxy::providers::transform_codex_responses_xai_sanitize::apply_xai_native_responses_request_compat(
         body,
         &provider.id,
         upstream_model.as_deref(),
         &provider.settings_config,
     );
-    Ok(())
+    Ok(changed)
 }
 
 pub(super) const CLAUDE_CODE_SYSTEM_IDENTITY: &str =

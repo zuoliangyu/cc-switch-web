@@ -679,3 +679,91 @@ describe("useManagedAuth Codex account removal", () => {
     },
   );
 });
+
+// 上游 77592e14：移除/登出的 xAI 号若正是 Grok CLI 当前登录，后端会让出 CLI 登录；
+// 没绑号的 Grok 官方卡查的就是 CLI 当前登录，成功失败都要重查
+describe("useManagedAuth xAI removal and the Grok CLI quota", () => {
+  beforeEach(() => {
+    apiMocks.authGetStatus.mockReset().mockResolvedValue({
+      provider: "xai_oauth",
+      authenticated: true,
+      default_account_id: "acct-1",
+      accounts: [
+        {
+          id: "acct-1",
+          provider: "xai_oauth",
+          login: "grok@x.ai",
+          avatar_url: null,
+          authenticated_at: 1,
+          is_default: true,
+          github_domain: "x.ai",
+          reauth_required: false,
+          requires_reauth: false,
+        },
+      ],
+    });
+    apiMocks.authRemoveAccount.mockReset().mockResolvedValue(undefined);
+    apiMocks.authLogout.mockReset().mockResolvedValue(undefined);
+  });
+
+  it.each([
+    ["remove", false],
+    ["remove", true],
+    ["logout", false],
+    ["logout", true],
+  ] as const)(
+    "invalidates the Grok CLI quota after xAI %s (failed=%s)",
+    async (operation, fails) => {
+      const queryClient = new QueryClient({
+        defaultOptions: {
+          queries: { retry: false },
+          mutations: { retry: false },
+        },
+      });
+      const quotaKey = ["subscription", "quota", "grokbuild"];
+      queryClient.setQueryData(quotaKey, { success: true, tiers: [] });
+      const { result } = renderHook(() => useManagedAuth("xai_oauth"), {
+        wrapper: createWrapper(queryClient),
+      });
+      await waitFor(() => expect(result.current.isStatusSuccess).toBe(true));
+      if (fails) {
+        (operation === "remove"
+          ? apiMocks.authRemoveAccount
+          : apiMocks.authLogout
+        ).mockRejectedValue(new Error("boom"));
+      }
+      act(() =>
+        operation === "remove"
+          ? result.current.removeAccount("acct-1")
+          : result.current.logout(),
+      );
+      await waitFor(() =>
+        expect(queryClient.getQueryState(quotaKey)?.isInvalidated).toBe(true),
+      );
+    },
+  );
+
+  it("leaves the Grok CLI quota alone for other providers", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+    const quotaKey = ["subscription", "quota", "grokbuild"];
+    queryClient.setQueryData(quotaKey, { success: true, tiers: [] });
+    queryClient.setQueryData(["providers", "codex"], { current: "x" });
+    const { result } = renderHook(() => useManagedAuth("codex_oauth"), {
+      wrapper: createWrapper(queryClient),
+    });
+    await waitFor(() => expect(result.current.isStatusSuccess).toBe(true));
+    act(() => result.current.removeAccount("acct-1"));
+    // Web 的移除不弹成功提示（上游等 toast），改等 Codex 供应商列表失效
+    await waitFor(() =>
+      expect(
+        queryClient.getQueryState(["providers", "codex"])?.isInvalidated,
+      ).toBe(true),
+    );
+    expect(queryClient.getQueryState(quotaKey)?.isInvalidated).toBe(false);
+  });
+});

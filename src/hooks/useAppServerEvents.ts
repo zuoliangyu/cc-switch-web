@@ -5,6 +5,7 @@ import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import type { AppId } from "@/lib/api";
 import { invalidatePiProviderCaches } from "@/lib/query/pi";
 import { proxyKeys } from "@/lib/query/proxy";
+import { invalidateGrokCliLoginCaches } from "@/lib/query/subscription";
 import { SERVER_EVENT_RESYNC } from "@/lib/runtime/client/serverEvents";
 import type { SubscriptionQuota } from "@/types/subscription";
 import {
@@ -52,6 +53,10 @@ export function useAppServerEvents() {
       await queryClient.invalidateQueries({
         queryKey: ["managed-auth-status", "claude_official"],
       });
+    }
+    if (event.appType === "grokbuild") {
+      // 别的页面切卡、应用项目、故障转移同样可能把 Grok CLI 原登录收成新账号、换成绑定的号
+      await invalidateGrokCliLoginCaches(queryClient);
     }
     // 切换会顺带刷新托管 ChatGPT 账号的令牌：重查停在失败上的账号额度，
     // 免得主界面一直显示旧的「登录过期」

@@ -97,6 +97,30 @@ describe("useAppServerEvents", () => {
     expect(invalidate).toHaveBeenCalledWith({
       queryKey: ["failoverQueue", "codex"],
     });
+    expect(invalidate).not.toHaveBeenCalledWith({
+      queryKey: ["managed-auth-status", "xai_oauth"],
+    });
+  });
+
+  // 上游 77592e14（App.tsx 托盘切卡）：别的页面切卡、应用项目、故障转移切到绑号的 Grok 官方卡时，
+  // 后端可能把原 CLI 登录收进授权中心再换号
+  it("refreshes the xAI account list and Grok CLI quota after a grokbuild switch", async () => {
+    const { invalidate, wrapper } = setup();
+    renderHook(() => useAppServerEvents(), { wrapper });
+    await flush();
+    await act(async () => {
+      emitRuntimeEvent("provider-switched", {
+        appType: "grokbuild",
+        providerId: "grok-official",
+        source: "switch",
+      });
+    });
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: ["managed-auth-status", "xai_oauth"],
+    });
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: ["subscription", "quota", "grokbuild"],
+    });
   });
 
   it("refreshes profile, resource and proxy caches on profile-applied", async () => {

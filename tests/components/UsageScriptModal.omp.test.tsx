@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import UsageScriptModal from "@/components/UsageScriptModal";
+import { createTestQueryClient } from "../utils/testQueryClient";
 
 const mocks = vi.hoisted(() => ({
   getBalance: vi.fn(),
@@ -66,9 +67,7 @@ vi.mock("@/components/JsonEditor", () => ({ default: () => null }));
 describe("UsageScriptModal Oh My Pi credentials", () => {
   it("passes the omp provider's key and base URL to the balance test", async () => {
     mocks.getBalance.mockResolvedValue({ success: true, data: [] });
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
+    const queryClient = createTestQueryClient();
     render(
       <QueryClientProvider client={queryClient}>
         <UsageScriptModal

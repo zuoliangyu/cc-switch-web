@@ -20,6 +20,7 @@ import { SubscriptionQuotaView } from "@/components/SubscriptionQuotaFooter";
 import { AutoQuotaToggle } from "@/components/settings/auth/AutoQuotaToggle";
 import { RefreshAllQuotaButton } from "@/components/settings/auth/RefreshAllQuotaButton";
 import zh from "@/i18n/locales/zh.json";
+import { createTestQueryClient } from "../utils/testQueryClient";
 
 // 上游 9d464634 的 tests/lib/quotaManualOnly.test.tsx（WorkBuddy / CodeBuddy 三条 J2 补回）
 
@@ -74,8 +75,7 @@ function wrapperFor(client: QueryClient) {
   );
 }
 
-const newClient = () =>
-  new QueryClient({ defaultOptions: { queries: { retry: false } } });
+const newClient = () => createTestQueryClient();
 
 describe("manual-only official quota", () => {
   beforeEach(() => {

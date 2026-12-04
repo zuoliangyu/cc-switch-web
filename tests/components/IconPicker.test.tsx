@@ -8,10 +8,11 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { IconPicker } from "@/components/IconPicker";
 import { listCustomIcons, setCustomIcons } from "../msw/state";
 import { pngDataUri } from "../fixtures/customIcon";
+import { createTestQueryClient } from "../utils/testQueryClient";
 
 // 选择器一次画出全部内置图标，全量并行跑时渲染偏慢：放宽等待时间，避免偶发超时
 configure({ asyncUtilTimeout: 5000 });
@@ -27,9 +28,7 @@ const CUSTOM = pngDataUri(96, 96);
 const OTHER = pngDataUri(64, 64);
 
 function withClient(ui: ReactElement) {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
+  const client = createTestQueryClient();
   return <QueryClientProvider client={client}>{ui}</QueryClientProvider>;
 }
 

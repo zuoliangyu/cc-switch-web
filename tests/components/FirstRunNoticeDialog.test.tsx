@@ -1,8 +1,9 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FirstRunNoticeDialog } from "@/components/FirstRunNoticeDialog";
+import { createTestQueryClient } from "../utils/testQueryClient";
 
 const mocks = vi.hoisted(() => ({
   save: vi.fn(),
@@ -31,9 +32,7 @@ describe("首次运行提示", () => {
 
   it("确认保存成功后立即关闭", async () => {
     mocks.save.mockResolvedValue(true);
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
+    const queryClient = createTestQueryClient();
 
     render(
       <QueryClientProvider client={queryClient}>
@@ -57,9 +56,7 @@ describe("首次运行提示", () => {
 
   it("保存失败时保留弹窗并提示错误", async () => {
     mocks.save.mockRejectedValue(new Error("disk is read-only"));
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
+    const queryClient = createTestQueryClient();
 
     render(
       <QueryClientProvider client={queryClient}>

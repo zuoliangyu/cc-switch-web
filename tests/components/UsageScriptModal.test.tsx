@@ -2,9 +2,10 @@ import type { ReactNode } from "react";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import UsageScriptModal from "@/components/UsageScriptModal";
 import type { Provider, UsageScript } from "@/types";
+import { createTestQueryClient } from "../utils/testQueryClient";
 
 vi.mock("@/components/common/FullScreenPanel", () => ({
   FullScreenPanel: ({
@@ -52,9 +53,7 @@ function renderModal(
   onSave: (script: UsageScript) => void,
   usageScript?: UsageScript,
 ) {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
+  const client = createTestQueryClient();
   render(
     <QueryClientProvider client={client}>
       <UsageScriptModal
@@ -119,9 +118,7 @@ describe("UsageScriptModal Sub2API template", () => {
 describe("UsageScriptModal official subscription hint", () => {
   // agy 的额度靠它自己的 /usage 命令查，不读登录凭据
   it("explains Antigravity's quota check instead of reading OAuth credentials", () => {
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
+    const client = createTestQueryClient();
     render(
       <QueryClientProvider client={client}>
         <UsageScriptModal
@@ -159,9 +156,7 @@ describe("UsageScriptModal Claude official card bound to an account", () => {
   // 卡片和托盘在没保存开关时默认查这个号的额度，配置页也要显示为已开
   it("shows usage enabled by default when nothing was saved", async () => {
     const onSave = vi.fn();
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
+    const client = createTestQueryClient();
     render(
       <QueryClientProvider client={client}>
         <UsageScriptModal
@@ -217,9 +212,7 @@ describe("UsageScriptModal Grok official card bound to an xAI account", () => {
   // 卡片在没保存开关时默认查这个号的额度，配置页也要显示为已开
   it("shows usage enabled by default when nothing was saved", async () => {
     const onSave = vi.fn();
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
+    const client = createTestQueryClient();
     render(
       <QueryClientProvider client={client}>
         <UsageScriptModal
@@ -265,9 +258,7 @@ describe("UsageScriptModal Grok official card bound to an xAI account", () => {
       .mockResolvedValue(quota);
 
     try {
-      const client = new QueryClient({
-        defaultOptions: { queries: { retry: false } },
-      });
+      const client = createTestQueryClient();
       render(
         <QueryClientProvider client={client}>
           <UsageScriptModal
@@ -312,9 +303,7 @@ describe("UsageScriptModal Oh My Pi credentials", () => {
       .spyOn(subscriptionApi, "getBalance")
       .mockResolvedValue({ success: true, data: [] });
     const Modal = UsageScriptModal;
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
+    const client = createTestQueryClient();
     render(
       <QueryClientProvider client={client}>
         <Modal
@@ -376,9 +365,7 @@ describe("UsageScriptModal DeepSeek Harness credentials", () => {
   };
 
   function renderDshModal() {
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
+    const client = createTestQueryClient();
     render(
       <QueryClientProvider client={client}>
         <UsageScriptModal
@@ -473,9 +460,7 @@ describe("UsageScriptModal WorkBuddy credentials", () => {
       });
 
     try {
-      const client = new QueryClient({
-        defaultOptions: { queries: { retry: false } },
-      });
+      const client = createTestQueryClient();
       render(
         <QueryClientProvider client={client}>
           <UsageScriptModal
@@ -536,9 +521,7 @@ describe("UsageScriptModal CodeBuddy credentials", () => {
       });
 
     try {
-      const client = new QueryClient({
-        defaultOptions: { queries: { retry: false } },
-      });
+      const client = createTestQueryClient();
       render(
         <QueryClientProvider client={client}>
           <UsageScriptModal
@@ -597,9 +580,7 @@ describe.each([
   "UsageScriptModal $appId credentials",
   ({ appId, settingsConfig, apiKey }) => {
     function renderAppModal() {
-      const client = new QueryClient({
-        defaultOptions: { queries: { retry: false } },
-      });
+      const client = createTestQueryClient();
       render(
         <QueryClientProvider client={client}>
           <UsageScriptModal

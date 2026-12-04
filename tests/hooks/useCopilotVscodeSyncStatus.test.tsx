@@ -1,10 +1,11 @@
 import { renderHook, waitFor, act } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import { useCopilotVscodeSyncNotifications } from "@/hooks/useCopilotVscodeSyncStatus";
 import { copilotVscodeApi } from "@/lib/api/copilotVscode";
 import { toast } from "sonner";
+import { createTestQueryClient } from "../utils/testQueryClient";
 
 vi.mock("@/lib/api/copilotVscode", () => ({
   copilotVscodeStatusKey: ["copilot-vscode-sync-status"],
@@ -24,9 +25,7 @@ describe("Copilot CLI save notifications", () => {
   });
 
   function mount(enabled: boolean) {
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
+    const client = createTestQueryClient();
     const wrapper = ({ children }: { children: ReactNode }) => (
       <QueryClientProvider client={client}>{children}</QueryClientProvider>
     );

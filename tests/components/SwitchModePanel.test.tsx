@@ -13,6 +13,7 @@ import { server } from "../msw/server";
 import { SwitchModePanel } from "@/components/providers/mode/SwitchModePanel";
 import { useAppMode } from "@/hooks/useAppMode";
 import type { Provider } from "@/types";
+import { createTestQueryClient } from "../utils/testQueryClient";
 
 const providers: Record<string, Provider> = Object.fromEntries(
   [
@@ -395,9 +396,7 @@ describe("模式页签与确认框", () => {
       settingsConfig: {},
       meta: { apiFormat: "openai_chat" },
     };
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
+    const client = createTestQueryClient();
     function Panel() {
       const state = useAppMode("claude");
       return (

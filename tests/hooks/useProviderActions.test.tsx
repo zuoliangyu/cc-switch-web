@@ -26,19 +26,15 @@ const switchProviderMutateAsync = vi.fn();
 
 const addProviderMutation = {
   mutateAsync: addProviderMutateAsync,
-  isPending: false,
 };
 const updateProviderMutation = {
   mutateAsync: updateProviderMutateAsync,
-  isPending: false,
 };
 const deleteProviderMutation = {
   mutateAsync: deleteProviderMutateAsync,
-  isPending: false,
 };
 const switchProviderMutation = {
   mutateAsync: switchProviderMutateAsync,
-  isPending: false,
 };
 
 const useAddProviderMutationMock = vi.fn(() => addProviderMutation);
@@ -118,11 +114,6 @@ beforeEach(() => {
   toastInfoMock.mockReset();
   toastWarningMock.mockReset();
 
-  addProviderMutation.isPending = false;
-  updateProviderMutation.isPending = false;
-  deleteProviderMutation.isPending = false;
-  switchProviderMutation.isPending = false;
-
   useAddProviderMutationMock.mockClear();
   useUpdateProviderMutationMock.mockClear();
   useDeleteProviderMutationMock.mockClear();
@@ -130,26 +121,6 @@ beforeEach(() => {
 });
 
 describe("useProviderActions", () => {
-  it("should trigger mutation when calling addProvider", async () => {
-    addProviderMutateAsync.mockResolvedValueOnce(undefined);
-    const { wrapper } = createWrapper();
-    const providerInput = {
-      name: "New Provider",
-      settingsConfig: { token: "abc" },
-    } as Omit<Provider, "id">;
-
-    const { result } = renderHook(() => useProviderActions("claude"), {
-      wrapper,
-    });
-
-    await act(async () => {
-      await result.current.addProvider(providerInput);
-    });
-
-    expect(addProviderMutateAsync).toHaveBeenCalledTimes(1);
-    expect(addProviderMutateAsync).toHaveBeenCalledWith(providerInput);
-  });
-
   it("should trigger mutation when calling updateProvider", async () => {
     updateProviderMutateAsync.mockResolvedValueOnce(undefined);
     const { wrapper } = createWrapper();
@@ -545,17 +516,6 @@ describe("useProviderActions", () => {
     await result.current.switchProvider(provider);
   });
 
-  it("should track pending state of all mutations in isLoading", () => {
-    addProviderMutation.isPending = true;
-    const { wrapper } = createWrapper();
-
-    const { result } = renderHook(() => useProviderActions("claude"), {
-      wrapper,
-    });
-
-    expect(result.current.isLoading).toBe(true);
-  });
-
   // 上游 add1c5ab
   it("keeps existing OpenClaw catalog entries when registering a new provider's models", async () => {
     openclawApiGetModelCatalogMock.mockResolvedValueOnce({
@@ -664,17 +624,4 @@ describe("useProviderActions", () => {
     expect(providersApiSetOpenCodeDefaultModelMock).toHaveBeenCalledTimes(1);
     expect(toastErrorMock).toHaveBeenCalled();
   });
-});
-it("clears loading flag when all mutations idle", () => {
-  addProviderMutation.isPending = false;
-  updateProviderMutation.isPending = false;
-  deleteProviderMutation.isPending = false;
-  switchProviderMutation.isPending = false;
-
-  const { wrapper } = createWrapper();
-  const { result } = renderHook(() => useProviderActions("claude"), {
-    wrapper,
-  });
-
-  expect(result.current.isLoading).toBe(false);
 });

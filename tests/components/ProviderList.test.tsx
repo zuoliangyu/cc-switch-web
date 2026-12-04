@@ -1,5 +1,5 @@
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { ReactElement } from "react";
 import type { Provider } from "@/types";
@@ -8,6 +8,7 @@ import {
   type SwitchModeProps,
 } from "@/components/providers/ProviderList";
 import { hermesKeys } from "@/hooks/useHermes";
+import { createTestQueryClient } from "../utils/testQueryClient";
 
 const providerCardRenderSpy = vi.fn();
 const getClaudeDesktopStatusMock = vi.hoisted(() => vi.fn());
@@ -157,9 +158,7 @@ function createProvider(overrides: Partial<Provider> = {}): Provider {
 }
 
 function renderWithQueryClient(ui: ReactElement) {
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
+  const queryClient = createTestQueryClient();
 
   return {
     ...render(
@@ -568,9 +567,7 @@ describe("ProviderList Component", () => {
       onOpenWebsite: vi.fn(),
       onSearchOpenChange,
     };
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
+    const queryClient = createTestQueryClient();
     const view = render(
       <QueryClientProvider client={queryClient}>
         <ProviderList {...props} searchOpen />

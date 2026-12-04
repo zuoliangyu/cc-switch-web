@@ -17,11 +17,12 @@ import {
   it,
   vi,
 } from "vitest";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import type { DndContextProps, DragEndEvent } from "@dnd-kit/core";
 import { APP_IDS } from "@/config/appSpecs";
 import { emitRuntimeEvent } from "../msw/runtimeMocks";
 import { waitForOverlayTransition } from "../utils/overlayTransition";
+import { createTestQueryClient } from "../utils/testQueryClient";
 import type {
   settingsApi,
   ToolInstallationReport,
@@ -209,9 +210,7 @@ function mountApps(
   AppsPage: AppsPageComponent,
   props: Parameters<AppsPageComponent>[0] = {},
 ) {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
+  const client = createTestQueryClient();
   return render(
     <QueryClientProvider client={client}>
       <AppsPage {...props} />

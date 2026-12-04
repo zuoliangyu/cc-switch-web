@@ -1914,3 +1914,58 @@ S1、C2、G1、F1 四批合入 main 后跑 `pnpm verify:docker -- verify`（`rus
 - K 报的遗留：MCP 深链 `apps` 不收 `codebuddy`（J 没做）已追加给 J2；K 没有照上游做启动时自动导入 ZCode 供应商，用户 12-04 定下跟上游，协调者补上（`089f76ee4`：`run_web_server_with_options` 里 `mode::controller::startup` 之后调 `import_zcode_providers_from_live`，失败只记警告；`cargo check` lib / tests / bin 无警告、rustfmt 干净）。
 - K 合入后全量复核（main `9d3373ebf`，`CARGO_JOBS=8`）：`cargo check` lib / tests / bin 无警告，`cargo test --locked --lib` 4800 通过 / 0 失败 / 13 忽略，`pnpm typecheck` 通过，vitest 318 个文件 / 3549 个用例全过。
 - 执行记录由分身写在 `%TEMP%\ccparity\records\K.md`，原样追加到本节（命令行追加）。
+
+### 2026-12-04 批次 D6（Grok 官方卡绑定 xAI 账号余项：`77592e14`、`3b8e5f3f` 从部分迁移补到已迁移，2 行）
+
+- worktree：`E:/zuolan_lib/AI_Hub/cc-switch-web/.claude/worktrees/agent-a85ef71ba51f6afc4`，分支 `batch-D6`，起点 `87ed2cb3f`（main，含 C8、A6）。全程未用 `git stash`，没有 reset / rebase / merge。
+- 处置统计：已迁移 2（`77592e14`、`3b8e5f3f`，均由部分迁移改判）；`b4647848` 不受影响，不改。逐项见第 5 节。
+
+**做法**
+
+- 后端用例（只加测试，业务代码没动）：上游 `tests/integration/provider_service.rs` 的 4 条 Grok 切换用例改写进 `backend/src/services/provider/grok_runtime_tests.rs`（Web 上游集成用例的对应文件）：`grok_follow_cli_card_drops_the_stash_when_cli_is_already_back`、`grok_bound_card_leaves_auth_alone_when_cli_already_uses_the_account`、`grok_unbound_and_third_party_cards_do_not_touch_auth`、`grok_editor_unbinding_current_card_restores_cli_login`。临时 HOME 用该文件已有的 `Fixture`（`CC_SWITCH_TEST_HOME` + 内存库 + `#[serial]`），`auth.json` / 暂存路径与 OIDC 键取 `grok_auth::auth_path` / `stash_path` / `oidc_scope`（上游写死 `~/.cc-switch/grok-login-stash.json` 与 client id），编辑器入口 `editor_view` / `update_from_editor` 换成 Web 的 `grok_editor_view` / `save_grok(…, Some(EditorSave { base, on_conflict: Refuse }), false)`。
+- `ClaudeOfficialSection`（`77592e14` 的结构重构，D5 当时没做）：`ClaudeAccountSelect` 改为包一层共享 `forms/shared/ManagedAccountSelect`（传 Claude 文案与按 WSL / 配置目录覆盖选的帮助），`ClaudeBoundAccountLine` 改为包一层 `ManagedBoundAccountLine`（`needsReauth` 另看登录过期，`plan` 按 `showPlan` 给 Claude 套餐，`hint` 写 WSL / 打开终端提示），去掉本文件里自带的选择框、`useClaudeAccount` 与 `DEFAULT_LOGIN` / `MANAGE_ACCOUNTS` 常量，与上游终态一致；Web 配色在共享组件里（D5 已按 Web 写）。zh / en / ja 删掉不再用的 `provider.form.claudeAccount.label` / `missing` / `reauthBadge`（由 D5 加的 `provider.form.managedAccount.*` 接替）。行为差异只有一处：账号列表还没读回来时选择框文字由 `undefined` 改为空串（共享组件的写法，避免 Radix 把选项文字 portal 进来）。
+- `App.tsx` 那处（D5 判不适用，本批改判适用）：上游托盘切卡发 `provider-switched`，Web 的同名事件由服务端推送（别的页面手动切卡、应用项目、开故障转移、故障转移切换），统一在 `src/hooks/useAppServerEvents.ts` 处理；遇 `grokbuild` 调 `invalidateGrokCliLoginCaches`（重读授权中心 xAI 列表与 Grok CLI 额度）。这是本批唯一的前端业务改动。
+- 前端用例：
+  - 新建 `tests/components/ProviderCard.grokAccount.test.tsx`：`3b8e5f3f` 原版 6 条照收（绑号卡副标题 / 套餐 / 额度 / 配置入口；保存的轮询间隔；绑号卡关掉额度不显示套餐与额度；备注与套餐并存；没绑号卡开 / 关官方订阅），期望与 Web 当前行为一致（没绑号卡同 C8 起的上游终态）；另加 1 条 Web 补充「没绑号卡没配置过默认不查、不显示套餐」。
+  - `tests/components/UsageScriptModal.test.tsx` 加「Grok official card bound to an xAI account」2 条（`createTestQueryClient` 换成本文件原有的 `new QueryClient`，`subscriptionApi` 在模块对象上打桩，同本文件 omp 用例）。只加 Grok 的，没碰 CodeBuddy。
+  - `tests/hooks/useManagedAuth.test.tsx` 新 describe 5 条（xAI 移除 / 登出 × 成功 / 失败都失效 `["subscription","quota","grokbuild"]`；Codex 移除不碰它——Web 的移除不弹成功提示，上游等 toast 改为等 `["providers","codex"]` 失效）。
+  - 新建 `tests/hooks/useUpdateProviderMutation.test.tsx`：Web 原来没有这个用例文件，只放上游 `77592e14` 的 3 条 Grok 用例（`@/lib/api` 用 `importOriginal` 展开后替换 `providersApi.update`）；上游同文件其余用例（用量脚本缓存失效等）不属于本批，没收。
+  - `tests/hooks/useAppServerEvents.test.tsx`：上游 App 用例改写为 1 条「grokbuild 的 provider-switched 失效 xAI 列表与 Grok CLI 额度」，原有 codex 用例加一句「不失效 xAI 列表」。
+
+**用过的命令行机械操作（用户允许的三类）**
+
+- rustfmt：`rustfmt --edition 2021 backend/src/services/provider/grok_runtime_tests.rs`（新用例一处折行；该文件在 HEAD 时 rustfmt 干净）。
+- 其余全部用编辑工具（`ClaudeOfficialSection.tsx`、三个语言包、`useAppServerEvents.ts`、各用例文件、台账）。
+
+**与上游的差异**
+
+- 后端 4 条用例：夹具与入口按 Web 结构改写（见上），断言照上游。
+- `ProviderCard.grokAccount`：上游终态（`5eeac32c`）比 `3b8e5f3f` 原版多一条「额度关着时绑号卡登录状态每 15 秒重查」，来自 `f29d0804`（抽出 `managedAuth.ts` 的 `xaiAuthStatusQuery`，台账判不适用的纯重构）。Web 的绑号副标题走共享 `useManagedAccounts`（30 秒 staleTime、没有 15 秒轮询），这条不收；要收需先迁 `f29d0804` 的查询拆分，见遗留。
+- `App.tsx`：Web 没有托盘，用服务端推送的 `provider-switched` 承接同一行为。
+- 仍不适用：托盘、`usage_cache`（托盘用）；`commands/provider.rs` 的 `query_provider_usage`（Web 后端没有，前端 `UsageScriptModal` 查绑定账号覆盖）。
+
+**公共文件改动（协调者合并时留意 K / J2）**
+
+`backend/src/services/provider/grok_runtime_tests.rs`（只在文件尾追加）、`src/components/providers/forms/ClaudeOfficialSection.tsx`、`src/hooks/useAppServerEvents.ts`、zh / en / ja 三个语言包（只删 `claudeAccount` 下三个键）、`tests/components/UsageScriptModal.test.tsx`（J2 也会在此加 CodeBuddy 用例，冲突时两边都留）、`tests/hooks/useManagedAuth.test.tsx`、`tests/hooks/useAppServerEvents.test.tsx`；新文件 `tests/components/ProviderCard.grokAccount.test.tsx`、`tests/hooks/useUpdateProviderMutation.test.tsx`。
+
+**快检查（`-j 4`，PATH 去掉 `~/.bun/bin` 与 `Programs/OpenAI/Codex/bin`）**
+
+- `cargo check --locked --lib --tests -j 4`、`cargo check --locked --bin cc-switch-web -j 4` 均无警告。
+- `cargo test --locked --lib -j 4 <过滤>`，全部 0 失败、0 忽略：`services::provider::grok_runtime_tests` 7（含新增 4）、`services::provider` 249、`grok` 133、`xai_oauth` 24（过滤之间有重叠，不累加）。
+- `rustfmt --check --edition 2021 backend/src/services/provider/grok_runtime_tests.rs` 干净（先格式化过，见上）。
+- 前端：`npx tsc --noEmit` 通过。`npx vitest run --exclude '.claude/**'`：本批新增 / 改动 6 个文件 78 条（`ProviderCard.grokAccount` 7、`UsageScriptModal` 15、`useManagedAuth` 31、`useUpdateProviderMutation` 3、`useAppServerEvents` 8、`ClaudeOfficialSection` 14）；相关一组 26 个文件 197 条（`tests/components/ProviderCard*` 全部、`UsageScriptModal*` 全部、`tests/integration/App.test.tsx`、`tests/config/{languages,jsxUiText,providerFormLocales,xaiOauthLocales}.test.ts`、`GrokBuildProviderForm`、`ClaudeFormFields`、`ProviderForm.claudeCopilot`、`AuthCenterPanel`、`AuthCenterGroups`、`useSwitchProviderResult`）；全部通过。输出里 MSW 未处理的 `agy_account_supported` 与 `ClaudeOfficialSection` 用例的「Query data cannot be undefined」是用例桩返回 `undefined` 的已有噪声，不影响结果。
+- 改动 / 新增的前端文件与三个语言包 `npx prettier --check` 干净。`ProviderForm.presetRows.golden.test.tsx.snap` 没有变化。
+- 台账 `ledger_check.py`：`bad rows: 0`；第 5 节只改 `77592e14`、`3b8e5f3f` 两行（末尾追加「D6：…」、处置改已迁移）。含中文的改动文件无 U+FFFD。
+
+**未做的检查 / 遗留**
+
+- 全量 `cargo test` / 全量 vitest（按并行规则由协调者在 main 上跑）；Linux / macOS 分支未编译。
+- 没有用真实 xAI 账号与 Grok CLI 走一遍绑号切卡、编辑页解绑还原、别的页面切卡后本页刷新；没在浏览器里看重构后的 Claude 官方卡登录方式选择框与副标题。
+- 可选：若想要上游「绑号 Grok 卡副标题每 15 秒同步登录状态」，需另做 `f29d0804` 的查询拆分（`xaiAuthStatusQuery` 带 `refetchInterval`），目前台账判不适用。
+
+### 2026-12-04 D6 合入、启动自动导入与 f29d0804 改判（协调者；12-04 晚用户叫停）
+
+- D6：`batch-D6`（起点 `87ed2cb3f`）的 `090711998` → main `60b0be03b`，无冲突。D6 工作期间安全审查器不可用，协调者合入前核对了提交范围（12 个文件，与汇报一致；唯一业务改动 `useAppServerEvents.ts` 收到 grokbuild 的 `provider-switched` 时调 `invalidateGrokCliLoginCaches`；删去的 `claudeAccount.label` / `missing` / `reauthBadge` 在分支上已无引用）。合入后快检查：`pnpm typecheck` 通过；`ProviderCard.grokAccount`、`UsageScriptModal`、`useManagedAuth`、`useUpdateProviderMutation`、`useAppServerEvents` 5 个文件 64 条通过；`cargo test --lib grok` 133 通过；`ledger_check` `bad rows: 0`。**D6 合入后的全量复核没跑**（原计划等 J2 合入后一起跑）。
+- 累加式应用启动自动导入（用户 12-04 定下，见第 4 节）：`089f76ee4`（先只做 ZCode）→ `928969bcf`（扩到 OpenCode / OpenClaw / Hermes / Pi / Oh My Pi / ZCode，按上游启动步骤 1.6 顺序，失败只记警告）。`cargo check` lib / tests / bin 无警告、rustfmt 干净；没有用例覆盖，没实际启动验证。**这两个提交之后也还没跑全量复核**。
+- `f29d0804` 由不适用改判待迁移（`b07b4e436`，用户定下照上游迁，含绑号 Grok 卡额度关着时登录状态每 15 秒重查），交 D7，未派。
+- 执行记录由分身写在 `%TEMP%\ccparity\records\D6.md`，原样追加到本节（命令行追加），无字面替换字符。

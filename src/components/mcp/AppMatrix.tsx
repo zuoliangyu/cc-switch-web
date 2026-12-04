@@ -135,11 +135,11 @@ export function MatrixCell({
               // 和 h-4 w-4 accent-primary 同一个外观：1.5px 描边、白底；开 = 主题色底 + 勾（勾从中心放大出来）
               "flex h-4 w-4 items-center justify-center rounded-[4px] border-[1.5px] transition-colors duration-150",
               state === "on" &&
-                "border-action bg-action text-action-fg group-hover/cell:border-action-hover group-hover/cell:bg-action-hover",
+                "border-primary bg-primary text-primary-foreground group-hover/cell:border-primary/90 group-hover/cell:bg-primary/90",
               state === "off" &&
                 "border-border-hover bg-card group-hover/cell:border-muted-foreground/70",
               state === "fail" &&
-                "border-warning bg-[hsl(var(--warning-soft))] text-[hsl(var(--warning-soft-foreground))]",
+                "border-[hsl(var(--warning))] bg-[hsl(var(--warning-soft))] text-[hsl(var(--warning-soft-foreground))]",
             )}
           >
             {state === "fail" ? (
@@ -294,7 +294,7 @@ export function MatrixColumnHeader({
           <span
             aria-hidden="true"
             data-testid="matrix-column-name"
-            className="pointer-events-none absolute left-1/2 top-full z-20 mt-0.5 -translate-x-1/2 whitespace-nowrap rounded-md bg-inverse px-2 py-0.5 text-xs font-medium text-inverse-fg shadow-sm"
+            className="pointer-events-none absolute left-1/2 top-full z-20 mt-0.5 -translate-x-1/2 whitespace-nowrap rounded-md bg-foreground px-2 py-0.5 text-xs font-medium text-background shadow-sm"
           >
             {name}
           </span>

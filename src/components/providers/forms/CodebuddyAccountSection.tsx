@@ -254,7 +254,7 @@ export const CodebuddyAccountSection: React.FC<
         onReopen: login.reopenTerminal,
       }}
     >
-      <p className="m-0 border-t border-border py-2.5 pe-3 ps-4 text-caption text-fg-2">
+      <p className="m-0 border-t border-border py-2.5 pe-3 ps-4 text-xs text-muted-foreground">
         {t("authCenter.codebuddy.localOnly", {
           defaultValue:
             "账号副本只保存在这台电脑上，不会随云同步，换电脑后需要重新收录。",

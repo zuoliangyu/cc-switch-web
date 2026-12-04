@@ -154,7 +154,7 @@ export const FullScreenPanel: React.FC<FullScreenPanelProps> = ({
 
           {/* Header - match App.tsx */}
           <div
-            className="sticky top-0 z-10 flex flex-shrink-0 items-center border-b border-border-default/70 bg-gradient-to-b from-background via-background/95 to-background/75 backdrop-blur-xl"
+            className="sticky top-0 z-10 flex flex-shrink-0 items-center border-b border-border/70 bg-gradient-to-b from-background via-background/95 to-background/75 backdrop-blur-xl"
             style={
               {
                 height: HEADER_HEIGHT,
@@ -203,7 +203,7 @@ export const FullScreenPanel: React.FC<FullScreenPanelProps> = ({
 
           {/* Footer */}
           {footer && (
-            <div className="flex-shrink-0 border-t border-border-default/70 bg-background/90 py-4 backdrop-blur-xl">
+            <div className="flex-shrink-0 border-t border-border/70 bg-background/90 py-4 backdrop-blur-xl">
               <div className="mx-auto flex w-full max-w-7xl items-center justify-end gap-3 px-4 sm:px-6">
                 <div className="glass-card flex w-full items-center justify-end gap-3 rounded-[22px] border border-border-default px-3 py-2 sm:w-auto sm:px-4">
                   {footer}

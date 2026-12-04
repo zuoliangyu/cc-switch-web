@@ -117,7 +117,7 @@ function HelpCard({
         onCloseAutoFocus={(event) => event.preventDefault()}
         onPointerEnter={onPointerEnter}
         onPointerLeave={onPointerLeave}
-        className="z-[120] max-h-[var(--radix-popover-content-available-height)] w-max max-w-[min(300px,var(--radix-popover-content-available-width))] overflow-y-auto whitespace-normal rounded-[8px] border border-border bg-card px-3 pb-2.5 pt-[9px] text-xs text-foreground shadow-v7-md outline-none [overflow-wrap:anywhere] data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0"
+        className="z-[120] max-h-[var(--radix-popover-content-available-height)] w-max max-w-[min(300px,var(--radix-popover-content-available-width))] overflow-y-auto whitespace-normal rounded-[8px] border border-border bg-card px-3 pb-2.5 pt-[9px] text-xs text-foreground shadow-md outline-none [overflow-wrap:anywhere] data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0"
       >
         {title ? (
           <span className="mb-0.5 block font-semibold">{title}</span>

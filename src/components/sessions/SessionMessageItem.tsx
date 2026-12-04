@@ -52,7 +52,7 @@ export const SessionMessageItem = memo(function SessionMessageItem({
       className={cn(
         "group relative min-w-0 rounded-[22px] border px-4 py-3 transition-all",
         message.role.toLowerCase() === "user"
-          ? "ml-6 bg-primary/6 border-primary/20 shadow-[0_10px_24px_hsl(var(--primary)/0.08)]"
+          ? "ml-6 bg-primary/5 border-primary/20 shadow-[0_10px_24px_hsl(var(--primary)/0.08)]"
           : message.role.toLowerCase() === "assistant"
             ? "mr-6 border-blue-500/20 bg-blue-500/5 shadow-[0_10px_24px_rgba(59,130,246,0.08)]"
             : "border-border/60 bg-background/65",

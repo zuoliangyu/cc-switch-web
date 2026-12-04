@@ -127,7 +127,7 @@ const LinkButton = ({
           toast.error(error instanceof Error ? error.message : String(error)),
         );
       }}
-      className="inline-flex items-center gap-1 rounded-[2px] text-action-text underline-offset-[3px] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="inline-flex items-center gap-1 rounded-[2px] text-primary underline-offset-[3px] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       {children}
       <ExternalLink aria-hidden className="h-3 w-3" />
@@ -233,9 +233,9 @@ export const SessionEventRow = memo(function SessionEventRow({
           tone,
         )}
       >
-        <span aria-hidden className="h-px w-6 shrink-0 bg-border-strong" />
+        <span aria-hidden className="h-px w-6 shrink-0 bg-border" />
         <span className="flex min-w-0 max-w-[80%] items-center">{content}</span>
-        <span aria-hidden className="h-px w-6 shrink-0 bg-border-strong" />
+        <span aria-hidden className="h-px w-6 shrink-0 bg-border" />
       </div>
       {detail && <div className="mx-auto max-w-[640px]">{detail}</div>}
     </div>

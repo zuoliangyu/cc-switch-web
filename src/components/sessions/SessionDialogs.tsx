@@ -17,7 +17,7 @@ import {
 } from "./utils";
 
 const dialogClass =
-  "max-w-[480px] gap-4 rounded-dialog border-border bg-card p-6 shadow-v7-lg sm:rounded-dialog";
+  "max-w-[480px] gap-4 rounded-lg border-border bg-card p-6 shadow-lg sm:rounded-lg";
 
 interface SessionDeleteDialogProps {
   targets: SessionMeta[] | null;
@@ -81,7 +81,7 @@ export function SessionDeleteDialog({
       {list.length > 0 && (
         <DialogContent role="alertdialog" className={dialogClass}>
           <div className="flex flex-col gap-1.5">
-            <DialogTitle className="text-title text-foreground [overflow-wrap:anywhere]">
+            <DialogTitle className="text-base font-semibold text-foreground [overflow-wrap:anywhere]">
               {single
                 ? t("sessionManager.deleteOneTitle", {
                     defaultValue: "删除会话「{{title}}」？",
@@ -179,7 +179,7 @@ export function SessionSourcesDialog({
           onInteractOutside={() => onClose()}
         >
           <div className="flex flex-col gap-1.5">
-            <DialogTitle className="text-title text-foreground">
+            <DialogTitle className="text-base font-semibold text-foreground">
               {t("sessionManager.whereTitle", {
                 defaultValue: "会话记录在哪里",
               })}

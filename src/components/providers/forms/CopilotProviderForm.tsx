@@ -690,7 +690,11 @@ export function CopilotProviderForm({
         placeholder="my-provider"
       />
       <p
-        className={duplicate ? "text-xs text-destructive" : "text-xs text-fg-2"}
+        className={
+          duplicate
+            ? "text-xs text-destructive"
+            : "text-xs text-muted-foreground"
+        }
       >
         {duplicate
           ? t("opencode.providerKeyDuplicate")
@@ -742,10 +746,12 @@ export function CopilotProviderForm({
         </div>
       </div>
       {models.length === 0 ? (
-        <p className="py-2 text-sm text-fg-2">{t("opencode.noModels")}</p>
+        <p className="py-2 text-sm text-muted-foreground">
+          {t("opencode.noModels")}
+        </p>
       ) : (
         <div className="space-y-2">
-          <div className="mb-1 flex items-center gap-2 px-1 text-xs text-fg-2">
+          <div className="mb-1 flex items-center gap-2 px-1 text-xs text-muted-foreground">
             <span className="w-9" />
             <span className={cn("flex-1", REQUIRED_LABEL)}>
               {t("opencode.modelId")}
@@ -813,7 +819,7 @@ export function CopilotProviderForm({
                       variant="ghost"
                       size="icon"
                       aria-label={t("common.delete")}
-                      className="h-9 w-9 shrink-0 text-fg-2 hover:text-destructive"
+                      className="h-9 w-9 shrink-0 text-muted-foreground hover:text-destructive"
                       onClick={() =>
                         updateConnection(
                           {

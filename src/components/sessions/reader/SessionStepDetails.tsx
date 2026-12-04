@@ -16,24 +16,24 @@ import { isFailureStatus, shortenPath } from "./toolSummary";
 import type { ToolStep } from "./turns";
 
 const linkButton =
-  "rounded-[2px] text-xs text-muted-foreground underline decoration-border-strong underline-offset-[3px] transition-colors hover:text-foreground hover:decoration-fg-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  "rounded-[2px] text-xs text-muted-foreground underline decoration-border underline-offset-[3px] transition-colors hover:text-foreground hover:decoration-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 /** 状态色：Gemini 的框线、Pi 的竖条用 */
 export const STATUS_BORDER: Record<ToolStatus, string> = {
-  success: "border-success",
-  error: "border-danger",
-  interrupted: "border-warning",
+  success: "border-emerald-500",
+  error: "border-destructive",
+  interrupted: "border-amber-500",
   pending: "border-border",
   unknown: "border-border",
 };
 
 /** 同上，只给起始边（Gemini 的框线左侧加粗着色）；Tailwind 需要完整类名字面量 */
 const STATUS_BORDER_START: Record<ToolStatus, string> = {
-  success: "border-s-success",
-  error: "border-s-danger",
-  interrupted: "border-s-warning",
-  pending: "border-s-border-strong",
-  unknown: "border-s-border-strong",
+  success: "border-s-emerald-500",
+  error: "border-s-destructive",
+  interrupted: "border-s-amber-500",
+  pending: "border-s-border",
+  unknown: "border-s-border",
 };
 
 // ─── 可按需取全文的文本块 ─────────────────────────────────────────────────

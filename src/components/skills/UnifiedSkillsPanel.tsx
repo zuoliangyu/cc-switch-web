@@ -1972,7 +1972,7 @@ function InstalledRow({
                   })}
                   disabled={disabled || isUpdating}
                   onClick={onUpdate}
-                  className="inline-flex h-[18px] shrink-0 items-center gap-0.5 whitespace-nowrap rounded-full border border-transparent bg-[hsl(var(--warning-soft))] px-1.5 text-[11px] font-medium text-[hsl(var(--warning-soft-foreground))] transition-colors duration-150 hover:border-warning focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
+                  className="inline-flex h-[18px] shrink-0 items-center gap-0.5 whitespace-nowrap rounded-full border border-transparent bg-[hsl(var(--warning-soft))] px-1.5 text-[11px] font-medium text-[hsl(var(--warning-soft-foreground))] transition-colors duration-150 hover:border-[hsl(var(--warning))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {isUpdating ? (
                     <Loader2 className="h-3 w-3 animate-spin" />

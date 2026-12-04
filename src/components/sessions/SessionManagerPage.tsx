@@ -139,7 +139,7 @@ type SessionListRow =
 const LIST_ROW_HEIGHT = { time: 28, project: 36, session: 56 } as const;
 
 const linkButton =
-  "h-[22px] rounded-[4px] px-0.5 text-xs text-foreground underline decoration-border-strong underline-offset-[3px] hover:decoration-fg-2";
+  "h-[22px] rounded-[4px] px-0.5 text-xs text-foreground underline decoration-border underline-offset-[3px] hover:decoration-muted-foreground";
 
 interface SessionManagerPageProps {
   appId: string;
@@ -1700,7 +1700,9 @@ function EmptyState({
 }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-1.5 px-6 pb-10 text-center">
-      <p className="m-0 max-w-[560px] text-section text-foreground">{title}</p>
+      <p className="m-0 max-w-[560px] text-[15px] font-semibold text-foreground">
+        {title}
+      </p>
       {hint && <p className="m-0 text-xs text-muted-foreground">{hint}</p>}
       <div className="mt-2.5 flex flex-wrap items-center justify-center gap-2">
         {primaryAction && (

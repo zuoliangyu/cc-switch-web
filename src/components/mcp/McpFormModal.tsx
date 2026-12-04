@@ -729,7 +729,7 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
               {paste?.ok === true && (
                 <span
                   id="mcp-paste-hint"
-                  className="flex items-start gap-1 text-xs text-success-text"
+                  className="flex items-start gap-1 text-xs text-emerald-600 dark:text-emerald-400"
                 >
                   <Check
                     aria-hidden="true"
@@ -787,7 +787,7 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
                 {t("mcpPage.drawer.batchClear")}
               </button>
             </div>
-            <ul className="m-0 list-none rounded-panel border border-border p-0">
+            <ul className="m-0 list-none rounded-lg border border-border p-0">
               {batch.items.map((item, index) => {
                 const inputId = `mcp-batch-${index}`;
                 const statusId = `${inputId}-status`;

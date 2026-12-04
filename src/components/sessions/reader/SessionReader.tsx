@@ -707,7 +707,7 @@ export function SessionReader({
   if (failed) {
     body = (
       <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 pb-10 text-center">
-        <p className="m-0 text-section text-foreground">
+        <p className="m-0 text-[15px] font-semibold text-foreground">
           {t("sessionManager.readFailed", { defaultValue: "无法读取这个会话" })}
         </p>
         <code className="max-w-[560px] whitespace-pre-wrap rounded-[8px] bg-muted px-2.5 py-1.5 text-left font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">
@@ -792,7 +792,8 @@ export function SessionReader({
                 <div
                   className={cn(
                     "mx-auto w-full max-w-[820px] rounded-xl transition-shadow motion-reduce:transition-none",
-                    active && "ring-2 ring-ring ring-offset-2 ring-offset-app",
+                    active &&
+                      "ring-2 ring-ring ring-offset-2 ring-offset-background",
                   )}
                 >
                   {renderRow(row)}

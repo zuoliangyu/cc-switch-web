@@ -29,7 +29,7 @@ export const TONE_TEXT: Record<QuotaTone, string> = {
 export const TONE_FILL: Record<QuotaTone, string> = {
   normal: "bg-primary",
   muted: "bg-primary",
-  warning: "bg-warning",
+  warning: "bg-amber-500",
   danger: "bg-destructive",
   plain: "bg-primary",
 };
@@ -693,7 +693,7 @@ export function QuotaBars({
                   aria-valuemin={0}
                   aria-valuemax={100}
                   aria-valuenow={Math.round(width)}
-                  className="relative h-1 w-[120px] shrink-0 overflow-hidden rounded-full bg-chart-grid"
+                  className="relative h-1 w-[120px] shrink-0 overflow-hidden rounded-full bg-muted"
                 >
                   <span
                     className={cn(

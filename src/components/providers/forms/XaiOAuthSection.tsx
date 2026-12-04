@@ -229,9 +229,9 @@ export const XaiOAuthSection: React.FC<XaiOAuthSectionProps> = ({
           variant={isAuthenticated ? "default" : "secondary"}
           className={
             isAuthenticated
-              ? "bg-success hover:bg-success"
+              ? "bg-emerald-500 hover:bg-emerald-500"
               : hasAnyAccount
-                ? "border-warning text-amber-600"
+                ? "border-amber-500 text-amber-600"
                 : ""
           }
         >
@@ -323,7 +323,7 @@ export const XaiOAuthSection: React.FC<XaiOAuthSectionProps> = ({
                   {account.requires_reauth && (
                     <Badge
                       variant="outline"
-                      className="border-warning text-xs text-amber-600"
+                      className="border-amber-500 text-xs text-amber-600"
                     >
                       {t("xaiOauth.expired", "凭据已失效")}
                     </Badge>
@@ -408,7 +408,7 @@ export const XaiOAuthSection: React.FC<XaiOAuthSectionProps> = ({
                   onClick={copyUserCode}
                 >
                   {copied ? (
-                    <Check className="h-4 w-4 text-success-text" />
+                    <Check className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
                   ) : (
                     <Copy className="h-4 w-4" />
                   )}

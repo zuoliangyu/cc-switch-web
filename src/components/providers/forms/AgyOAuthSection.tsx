@@ -232,7 +232,7 @@ export function AgyAccountSelect({ value, onChange }: AgyAccountSelectProps) {
         </Label>
         {activeAccount && (
           <span
-            className="truncate text-caption text-fg-2"
+            className="truncate text-xs text-muted-foreground"
             title={activeAccount.login}
           >
             {inUse} · {activeAccount.login}
@@ -274,14 +274,14 @@ export function AgyAccountSelect({ value, onChange }: AgyAccountSelectProps) {
           )}
         </SelectContent>
       </Select>
-      <p className="text-caption text-fg-2">
+      <p className="text-xs text-muted-foreground">
         {t("provider.form.agy.accountHelp", {
           defaultValue:
             "保存新的绑定账号后，新开的 agy 会使用它。用这张卡打开终端时也会切回绑定账号。账号在授权中心添加。",
         })}
       </p>
       {willSwitch && agyRunning && (
-        <p className="text-caption text-amber-600">
+        <p className="text-xs text-amber-600">
           {t("provider.openTerminalDialog.agySwitchRunning")}
         </p>
       )}

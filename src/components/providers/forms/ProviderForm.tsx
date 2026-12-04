@@ -2516,7 +2516,7 @@ function ProviderFormFull({
                     )}
                   {isHermesBuiltinProviderId(hermesForm.hermesProviderKey) && (
                     <p
-                      className="text-xs text-warning-text"
+                      className="text-xs text-amber-600 dark:text-amber-400"
                       data-testid="hermes-key-builtin-warning"
                     >
                       {t(
@@ -3038,7 +3038,7 @@ function ProviderFormFull({
                   {t("provider.configJson")}
                 </Label>
                 {isNativeOpencode && (
-                  <p className="text-sm text-fg-2">
+                  <p className="text-sm text-muted-foreground">
                     {t("opencode.nativeConfigHint")}
                   </p>
                 )}

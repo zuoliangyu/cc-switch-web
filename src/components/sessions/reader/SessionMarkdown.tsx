@@ -603,7 +603,7 @@ const MarkdownActionsContext = createContext<MarkdownActions>({
 });
 
 const LINK_CLASS =
-  "rounded-[2px] text-action-text underline-offset-[3px] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  "rounded-[2px] text-primary underline-offset-[3px] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 interface ExternalLinkProps {
   url: string;
@@ -918,8 +918,8 @@ const renderTableRow = (
 
 // 标题层级映射到阅读页字号：h1 → title、h2 → section、h3 及以下 → body
 const HEADING_CLASS: Record<number, string> = {
-  1: "mt-4 text-title",
-  2: "mt-3 text-section",
+  1: "mt-4 text-base font-semibold",
+  2: "mt-3 text-[15px] font-semibold",
   3: "mt-3 text-sm font-semibold",
 };
 
@@ -1000,7 +1000,7 @@ const renderNode = (
             checked={checked}
             readOnly
             disabled
-            className="mt-[3px] size-3.5 accent-action"
+            className="mt-[3px] size-3.5 accent-primary"
           />
           <span>{children()}</span>
         </span>

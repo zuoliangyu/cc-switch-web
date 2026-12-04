@@ -96,10 +96,10 @@ export function ManagedAccountRemoveDialog({
       {target && (
         <DialogContent
           role="alertdialog"
-          className="max-w-[480px] gap-4 rounded-dialog border-border bg-card p-6 shadow-v7-lg sm:rounded-dialog"
+          className="max-w-[480px] gap-4 rounded-lg border-border bg-card p-6 shadow-lg sm:rounded-lg"
         >
           <div className="flex flex-col gap-1.5">
-            <DialogTitle className="text-title text-foreground [overflow-wrap:anywhere]">
+            <DialogTitle className="text-base font-semibold text-foreground [overflow-wrap:anywhere]">
               {target.kind === "one"
                 ? t("managedAuth.remove.titleOne", {
                     defaultValue: "删除账号「{{login}}」？",

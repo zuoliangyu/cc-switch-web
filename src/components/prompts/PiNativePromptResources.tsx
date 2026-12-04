@@ -211,7 +211,7 @@ export function PiNativePromptResources() {
             {t("pi.prompts.noTemplates")}
           </p>
         ) : (
-          <div className="divide-y divide-border-default rounded-md border border-border-default">
+          <div className="divide-y divide-border rounded-md border border-border-default">
             {templatesQuery.data?.map((template) => (
               <div
                 key={template.slug}

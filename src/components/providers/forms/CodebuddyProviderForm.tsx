@@ -457,7 +457,7 @@ export function CodebuddyProviderForm({
                   )}
                 </div>
                 <div className="space-y-2">
-                  <div className="mb-1 flex items-center gap-2 px-1 text-xs text-fg-2">
+                  <div className="mb-1 flex items-center gap-2 px-1 text-xs text-muted-foreground">
                     <span className="w-9" />
                     <span className={cn("flex-1", REQUIRED_LABEL)}>
                       {t("opencode.modelId")}
@@ -608,7 +608,9 @@ export function CodebuddyProviderForm({
                   }
                 }}
               />
-              <p className="text-xs text-fg-2">{t("codebuddy.jsonHint")}</p>
+              <p className="text-xs text-muted-foreground">
+                {t("codebuddy.jsonHint")}
+              </p>
             </div>
           </>
         )}

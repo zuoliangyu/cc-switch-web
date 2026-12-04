@@ -84,14 +84,14 @@ export function BackupStorageSection() {
         >
           <span className="flex items-center gap-1 text-sm font-medium">
             <ChevronRight
-              className={`h-3.5 w-3.5 text-fg-2 transition-transform ${
+              className={`h-3.5 w-3.5 text-muted-foreground transition-transform ${
                 open ? "rotate-90" : ""
               }`}
             />
             {t("settings.backupStorage.title")}
           </span>
           {locations.length > 0 && (
-            <span className="text-xs text-fg-2">
+            <span className="text-xs text-muted-foreground">
               {t("settings.backupStorage.total", {
                 size: formatBytes(totalBytes),
               })}
@@ -102,9 +102,9 @@ export function BackupStorageSection() {
 
       <CollapsibleContent className="pt-2">
         {isLoading ? (
-          <div className="text-sm text-fg-2 py-2">Loading...</div>
+          <div className="text-sm text-muted-foreground py-2">Loading...</div>
         ) : isError ? (
-          <div className="text-sm text-fg-2 py-2">
+          <div className="text-sm text-muted-foreground py-2">
             {t("settings.backupStorage.loadFailed")}
           </div>
         ) : (
@@ -112,7 +112,7 @@ export function BackupStorageSection() {
             {locations.map((location) => (
               <div
                 key={location.id}
-                className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-subtle text-sm"
+                className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-muted text-sm"
               >
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-1.5 text-xs font-medium">
@@ -120,18 +120,18 @@ export function BackupStorageSection() {
                       {itemText(location.id, "name")}
                     </span>
                     {location.id.startsWith("legacy") && (
-                      <span className="shrink-0 rounded px-1 py-px text-[10px] font-normal text-fg-2 border border-border">
+                      <span className="shrink-0 rounded px-1 py-px text-[10px] font-normal text-muted-foreground border border-border">
                         {t("settings.backupStorage.legacy")}
                       </span>
                     )}
                   </div>
                   <div
-                    className="font-mono text-xs text-fg-2 truncate"
+                    className="font-mono text-xs text-muted-foreground truncate"
                     title={location.path}
                   >
                     {location.path}
                   </div>
-                  <div className="text-xs text-fg-2">
+                  <div className="text-xs text-muted-foreground">
                     {formatBytes(location.sizeBytes)} &middot;{" "}
                     {t("settings.backupStorage.itemCount", {
                       count: location.itemCount,

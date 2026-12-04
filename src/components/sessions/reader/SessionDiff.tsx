@@ -205,8 +205,8 @@ export const buildInputDiff = (call: ToolCallBlock): string | null => {
 };
 
 const ROW_TONE = {
-  add: "bg-diff-add",
-  del: "bg-diff-del",
+  add: "bg-green-500/10",
+  del: "bg-red-500/10",
   context: "",
 } as const;
 

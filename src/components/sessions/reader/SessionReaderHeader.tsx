@@ -254,7 +254,7 @@ export const SessionReaderHeader = memo(function SessionReaderHeader({
         onClick={command ? copyResume : undefined}
         className={cn(
           "shrink-0 pe-3.5 ps-3",
-          !command && "cursor-not-allowed opacity-45 hover:bg-action",
+          !command && "cursor-not-allowed opacity-45 hover:bg-primary",
         )}
       >
         {command || !launchTerminal ? (

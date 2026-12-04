@@ -150,7 +150,7 @@ export const CopilotAuthSection: React.FC<CopilotAuthSectionProps> = ({
   const statusErrorBanner = isStatusError && (
     <div
       role="alert"
-      className="flex items-center gap-2 rounded-md border border-transparent bg-danger-soft px-3 py-2 text-sm text-destructive"
+      className="flex items-center gap-2 rounded-md border border-transparent bg-red-500/10 px-3 py-2 text-sm text-destructive"
     >
       <AlertTriangle className="h-4 w-4 shrink-0" />
       <span className="min-w-0 flex-1">
@@ -363,8 +363,8 @@ export const CopilotAuthSection: React.FC<CopilotAuthSectionProps> = ({
               }}
               className={
                 domainError
-                  ? "h-8 w-[280px] max-w-full rounded-[8px] border-danger text-sm shadow-none"
-                  : "h-8 w-[280px] max-w-full rounded-[8px] border-border-strong text-sm shadow-none"
+                  ? "h-8 w-[280px] max-w-full rounded-[8px] border-destructive text-sm shadow-none"
+                  : "h-8 w-[280px] max-w-full rounded-[8px] border-border-default text-sm shadow-none"
               }
             />
           </label>

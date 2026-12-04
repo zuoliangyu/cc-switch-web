@@ -332,7 +332,7 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
   const statusErrorBanner = isStatusError && (
     <div
       role="alert"
-      className="flex items-center gap-2 rounded-md border border-transparent bg-danger-soft px-3 py-2 text-sm text-destructive"
+      className="flex items-center gap-2 rounded-md border border-transparent bg-red-500/10 px-3 py-2 text-sm text-destructive"
     >
       <AlertTriangle className="h-4 w-4 shrink-0" />
       <span className="min-w-0 flex-1">

@@ -220,7 +220,7 @@ function ReasoningEffortsField({
           size="sm"
           onClick={() => setExpanded((current) => !current)}
           aria-expanded={expanded}
-          className="-ml-2 h-8 gap-1.5 px-2 text-fg-1"
+          className="-ml-2 h-8 gap-1.5 px-2 text-foreground"
         >
           <span>{t("pi.form.thinkingLevelsLabel")}</span>
           <ChevronDown
@@ -231,7 +231,7 @@ function ReasoningEffortsField({
         </Button>
       </div>
       {expanded && (
-        <div className="overflow-hidden rounded-lg border border-border/70 bg-surface">
+        <div className="overflow-hidden rounded-lg border border-border/70 bg-card">
           {PI_THINKING_LEVELS.map((level) => {
             const offered = level in efforts;
             const value = efforts[level];
@@ -247,7 +247,7 @@ function ReasoningEffortsField({
                 <span
                   className={
                     offered
-                      ? "max-w-[18rem] truncate font-mono text-xs text-fg-1"
+                      ? "max-w-[18rem] truncate font-mono text-xs text-foreground"
                       : "text-xs text-muted-foreground"
                   }
                 >

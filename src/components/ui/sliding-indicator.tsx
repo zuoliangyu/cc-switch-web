@@ -90,7 +90,7 @@ export function SegmentThumb({
     <span
       aria-hidden="true"
       className={cn(
-        "pointer-events-none absolute bg-card shadow-v7-sm",
+        "pointer-events-none absolute bg-card shadow-sm",
         animate && THUMB_MOTION,
         className,
       )}
@@ -119,7 +119,7 @@ export function TabUnderline({
     <span
       aria-hidden="true"
       className={cn(
-        "pointer-events-none absolute bottom-0 left-0 h-0.5 rounded-full bg-fg-1",
+        "pointer-events-none absolute bottom-0 left-0 h-0.5 rounded-full bg-foreground",
         animate && MOTION,
         className,
       )}

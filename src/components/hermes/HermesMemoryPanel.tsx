@@ -226,12 +226,12 @@ const MemoryTabPane: React.FC<MemoryTabPaneProps> = ({
           aria-valuemin={0}
           aria-valuemax={limit}
           aria-valuenow={Math.max(0, remaining)}
-          className="relative h-1.5 w-24 shrink-0 overflow-hidden rounded-full bg-chart-grid"
+          className="relative h-1.5 w-24 shrink-0 overflow-hidden rounded-full bg-muted"
         >
           <span
             className={cn(
               "absolute inset-y-0 start-0 rounded-full",
-              isLow ? "bg-amber-500" : "bg-chart-1",
+              isLow ? "bg-amber-500" : "bg-primary",
             )}
             style={{ width: `${remainingPct}%` }}
           />

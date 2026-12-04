@@ -103,10 +103,10 @@ export function CodebuddyOfficialAccountField({
   return (
     <div className="space-y-3">
       <div className="space-y-1">
-        <Label className="text-sm font-medium text-fg-1">
+        <Label className="text-sm font-medium text-foreground">
           {t("codebuddy.official.account", { defaultValue: "登录账号" })}
         </Label>
-        <p className="text-xs text-fg-2">
+        <p className="text-xs text-muted-foreground">
           {t("codebuddy.official.accountHint", {
             defaultValue:
               "选择这张卡要用的 CodeBuddy 账号。CodeBuddy 同时只能登录一个账号：在供应商列表里点这张卡的「添加」，CodeBuddy 的登录就会换成它，正在运行的 CodeBuddy 也会自动换过去。",
@@ -141,14 +141,14 @@ export function CodebuddyOfficialAccountField({
           }
         />
       ) : !isStatusSuccess ? (
-        <div className="flex items-center gap-2 text-sm text-fg-2">
+        <div className="flex items-center gap-2 text-sm text-muted-foreground">
           <Loader2 className="h-4 w-4 animate-spin" />
           {t("codebuddy.official.statusLoading", {
             defaultValue: "正在读取账号…",
           })}
         </div>
       ) : accounts.length === 0 ? (
-        <div className="rounded-panel border border-dashed border-border px-4 py-3 text-caption text-fg-2">
+        <div className="rounded-lg border border-dashed border-border px-4 py-3 text-xs text-muted-foreground">
           {t("authCenter.codebuddy.empty", {
             defaultValue:
               "还没有 CodeBuddy 账号。在终端里登录，或收录 CodeBuddy 当前登录的号。",
@@ -160,7 +160,7 @@ export function CodebuddyOfficialAccountField({
           aria-label={t("codebuddy.official.account", {
             defaultValue: "登录账号",
           })}
-          className="overflow-hidden rounded-panel border border-border"
+          className="overflow-hidden rounded-lg border border-border"
         >
           {accounts.map((account, index) => {
             const selected = account.id === accountId;
@@ -178,7 +178,7 @@ export function CodebuddyOfficialAccountField({
                 className={cn(
                   "flex min-h-[52px] items-center gap-3 pe-2.5 ps-3",
                   index > 0 && "border-t border-border",
-                  selected && "bg-direct-soft",
+                  selected && "bg-accent/50",
                 )}
               >
                 <button
@@ -193,8 +193,8 @@ export function CodebuddyOfficialAccountField({
                     className={cn(
                       "flex h-4 w-4 shrink-0 items-center justify-center rounded-full border",
                       selected
-                        ? "border-direct-text bg-direct-text text-white"
-                        : "border-border-strong",
+                        ? "border-primary bg-primary text-primary-foreground"
+                        : "border-muted-foreground/50",
                     )}
                   >
                     {selected && <Check className="h-3 w-3" strokeWidth={3} />}
@@ -202,13 +202,13 @@ export function CodebuddyOfficialAccountField({
                   <span className="flex min-w-0 flex-1 flex-col">
                     <span className="flex min-w-0 items-center gap-1.5">
                       <span
-                        className="min-w-0 truncate text-body font-medium text-fg-1"
+                        className="min-w-0 truncate text-sm font-medium text-foreground"
                         title={account.login}
                       >
                         {account.login}
                       </span>
                       {account.id === defaultAccountId && (
-                        <span className="inline-flex h-[18px] shrink-0 items-center rounded-full border border-border-strong px-1.5 text-badge text-fg-2">
+                        <span className="inline-flex h-[18px] shrink-0 items-center rounded-full border border-border-hover px-1.5 text-[11px] font-medium text-muted-foreground">
                           {t("authCenter.codebuddy.current", {
                             defaultValue: "CodeBuddy 在用",
                           })}
@@ -217,10 +217,10 @@ export function CodebuddyOfficialAccountField({
                     </span>
                     <span
                       className={cn(
-                        "truncate text-caption",
+                        "truncate text-xs",
                         account.requires_reauth
-                          ? "text-warning-text"
-                          : "text-fg-2",
+                          ? "text-amber-600 dark:text-amber-400"
+                          : "text-muted-foreground",
                       )}
                     >
                       {details.filter(Boolean).join(" · ")}
@@ -300,7 +300,7 @@ export function CodebuddyOfficialAccountField({
             )}
           </div>
           {login.signedIn && (
-            <p className="text-caption text-fg-2">
+            <p className="text-xs text-muted-foreground">
               {t("codebuddy.login.signedInHint", {
                 defaultValue:
                   "CodeBuddy 已登录时，登录新账号会先让它暂时退出原来的登录：写入后，正在运行的 CodeBuddy 会话会暂时变为未登录，直到你登录完成。",
@@ -310,7 +310,7 @@ export function CodebuddyOfficialAccountField({
         </div>
       )}
       {error && !isPolling && (
-        <p role="alert" className="text-xs text-danger-text">
+        <p role="alert" className="text-xs text-destructive">
           {error}
         </p>
       )}

@@ -51,10 +51,10 @@ export function CopilotVscodeSettings({
   return (
     <SettingsBlock
       id="app-config-copilot"
-      className="rounded-panel"
+      className="rounded-xl"
       title={
         <span className="flex items-center gap-2">
-          <AppGlyph app="copilot" size={16} badgeClassName="bg-app" />
+          <AppGlyph app="copilot" size={16} badgeClassName="bg-background" />
           {APP_DISPLAY_NAME.copilot}
         </span>
       }

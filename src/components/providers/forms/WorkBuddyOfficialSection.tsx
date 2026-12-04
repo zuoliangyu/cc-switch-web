@@ -141,8 +141,8 @@ export function WorkBuddyOfficialSection({
         <p
           className={
             missing
-              ? "text-caption text-warning-text"
-              : "text-caption text-fg-2"
+              ? "text-xs text-amber-600 dark:text-amber-400"
+              : "text-xs text-muted-foreground"
           }
         >
           {missing
@@ -150,8 +150,8 @@ export function WorkBuddyOfficialSection({
             : t("workbuddy.official.accountHelp")}
         </p>
         {selected && (
-          <div className="flex items-center gap-3 rounded-control border border-border px-3 py-2">
-            <span className="min-w-0 flex-1 truncate text-caption text-fg-2">
+          <div className="flex items-center gap-3 rounded-md border border-border px-3 py-2">
+            <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
               {t("workbuddy.quota.title")}
             </span>
             <WorkBuddyAccountQuota

@@ -47,12 +47,12 @@ export function WorkBuddyOfficialAccountLine({
         : undefined);
     const parts = [account.login, ...(plan ? [plan] : [])].join(" · ");
     return (
-      <div className="mt-0.5 flex min-w-0 items-center gap-2 text-caption text-fg-2">
+      <div className="mt-0.5 flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
         <span className="min-w-0 truncate" title={note ?? parts}>
           {note ?? parts}
         </span>
         {account.requires_reauth && (
-          <span className="inline-flex shrink-0 items-center gap-1 text-warning-text">
+          <span className="inline-flex shrink-0 items-center gap-1 text-amber-600 dark:text-amber-400">
             <AlertTriangle className="h-3.5 w-3.5" />
             {t("authCenter.needsReauth")}
           </span>
@@ -62,7 +62,7 @@ export function WorkBuddyOfficialAccountLine({
   }
   if (isError) {
     return (
-      <div className="mt-0.5 flex min-w-0 items-center gap-1 text-caption text-warning-text">
+      <div className="mt-0.5 flex min-w-0 items-center gap-1 text-xs text-amber-600 dark:text-amber-400">
         <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
         <span className="truncate">{t("codex.accountStatusUnavailable")}</span>
       </div>
@@ -70,14 +70,14 @@ export function WorkBuddyOfficialAccountLine({
   }
   if (!isSuccess && bound) {
     return (
-      <div className="mt-0.5 min-w-0 truncate text-caption text-fg-2">
+      <div className="mt-0.5 min-w-0 truncate text-xs text-muted-foreground">
         {t("codex.accountLoading")}
       </div>
     );
   }
   return (
-    <div className="mt-0.5 flex min-w-0 items-center gap-2 text-caption">
-      <span className="inline-flex min-w-0 items-center gap-1 text-warning-text">
+    <div className="mt-0.5 flex min-w-0 items-center gap-2 text-xs">
+      <span className="inline-flex min-w-0 items-center gap-1 text-amber-600 dark:text-amber-400">
         <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
         <span className="truncate">
           {bound
@@ -87,7 +87,7 @@ export function WorkBuddyOfficialAccountLine({
       </span>
       <button
         type="button"
-        className="shrink-0 text-body font-medium text-action-text hover:underline"
+        className="shrink-0 font-medium text-primary hover:underline"
         onClick={() => onEdit(provider)}
       >
         {t("codex.chooseAccount")}

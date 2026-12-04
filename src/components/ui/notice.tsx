@@ -33,13 +33,13 @@ const TONE: Record<
     Icon: AlertTriangle,
   },
   danger: {
-    box: "bg-danger-soft",
+    box: "bg-red-500/10",
     icon: "text-destructive",
     Icon: CircleAlert,
   },
-  route: { box: "bg-route-soft", icon: "text-route-text", Icon: Route },
-  stack: { box: "bg-stack-soft", icon: "text-stack-text", Icon: Layers },
-  direct: { box: "bg-direct-soft", icon: "text-direct-text", Icon: Info },
+  route: { box: "bg-teal-500/10", icon: "text-teal-600", Icon: Route },
+  stack: { box: "bg-violet-500/10", icon: "text-violet-600", Icon: Layers },
+  direct: { box: "bg-blue-500/10", icon: "text-blue-600", Icon: Info },
 };
 
 export interface NoticeProps {

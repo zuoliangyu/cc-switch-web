@@ -190,7 +190,7 @@ export const SessionOutline = memo(function SessionOutline({
                     {entry.failed && (
                       <span
                         aria-label={rt("outlineFailed")}
-                        className="h-1.5 w-1.5 rounded-full bg-danger"
+                        className="h-1.5 w-1.5 rounded-full bg-destructive"
                       />
                     )}
                   </span>

@@ -821,7 +821,7 @@ function AppRow({
 
 function Pill({ children }: { children: React.ReactNode }) {
   return (
-    <span className="inline-flex h-[18px] shrink-0 items-center rounded-full border border-border-strong px-1.5 text-xs text-muted-foreground">
+    <span className="inline-flex h-[18px] shrink-0 items-center rounded-full border border-border-hover px-1.5 text-xs text-muted-foreground">
       {children}
     </span>
   );

@@ -54,7 +54,8 @@ RUN echo "[verify] vite build (strict)" \
 
 # 只开一半核数的 worker：满核并行时 jsdom 环境准备与首屏渲染被拖慢，
 # 个别重用例（应用页、Plugins 页等）会随机超时或撞上弹层开关的时序；单独跑都能通过。
-RUN echo "[verify] vitest" && pnpm exec vitest run --exclude '.claude/**' --maxWorkers=50%
+# vitest 2 只设 maxWorkers 会和默认的 minWorkers 冲突，两个一起设。
+RUN echo "[verify] vitest" && pnpm exec vitest run --exclude '.claude/**' --minWorkers=1 --maxWorkers=50%
 
 RUN --mount=type=cache,id=ccsw-cargo-registry,target=/usr/local/cargo/registry \
     --mount=type=cache,id=ccsw-cargo-target-strict,target=/cache/target \

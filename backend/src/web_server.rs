@@ -6368,13 +6368,50 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
     crate::services::provider::codex_official_models::start_background_checks(
         app_state.as_ref().clone(),
     );
-    // 启动时把 ZCode 原生规则同步进数据库（上游 d26be6ec，导入按 id 幂等，每次启动跑都安全；
-    // 没有 ZCode 配置文件时走 Ok(0)）。其余累加式应用仍按 Web 原来的做法：Pi / Oh My Pi 读列表时同步，
-    // OpenCode / OpenClaw / Hermes 用列表上的导入按钮。
-    match crate::services::provider::import_zcode_providers_from_live(app_state.as_ref()) {
-        Ok(count) if count > 0 => log::info!("✓ Synced {count} ZCode provider(s) from live config"),
-        Ok(_) => log::debug!("○ No ZCode provider changes from live config"),
-        Err(e) => log::warn!("✗ Failed to import ZCode providers: {e}"),
+    // 启动时把累加式应用的原生供应商同步进数据库（照上游启动步骤 1.6；用户 2026-12-04 定下）。
+    // 导入按 id 幂等：新 id 导入，已有 id 更新配置与显示名，所以每次启动都跑是安全的；
+    // 没有原生配置文件时走 Ok(0)。失败只记警告，不挡启动。列表上的导入按钮保留。
+    type LiveImport = fn(&crate::store::AppState) -> Result<usize, crate::error::AppError>;
+    let live_imports: [(&str, &str, LiveImport); 6] = [
+        (
+            "OpenCode",
+            "live",
+            crate::services::provider::import_opencode_providers_from_live,
+        ),
+        (
+            "OpenClaw",
+            "live",
+            crate::services::provider::import_openclaw_providers_from_live,
+        ),
+        (
+            "Hermes",
+            "live",
+            crate::services::provider::import_hermes_providers_from_live,
+        ),
+        (
+            "Pi",
+            "native",
+            crate::services::provider::import_pi_providers_from_live,
+        ),
+        (
+            "Oh My Pi",
+            "native",
+            crate::services::provider::import_omp_providers_from_live,
+        ),
+        (
+            "ZCode",
+            "live",
+            crate::services::provider::import_zcode_providers_from_live,
+        ),
+    ];
+    for (label, source, import) in live_imports {
+        match import(app_state.as_ref()) {
+            Ok(count) if count > 0 => {
+                log::info!("✓ Synced {count} {label} provider(s) from {source} config")
+            }
+            Ok(_) => log::debug!("○ No {label} provider changes from {source} config"),
+            Err(e) => log::warn!("✗ Failed to import {label} providers: {e}"),
+        }
     }
     let mut listener = listener;
     loop {

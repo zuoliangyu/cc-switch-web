@@ -2188,3 +2188,209 @@ S1、C2、G1、F1 四批合入 main 后跑 `pnpm verify:docker -- verify`（`rus
   - E4：令牌凭据名与清单文件用 Web 自己的命名（`cc-switch-web-skill-repo`、`~/.cc-switch-web/skill-repo-tokens.json`），不与桌面版共享；Linux 有 Secret Service 时优先用它（按第 4 节 E3 取舍，与上游「其他平台一律写文件」不同）。Linux / macOS 凭据分支与 0600 断言留给 Docker 检查；未联网实测 GitLab / Gitea / 私有仓库。
   - D7：顺带修了 agy 账号副标题串到别的应用卡上、每张卡都询问 agy 切号支持；J 迁入的 CodeBuddy 账号行改用 Web 配色。`WorkBuddyOfficialAccountLine.tsx`、`CodebuddyAccountSection`、`WorkBuddyOfficialSection` 等仍用 Web 未定义的上游颜色类，归入本轮末尾的样式类名清理。
 - 三批执行记录由分身写在 `%TEMP%\ccparity\records\`，原样追加到本节（命令行追加）。
+
+### 2026-12-04 批次 S3（前端样式类名清理）
+
+- worktree：`E:/zuolan_lib/AI_Hub/cc-switch-web/.claude/worktrees/agent-a112d195bdb49fe40`，分支 `batch-S3`，起点 `68a9f3730`（main）。全程未用 `git stash`，没有 reset / rebase / merge。
+- 不是台账里的上游提交：前几轮从上游 v7 / v8 迁入的组件带进了上游设计令牌类名（`text-fg-2`、`text-caption`、`text-warning-text`、`bg-danger-soft`、`rounded-panel`、`shadow-v7-lg` 等）。上游在 `tailwind.config.cjs` 里定义了 `fg` / `action` / `inverse` / `direct` / `route` / `stack` / `success` / `warning` / `danger` / `diff` / `chart.1` / `chart.grid` 等颜色、`caption` / `body` / `badge` / `section` / `title` 字号、`control` / `panel` / `dialog` 圆角与 `v7-*` 阴影，Web 的配置与 `src/index.css` 都没有，这些类实际不生成样式（文字显示为默认色和默认字号）。本批统一换成 Web 已有的写法，只换类名，不改结构与行为。
+
+**找法**
+
+- 只读脚本 `%TEMP%/ccparity/s3/scan.cjs`（不提交）：用 worktree 的 `tailwindcss` 内部 API（`resolveConfig` + `createContext`，传入解析后的 `src/index.css`，所以 `@layer utilities` 里的 `.theme-*`、`.border-border-default` 等也算已定义；不在 layer 里的 `.glass`、`.auth-*` 等普通类按选择器收集）逐个对候选类调用 `generateRules`，生成不出规则即为未定义。
+- 候选类：用 TypeScript AST 遍历 `src/**/*.{ts,tsx}`，收集 `className` / `*ClassName` 等 JSX 属性、`cn` / `clsx` / `cva` / `twMerge` 调用、名字含 `class` / `Tone` 的变量与属性里的全部字符串与模板字符串片段（紧贴 `${}` 的半截片段丢弃）；另对其他字符串里形似工具类（`text-` / `bg-` / `border-` / `rounded-` / `shadow-` 等前缀）的词也检查，以覆盖 `STATUS_BORDER` 这类映射表。`dark:`、`hover:`、`group-hover/cell:`、`data-[…]:` 等前缀由 Tailwind 自己解析。
+- 结果分三类：需处理的未定义类、`tailwindcss-animate` 插件类、裸词（`user`、`on`、`warning` 这类分支键）与地址等非类名字符串。
+
+**未定义类名清单与映射（65 个类，121 处，43 个文件）**
+
+| 上游类 | 换成（Web 已有写法） | 依据 |
+| --- | --- | --- |
+| `text-fg-1` | `text-foreground` | 正文色 |
+| `text-fg-2` | `text-muted-foreground` | 次要文字（D7 同） |
+| `text-caption` | `text-xs` | `--fs-xs` 与上游 caption 同为 12 / 13px，随密度变 |
+| `text-body` | `text-sm` | Web 正文字号；WorkBuddy 账号行的「选择账号」按钮按 D7 的 CodeBuddy 行写法去掉字号、跟随整行 |
+| `text-badge` | `text-[11px] font-medium` | Web 小胶囊（`AppMatrix`、`ProviderPresetSelector`）写法 |
+| `text-section` | `text-[15px] font-semibold` | Web 设置块标题、用量页空状态标题写法 |
+| `text-title` | `text-base font-semibold` | Web 对话框标题常用写法 |
+| `text-warning-text` | `text-amber-600 dark:text-amber-400` | D7 写法 |
+| `text-success-text` | `text-emerald-600 dark:text-emerald-400` | Web 成功色多用 emerald |
+| `text-danger-text` | `text-destructive` | |
+| `text-action-text` | `text-primary` | 链接 / 文字按钮（D7 同） |
+| `accent-action` | `accent-primary` | |
+| `border-action bg-action text-action-fg group-hover/cell:{border,bg}-action-hover`（MCP / Skills 矩阵勾选框） | `border-primary bg-primary text-primary-foreground group-hover/cell:border-primary/90 group-hover/cell:bg-primary/90` | Web 主按钮 `hover:bg-primary/90`；该处注释本来就写「和 accent-primary 同一个外观」 |
+| `hover:bg-action`（禁用的恢复按钮保持原色） | `hover:bg-primary` | Button 默认变体底色 |
+| `bg-inverse text-inverse-fg` | `bg-foreground text-background` | 反色小标签 |
+| `bg-fg-1`（页签下划线） | `bg-foreground` | |
+| `bg-app` | `bg-background` | `AppGlyph` 角标默认底色，同页其他应用块不传 |
+| `bg-surface` | `bg-card` | |
+| `bg-subtle` | `bg-muted` | |
+| `bg-chart-grid`（额度条底槽） | `bg-muted` | |
+| `bg-chart-1`（Hermes 记忆条） | `bg-primary` | 与 `QuotaLines` 的常规填充色一致 |
+| `bg-warning`（额度条警告填充） | `bg-amber-500` | Hermes 记忆条低量时同色 |
+| `bg-success hover:bg-success`（xAI 已登录徽标） | `bg-emerald-500 hover:bg-emerald-500` | |
+| `bg-danger` | `bg-destructive` | |
+| `bg-danger-soft` | `bg-red-500/10` | Web 常用；与 Notice 警告的 `bg-amber-500/10` 同一做法 |
+| `bg-diff-add` / `bg-diff-del` | `bg-green-500/10` / `bg-red-500/10` | 同文件 `+` 号用 `text-green-600` |
+| `bg-route-soft` + `text-route-text` | `bg-teal-500/10` + `text-teal-600` | Notice 的 route 色调，照同组件 warning 的 `bg-amber-500/10` + `text-amber-600` 写法 |
+| `bg-stack-soft` + `text-stack-text` | `bg-violet-500/10` + `text-violet-600` | 同上 |
+| `bg-direct-soft` + `text-direct-text` | `bg-blue-500/10` + `text-blue-600` | 同上（Notice 的 direct 色调） |
+| `bg-direct-soft`（CodeBuddy 账号单选的选中行） | `bg-accent/50` | Web 选中行写法（`ModelsDevAutoSyncPanel`） |
+| `border-direct-text bg-direct-text text-white` / `border-border-strong`（单选圆点） | `border-primary bg-primary text-primary-foreground` / `border-muted-foreground/50` | 同上 |
+| `border-border-strong`（胶囊边框） | `border-border-hover` | Web 胶囊（`AppMatrix`、`ProviderPresetSelector`）写法 |
+| `border-border-strong`（Copilot 企业域名输入框） | `border-border-default` | Web `Input` 默认边框 |
+| `bg-border-strong` / `border-s-border-strong` / `decoration-border-strong` | `bg-border` / `border-s-border` / `decoration-border` | 会话阅读页分隔线、竖条、下划线 |
+| `hover:decoration-fg-2` | `hover:decoration-muted-foreground` | |
+| `border-success` / `border-s-success` | `border-emerald-500` / `border-s-emerald-500` | |
+| `border-danger` / `border-s-danger` | `border-destructive` / `border-s-destructive` | |
+| `border-warning` / `border-s-warning` | `border-amber-500` / `border-s-amber-500` | 会话步骤状态、xAI 徽标 |
+| `border-warning` / `hover:border-warning`（MCP 矩阵失败格、Skills 更新胶囊） | `border-[hsl(var(--warning))]` / `hover:border-[hsl(var(--warning))]` | 同一元素已用 `bg-[hsl(var(--warning-soft))]`，保持 Web 主题变量 |
+| `border-border-default/70`、`hover:border-border-default/80` | `border-border/70`、`hover:border-border/80` | `.border-border-default` 是自定义类，不支持透明度修饰 |
+| `divide-border-default` | `divide-border` | |
+| `ring-offset-app` | `ring-offset-background` | |
+| `bg-primary/6` | `bg-primary/5` | 默认透明度刻度没有 6 |
+| `rounded-control` | `rounded-md` | Web 输入框 / 小按钮圆角 |
+| `rounded-panel` | `rounded-lg`；Copilot 设置块用 `rounded-xl` | 同页其他应用设置块是 `rounded-xl` |
+| `rounded-dialog` / `sm:rounded-dialog` | `rounded-lg` / `sm:rounded-lg` | Web `DialogContent` 默认 |
+| `shadow-v7-sm` / `-md` / `-lg` | `shadow-sm` / `shadow-md` / `shadow-lg` | |
+
+**改动文件（43 个，只改 className 字面量）**
+
+`src/components/` 下：`apps/AppsPage`、`common/FullScreenPanel`、`hermes/HermesMemoryPanel`、`mcp/AppMatrix`、`mcp/McpFormModal`、`prompts/PiNativePromptResources`、`prompts/PromptListItem`、`providers/WorkBuddyOfficialAccountLine`、`providers/forms/{AgyOAuthSection,ClaudeDesktopProviderForm,CodebuddyAccountSection,CodebuddyOfficialAccountField,CodebuddyProviderForm,CodexOAuthSection,CopilotAuthSection,CopilotProviderForm,ManagedAccountRemoveDialog,OpenCodeFormFields,ProviderForm,WorkBuddyOfficialSection,WorkBuddyProviderForm,XaiOAuthSection}`、`quota/QuotaLines`、`sessions/{SessionDialogs,SessionManagerPage,SessionMessageItem}`、`sessions/reader/{SessionDiff,SessionEventRow,SessionMarkdown,SessionNoteRow,SessionOutline,SessionReader,SessionReaderHeader,SessionStepDetails}`、`settings/{BackupListSection,BackupStorageSection,CopilotVscodeSettings}`、`settings/auth/{AccountQuota,WorkBuddyAccountSection}`、`skills/UnifiedSkillsPanel`、`ui/{help-tip,notice,sliding-indicator}`。用例里没有断言这些类名，未改用例。
+
+**有意保留**
+
+- `tailwindcss-animate` 插件类（20 个：`animate-in` / `animate-out`、`fade-in-0` / `fade-out-0`、`zoom-in-95` / `zoom-out-95`、`slide-in-from-*`、`data-[state=…]:…`、`motion-safe:…`，在 `ui/dialog`、`ui/select`、`ui/tooltip`、`ui/sheet`、`ui/help-tip`、`ui/overlay-animation-guard`、`AppMatrix`、`SkillsPage`、`QuotaLines`、`OpenClawFormFields`、`WebdavSyncSection`）：shadcn 组件自 Web 骨架起就带着，Web 没装该插件，弹层开合实际没有动画。不属于上游令牌，换掉需要装插件或删类，留给用户决定。
+- 脚本宽前缀扫描的 5 个误报不是类名：`m-1574`（SVG 路径）、`max-content`（样式值）、`max-retries`、`my-provider`、`my-foundry-resource`（占位文字 / 字段名）。
+
+**快检查**
+
+- `npx tsc --noEmit`：0 错误。
+- `npx vitest run --exclude '.claude/**' <84 个文件>`：引用到改动组件的全部用例文件（按改动文件名在 `tests/` 与 `src/**/*.test.*` 里检索得到，含 `ProviderForm.*`、`ProviderCard.*`、`Session*`、`*OAuthSection`、`Codebuddy*`、`WorkBuddy*`、`Copilot*`、`QuotaLines`、`UnifiedMcpPanel`、`UnifiedSkillsPanel`、`McpFormModal`、`HermesMemoryPanel`、`SettingsDialog` 等）：84 个文件 986 条全过。
+- 43 个改动文件 `npx prettier --check` 干净；含中文的改动无 U+FFFD。
+- `ProviderForm.presetRows` 快照跑完只有换行变化，已 `git checkout` 还原。
+- 收尾再跑 `scan.cjs`：需处理的未定义类 0 个（只剩上面 5 个误报），插件类 20 个保留。
+- 无后端改动，没跑 cargo；不涉及台账。
+
+**用过的命令行操作**
+
+- `npx prettier --write` 5 个文件（`CodebuddyProviderForm`、`CopilotProviderForm`、`WorkBuddyProviderForm`、`SessionManagerPage`、`SessionReader`：换类名后行宽变化，HEAD 上这 5 个文件原本是干净的）。
+- `git checkout` 还原只有换行变化的快照。
+- 只读脚本 `scan.cjs` 与临时产物放在 `%TEMP%/ccparity/s3/`，不提交。其余改动全部用 Edit。
+
+**未做的检查**
+
+- 没在浏览器里目测（亮 / 暗主题、各配色方案下的 Notice 四种色调、MCP / Skills 矩阵勾选框、会话阅读页、CodeBuddy / WorkBuddy 账号行与表单、对话框圆角阴影）。
+- 全量 vitest 由协调者在 main 上跑。
+
+### 2026-12-04 批次 R5（R 组收尾：`1af6aaa6` 预设共享模型表、`b4b1fb46` 删 `useProviderActions` 的 `isLoading` 与委派用例、`30c4bbb1` 测试改用 `createTestQueryClient`，3 项）
+
+- 起点：worktree `.claude/worktrees/agent-a1c3a21ca70b5cb70`，分支 `batch-R5`，起点 `68a9f3730`。全程未用 `git stash`，没有 reset / rebase / merge。
+- 处置：已迁移 3（`1af6aaa6`、`b4b1fb46`、`30c4bbb1`）。逐项见第 5 节。
+
+**做法**
+
+- `1af6aaa6`：
+  - 改前先用一个临时 vitest 用例（`import.meta.glob` 载入 `src/config/*ProviderPresets.ts`，把每个模块的非函数导出按 `JSON.stringify` 序列化，`undefined` 记成占位串）存到 `%TEMP%/ccparity/r5/before.json`：共 54 个导出（9 个主预设表，加 Kimi / Mcode / OMP / DSH / Copilot 派生目录、WorkBuddy / CodeBuddy / ZCode、Universal 与各模块的常量表），序列化总长 2,427,025 字符。
+  - 五个预设文件用 `git apply --3way` 套上游补丁：Codex 干净合入；Hermes 4 处、OpenClaw 6 处、OpenCode 3 处、Pi 2 处冲突，用编辑工具逐处合——Web 已删的 V-API 整块（C1）、`isPartner` / `partnerPromotionKey`（S1）、`aff` / `utm_*` 等邀请链接（S1 / S2）一律取 Web 版；模型表取上游的共享常量调用。OpenClaw 的 PPIO / ClaudeCN 一处 diff3 对齐错位（Web 版 PPIO 尾部 + ClaudeCN 整块落在 ours 段、theirs 段又带回带 `isPartner` 的 PPIO 尾部），手工整理成 Web 内容 + `runApiModels()`。
+  - Pi：Web 早先迁入的 `8b8518bf` 已有 `claude55Models` / `gpt6Models`，按上游终态顺序放在 1af6aaa6 共享表之后。顺带照上游 `0e658b0e`（V-API 删除时的改名）把 Hermes / OpenCode / Pi 的 `vApiModels` 改名 `claudeDashIdModels`，与上游终态同名（Web 的 V-API 预设 C1 已删，常量仍被 OspreyAI / TeamoRouter Claude 使用；OpenCode 只剩一处调用，上游终态同样保留）。
+  - 共享常量数：Codex 4、Hermes 12、OpenClaw 21、OpenCode 20、Pi 20（上游 1af6aaa6 是 4 / 12 / 21 / 20 / 18，名称除 `vApiModels` → `claudeDashIdModels` 外一致，Pi 多 Web 已有的 2 个）。每个常量至少被调用两次（OpenCode `claudeDashIdModels` 一次，同上游终态）。
+  - 改后再跑同一临时用例存 `after.json`，用只读 Python 脚本比对：**54 个导出 0 处不同**（键顺序、值、`undefined` 占位都一致）。另跑上游 `presetModelLists.test.ts`：改前 5 项失败（五个文件分别有 4 / 40 / 43 / 36 / 37 处重复模型表字面量）、「每个预设有自己的模型对象」改前改后都通过；改后 6 项全过。
+  - 迁入 `tests/config/presetModelLists.test.ts`（`git apply`，与上游终态相同）。WorkBuddy / CodeBuddy / ZCode：上游终态也没用共享表，不动。
+  - 又查了五个文件没有 `isPartner`、`primePartner`、非 Gemini 的 `partnerPromotionKey`、`aff=` / `utm_` / `?ref=` / `invite` 链接被带回。
+- `b4b1fb46`：`src/` 里只有 `App.tsx` 调 `useProviderActions`，解构 6 个动作、不取 `isLoading`，删掉返回值里的 `isLoading`。`tests/hooks/useProviderActions.test.tsx` 照上游删「should trigger mutation when calling addProvider」「should track pending state of all mutations in isLoading」「clears loading flag when all mutations idle」3 条和四个 mutation 桩的 `isPending`（`addProvider` 由集成用例 `tests/integration/App.test.tsx`「covers basic provider flows via real hooks」的添加流程覆盖）。上游补丁对 Web 两个用例文件套不上，全部用编辑工具改。
+- `30c4bbb1`：先用只读 Python 脚本扫 `tests/` 下所有 `new QueryClient(...)`（括号配平后去空白比较）：只设 `defaultOptions.queries.retry: false` 的 44 处 / 26 个文件（R3 统计 39 / 25，之后 I1、J2 等批又加了几处）。上游补丁能干净套上的 7 个文件（`ClaudeOfficialSection`、`SessionReader`、`UsagePolling`、`useRefreshLocalSkillMetadata`、`useUsageAutoRefresh`、`copilotQuota`、`sessionsQuery`）用 `git apply --include`，其余 19 个（`AppsPage`、`FirstRunNoticeDialog`、`IconPicker`、`ModelsDevAutoSyncPanel`、`OpenTerminalDialog`、`PluginsPage`、`ProviderList`、`SettingsDialog`、`SwitchModePanel`、`UsageDashboard.smoke`、`UsageDashboard`、`UsageScriptModal.codexAccount`、`UsageScriptModal.omp`、`UsageScriptModal`、`useAppModeQueryKey`、`useClaudeAccountQuota`、`useCopilotVscodeSyncStatus`、`useUsageEventBridge`、`quotaManualOnly`）用编辑工具改。不再构造 `QueryClient` 的文件去掉该 import；仍作类型或另有构造的保留（`SessionReader`、`SwitchModePanel`、`useUsageEventBridge`、`quotaManualOnly`、`sessionsQuery`）。改完再扫：只剩 `tests/utils/testQueryClient.ts` 自身一处；带 `mutations.retry`、`retryDelay`、`enabled`、`gcTime` 或无参的 38 处不动。
+
+**命令行机械操作（用户允许的三类）**
+
+- `git apply --3way --include=<文件>`：`1af6aaa6` 的五个预设文件（Codex 干净，其余 15 处冲突用编辑工具合）；`git apply`：`1af6aaa6` 的 `tests/config/presetModelLists.test.ts`；`git apply --include=…`：`30c4bbb1` 的 7 个用例文件。补丁放在 `%TEMP%/ccparity/r5/`，未进仓库。
+- 其余全部用编辑工具（冲突合并、`vApiModels` 改名、`isLoading` 与用例删除、19 个用例文件的 import 与构造替换、台账）。只读用途：临时 vitest 序列化用例（写在 worktree 的 `tests/config/` 下，用完删除，未提交）、`%TEMP%/ccparity/r5/` 下的扫描与比对 Python 脚本。
+
+**与上游的差异**
+
+- `1af6aaa6`：Web 预设去赞助、去推广参数、已删 V-API 等差异全部保留；Pi 多 `claude55Models` / `gpt6Models`（Web 已迁的 `8b8518bf`）；顺带做了 `0e658b0e` 的 `vApiModels` → `claudeDashIdModels` 改名。
+- `b4b1fb46`：`tests/components/SettingsDialog.test.tsx`「passes onImportSuccess through to the import hook」**保留**——上游删它的依据是集成用例「imports configuration and triggers success callback」，Web 的 `tests/integration/SettingsDialog.test.tsx` 没有导入流程用例（Web 导入走浏览器上传），删了 `onImportSuccess` 透传就没有覆盖。
+- `30c4bbb1`：上游改的 `NewLayoutDialog` / `PiPromptPanel` / `WhatsNewNotice` 用例 Web 没有；Web 的 `PromptPanel` 用例不建 QueryClient。Web 多换了上游没有的 `FirstRunNoticeDialog`、`PluginsPage`、`SwitchModePanel`、`UsageScriptModal.codexAccount` / `.omp`、`useAppModeQueryKey`、`useCopilotVscodeSyncStatus`、`quotaManualOnly` 等。
+
+**验证（只跑快检查）**
+
+- `npx tsc --noEmit`：通过（改完测试后、合完预设后、改名后各跑一次）。
+- `npx vitest run src/config tests/config tests/components/PiProviderForm.presetSelector.test.tsx tests/components/presetGroups.test.ts tests/components/ProviderForm.presetRows.golden.test.tsx tests/components/ProviderPresetSelector.test.tsx --exclude '.claude/**'`：53 个文件 1048 项通过（含新加的 `presetModelLists.test.ts` 6 项）。`ProviderForm.presetRows.golden` 快照只有换行变化（`git diff -w` 为空），已 `git checkout` 还原。
+- `npx vitest run <本批改动的 27 个用例文件> tests/integration/App.test.tsx tests/integration/SettingsDialog.test.tsx --exclude '.claude/**'`：29 个文件 438 项通过（输出里的堆栈是用例自身打印的预期错误日志）。
+- 改动的源码与用例文件 `npx prettier --check` 干净；含中文的改动文件与台账无 U+FFFD；`ledger_check.py`：`bad rows: 0`。
+
+**未做的检查**
+
+- 全量 vitest（由协调者在 main 上跑；本批改了 26 个用例文件的 QueryClient 构造与五个预设大文件，全量时留意）；后端未改动，未跑 cargo；没有启动 Web 界面目测预设列表。
+
+### 2026-12-04 批次 S4（删去未生效的 tailwindcss-animate 类名）
+
+- worktree：`E:/zuolan_lib/AI_Hub/cc-switch-web/.claude/worktrees/agent-a112d195bdb49fe40`，分支 `batch-S4`，起点 `00dfb11cc`（main，S3 合入后）。全程未用 `git stash`，没有 reset / rebase / merge。
+- 不是台账里的上游提交。上游装了 `tailwindcss-animate` 插件，Web 从骨架起就没装（`package.json`、`tailwind.config.cjs` 都没有），shadcn 弹层等组件上的插件类在 Web 不生成任何样式，弹层开合一直没有动画。用户 2026-12-04 定下：删掉这些类，不装插件，界面保持现状。
+
+**删掉的类（S3 扫描列出的 20 个，全部清零）**
+
+`animate-in`、`fade-in-0`、`fade-in`（裸用，不是 Web 的 `animate-fade-in`）、`slide-in-from-top-1`、`zoom-in-95`、`data-[state=open]:animate-in`、`data-[state=closed]:animate-out`、`data-[state=open]:fade-in-0`、`data-[state=closed]:fade-out-0`、`data-[state=open]:zoom-in-95`、`data-[state=closed]:zoom-out-95`、`data-[state=open]:slide-in-from-right-4`、`data-[state=closed]:slide-out-to-right-4`、`data-[side=bottom]:slide-in-from-top-2`、`data-[side=top]:slide-in-from-bottom-2`、`data-[side=left]:slide-in-from-right-2`、`data-[side=right]:slide-in-from-left-2`、`motion-safe:animate-in`、`motion-safe:fade-in-0`、`motion-safe:zoom-in-75`。
+
+另删 `OpenClawFormFields` 展开区上的 `motion-reduce:animate-none`：它是 Tailwind 内置类，但只用来在减少动效时取消同元素的 `animate-in`，插件类删掉后没有可取消的动画，留着无意义。
+
+**改动文件（13 个，只改 className 字面量 / 常量）**
+
+- `src/components/ui/`：`dialog`（遮罩、默认内容）、`select`（内容）、`tooltip`（内容）、`sheet`（遮罩、内容）、`help-tip`（弹层）、`overlay-animation-guard`（删掉全由插件类组成的 `OVERLAY_MOTION_CLASS` 常量）、`dropdown-menu` 与 `popover`（去掉该常量的导入和 `cn(...)` 里的引用）。
+- 业务组件：`mcp/AppMatrix`（弹层）、`skills/SkillsPage`（`POPOVER_CLASS`）、`quota/QuotaLines`（刷新结果图标）、`providers/forms/OpenClawFormFields`（模型展开区）、`settings/WebdavSyncSection`（「未保存 / 已保存」提示两处）。
+- 用例里没有断言这些类名，未改用例。
+
+**保留的类及原因**
+
+- `duration-200`（`dialog` 默认内容、`sheet` 内容、`OpenClawFormFields` 展开区、`WebdavSyncSection` 两处提示）：Tailwind 内置，只生成 `transition-duration: 200ms`；CSS 的 `transition-property` 初始值是 `all`，所以单独的 `duration-200` 本身就让该元素的颜色等属性变化有 200ms 过渡（例如弹窗开着时切换主题），不是“只配合插件动画”的死类，删掉会改变现状，故保留。
+- Web 自定义动画（`tailwind.config.cjs` 的 `animate-fade-in` / `slide-up` / `slide-down` / `slide-in-right` / `pulse-slow` / `accordion-*` / `row-flash` / `row-fade`，`src/index.css` 的 `theme-circle-expand`）与 Tailwind 内置 `animate-spin` / `animate-pulse` 等：均未动。
+- `overlay-animation-guard` 的 `useOverlayAnimationGuard`（200ms 触发器锁）、`dropdown-menu` / `popover` 的锁逻辑、测试里的 `waitForOverlayTransition`：组件自己的逻辑，未动。
+
+**快检查**
+
+- `npx tsc --noEmit`：0 错误。
+- `npx vitest run --exclude '.claude/**' <24 个文件>`：引用 `components/ui/*`、`overlayTransition`、`AppMatrix`、`SkillsPage`、`QuotaLines`、`OpenClawFormFields`、`WebdavSyncSection`、`UnifiedSkillsPanel`、`HelpTip` 的全部用例文件（`AddProviderDialog`、`AppsPage`、`AuthCenterGroups`、`BasicFormFields`、`ClaudeFormFields`、`ClaudeStackModelsField`、`CodexFormFields`、`DeepLinkImportDialog`、`DropdownMenu`、`GeminiFormFields`、`HermesFormFields`、`ImeSafeInput`、`OpenClawFormFields`、`OpenCodeFormFields`、`Popover`、`QuotaLines`、`SessionContentSearchToggle`、`SettingsDialog`（components 与 integration 各一）、`SkillsPageInstall`、`UnifiedMcpPanel`、`UnifiedSkillsPanel`、`WebdavSyncSection`、`ZCodeFormFields`）：24 个文件 356 条全过。
+- 13 个改动文件 `npx prettier --check` 干净；改动不含中文字面量变化（只删英文类名与一个常量），无 U+FFFD。
+- 快照：本批没跑到 `ProviderForm.presetRows`，工作区无快照变化。
+- 收尾再跑 `%TEMP%/ccparity/s3/scan.cjs`：插件类 0 个；未定义类只剩 S3 记过的 5 个误报（`m-1574`、`max-content`、`max-retries`、`my-provider`、`my-foundry-resource`）。另 `git grep` 确认 `src`、`tests` 里不再有 `animate-in|animate-out|fade-in-0|fade-out-0|zoom-in|zoom-out|slide-in-from|slide-out-to|OVERLAY_MOTION_CLASS`。
+- 无后端改动，没跑 cargo；不涉及台账。
+
+**用过的命令行操作**
+
+- 无格式化（改动后各文件本来就符合 Prettier），无 `git checkout` 还原。
+- 只读运行 `scan.cjs` 与 `git grep`；测试文件清单写在 `%TEMP%/ccparity/s4-tests.txt`（不提交）。源码改动全部用 Edit。
+
+**未做的检查**
+
+- 没在浏览器里目测弹层（理论上与改前一致：之前这些类就不生成样式）。
+- 全量 vitest 由协调者在 main 上跑。
+- `overlay-animation-guard.ts` 里 `useOverlayAnimationGuard` 的注释仍写「开关动画期间（200ms）」，现在实际没有动画，锁的行为不变，注释未改。
+
+### 2026-12-04 批次 R6（R 组纯测试整理：`22015c9d`、`bb36087f`、`4ad2c4b1`、`148ca40a`、`f7e71011`，5 项）
+
+- 起点：worktree `.claude/worktrees/agent-a85ef71ba51f6afc4`，分支 `batch-R6`，起点 `68a9f3730`（A7、D7、E4 合入后）。全程未用 `git stash`，没有 reset / rebase / merge；只动 `backend/src` 的测试代码与台账第 5 节这 5 行。
+- 处置：已迁移 4（`22015c9d`、`bb36087f`、`4ad2c4b1`、`f7e71011`）；部分迁移 1（`148ca40a`：`commands/tool_discovery/tests.rs` 推迟）。逐项见第 5 节。
+- 原则：上游删 / 合 / 改的用例，Web 有同名同形用例才跟着做；Web 结构不同或有 Web 专有断言的只做对得上的部分，Web 专有用例的输入与期望全部保留（并进表或原样留下）。只改测试代码：逐文件核对过 `mod tests` 之前的非测试代码与 HEAD 逐字相同。
+- 逐项：
+  - `22015c9d`：`git apply` 原样合入 11 个文件（gemini_url、claude/tests、inline_think、streaming、streaming_codex_chat、streaming_responses/tests、transform_codex_anthropic、thinking_rectifier、session_usage_codex/tests、session_manager/providers/{claude,codex}）。手工合：handlers（Web 没有 `responses_sse_completed_then_trailing_failed_keeps_success`，只把两条 `responses_sse_to_response_value_*` 合成 `responses_sse_to_response_value_edge_cases`）；media_sanitizer（7 条合成 `classifies_image_and_text_only_errors`，`detects_openrouter_no_image_endpoint_404` 在 Web 位于文件前部，一并删并进表）；codex/tests（build_url 4 条、strip_private_include 3 条各合 1）；copilot_model_map（`git apply --reject` 合 5 个 hunk，被拒的一处因 Web 用例请求 opus 4.7、上游是 4.8，手工删旧用例，表里保留 4.7）。不适用：handler_context（Web 没有 `extract_gemini_model_from_path`）、coding_plan 的 zhipu_quota_base（Web 已是一条含大小写不敏感断言的 Web 用例）、tray / window_fit / 后端 deeplink。
+  - `bb36087f`：session_usage_codex/tests 的 `cached_tokens_never_exceed_the_input_they_belong_to` 原样合入（替换只测 `compute_delta` 的弱断言用例，改为两路入库断言）；cache_injector：Web 这条断言「单条 user 文本块不注入」（Web 注入规则与上游不同），按 Web 行为改名 `test_single_user_text_block_without_breakpoint_targets_is_not_injected`，断言不变；deeplink、集成测试不适用。
+  - `4ad2c4b1`：http_client 2、codex_oauth_auth 1、transform 3、transform_responses/tests 8 条原样删（`git apply` 干净套上，说明是同形）；coding_plan 删 `zhipu_extreme_percentage_values_pass_through`（Web 同形，无注释），minimax 那条 Web 没有；s3、集成测试不适用。
+  - `f7e71011`：copilot_auto 原样合入；copilot_model_map 在 22015c9d 之后干净套上，测试模块与上游终态逐字相同，另在 `resolve_against_models_and_catalog_semantics` 表里补一行 Web 原用例的 `claude-opus-4.7`；copilot_optimizer `git apply --3way` 后解两处冲突：上游表里的两行 warmup（「有 beta + 无 tools 即 warmup」）换成 Web 的单 token 探针规则 8 行（`.` 探针、无 beta、带临时缓存标记的 `Hi`、max_tokens 32000、非探针文本、无 max_tokens 的 Hello、空消息、带 tools），Web 原 5 条 warmup 用例的输入与期望全部进表；删上游 `merge_tool_results_with_changes_tracks_merges_without_cloning_history`（Web 没有 `_with_changes`，Claude 侧未接优化器，见 A1 / R4）。
+  - `148ca40a`（部分）：omp、tool_lifecycle_progress、tool_node_requirement 原样合入；tool_version、tool_uninstall 用 `--reject` 后手工合被拒 hunk，tool_lifecycle_command 用 `--3way` 后手工解 4 处冲突，三个文件的测试模块与上游终态逐行比对只剩 Web 差异（`npm_prefix_for_layout` 返回 `(包名, 前缀)`；保留 Web 独有的 OpenCode 2 npm / 原生别名 / WSL / brew 用例与断言、Pi 托管安装自更新、CodeBuddy 生命周期、`wsl_hermes_dashboard`；Web 的 `pi_lifecycle_metadata_matches_pinned_distribution` 因 `official_update_args = Some("update")` 与上游不同保留；Web 的 OpenCode 2 pnpm 断言并进上游 `windows_anchored_upgrade_channels`）。上游 misc.rs / tool_process.rs 的用例在 Web 位于 `tool_management.rs`：补丁改路径后 `--reject` 套用，手工合被拒部分（npm bin 冲突 4 合 1、mcode 回执 3 合 1、WSL shell 辅助 4 合 1、wsl_env 3 合 1、删 `windows_shell_compatible_path_strips_verbatim_prefixes`）。上游 terminal_launch.rs 的用例在 Web 位于 `misc.rs`、16 个 hunk 套上 0 个（结构不同），只做同形的：`build_windows_cwd_command_str` 4 合 1、删 `resolve_launch_cwd` 两条；`otty_cli_candidates_*` 在 Web 不限 macOS（上游只在 macOS 跑后删掉），保留。settings 只合 Web 有的 5 条为 2 条（S3、轻量模式、迁移标记在 Web 不同或没有，Web 的 `save_settings_preserves_backend_migration_marker` 保留）；sync_support 4 合 1（`sync_mutex` 那条 Web 没有）；usage 2 合 1；xai_oauth 删 `transient_token_errors_are_classified_separately_from_auth_failures`（`query_xai_oauth_quota_propagates_transient_refresh_errors` 覆盖）。不适用：provider.rs（Web 没有 Claude Desktop 导入路由与原生凭据那几组用例）、model_fetch（Web 是 W3 自有用例、没有 agy 模型解析）。**推迟**：`commands/tool_discovery/tests.rs`——上游约 2100 行改动；Web 版与上游改前有几十处 Web 专有夹具差异和 6 条 Web 独有用例（`opencode_v2_installs_upgrade_their_own_package`、登录 shell 环境两条、pnpm 搜索路径两条、多调用符号链接、Pi 托管 bin、PATHEXT 两条、VS Code Copilot shim），3-way 合并出 17 处冲突，本批回合不够，文件未动。
+- 被删用例由谁覆盖：同形的删除 / 合并都照上游（上游判定为已被其他用例或表行覆盖）；合并的用例原输入都进了表或合并后的用例。照上游删掉而未进表的：`test_compare_semver`（其断言已在 tool_version 合入的 `compare_semver` 表用例里）、`test_npm_dist_tags_url`、`drop_latest_behind_local(None, …)` 一条断言、`dsh_npm_uninstall_targets_the_verified_prefix_and_preserves_user_data`、`confirmation_rejects_a_changed_target_or_command` 的四种改动断言（合并后只留一种）、kimi Windows 安装 / omp / mcode 元数据三条、resolve_launch_cwd 两条、`windows_shell_compatible_path_strips_verbatim_prefixes`、`transient_token_errors_*`、`zhipu_extreme_percentage_values_pass_through`、4ad2c4b1 的 14 条——均为上游原样删除，Web 版与上游逐字相同。
+- 用例数（`cargo test --locked --lib -j 4 -- proxy:: services::coding_plan services::session_usage_codex session_manager::providers commands::`，改前 2608 通过 / 2 忽略，改后 2344 通过 / 2 忽略、0 失败，净减 264）。按模块（改前 → 改后）：commands::misc 29→24、omp 2→1、settings 7→4、sync_support 4→1、tool_management 30→18、tool_lifecycle_command 58→15、tool_lifecycle_progress 4→3、tool_node_requirement 3→2、tool_uninstall 28→15、tool_version 13→6、usage 2→1、xai_oauth 4→3；proxy::copilot_optimizer 63→9、gemini_url 29→25、handlers 78→77、http_client 11→9、media_sanitizer 50→44、providers::claude 44→39、providers::codex 52→47、codex_oauth_auth 36→35、copilot_auto 23→7、copilot_model_map 36→8、inline_think 10→8、streaming 34→31、streaming_codex_chat 42→31、streaming_responses 99→97、transform 88→85、transform_codex_anthropic 78→76、transform_responses 136→128、thinking_rectifier 30→28；services::coding_plan 46→45、session_usage_codex 110→108；session_manager::providers::claude 26→20、codex 36→27。本机是 Windows，`#[cfg(not(windows))]` / macOS 的用例不在计数内。
+- 命令行机械操作（用户允许的三类）：
+  - `git apply`：各提交 `git show --format= <hash> -- src-tauri/src` 导出补丁到临时目录 `ccparity/r6/`，`-p2 --directory=backend --include=…` 按文件套用；部分文件用 `--reject`（被拒 hunk 手工合，`.rej` 已删）或 `--3way`（冲突用编辑工具解，解完 `git reset` 清索引状态）。handlers、media_sanitizer、codex/tests、coding_plan 的 3-way 结果混入了 Web 没有的上游内容，已 `git checkout HEAD` 退回后全部手工改。上游 misc.rs / tool_process.rs / terminal_launch.rs 的补丁在临时目录里改路径到 `tool_management.rs` / `misc.rs` 后套用；terminal_launch 一份 16 个 hunk 只中 1 个，已整体退回 `misc.rs` 后手工做同形部分。
+  - rustfmt：`rustfmt --edition 2021 backend/src/commands/sync_support.rs`（只折本批写的一行）。
+  - 只读：临时脚本比对测试函数、统计各模块用例数（不改文件）。其余全部用编辑工具（含台账）。
+- 与上游的差异：见上（Web 保留 opus 4.7 输入、warmup 规则、`(包名, 前缀)` 返回值、Pi / CodeBuddy / OpenCode 2 等 Web 用例；`otty_cli_candidates` 保留；`tool_discovery/tests.rs` 未做）。
+- 验证（只跑快检查；`backend`，cargo 全部 `-j 4`；PATH 去掉 `~/.bun/bin` 与 `Programs/OpenAI/Codex/bin`）：`cargo check --locked --lib --tests` 与 `cargo check --locked --bin cc-switch-web` 无警告；上述过滤测试 2344 通过、0 失败、2 忽略；改动的 35 个 Rust 文件 `rustfmt --check --edition 2021` 干净；台账与改动文件无 U+FFFD；`ledger_check.py`：`bad rows: 0`。没动前端。
+- 未做的检查：全量 `cargo test --lib`（协调者在 main 上跑）；非 Windows cfg 的用例（tool_uninstall / tool_lifecycle_command 的 unix 分支、copilot 无关）未编译到；Docker Linux 检查。
+
+### 2026-12-04 S3、R5、S4、R6 合入与复核（协调者）
+
+- S3：`batch-S3`（起点 `68a9f3730`）的 `5af858338` → main `00dfb11cc`，无冲突；合入后 `pnpm typecheck` 通过。不在台账第 5 节（用户同意的本轮收尾项）。
+- 用户 2026-12-04 定下：Web 没装 `tailwindcss-animate`，弹层上 20 种插件动画类从未生效，删掉这些类、不装插件（界面保持现状，不加依赖），交 S4。
+- R5：`batch-R5`（起点 `68a9f3730`）的 `45c72b42a` → main `5c36c4826`，无冲突；协调者复查预设文件无 `isPartner` / `primePartner` / 推广参数。R5 有意保留 `SettingsDialog` 的「passes onImportSuccess through」用例（上游因有导入集成用例而删，Web 没有那条集成用例），保留。
+- S4：`batch-S4`（起点 `00dfb11cc`）的 `a2dda60d2` → main `e4c3e6951`，无冲突。之后协调者把 `overlay-animation-guard.ts` 的注释改为不再提开关动画（`ffdd63a61`，行为不变）。
+- R6：`batch-R6`（起点 `68a9f3730`）的 `cfa4e4c00` → main `22d4ef3b9`；台账与 R5 相邻行冲突，`ledger_merge.py` 解（1 处，`bad rows: 0`）。`148ca40a` 的 `commands/tool_discovery/tests.rs` 推迟，交 R7。R6 照上游删掉的几条同形用例（`test_npm_dist_tags_url`、dsh 的 npm 卸载、kimi / omp / mcode 元数据三条、`resolve_launch_cwd` 两条）按上游判定已被覆盖，不恢复。
+- 合入后全量复核（main `22d4ef3b9`，`CARGO_JOBS=8`）：`cargo check` lib / tests / bin 无警告，`cargo test --locked --lib` 4583 通过 / 0 失败 / 13 忽略（比上一次 4847 少 264，即 R6 合并 / 删除的用例数），`pnpm typecheck` 通过，vitest 324 个文件 / 3634 个用例全过。
+- 四批执行记录由分身写在 `%TEMP%\ccparity\records\`，原样追加到本节（命令行追加）。

@@ -8,6 +8,7 @@ import {
   useDiscoverableSkills,
   useRefreshDiscoverableSkills,
   useRemoveSkillRepo,
+  useSkillRepoTokenActions,
 } from "@/hooks/useSkills";
 import type {
   DiscoverableSkill,
@@ -21,6 +22,8 @@ const apiMocks = vi.hoisted(() => ({
   removeRepo: vi.fn(),
   discoverRepo: vi.fn(),
   discoverReport: vi.fn(),
+  setRepoToken: vi.fn(),
+  deleteRepoToken: vi.fn(),
 }));
 
 vi.mock("@/lib/api/skills", () => ({
@@ -254,5 +257,100 @@ describe("useRefreshDiscoverableSkills", () => {
 
     expect(apiMocks.discoverReport).toHaveBeenLastCalledWith(true);
     queryClient.clear();
+  });
+});
+
+// 上游 df5069cf / ef9467ad 的发现 hook 行为（Web 的发现没有本地持久缓存，只迁对应部分）
+describe("HEAD branches and repo tokens", () => {
+  beforeEach(() => {
+    Object.values(apiMocks).forEach((mock) => mock.mockReset());
+    apiMocks.addRepo.mockResolvedValue(true);
+    apiMocks.setRepoToken.mockImplementation(async (host: string) => host);
+    apiMocks.deleteRepoToken.mockImplementation(async (host: string) => host);
+  });
+
+  it("re-reads the repo list after discovery resolves a HEAD branch", async () => {
+    const { queryClient, wrapper } = setup();
+    queryClient.setQueryData(
+      ["skills", "repos"],
+      [{ ...repoA, branch: "HEAD" }],
+    );
+    apiMocks.discoverReport.mockResolvedValue({ skills: [], failures: [] });
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+
+    const discover = renderHook(() => useDiscoverableSkills(), { wrapper });
+    await vi.waitFor(() =>
+      expect(discover.result.current.isFetching).toBe(false),
+    );
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["skills", "repos"] });
+    queryClient.clear();
+  });
+
+  it("adding a HEAD repo re-reads the repo list once discovery wrote the branch back", async () => {
+    const { queryClient, wrapper } = setup();
+    queryClient.setQueryData(DISCOVERABLE, []);
+    apiMocks.discoverRepo.mockResolvedValue({ skills: [], failures: [] });
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+
+    const { result } = renderHook(() => useAddSkillRepo(), { wrapper });
+    await act(async () => {
+      await result.current.mutateAsync({ ...repoA, branch: "HEAD" });
+    });
+    // 写库后一次、发现回写分支后一次
+    expect(
+      invalidate.mock.calls.filter(
+        ([filters]) =>
+          JSON.stringify(filters?.queryKey) ===
+          JSON.stringify(["skills", "repos"]),
+      ),
+    ).toHaveLength(2);
+  });
+
+  it("saving a token drops that host's discovered skills and stale single-repo results", async () => {
+    const { queryClient, wrapper } = setup();
+    const gitlabSkill = {
+      ...skill("team", "private", "secret"),
+      repoHost: "gitlab.example.com",
+    };
+    queryClient.setQueryData(DISCOVERABLE, [
+      gitlabSkill,
+      skill("b", "two", "beta"),
+    ]);
+    let resolveDiscover!: (value: SkillDiscoveryResult) => void;
+    apiMocks.discoverRepo.mockReturnValue(
+      new Promise<SkillDiscoveryResult>((resolve) => {
+        resolveDiscover = resolve;
+      }),
+    );
+
+    const add = renderHook(() => useAddSkillRepo(), { wrapper });
+    const tokens = renderHook(() => useSkillRepoTokenActions(), { wrapper });
+    let adding!: Promise<unknown>;
+    act(() => {
+      adding = add.result.current.mutateAsync(repoA);
+    });
+    await vi.waitFor(() => expect(apiMocks.discoverRepo).toHaveBeenCalled());
+
+    await act(async () => {
+      await tokens.result.current.setToken("gitlab.example.com", "glpat-x");
+    });
+    expect(apiMocks.setRepoToken).toHaveBeenCalledWith(
+      "gitlab.example.com",
+      "glpat-x",
+    );
+    expect(discoveredNames(queryClient)).toEqual(["beta"]);
+
+    // 令牌变更前发起的单仓发现晚到：按旧身份读到的结果不写回
+    await act(async () => {
+      resolveDiscover({ skills: [skill("a", "one", "alpha")], failures: [] });
+      await adding;
+    });
+    expect(discoveredNames(queryClient)).toEqual(["beta"]);
+
+    await act(async () => {
+      await tokens.result.current.deleteToken("github.com");
+    });
+    expect(apiMocks.deleteRepoToken).toHaveBeenCalledWith("github.com");
+    expect(discoveredNames(queryClient)).toEqual([]);
   });
 });

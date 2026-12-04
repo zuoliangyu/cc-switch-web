@@ -1988,8 +1988,9 @@ fn migration_from_v22_adds_copilot_and_workbuddy_flags_without_changing_dsh_stat
     Database::set_user_version(&conn, 22).expect("set user_version=22");
 
     Database::apply_schema_migrations_on_conn(&conn).expect("upgrade v22 database");
-    assert_eq!(Database::get_user_version(&conn).unwrap(), 26);
-    assert_eq!(SCHEMA_VERSION, 26);
+    // v22 → … → v26（ZCode）→ v27（技能仓库主机）
+    assert_eq!(Database::get_user_version(&conn).unwrap(), SCHEMA_VERSION);
+    assert_eq!(SCHEMA_VERSION, 27);
     for table in ["mcp_servers", "skills"] {
         let flags: (bool, bool, bool, bool, bool) = conn
             .query_row(
@@ -2225,6 +2226,89 @@ fn migration_v25_to_v26_adds_zcode_flags_independently_of_codebuddy() {
     db.update_skill_apps("s", &apps).unwrap();
     let saved = &db.get_all_installed_skills().unwrap()["s"];
     assert!(!saved.apps.zcode && saved.apps.codebuddy);
+}
+
+/// Web v26 -> v27（上游 dbc7eb71 的 v26 -> v27，对应上游
+/// `migration_v26_to_v27_adds_skill_repo_host`）：skill_repos 加 `host`（默认 github.com）、
+/// skills 加 `repo_host`（不回填，NULL 按 github.com 读）；重复执行不报错、不改值。
+#[test]
+fn migration_v26_to_v27_adds_skill_repo_host() {
+    let conn = Connection::open_in_memory().expect("open memory db");
+    conn.execute_batch(
+        r#"
+        CREATE TABLE skills (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            directory TEXT NOT NULL,
+            repo_owner TEXT,
+            repo_name TEXT
+        );
+        INSERT INTO skills (id, name, directory, repo_owner, repo_name)
+        VALUES ('owner/repo:demo', 'Demo', 'demo', 'owner', 'repo');
+
+        CREATE TABLE skill_repos (
+            owner TEXT NOT NULL, name TEXT NOT NULL, branch TEXT NOT NULL DEFAULT 'main',
+            enabled BOOLEAN NOT NULL DEFAULT 1, PRIMARY KEY (owner, name)
+        );
+        INSERT INTO skill_repos (owner, name, branch, enabled)
+        VALUES ('owner', 'repo', 'develop', 0);
+        "#,
+    )
+    .expect("seed v26 skill tables");
+    Database::set_user_version(&conn, 26).expect("set user_version=26");
+
+    Database::apply_schema_migrations_on_conn(&conn).expect("apply migrations");
+
+    assert_eq!(
+        Database::get_user_version(&conn).expect("version after migration"),
+        SCHEMA_VERSION
+    );
+    // 已有仓库原样保留，主机靠列默认值落成 github.com
+    let (host, branch, enabled): (String, String, bool) = conn
+        .query_row("SELECT host, branch, enabled FROM skill_repos", [], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })
+        .expect("migrated repo");
+    assert_eq!(
+        (host.as_str(), branch.as_str(), enabled),
+        ("github.com", "develop", false)
+    );
+    // 已安装的技能不回填：NULL 就按 github.com 读
+    let repo_host: Option<String> = conn
+        .query_row("SELECT repo_host FROM skills", [], |row| row.get(0))
+        .expect("migrated skill");
+    assert_eq!(repo_host, None);
+
+    // 可重复执行：再跑一遍迁移不报错，值不变
+    conn.execute("UPDATE skill_repos SET host = 'gitlab.example.com'", [])
+        .unwrap();
+    Database::set_user_version(&conn, 26).unwrap();
+    Database::apply_schema_migrations_on_conn(&conn).expect("re-run v26 -> v27");
+    let host: String = conn
+        .query_row("SELECT host FROM skill_repos", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(host, "gitlab.example.com");
+}
+
+/// 全新安装与桌面端快照兜底：建表语句自带两列；缺列的快照（版本号已是当前版本）由建表阶段补上。
+#[test]
+fn skill_repo_host_columns_exist_on_fresh_and_patched_snapshots() {
+    let conn = Connection::open_in_memory().expect("open memory db");
+    Database::create_tables_on_conn(&conn).expect("create tables");
+    assert!(Database::has_column(&conn, "skill_repos", "host").unwrap());
+    assert!(Database::has_column(&conn, "skills", "repo_host").unwrap());
+
+    conn.execute_batch(
+        "ALTER TABLE skills DROP COLUMN repo_host;
+         CREATE TABLE skill_repos_old AS SELECT owner, name, branch, enabled FROM skill_repos;
+         DROP TABLE skill_repos;
+         ALTER TABLE skill_repos_old RENAME TO skill_repos;",
+    )
+    .expect("rewind to snapshot without host columns");
+    Database::set_user_version(&conn, SCHEMA_VERSION).unwrap();
+    Database::create_tables_on_conn(&conn).expect("patch snapshot");
+    assert!(Database::has_column(&conn, "skill_repos", "host").unwrap());
+    assert!(Database::has_column(&conn, "skills", "repo_host").unwrap());
 }
 
 /// 桌面端快照（版本号被改写为 Web 当前版本、不再走迁移）缺 `enabled_copilot` 时由建表阶段补上，

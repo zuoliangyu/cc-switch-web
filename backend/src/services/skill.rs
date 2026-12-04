@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
 use tokio::time::timeout;
@@ -20,6 +21,7 @@ use crate::app_config::{AppType, InstalledSkill, SkillApps, UnmanagedSkill};
 use crate::config::{get_app_config_dir, get_home_dir};
 use crate::database::Database;
 use crate::error::format_skill_error;
+use crate::services::skill_repo_tokens::{RepoTokenList, RepoTokenStore};
 
 mod backup;
 mod discovery;
@@ -87,10 +89,13 @@ pub struct DiscoverableSkill {
     pub description: String,
     /// 目录名称 (安装路径的最后一段)
     pub directory: String,
-    /// GitHub README URL
+    /// 仓库里 SKILL.md 的网页地址
     #[serde(rename = "readmeUrl")]
     pub readme_url: Option<String>,
-    /// 仓库所有者
+    /// 仓库所在主机：`github.com`，或 GitLab / Gitea 实例的主机名（可带端口）
+    #[serde(rename = "repoHost", default = "default_repo_host")]
+    pub repo_host: String,
+    /// 仓库所有者（GitLab 是分组路径，可含 `/`）
     #[serde(rename = "repoOwner")]
     pub repo_owner: String,
     /// 仓库名称
@@ -104,7 +109,14 @@ pub struct DiscoverableSkill {
 /// 仓库配置
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SkillRepo {
-    /// GitHub 用户/组织名
+    /// 仓库所在主机：`github.com` 走 GitHub，其余是 GitLab 或 Gitea / Forgejo 实例
+    /// （可带端口），具体是哪种下载前探测一次，见 [`RepoPlatform`]。
+    ///
+    /// 只是仓库的一个属性，不参与身份：`skill_repos` 的主键仍是 (owner, name)，
+    /// 所以同一个 owner/name 不能同时存在于两个主机上，后加的会替换先加的。
+    #[serde(default = "default_repo_host")]
+    pub host: String,
+    /// GitHub 用户/组织名；GitLab 是分组路径，可含 `/`（`group/subgroup`）
     pub owner: String,
     /// 仓库名称
     pub name: String,
@@ -112,6 +124,30 @@ pub struct SkillRepo {
     pub branch: String,
     /// 是否启用
     pub enabled: bool,
+}
+
+/// GitHub 的主机名，也是 `host` 缺省时的取值
+pub const GITHUB_HOST: &str = "github.com";
+
+pub(crate) fn default_repo_host() -> String {
+    GITHUB_HOST.to_string()
+}
+
+impl SkillRepo {
+    pub fn is_github(&self) -> bool {
+        self.host == GITHUB_HOST
+    }
+}
+
+/// 仓库主机跑的是哪种代码托管平台，决定归档下载地址和文档链接的格式。
+///
+/// 不入库：它是主机的属性，不是仓库的属性，下载前向主机探测一次、按主机记在内存里
+/// （[`SkillService::resolve_platform`]）。Forgejo（Codeberg）与 Gitea 接口相同，归 `Gitea`。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RepoPlatform {
+    GitHub,
+    GitLab,
+    Gitea,
 }
 
 /// 技能安装状态（旧版兼容）
@@ -139,24 +175,28 @@ impl Default for SkillStore {
             skills: HashMap::new(),
             repos: vec![
                 SkillRepo {
+                    host: default_repo_host(),
                     owner: "anthropics".to_string(),
                     name: "skills".to_string(),
                     branch: "main".to_string(),
                     enabled: true,
                 },
                 SkillRepo {
+                    host: default_repo_host(),
                     owner: "ComposioHQ".to_string(),
                     name: "awesome-claude-skills".to_string(),
                     branch: "master".to_string(),
                     enabled: true,
                 },
                 SkillRepo {
+                    host: default_repo_host(),
                     owner: "cexll".to_string(),
                     name: "myclaude".to_string(),
                     branch: "master".to_string(),
                     enabled: true,
                 },
                 SkillRepo {
+                    host: default_repo_host(),
                     owner: "JimLiu".to_string(),
                     name: "baoyu-skills".to_string(),
                     branch: "main".to_string(),
@@ -338,9 +378,14 @@ const SKILL_DOWNLOAD_USER_AGENT: &str = concat!("CC-Switch-Web/", env!("CARGO_PK
 /// 要好几分钟，按总时长掐断会把一直在传的下载判成超时；按停滞判定，只要数据还在来
 /// 就让它下完，链路真断了照样很快报错。
 const DOWNLOAD_STALL_TIMEOUT: Duration = Duration::from_secs(60);
-/// 一次仓库下载（分支回落 + 下载 + 解压）的总上限，只兜底不该无限挂着的情况，
-/// 日常靠上面的停滞判定。与共享 HTTP 客户端单个请求的 600 秒上限对齐。
+/// 一次仓库下载（平台探测 + 分支回落 + 下载 + 解压）的总上限，只兜底不该无限挂着的
+/// 情况，日常靠上面的停滞判定。与共享 HTTP 客户端单个请求的 600 秒上限对齐。
 const DOWNLOAD_TOTAL_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// 平台探测的超时：它排在下载前面，占的是调用方那份下载总时长
+const PLATFORM_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+/// 平台探测最多读这么多响应体。Gitea 的回答只有几十个字节
+const PLATFORM_PROBE_MAX_BODY_BYTES: usize = 4 * 1024;
 const MAX_SYMLINK_TARGET_BYTES: u64 = 4 * 1024;
 const DIRECTORY_BUDGET_COST: u64 = 4096;
 /// 空文件与不足一块的小文件照样占 inode 和一个磁盘块；只按内容字节计费时，
@@ -526,32 +571,110 @@ struct LocalSkillMetadataCandidate {
     new_hash: String,
 }
 
+/// 发现缓存的单仓记录：进程内带 TTL，落盘后跨重启按 commit SHA 复用。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(super) struct CachedRepoDiscovery {
+    #[serde(skip)]
+    pub(super) fetched_at: Option<Instant>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) commit_sha: Option<String>,
+    pub(super) resolved_branch: String,
+    pub(super) skills: Vec<DiscoverableSkill>,
+}
+
+/// 通过 Git Smart HTTP `info/refs` 探出的真实分支与最新 commit。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ProbedGitRef {
+    pub(super) branch: String,
+    pub(super) commit_sha: String,
+    /// 分支名是否由远端 `symref=HEAD:refs/heads/<branch>` 明确给出（非 main/master 猜测）。
+    pub(super) from_head_symref: bool,
+}
+
+/// 发现缓存、平台探测结果、令牌代次与令牌存储。
+///
+/// Web 版每个请求都新建 SkillService（上游是 Tauri 托管的单例），这些状态必须在进程里
+/// 共享，否则缓存每次都是空的、令牌增删也清不到别的请求正在用的缓存；测试各用各的，互不串。
+struct SkillServiceShared {
+    discovery_cache: Arc<Mutex<HashMap<RepoCacheKey, CachedRepoDiscovery>>>,
+    discovery_disk_lock: Arc<Mutex<()>>,
+    discovery_cache_loaded: Arc<AtomicBool>,
+    platform_cache: Arc<Mutex<HashMap<String, RepoPlatform>>>,
+    credential_epoch: Arc<AtomicU64>,
+    repo_tokens: Arc<RepoTokenStore>,
+}
+
+impl SkillServiceShared {
+    fn fresh() -> Self {
+        Self {
+            discovery_cache: Arc::new(Mutex::new(HashMap::new())),
+            discovery_disk_lock: Arc::new(Mutex::new(())),
+            discovery_cache_loaded: Arc::new(AtomicBool::new(false)),
+            platform_cache: Arc::new(Mutex::new(HashMap::new())),
+            credential_epoch: Arc::new(AtomicU64::new(0)),
+            repo_tokens: Arc::new(RepoTokenStore::system()),
+        }
+    }
+
+    fn handle(&self) -> Self {
+        Self {
+            discovery_cache: Arc::clone(&self.discovery_cache),
+            discovery_disk_lock: Arc::clone(&self.discovery_disk_lock),
+            discovery_cache_loaded: Arc::clone(&self.discovery_cache_loaded),
+            platform_cache: Arc::clone(&self.platform_cache),
+            credential_epoch: Arc::clone(&self.credential_epoch),
+            repo_tokens: Arc::clone(&self.repo_tokens),
+        }
+    }
+
+    fn get() -> Self {
+        if cfg!(test) {
+            return Self::fresh();
+        }
+        static SHARED: OnceLock<SkillServiceShared> = OnceLock::new();
+        SHARED.get_or_init(Self::fresh).handle()
+    }
+}
+
 pub struct SkillService {
     #[cfg(test)]
     repo_fixture: Option<PathBuf>,
-    /// 发现结果按仓库缓存（键是 owner/name/branch），只存读成功的仓库。
-    /// 发现要把每个仓库的归档整包下下来，添加、启用仓库后的重拉不该把没变的
-    /// 仓库再下一遍；手动刷新会绕过它（`force_refresh`）。
-    discovery_cache: Arc<DiscoveryCache>,
+    /// 发现结果按仓库缓存，只存读成功的仓库；跨重启持久化在本地缓存文件，
+    /// 手动刷新时先比对远端分支 commit SHA，未变化直接跳过归档下载。
+    discovery_cache: Arc<Mutex<HashMap<RepoCacheKey, CachedRepoDiscovery>>>,
+    /// 串行化发现缓存落盘，确保旧快照无法覆盖后发生的写盘或令牌清理。
+    /// 锁序严格为 `discovery_disk_lock -> discovery_cache`，且永不跨 `.await` 持有。
+    discovery_disk_lock: Arc<Mutex<()>>,
+    /// 本地发现缓存文件是否已载入内存（每进程懒加载一次）。
+    discovery_cache_loaded: Arc<AtomicBool>,
+    /// 主机 → 平台的探测结果，进程内有效。只记探明的，见 `resolve_platform`。
+    platform_cache: Arc<Mutex<HashMap<String, RepoPlatform>>>,
+    /// 访问令牌的代次，任何主机的令牌增删都加一。下载开始时记下它，探测结果回写缓存前
+    /// 比对：令牌在探测途中变了，这次的结论是按旧身份得出的，不能记下来。
+    credential_epoch: Arc<AtomicU64>,
+    /// 按主机存的访问令牌（#9666），读私有仓库用。读钥匙串可能起子进程，经 spawn_blocking 调。
+    repo_tokens: Arc<RepoTokenStore>,
 }
 
-/// owner / name / branch（branch 是配置值，不是解析后的分支）
-type RepoCacheKey = (String, String, String);
-type DiscoveryCache = Mutex<HashMap<RepoCacheKey, (Instant, Vec<DiscoverableSkill>)>>;
+/// host / owner / name / branch（branch 是配置值，哨兵 HEAD/空串会归一为解析后的真实分支）
+type RepoCacheKey = (String, String, String, String);
 
 /// 发现缓存的有效期：GitHub 归档本身也有几分钟的 CDN 缓存，再短意义不大
 const DISCOVERY_CACHE_TTL: Duration = Duration::from_secs(10 * 60);
-
-/// Web 版每个请求都新建 SkillService，缓存放在进程里共享；测试各用各的，互不串
-fn shared_discovery_cache() -> Arc<DiscoveryCache> {
-    if cfg!(test) {
-        return Arc::new(Mutex::new(HashMap::new()));
-    }
-    static CACHE: OnceLock<Arc<DiscoveryCache>> = OnceLock::new();
-    CACHE
-        .get_or_init(|| Arc::new(Mutex::new(HashMap::new())))
-        .clone()
-}
+/// 发现并发上限：避免启用多个大仓库时瞬间打满带宽与磁盘/CPU
+const DISCOVERY_MAX_CONCURRENCY: usize = 3;
+/// Git Smart HTTP `info/refs` 最多读取字节数（分支排在 pull/tags 前面，正常几 KB 即停）
+const GIT_INFO_REFS_MAX_BYTES: usize = 512 * 1024;
+/// 发现阶段单个 `SKILL.md` 的读取上限：frontmatter 在文件开头，限制体积防止压缩炸弹占满内存
+const MAX_SKILL_MD_BYTES: u64 = 256 * 1024;
+/// 单仓库发现扫描的累计解压预算（所有 SKILL.md 与 symlink 目标共用）
+const MAX_DISCOVERY_SCAN_BYTES: u64 = 32 * 1024 * 1024;
+/// 单仓库发现扫描保留的元数据内存上限（名称 + 描述累计字节）
+const MAX_DISCOVERY_METADATA_BYTES: usize = 8 * 1024 * 1024;
+/// 本地发现缓存文件名（仅存本机，不进数据库和云同步）
+const DISCOVERY_CACHE_FILENAME: &str = "skill-discovery-cache.json";
+/// 扫描语义变化时使旧 SHA 缓存失效，避免沿用曾漏掉符号链接的技能列表。
+const DISCOVERY_SCAN_VERSION: u32 = 1;
 
 impl Default for SkillService {
     fn default() -> Self {
@@ -561,34 +684,78 @@ impl Default for SkillService {
 
 impl SkillService {
     pub fn new() -> Self {
+        let shared = SkillServiceShared::get();
         Self {
             #[cfg(test)]
             repo_fixture: None,
-            discovery_cache: shared_discovery_cache(),
+            discovery_cache: shared.discovery_cache,
+            discovery_disk_lock: shared.discovery_disk_lock,
+            discovery_cache_loaded: shared.discovery_cache_loaded,
+            platform_cache: shared.platform_cache,
+            credential_epoch: shared.credential_epoch,
+            repo_tokens: shared.repo_tokens,
         }
     }
 
     /// 构建 Skill 文档 URL（指向仓库中的 SKILL.md 文件）
-    fn build_skill_doc_url(owner: &str, repo: &str, branch: &str, doc_path: &str) -> String {
-        format!("https://github.com/{owner}/{repo}/blob/{branch}/{doc_path}")
+    ///
+    /// 坐标不合法时返回 None：这个值会存进 `readme_url`，前端「查看文档」直接打开它，
+    /// 恶意 branch 能把它指到该主机上的任意路径。
+    fn build_skill_doc_url(
+        platform: RepoPlatform,
+        host: &str,
+        owner: &str,
+        repo: &str,
+        branch: &str,
+        doc_path: &str,
+    ) -> Option<String> {
+        if Self::validate_repo_coords(host, owner, repo, branch).is_err() {
+            log::warn!("跳过非法仓库坐标的文档链接: {host}/{owner}/{repo}@{branch}");
+            return None;
+        }
+        // 主机才是准绳：`github.com` 不管传进来什么平台都按 GitHub 拼
+        Some(if host == GITHUB_HOST {
+            format!("https://github.com/{owner}/{repo}/blob/{branch}/{doc_path}")
+        } else if platform == RepoPlatform::Gitea {
+            format!("https://{host}/{owner}/{repo}/src/branch/{branch}/{doc_path}")
+        } else {
+            format!("https://{host}/{owner}/{repo}/-/blob/{branch}/{doc_path}")
+        })
     }
 
-    /// 从旧 readme_url 中提取仓库内文档路径，兼容 `blob`/`tree` 两种格式
+    /// 从旧 readme_url 中提取仓库内文档路径，兼容 GitHub 的 `blob` / `tree`、
+    /// GitLab 的 `-/blob`、Gitea 的 `src/branch`
     fn extract_doc_path_from_url(url: &str) -> Option<String> {
-        let marker = if url.contains("/blob/") {
-            "/blob/"
-        } else if url.contains("/tree/") {
-            "/tree/"
-        } else {
-            return None;
-        };
-
-        let (_, tail) = url.split_once(marker)?;
-        let (_, path) = tail.split_once('/')?;
+        let (_, path) = Self::doc_url_ref_and_path(url)?.split_once('/')?;
         if path.is_empty() {
             return None;
         }
         Some(path.to_string())
+    }
+
+    /// 文档链接里平台标记之后的部分：`<分支>/<仓库内路径>`。
+    fn doc_url_ref_and_path(url: &str) -> Option<&str> {
+        // GitLab 的地址是 `…/-/blob/…`，先认它：分组可以嵌套、分组名本身可以叫
+        // blob / tree，只有 `/-/` 能说明项目路径到哪里结束。
+        for marker in ["/-/blob/", "/-/tree/"] {
+            if let Some((_, tail)) = url.split_once(marker) {
+                return Some(tail);
+            }
+        }
+        // GitHub 与 Gitea 的仓库固定是 `主机/owner/repo` 三段，标记紧跟其后。按位置认，
+        // 不在整条地址里搜：仓库可以叫 `tree`，仓库里也可以有 `blob/`、`src/branch/` 目录。
+        let anchored = url.split_once("://").and_then(|(_, rest)| {
+            let after_repo = rest.splitn(4, '/').nth(3)?;
+            ["src/branch/", "blob/", "tree/"]
+                .into_iter()
+                .find_map(|marker| after_repo.strip_prefix(marker))
+        });
+        // 都对不上的旧地址（比如不带 `/-/` 的老式 GitLab 链接）沿用原来的搜法
+        anchored.or_else(|| {
+            ["/blob/", "/tree/"]
+                .into_iter()
+                .find_map(|marker| url.split_once(marker).map(|(_, tail)| tail))
+        })
     }
 
     // ========== 路径管理 ==========
@@ -706,7 +873,8 @@ impl SkillService {
             }
 
             let same_repo = existing.repo_owner.as_deref() == Some(&skill.repo_owner)
-                && existing.repo_name.as_deref() == Some(&skill.repo_name);
+                && existing.repo_name.as_deref() == Some(&skill.repo_name)
+                && existing.repo_host.as_deref().unwrap_or(GITHUB_HOST) == skill.repo_host;
             if same_repo {
                 let mut updated = existing.clone();
                 updated.apps.set_enabled_for(current_app, true);
@@ -791,6 +959,7 @@ impl SkillService {
         // 如果已存在则跳过下载
         if !dest.exists() {
             let repo = SkillRepo {
+                host: skill.repo_host.clone(),
                 owner: skill.repo_owner.clone(),
                 name: skill.repo_name.clone(),
                 branch: skill.repo_branch.clone(),
@@ -851,12 +1020,16 @@ impl SkillService {
             &skill.directory,
         );
 
-        let readme_url = Some(Self::build_skill_doc_url(
+        // 目标目录已存在时上面没下载，这个主机可能还没探测过（重启后界面先显示
+        // 上次的发现结果），所以平台要参考发现时给出的链接。
+        let readme_url = Self::build_skill_doc_url(
+            self.platform_for_doc_url(skill),
+            &skill.repo_host,
             &skill.repo_owner,
             &skill.repo_name,
             &repo_branch,
             &doc_path,
-        ));
+        );
 
         // Re-check after network I/O, then mutate SSOT, DB, and app projection atomically.
         let _state_guard = skill_state_write_guard();
@@ -884,6 +1057,7 @@ impl SkillService {
                 Some(skill.description.clone())
             },
             directory: install_name.clone(),
+            repo_host: Some(skill.repo_host.clone()),
             repo_owner: Some(skill.repo_owner.clone()),
             repo_name: Some(skill.repo_name.clone()),
             repo_branch: Some(repo_branch),
@@ -1262,6 +1436,7 @@ impl SkillService {
                 name,
                 description,
                 directory: dir_name,
+                repo_host: None,
                 repo_owner,
                 repo_name,
                 repo_branch,
@@ -1325,12 +1500,14 @@ fn build_repo_info_from_lock(
             // 优先使用 lock 文件中的 skillPath，否则回退到 dir_name/SKILL.md
             let fallback = format!("{dir_name}/SKILL.md");
             let doc_path = info.skill_path.as_deref().unwrap_or(&fallback);
-            let url = Some(SkillService::build_skill_doc_url(
+            let url = SkillService::build_skill_doc_url(
+                RepoPlatform::GitHub,
+                GITHUB_HOST,
                 &info.owner,
                 &info.repo,
                 &url_branch,
                 doc_path,
-            ));
+            );
             (
                 format!("{}/{}:{dir_name}", info.owner, info.repo),
                 Some(info.owner.clone()),
@@ -1362,6 +1539,7 @@ fn save_repos_from_lock(
             let key = (info.owner.clone(), info.repo.clone());
             if !existing_repos.contains(&key) && added.insert(key) {
                 let skill_repo = SkillRepo {
+                    host: default_repo_host(),
                     owner: info.owner.clone(),
                     name: info.repo.clone(),
                     // 未知分支时使用 HEAD 语义，后续下载会回退到 main/master。
@@ -1491,6 +1669,7 @@ pub fn migrate_skills_to_ssot(db: &Arc<Database>) -> Result<usize> {
             name,
             description,
             directory,
+            repo_host: None,
             repo_owner,
             repo_name,
             repo_branch,

@@ -78,6 +78,7 @@ import type {
   InstalledSkill,
   SkillBackupEntry,
   SkillRepo,
+  SkillRepoTokens,
   SkillsShSearchResult,
   SkillUninstallResult,
   UnmanagedSkill,
@@ -2055,8 +2056,32 @@ export async function removeWebSkillRepo(
   owner: string,
   name: string,
 ): Promise<boolean> {
+  // GitLab 的 owner 是分组路径，可含 `/`：整段编码成一个路径参数
   return requestWithBody<boolean>(
-    `/api/skills/repos/${owner}/${name}`,
+    `/api/skills/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`,
+    "DELETE",
+  );
+}
+
+/** 设置了访问令牌的主机（令牌本身不回前端） */
+export async function getWebSkillRepoTokens(): Promise<SkillRepoTokens> {
+  return requestJson<SkillRepoTokens>("/api/skills/repo-tokens");
+}
+
+/** 保存一台主机的访问令牌：令牌只放请求体，不进地址 */
+export async function setWebSkillRepoToken(
+  host: string,
+  token: string,
+): Promise<string> {
+  return requestWithBody<string>("/api/skills/repo-tokens", "POST", {
+    host,
+    token,
+  });
+}
+
+export async function deleteWebSkillRepoToken(host: string): Promise<string> {
+  return requestWithBody<string>(
+    `/api/skills/repo-tokens/${encodeURIComponent(host)}`,
     "DELETE",
   );
 }

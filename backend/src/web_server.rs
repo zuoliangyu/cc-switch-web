@@ -2144,6 +2144,34 @@ async fn remove_skill_repo(
     Ok(Json(removed))
 }
 
+/// 设置了访问令牌的主机清单（上游 `get_skill_repo_tokens`）。只回主机名与存储方式，不回令牌。
+async fn get_skill_repo_tokens(
+) -> Result<Json<crate::services::skill_repo_tokens::RepoTokenList>, ApiError> {
+    blocking_json(crate::commands::get_skill_repo_tokens_internal).await
+}
+
+#[derive(Deserialize)]
+struct SetSkillRepoTokenRequest {
+    host: String,
+    token: String,
+}
+
+/// 保存（覆盖）一台主机的访问令牌（上游 `set_skill_repo_token`），返回规范化后的主机名。
+/// 令牌只走请求体，不进路径与日志。
+async fn set_skill_repo_token(
+    Json(payload): Json<SetSkillRepoTokenRequest>,
+) -> Result<Json<String>, ApiError> {
+    blocking_json(move || {
+        crate::commands::set_skill_repo_token_internal(&payload.host, &payload.token)
+    })
+    .await
+}
+
+/// 删除一台主机的访问令牌（上游 `delete_skill_repo_token`），返回规范化后的主机名
+async fn delete_skill_repo_token(Path(host): Path<String>) -> Result<Json<String>, ApiError> {
+    blocking_json(move || crate::commands::delete_skill_repo_token_internal(&host)).await
+}
+
 #[derive(Deserialize)]
 struct ResyncMcpRequest {
     apps: Option<Vec<String>>,
@@ -6007,6 +6035,14 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
         .route(
             "/api/skills/repos/:owner/:name",
             axum::routing::delete(remove_skill_repo),
+        )
+        .route(
+            "/api/skills/repo-tokens",
+            get(get_skill_repo_tokens).post(set_skill_repo_token),
+        )
+        .route(
+            "/api/skills/repo-tokens/:host",
+            axum::routing::delete(delete_skill_repo_token),
         )
         .route("/api/skills/discover", get(discover_available_skills))
         .route("/api/skills/discover-repo", post(discover_repo_skills))

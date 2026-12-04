@@ -98,6 +98,7 @@ fn sync_to_openclaw_preserves_unmanaged_and_same_name_skills() {
         name: "Shared".to_string(),
         description: None,
         directory: "shared-name".to_string(),
+        repo_host: None,
         repo_owner: None,
         repo_name: None,
         repo_branch: None,
@@ -149,6 +150,7 @@ fn update_lookup_uses_unique_metadata_name_without_overriding_directory_match() 
     let temp = tempfile::tempdir().expect("tempdir");
     write_skill(&temp.path().join("skills"), "weread-skills");
     let repo = SkillRepo {
+        host: default_repo_host(),
         owner: "owner".to_string(),
         name: "repo".to_string(),
         branch: "main".to_string(),
@@ -206,6 +208,7 @@ fn discovery_lists_one_copy_per_install_name_like_waza_layout() {
     write_skill(&temp.path().join("b/Utils"), "utils-b");
     write_skill(&temp.path().join("a/utils"), "utils-a");
     let repo = SkillRepo {
+        host: default_repo_host(),
         owner: "tw93".to_string(),
         name: "Waza".to_string(),
         branch: "main".to_string(),
@@ -229,6 +232,7 @@ fn update_lookup_prefers_persisted_source_path_after_metadata_rename() {
     write_skill(&temp.path().join("skills"), "renamed-skill");
     write_skill(&temp.path().join("weread-skills"), "weread-skills");
     let repo = SkillRepo {
+        host: default_repo_host(),
         owner: "owner".to_string(),
         name: "repo".to_string(),
         branch: "main".to_string(),
@@ -410,6 +414,7 @@ fn local_skill_snapshot(
         name: "demo".to_string(),
         description: Some("old snapshot".to_string()),
         directory: dir_name.to_string(),
+        repo_host: None,
         repo_owner: repo_owner.map(str::to_string),
         repo_name: repo_owner.map(|_| "repo".to_string()),
         repo_branch: repo_owner.map(|_| "main".to_string()),
@@ -671,6 +676,7 @@ fn sync_to_app_removes_disabled_and_orphaned_ssot_symlinks() {
         name: "Disabled".to_string(),
         description: None,
         directory: "disabled-skill".to_string(),
+        repo_host: None,
         repo_owner: None,
         repo_name: None,
         repo_branch: None,
@@ -721,6 +727,7 @@ fn sync_to_grokbuild_uses_grok_skills_directory() {
         name: "Grok Skill".to_string(),
         description: None,
         directory: "grok-skill".to_string(),
+        repo_host: None,
         repo_owner: None,
         repo_name: None,
         repo_branch: None,
@@ -768,6 +775,7 @@ fn sync_to_mcode_deploys_enabled_and_preserves_unmanaged_directories() {
             name: directory.to_string(),
             description: None,
             directory: directory.to_string(),
+            repo_host: None,
             repo_owner: None,
             repo_name: None,
             repo_branch: None,
@@ -827,6 +835,7 @@ fn uninstall_skill_creates_backup_before_removing_ssot() {
         name: "Backup Skill".to_string(),
         description: Some("Back me up before uninstall".to_string()),
         directory: "backup-skill".to_string(),
+        repo_host: None,
         repo_owner: None,
         repo_name: None,
         repo_branch: None,
@@ -899,6 +908,7 @@ fn restore_skill_backup_restores_files_to_ssot_and_current_app() {
         name: "Restore Skill".to_string(),
         description: Some("Bring the files back".to_string()),
         directory: "restore-skill".to_string(),
+        repo_host: None,
         repo_owner: None,
         repo_name: None,
         repo_branch: None,
@@ -980,6 +990,7 @@ fn delete_skill_backup_removes_backup_directory() {
         name: "Delete Backup Skill".to_string(),
         description: Some("Remove my backup".to_string()),
         directory: "delete-backup-skill".to_string(),
+        repo_host: None,
         repo_owner: None,
         repo_name: None,
         repo_branch: None,
@@ -1342,6 +1353,7 @@ fn poisoned_skill(id: &str, directory: &str) -> InstalledSkill {
         name: "poisoned".to_string(),
         description: None,
         directory: directory.to_string(),
+        repo_host: None,
         repo_owner: None,
         repo_name: None,
         repo_branch: None,
@@ -1354,6 +1366,7 @@ fn poisoned_skill(id: &str, directory: &str) -> InstalledSkill {
 }
 fn repo(owner: &str, name: &str, enabled: bool) -> SkillRepo {
     SkillRepo {
+        host: default_repo_host(),
         owner: owner.to_string(),
         name: name.to_string(),
         branch: "main".to_string(),
@@ -1623,6 +1636,7 @@ fn resync_all_apps_leaves_openclaw_skills_dir_alone() {
 
 fn branch_fallback_repo(branch: &str) -> SkillRepo {
     SkillRepo {
+        host: default_repo_host(),
         owner: "acme".to_string(),
         name: "skills".to_string(),
         branch: branch.to_string(),
@@ -1643,9 +1657,9 @@ async fn run_branch_fallback(
     repo: &SkillRepo,
     mut outcome: impl FnMut(&str) -> Result<()>,
 ) -> (Result<String>, Vec<String>) {
-    let temp = tempfile::tempdir().unwrap();
     let mut attempted = Vec::new();
-    let result = SkillService::try_repo_branches(repo, temp.path(), |url| {
+    let platform = SkillService::default_platform(&repo.host);
+    let result = SkillService::try_repo_branches(repo, platform, false, |url| {
         let branch = url
             .rsplit('/')
             .next()
@@ -1656,7 +1670,8 @@ async fn run_branch_fallback(
         attempted.push(branch);
         async move { result }
     })
-    .await;
+    .await
+    .map(|((), branch)| branch);
     (result, attempted)
 }
 
@@ -1789,4 +1804,1046 @@ async fn branch_fallback_error_carries_repo_coordinates() {
     assert_eq!(err["code"], "DOWNLOAD_FAILED");
     assert_eq!(err["context"]["status"], "404");
     assert_eq!(err["context"]["owner"], "acme");
+}
+
+// ========== 仓库平台层：GitLab（上游 dbc7eb71）、Gitea / Forgejo（8cb33413）、
+// 私有仓库令牌（ef9467ad）、发现优化（df5069cf） ==========
+
+fn gitlab_repo(host: &str, owner: &str, name: &str, branch: &str) -> SkillRepo {
+    SkillRepo {
+        host: host.to_string(),
+        owner: owner.to_string(),
+        name: name.to_string(),
+        branch: branch.to_string(),
+        enabled: true,
+    }
+}
+
+#[test]
+fn validate_repo_accepts_real_world_gitlab_coordinates() {
+    for (host, owner, name) in [
+        ("gitlab.com", "gitlab-org", "gitlab"),
+        // 嵌套分组
+        ("gitlab.com", "gitlab-org/api", "client-go"),
+        // 自建实例：带端口、裸 IP、分组名含下划线和点（#8389 报告人的坐标）
+        (
+            "gitlab.example.com:8443",
+            "team.platform/ai_tools",
+            "skills",
+        ),
+        ("10.22.36.105:8081", "me_release", "SkillList"),
+    ] {
+        assert!(
+            SkillService::validate_repo(&gitlab_repo(host, owner, name, "main")).is_ok(),
+            "must accept {host}/{owner}/{name}"
+        );
+    }
+}
+
+#[test]
+fn validate_repo_rejects_gitlab_host_and_path_injection() {
+    for (host, owner, name, branch) in [
+        // 主机里夹带路径、用户信息、查询、片段
+        ("gitlab.example.com/evil", "group", "skills", "main"),
+        ("user@gitlab.example.com", "group", "skills", "main"),
+        ("gitlab.example.com?x=1", "group", "skills", "main"),
+        ("gitlab.example.com#x", "group", "skills", "main"),
+        ("https://gitlab.example.com", "group", "skills", "main"),
+        ("", "group", "skills", "main"),
+        // 入库前统一成小写，校验不认大写
+        ("GitLab.example.com", "group", "skills", "main"),
+        // 端口不是数字
+        ("gitlab.example.com:8443x", "group", "skills", "main"),
+        // 借端口绕开 GitHub 的规则
+        ("github.com:443", "group/sub", "skills", "main"),
+        // 分组路径
+        ("gitlab.example.com", "../group", "skills", "main"),
+        ("gitlab.example.com", "group//sub", "skills", "main"),
+        ("gitlab.example.com", "group/", "skills", "main"),
+        ("gitlab.example.com", "-group", "skills", "main"),
+        ("gitlab.example.com", "group%2Fx", "skills", "main"),
+        // 仓库名、分支沿用既有规则
+        ("gitlab.example.com", "group", "..", "main"),
+        ("gitlab.example.com", "group", "skills", "../../../issues"),
+    ] {
+        assert!(
+            SkillService::validate_repo(&gitlab_repo(host, owner, name, branch)).is_err(),
+            "must reject {host:?} {owner:?} {name:?} {branch:?}"
+        );
+    }
+    // GitHub 的规则不因为多了 GitLab 而放宽：owner 里仍不许有 `/`
+    assert!(
+        SkillService::validate_repo(&gitlab_repo(GITHUB_HOST, "group/sub", "skills", "main"))
+            .is_err()
+    );
+}
+
+#[test]
+fn build_archive_url_targets_the_gitlab_api_on_the_configured_host() {
+    let repo = gitlab_repo(
+        "gitlab.example.com:8443",
+        "group/subgroup",
+        "skills",
+        "main",
+    );
+    // 项目路径是一段，`/` 编码成 %2F；分支在查询参数里，带 `/` 也不会混进路径
+    assert_eq!(
+        SkillService::build_archive_url(&repo, RepoPlatform::GitLab, "feature/env", false).unwrap(),
+        "https://gitlab.example.com:8443/api/v4/projects/group%2Fsubgroup%2Fskills/repository/archive.zip?sha=feature%2Fenv"
+    );
+    // 分支名允许 `&` `=`，不能让它们变成额外的查询参数
+    assert_eq!(
+        SkillService::build_archive_url(&repo, RepoPlatform::GitLab, "a&ref=b", false).unwrap(),
+        "https://gitlab.example.com:8443/api/v4/projects/group%2Fsubgroup%2Fskills/repository/archive.zip?sha=a%26ref%3Db"
+    );
+    // GitHub 的地址不变
+    assert_eq!(
+        SkillService::build_archive_url(
+            &branch_fallback_repo("main"),
+            RepoPlatform::GitHub,
+            "main",
+            false,
+        )
+        .unwrap(),
+        "https://github.com/acme/skills/archive/refs/heads/main.zip"
+    );
+}
+
+#[tokio::test]
+async fn branch_fallback_walks_gitlab_branches_on_404() {
+    let repo = gitlab_repo("gitlab.com", "group/sub", "skills", "develop");
+    let mut attempted = Vec::new();
+    let result = SkillService::try_repo_branches(&repo, RepoPlatform::GitLab, false, |url| {
+        let found = url.ends_with("?sha=master");
+        attempted.push(url);
+        async move {
+            if found {
+                Ok(())
+            } else {
+                Err(http404_error())
+            }
+        }
+    })
+    .await
+    .map(|((), branch)| branch);
+    assert_eq!(result.unwrap(), "master");
+    let prefix = "https://gitlab.com/api/v4/projects/group%2Fsub%2Fskills/repository/archive.zip";
+    assert_eq!(
+        attempted,
+        [
+            format!("{prefix}?sha=develop"),
+            format!("{prefix}?sha=main"),
+            format!("{prefix}?sha=master"),
+        ]
+    );
+}
+
+#[test]
+fn gitlab_doc_url_round_trips_through_extract_doc_path() {
+    // 分组名恰好叫 blob：只找 `/blob/` 会切在分组路径上
+    let url = SkillService::build_skill_doc_url(
+        RepoPlatform::GitLab,
+        "gitlab.example.com",
+        "blob/tools",
+        "skills",
+        "main",
+        "demo/SKILL.md",
+    )
+    .unwrap();
+    assert_eq!(
+        url,
+        "https://gitlab.example.com/blob/tools/skills/-/blob/main/demo/SKILL.md"
+    );
+    assert_eq!(
+        SkillService::extract_doc_path_from_url(&url).as_deref(),
+        Some("demo/SKILL.md")
+    );
+    assert!(SkillService::build_skill_doc_url(
+        RepoPlatform::GitLab,
+        "gitlab.example.com/evil",
+        "group",
+        "skills",
+        "main",
+        "x"
+    )
+    .is_none());
+}
+
+#[test]
+fn skill_repo_without_host_deserializes_as_github() {
+    // 旧前端、旧 config.json、深链接都不带 host
+    let repo: SkillRepo =
+        serde_json::from_str(r#"{"owner":"o","name":"r","branch":"main","enabled":true}"#).unwrap();
+    assert!(repo.is_github());
+}
+
+#[test]
+fn platform_probe_only_treats_a_version_json_as_gitea() {
+    use RepoPlatform::{GitLab, Gitea};
+    let classify =
+        |status: u16, body: &[u8]| SkillService::classify_platform_probe(status, body, false);
+    // Gitea 与 Forgejo（Codeberg）的真实回答
+    assert_eq!(classify(200, br#"{"version":"1.22.3"}"#), Some(Gitea));
+    assert_eq!(
+        classify(200, br#"{"version":"9.0.3+gitea-1.22.0"}"#),
+        Some(Gitea)
+    );
+    // GitLab 没有这个地址；自建实例前面的网关还可能对任何地址都回 200 的登录页
+    assert_eq!(classify(404, br#"{"error":"404 Not Found"}"#), Some(GitLab));
+    assert_eq!(classify(401, b""), Some(GitLab));
+    assert_eq!(
+        classify(200, b"<!DOCTYPE html><html>Sign in</html>"),
+        Some(GitLab)
+    );
+    assert_eq!(classify(200, br#"{"version":17}"#), Some(GitLab));
+    assert_eq!(classify(200, br#"{"message":"ok"}"#), Some(GitLab));
+    // 没问到就不下结论：限流和服务端错误不能把一个 Gitea 主机记成 GitLab
+    assert_eq!(classify(429, b""), None);
+    assert_eq!(classify(502, br#"{"version":"1.22.3"}"#), None);
+    // 超过读取上限的响应体不解析
+    let mut oversized = br#"{"version":"1","pad":""#.to_vec();
+    oversized.resize(PLATFORM_PROBE_MAX_BODY_BYTES + 1, b'a');
+    oversized.extend_from_slice(br#""}"#);
+    assert_eq!(classify(200, &oversized), Some(GitLab));
+
+    // 带令牌（#9666）：401 只说明令牌被拒，不下结论；令牌有效时照常判
+    let with_token =
+        |status: u16, body: &[u8]| SkillService::classify_platform_probe(status, body, true);
+    assert_eq!(with_token(401, b""), None);
+    assert_eq!(with_token(200, br#"{"version":"1.22.3"}"#), Some(Gitea));
+    assert_eq!(with_token(404, b""), Some(GitLab));
+}
+
+#[tokio::test]
+async fn platform_lookup_never_probes_github_and_reuses_what_it_learned() {
+    let service = SkillService::new();
+    // github.com 不联网直接定；没探过的主机拼文档链接时按 GitLab
+    assert_eq!(
+        service.resolve_platform(GITHUB_HOST, None, 0).await,
+        RepoPlatform::GitHub
+    );
+    assert_eq!(service.known_platform(GITHUB_HOST), RepoPlatform::GitHub);
+    assert_eq!(
+        service.known_platform("git.example.com"),
+        RepoPlatform::GitLab
+    );
+    // 不合法的主机不发请求
+    assert_eq!(
+        service
+            .resolve_platform("git.example.com/evil", None, 0)
+            .await,
+        RepoPlatform::GitLab
+    );
+
+    service
+        .platform_cache
+        .lock_recover()
+        .insert("git.example.com".to_string(), RepoPlatform::Gitea);
+    assert_eq!(
+        service.resolve_platform("git.example.com", None, 0).await,
+        RepoPlatform::Gitea
+    );
+    assert_eq!(
+        service.known_platform("git.example.com"),
+        RepoPlatform::Gitea
+    );
+}
+
+#[test]
+fn build_archive_url_targets_the_gitea_api() {
+    let build = |repo: &SkillRepo, branch: &str| {
+        SkillService::build_archive_url(repo, RepoPlatform::Gitea, branch, false)
+    };
+    let repo = gitlab_repo("git.example.com:3000", "team", "skills", "main");
+    assert_eq!(
+        build(&repo, "main").unwrap(),
+        "https://git.example.com:3000/api/v1/repos/team/skills/archive/main.zip"
+    );
+    // 分支里的 `/` 是路径分隔；`&` `=` 留在路径里，变不成查询参数
+    assert_eq!(
+        build(&repo, "feature/env").unwrap(),
+        "https://git.example.com:3000/api/v1/repos/team/skills/archive/feature/env.zip"
+    );
+    assert_eq!(
+        build(&repo, "a&ref=b").unwrap(),
+        "https://git.example.com:3000/api/v1/repos/team/skills/archive/a&ref=b.zip"
+    );
+    // 点段会被 URL 解析吃掉、把落点挪到别的接口上：出口断言拦住
+    assert!(build(&repo, "../../../../user").is_err());
+    // Gitea 的 owner 只有一段，GitLab 式的嵌套分组不是合法坐标
+    let nested = gitlab_repo("git.example.com", "group/sub", "skills", "main");
+    assert!(build(&nested, "main").is_err());
+    // 主机才是准绳：github.com 不会因为传错平台就去打 Gitea 的接口
+    assert_eq!(
+        build(&branch_fallback_repo("main"), "main").unwrap(),
+        "https://github.com/acme/skills/archive/refs/heads/main.zip"
+    );
+}
+
+#[tokio::test]
+async fn branch_fallback_walks_gitea_branches_on_404() {
+    let repo = gitlab_repo("codeberg.org", "team", "skills", "develop");
+    let mut attempted = Vec::new();
+    let result = SkillService::try_repo_branches(&repo, RepoPlatform::Gitea, false, |url| {
+        let found = url.ends_with("/master.zip");
+        attempted.push(url);
+        async move {
+            if found {
+                Ok(())
+            } else {
+                Err(http404_error())
+            }
+        }
+    })
+    .await
+    .map(|((), branch)| branch);
+    assert_eq!(result.unwrap(), "master");
+    let prefix = "https://codeberg.org/api/v1/repos/team/skills/archive";
+    assert_eq!(
+        attempted,
+        [
+            format!("{prefix}/develop.zip"),
+            format!("{prefix}/main.zip"),
+            format!("{prefix}/master.zip"),
+        ]
+    );
+}
+
+#[test]
+fn gitea_doc_url_round_trips_through_extract_doc_path() {
+    // 仓库里恰好有个 blob 目录：标记要取最靠前的 `/src/branch/`，不是后面的 `/blob/`
+    let url = SkillService::build_skill_doc_url(
+        RepoPlatform::Gitea,
+        "git.example.com:3000",
+        "team",
+        "skills",
+        "main",
+        "tools/blob/demo/SKILL.md",
+    )
+    .unwrap();
+    assert_eq!(
+        url,
+        "https://git.example.com:3000/team/skills/src/branch/main/tools/blob/demo/SKILL.md"
+    );
+    assert_eq!(
+        SkillService::extract_doc_path_from_url(&url).as_deref(),
+        Some("tools/blob/demo/SKILL.md")
+    );
+    // 标记按位置认，不在整条地址里搜：GitHub 仓库里有 src/branch 目录、
+    // 仓库名或 owner 恰好叫 tree / blob，都不能切错
+    for (url, expected) in [
+        (
+            "https://github.com/o/r/blob/main/src/branch/demo/SKILL.md",
+            "src/branch/demo/SKILL.md",
+        ),
+        (
+            "https://github.com/acme/tree/blob/main/tools/demo/SKILL.md",
+            "tools/demo/SKILL.md",
+        ),
+        (
+            "https://github.com/blob/tree/tree/main/demo/SKILL.md",
+            "demo/SKILL.md",
+        ),
+        (
+            "https://git.example.com/team/blob/src/branch/main/demo/SKILL.md",
+            "demo/SKILL.md",
+        ),
+        // 不带 `/-/` 的老式 GitLab 链接仍按原来的搜法
+        (
+            "https://gitlab.example.com/group/sub/skills/blob/main/demo/SKILL.md",
+            "demo/SKILL.md",
+        ),
+    ] {
+        assert_eq!(
+            SkillService::extract_doc_path_from_url(url).as_deref(),
+            Some(expected),
+            "{url}"
+        );
+    }
+    assert_eq!(
+        SkillService::extract_doc_path_from_url("https://github.com/o/r"),
+        None
+    );
+}
+
+#[test]
+fn doc_url_platform_falls_back_to_the_shape_of_the_discovered_link() {
+    let skill = |host: &str, readme_url: &str| DiscoverableSkill {
+        key: "team/skills:demo".to_string(),
+        name: "demo".to_string(),
+        description: String::new(),
+        directory: "demo".to_string(),
+        readme_url: Some(readme_url.to_string()),
+        repo_host: host.to_string(),
+        repo_owner: "team".to_string(),
+        repo_name: "skills".to_string(),
+        repo_branch: "main".to_string(),
+    };
+    let gitea_link = "https://git.example.com/team/skills/src/branch/main/demo/SKILL.md";
+    let gitlab_link = "https://git.example.com/team/skills/-/blob/main/demo/SKILL.md";
+    let service = SkillService::new();
+
+    // 重启后还没探测过：安装跳过下载时，按发现阶段的链接形状定
+    assert_eq!(
+        service.platform_for_doc_url(&skill("git.example.com", gitea_link)),
+        RepoPlatform::Gitea
+    );
+    assert_eq!(
+        service.platform_for_doc_url(&skill("git.example.com", gitlab_link)),
+        RepoPlatform::GitLab
+    );
+    // 链接指向别的仓库或别的主机，不算数
+    assert_eq!(
+        service.platform_for_doc_url(&skill(
+            "git.example.com",
+            "https://git.example.com/other/skills/src/branch/main/demo/SKILL.md"
+        )),
+        RepoPlatform::GitLab
+    );
+    assert_eq!(
+        service.platform_for_doc_url(&skill(
+            GITHUB_HOST,
+            "https://github.com/team/skills/src/branch/main/demo/SKILL.md"
+        )),
+        RepoPlatform::GitHub
+    );
+    // 探测过的以探测结果为准
+    service
+        .platform_cache
+        .lock_recover()
+        .insert("git.example.com".to_string(), RepoPlatform::GitLab);
+    assert_eq!(
+        service.platform_for_doc_url(&skill("git.example.com", gitea_link)),
+        RepoPlatform::GitLab
+    );
+}
+
+#[test]
+fn authenticated_github_downloads_go_through_the_api_zipball() {
+    let repo = branch_fallback_repo("main");
+    assert_eq!(
+        SkillService::build_archive_url(&repo, RepoPlatform::GitHub, "feature/x", true).unwrap(),
+        "https://api.github.com/repos/acme/skills/zipball/refs/heads/feature/x"
+    );
+    // GitLab、Gitea 带不带令牌都是同一个 API 地址
+    let gitlab = gitlab_repo("gitlab.example.com", "group", "skills", "main");
+    assert_eq!(
+        SkillService::build_archive_url(&gitlab, RepoPlatform::GitLab, "main", true).unwrap(),
+        SkillService::build_archive_url(&gitlab, RepoPlatform::GitLab, "main", false).unwrap(),
+    );
+
+    let ok = "https://api.github.com/repos/acme/skills/zipball/refs/heads/main";
+    assert!(SkillService::assert_github_api_archive_url(ok, "acme", "skills").is_ok());
+    for bad in [
+        "http://api.github.com/repos/acme/skills/zipball/main",
+        "https://github.com/repos/acme/skills/zipball/main",
+        "https://api.github.com:8443/repos/acme/skills/zipball/main",
+        "https://evil@api.github.com/repos/acme/skills/zipball/main",
+        "https://api.github.com/repos/acme/other/zipball/main",
+        "https://api.github.com/repos/acme/skills/tarball/main",
+        "https://api.github.com/repos/acme/skills/zipball/main?x=1",
+        // 不带 refs/heads/ 的会命中同名 tag
+        "https://api.github.com/repos/acme/skills/zipball/main",
+    ] {
+        assert!(
+            SkillService::assert_github_api_archive_url(bad, "acme", "skills").is_err(),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn download_failure_hints_separate_missing_tokens_from_rejected_ones() {
+    let hint = SkillService::download_failure_hint;
+    // 不带令牌：404 提示私有仓库要设令牌，GitHub 的 403 仍按限流说
+    assert_eq!(hint("404", false, true), "http404");
+    assert_eq!(hint("404", false, false), "http404");
+    assert_eq!(hint("403", false, true), "http403");
+    assert_eq!(hint("403", false, false), "httpAuthRequired");
+    assert_eq!(hint("401", false, false), "httpAuthRequired");
+    // 带了令牌：问题在令牌
+    assert_eq!(hint("401", true, false), "http401Token");
+    assert_eq!(hint("403", true, true), "http403Token");
+    assert_eq!(hint("404", true, false), "http404Token");
+    assert_eq!(hint("429", true, true), "http429");
+    assert_eq!(hint("500", false, true), "checkNetwork");
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn set_and_delete_repo_token_reprobe_the_platform() {
+    let _home = temp_home();
+    let dir = tempfile::tempdir().unwrap();
+    let (store, secrets) = crate::services::skill_repo_tokens::tests::memory_store(dir.path());
+    let service = SkillService::new().with_repo_tokens(store);
+    service
+        .platform_cache
+        .lock_recover()
+        .insert("git.example.com".into(), RepoPlatform::GitLab);
+    let cached = |host: &str| (host.to_string(), "o".into(), "n".into(), "main".into());
+    for host in ["git.example.com", "other.example.com"] {
+        service.discovery_cache.lock_recover().insert(
+            cached(host),
+            CachedRepoDiscovery {
+                fetched_at: Some(Instant::now()),
+                commit_sha: Some("a".repeat(40)),
+                resolved_branch: "main".to_string(),
+                skills: Vec::new(),
+            },
+        );
+    }
+    // 匿名探测还在途中时保存了令牌
+    let stale_epoch = service.credential_epoch.load(Ordering::SeqCst);
+
+    let host = service
+        .set_repo_token("Git.Example.com", "tok_123")
+        .unwrap();
+    assert_eq!(host, "git.example.com");
+    assert!(!service.platform_cache.lock_recover().contains_key(&host));
+    // 这台主机的发现缓存作废，别的主机不动
+    {
+        let discovery = service.discovery_cache.lock_recover();
+        assert!(!discovery.contains_key(&cached("git.example.com")));
+        assert!(discovery.contains_key(&cached("other.example.com")));
+    }
+    // 按旧身份得出的探测结论不入缓存，新的照常记
+    service.remember_platform(&host, RepoPlatform::GitLab, stale_epoch);
+    assert!(!service.platform_cache.lock_recover().contains_key(&host));
+    let epoch = service.credential_epoch.load(Ordering::SeqCst);
+    service.remember_platform(&host, RepoPlatform::Gitea, epoch);
+    assert_eq!(
+        service.platform_cache.lock_recover().get(&host).copied(),
+        Some(RepoPlatform::Gitea)
+    );
+    assert_eq!(
+        service.repo_token(&host).await.unwrap().as_deref(),
+        Some("tok_123")
+    );
+    assert_eq!(service.repo_token("github.com").await.unwrap(), None);
+    assert_eq!(
+        service.repo_token_list().unwrap().hosts,
+        vec!["git.example.com".to_string()]
+    );
+
+    service
+        .platform_cache
+        .lock_recover()
+        .insert(host.clone(), RepoPlatform::Gitea);
+    service.delete_repo_token(&host).unwrap();
+    assert!(!service.platform_cache.lock_recover().contains_key(&host));
+    assert_eq!(service.repo_token(&host).await.unwrap(), None);
+    assert!(secrets.entries.lock_recover().is_empty());
+}
+
+fn pkt_line(payload: &[u8]) -> Vec<u8> {
+    let mut out = format!("{:04x}", payload.len() + 4).into_bytes();
+    out.extend_from_slice(payload);
+    out
+}
+
+#[test]
+fn parse_git_info_refs_resolves_head_symref_and_stops_before_tags() {
+    use super::repo::GitRefParseOutcome;
+
+    let sha_main = "1111111111111111111111111111111111111111";
+    let sha_master = "2222222222222222222222222222222222222222";
+    let sha_dev = "3333333333333333333333333333333333333333";
+
+    let mut payload = Vec::new();
+    payload.extend_from_slice(&pkt_line(b"# service=git-upload-pack\n"));
+    payload.extend_from_slice(b"0000");
+    payload.extend_from_slice(&pkt_line(
+        format!("{sha_master} HEAD\0multi_ack symref=HEAD:refs/heads/master agent=git/2.40\n")
+            .as_bytes(),
+    ));
+    payload.extend_from_slice(&pkt_line(format!("{sha_dev} refs/heads/dev\n").as_bytes()));
+    payload.extend_from_slice(&pkt_line(
+        format!("{sha_master} refs/heads/master\n").as_bytes(),
+    ));
+    // 越过 refs/heads/ 即应提前结束，无需读完后续 pull/tags
+    payload.extend_from_slice(&pkt_line(
+        format!("{sha_main} refs/pull/1/head\n").as_bytes(),
+    ));
+    payload.extend_from_slice(&pkt_line(b"not-reached-after-pull"));
+
+    // HEAD / 空串直接取 symref 默认分支，首行即可命中并标记 from_head_symref = true
+    assert_eq!(
+        SkillService::parse_git_info_refs(&payload, "HEAD", false),
+        GitRefParseOutcome::Complete(Some(ProbedGitRef {
+            branch: "master".to_string(),
+            commit_sha: sha_master.to_string(),
+            from_head_symref: true,
+        }))
+    );
+    assert_eq!(
+        SkillService::parse_git_info_refs(&payload, "", false),
+        GitRefParseOutcome::Complete(Some(ProbedGitRef {
+            branch: "master".to_string(),
+            commit_sha: sha_master.to_string(),
+            from_head_symref: true,
+        }))
+    );
+    // 显式分支命中即停
+    assert_eq!(
+        SkillService::parse_git_info_refs(&payload, "dev", false),
+        GitRefParseOutcome::Complete(Some(ProbedGitRef {
+            branch: "dev".to_string(),
+            commit_sha: sha_dev.to_string(),
+            from_head_symref: false,
+        }))
+    );
+    // 配置 main 但仓库只有 master：越过 refs/heads/ 后回退到 master，不必等到 eof
+    assert_eq!(
+        SkillService::parse_git_info_refs(&payload, "main", false),
+        GitRefParseOutcome::Complete(Some(ProbedGitRef {
+            branch: "master".to_string(),
+            commit_sha: sha_master.to_string(),
+            from_head_symref: false,
+        }))
+    );
+    // 非法 pkt-line（如 HTML 登录页）立判 Invalid
+    assert_eq!(
+        SkillService::parse_git_info_refs(b"<!DOCTYPE html>", "main", true),
+        GitRefParseOutcome::Invalid
+    );
+    // 未读到 refs/heads/ 结束且未到 eof 时继续等下一块（即便落在完整 pkt-line 边界，
+    // 用于 512 KiB 上限截断时返回 NeedMore 触发回退而非误判 EOF）
+    let mut partial = pkt_line(b"# service=git-upload-pack\n");
+    partial.extend_from_slice(b"0000");
+    partial.extend_from_slice(&pkt_line(
+        format!("{sha_master} refs/heads/master\n").as_bytes(),
+    ));
+    assert_eq!(
+        SkillService::parse_git_info_refs(&partial, "main", false),
+        GitRefParseOutcome::NeedMore
+    );
+
+    // 显式分支（非哨兵 HEAD/空串）在无 main/master 时不得回退到 HEAD symref，
+    // 保持与 try_repo_branches / countRepoSkills 一致
+    let mut develop_only = pkt_line(b"# service=git-upload-pack\n");
+    develop_only.extend_from_slice(b"0000");
+    develop_only.extend_from_slice(&pkt_line(
+        format!("{sha_dev} HEAD\0symref=HEAD:refs/heads/develop\n").as_bytes(),
+    ));
+    develop_only.extend_from_slice(&pkt_line(
+        format!("{sha_dev} refs/heads/develop\n").as_bytes(),
+    ));
+    assert_eq!(
+        SkillService::parse_git_info_refs(&develop_only, "main", true),
+        GitRefParseOutcome::Complete(None)
+    );
+    assert_eq!(
+        SkillService::parse_git_info_refs(&develop_only, "HEAD", true),
+        GitRefParseOutcome::Complete(Some(ProbedGitRef {
+            branch: "develop".to_string(),
+            commit_sha: sha_dev.to_string(),
+            from_head_symref: true,
+        }))
+    );
+}
+
+#[test]
+fn build_git_info_refs_and_commit_archive_urls_validate_host_and_sha() {
+    let sha = "1111111111111111111111111111111111111111";
+    let gh = branch_fallback_repo("HEAD");
+    assert_eq!(
+        SkillService::build_git_info_refs_url(&gh).unwrap(),
+        "https://github.com/acme/skills.git/info/refs?service=git-upload-pack"
+    );
+    assert_eq!(
+        SkillService::build_commit_archive_url(&gh, RepoPlatform::GitHub, sha, false).unwrap(),
+        format!("https://github.com/acme/skills/archive/{sha}.zip")
+    );
+    assert_eq!(
+        SkillService::build_commit_archive_url(&gh, RepoPlatform::GitHub, sha, true).unwrap(),
+        format!("https://api.github.com/repos/acme/skills/zipball/{sha}")
+    );
+    assert!(
+        SkillService::build_commit_archive_url(&gh, RepoPlatform::GitHub, "not-a-sha", false)
+            .is_err()
+    );
+
+    let gitlab = gitlab_repo("gitlab.example.com:8443", "group/sub", "skills", "main");
+    assert_eq!(
+        SkillService::build_git_info_refs_url(&gitlab).unwrap(),
+        "https://gitlab.example.com:8443/group/sub/skills.git/info/refs?service=git-upload-pack"
+    );
+    assert_eq!(
+        SkillService::build_commit_archive_url(&gitlab, RepoPlatform::GitLab, sha, false).unwrap(),
+        format!("https://gitlab.example.com:8443/api/v4/projects/group%2Fsub%2Fskills/repository/archive.zip?sha={sha}")
+    );
+    assert!(SkillService::build_git_info_refs_url(&repo("bad owner!", "skills", true)).is_err());
+}
+
+#[test]
+fn scan_skills_from_archive_reads_only_skill_md_and_respects_nesting_and_symlinks() {
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+
+    let mut buf = Vec::new();
+    {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
+        let opts = SimpleFileOptions::default();
+
+        zip.start_file("repo-main/README.md", opts).unwrap();
+        zip.write_all(b"ignored").unwrap();
+
+        // 正常技能
+        zip.start_file("repo-main/skills/alpha/SKILL.md", opts)
+            .unwrap();
+        zip.write_all(b"---\nname: Alpha\ndescription: top\n---\n")
+            .unwrap();
+        // 父目录已有 SKILL.md，子目录里的 SKILL.md 必须被忽略（与 scan_dir_recursive 一致）
+        zip.start_file("repo-main/skills/alpha/nested/SKILL.md", opts)
+            .unwrap();
+        zip.write_all(b"---\nname: Nested\n---\n").unwrap();
+        // 同安装名更深路径会被 keep_one_per_install_name 去重
+        zip.start_file("repo-main/plugins/p/skills/alpha/SKILL.md", opts)
+            .unwrap();
+        zip.write_all(b"---\nname: Alpha Dup\n---\n").unwrap();
+        // 越界条目必须跳过
+        zip.start_file("repo-main/../evil/SKILL.md", opts).unwrap();
+        zip.write_all(b"---\nname: Evil\n---\n").unwrap();
+        // 指向归档内文件的 symlink SKILL.md
+        zip.add_symlink(
+            "repo-main/skills/linked/SKILL.md",
+            "../alpha/SKILL.md",
+            opts,
+        )
+        .unwrap();
+        // 指向技能目录的 symlink（不同安装名），必须照常发现
+        zip.add_symlink("repo-main/skills/dir-alias", "alpha", opts)
+            .unwrap();
+        // 包含自身的目录 symlink 与越出归档根的 symlink 必须跳过
+        zip.add_symlink("repo-main/skills/loop", "..", opts)
+            .unwrap();
+        zip.add_symlink(
+            "repo-main/skills/escape/SKILL.md",
+            "../../../etc/passwd",
+            opts,
+        )
+        .unwrap();
+
+        zip.finish().unwrap();
+    }
+
+    let r = branch_fallback_repo("main");
+    let skills =
+        SkillService::scan_skills_from_archive(std::io::Cursor::new(buf), &r, RepoPlatform::GitHub)
+            .expect("scan archive");
+
+    let dirs: Vec<&str> = skills.iter().map(|s| s.directory.as_str()).collect();
+    assert_eq!(
+        dirs,
+        vec!["skills/alpha", "skills/dir-alias", "skills/linked"]
+    );
+    assert_eq!(skills[0].name, "Alpha");
+    assert_eq!(
+        skills[0].readme_url.as_deref(),
+        Some("https://github.com/acme/skills/blob/main/skills/alpha/SKILL.md")
+    );
+    assert_eq!(
+        skills[1].readme_url.as_deref(),
+        Some("https://github.com/acme/skills/blob/main/skills/dir-alias/SKILL.md")
+    );
+    assert_eq!(skills[2].name, "Alpha");
+}
+
+#[test]
+fn scan_skills_from_archive_preserves_chained_file_and_directory_links() {
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+
+    let mut buf = Vec::new();
+    {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
+        let opts = SimpleFileOptions::default();
+        zip.start_file("repo-main/docs/template.md", opts).unwrap();
+        zip.write_all(b"---\nname: Shared\ndescription: linked\n---\n")
+            .unwrap();
+        zip.start_file("repo-main/skills/base/script.py", opts)
+            .unwrap();
+        zip.write_all(b"pass\n").unwrap();
+        zip.add_symlink("repo-main/docs/shared.md", "template.md", opts)
+            .unwrap();
+        zip.add_symlink(
+            "repo-main/skills/base/SKILL.md",
+            "../../docs/shared.md",
+            opts,
+        )
+        .unwrap();
+        zip.add_symlink("repo-main/skills/alias", "base", opts)
+            .unwrap();
+        zip.add_symlink("repo-main/skills/another", "alias", opts)
+            .unwrap();
+        zip.finish().unwrap();
+    }
+
+    let repo = branch_fallback_repo("main");
+    let skills = SkillService::scan_skills_from_archive(
+        std::io::Cursor::new(&buf),
+        &repo,
+        RepoPlatform::GitHub,
+    )
+    .unwrap();
+    let dirs: Vec<_> = skills
+        .iter()
+        .map(|skill| skill.directory.as_str())
+        .collect();
+    assert_eq!(dirs, ["skills/alias", "skills/another", "skills/base"]);
+    assert!(skills.iter().all(|skill| skill.name == "Shared"));
+
+    // 与安装时实际解压并物化链接的结果对照，避免发现列表遗漏可安装的技能。
+    let unpacked = tempfile::tempdir().unwrap();
+    SkillService::extract_repo_archive(
+        SkillService::open_downloaded_archive(std::io::Cursor::new(&buf)).unwrap(),
+        unpacked.path(),
+    )
+    .unwrap();
+    let mut extracted = Vec::new();
+    SkillService::new()
+        .scan_dir_recursive(unpacked.path(), unpacked.path(), &repo, &mut extracted)
+        .unwrap();
+    SkillService::keep_one_per_install_name(&mut extracted);
+    assert_eq!(
+        dirs,
+        extracted
+            .iter()
+            .map(|skill| skill.directory.as_str())
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn scan_skills_from_archive_skips_link_cycles_without_losing_valid_skills() {
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+
+    let mut buf = Vec::new();
+    {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
+        let opts = SimpleFileOptions::default();
+        zip.start_file("repo-main/a/valid/SKILL.md", opts).unwrap();
+        zip.write_all(b"---\nname: Valid\n---\n").unwrap();
+        zip.add_symlink("repo-main/b/back", "../a", opts).unwrap();
+        zip.add_symlink("repo-main/a/forward", "../b", opts)
+            .unwrap();
+        zip.add_symlink("repo-main/cycle/SKILL.md", "loop.md", opts)
+            .unwrap();
+        zip.add_symlink("repo-main/cycle/loop.md", "SKILL.md", opts)
+            .unwrap();
+        zip.add_symlink("repo-main/escape/SKILL.md", "../outside.md", opts)
+            .unwrap();
+        zip.add_symlink("repo-main/outside.md", "../secret.md", opts)
+            .unwrap();
+        zip.finish().unwrap();
+    }
+    let skills = SkillService::scan_skills_from_archive(
+        std::io::Cursor::new(buf),
+        &branch_fallback_repo("main"),
+        RepoPlatform::GitHub,
+    )
+    .unwrap();
+    assert_eq!(skills.len(), 1);
+    assert_eq!(skills[0].directory, "a/valid");
+}
+
+#[test]
+fn scan_skills_from_archive_bounds_metadata_expanded_through_aliases() {
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+
+    let mut buf = Vec::new();
+    {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
+        let opts = SimpleFileOptions::default();
+        zip.start_file("repo-main/base/SKILL.md", opts).unwrap();
+        zip.write_all(
+            format!(
+                "---\nname: Base\ndescription: {}\n---\n",
+                "x".repeat(100 * 1024)
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+        for i in 0..90 {
+            zip.add_symlink(format!("repo-main/alias{i}"), "base", opts)
+                .unwrap();
+        }
+        zip.finish().unwrap();
+    }
+    let error = SkillService::scan_skills_from_archive(
+        std::io::Cursor::new(buf),
+        &branch_fallback_repo("main"),
+        RepoPlatform::GitHub,
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("ARCHIVE_TOO_LARGE"));
+}
+
+#[test]
+fn scan_skills_from_archive_enforces_cumulative_metadata_budget() {
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+
+    // 单份 description 约 100 KiB，重复 90 份超过 8 MiB 元数据预算但仍远小于单文件与总解压上限
+    let desc = "x".repeat(100 * 1024);
+    let body = format!("---\nname: big\ndescription: {desc}\n---\n");
+    let mut buf = Vec::new();
+    {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
+        let opts = SimpleFileOptions::default();
+        for i in 0..90 {
+            zip.start_file(format!("repo-main/skills/s{i}/SKILL.md"), opts)
+                .unwrap();
+            zip.write_all(body.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    let r = branch_fallback_repo("main");
+    let err =
+        SkillService::scan_skills_from_archive(std::io::Cursor::new(buf), &r, RepoPlatform::GitHub)
+            .unwrap_err();
+    assert!(
+        err.to_string().contains("ARCHIVE_TOO_LARGE"),
+        "expected ARCHIVE_TOO_LARGE, got: {err}"
+    );
+}
+
+#[tokio::test]
+async fn persist_resolved_branch_guards_host_branch_and_symref_provenance() {
+    let remote = tempfile::tempdir().expect("remote repo");
+    write_skill(&remote.path().join("pdf"), "pdf");
+    let db = Database::memory().expect("memory db");
+    let orig = SkillRepo {
+        host: "old.example.com".to_string(),
+        owner: "team".to_string(),
+        name: "skills".to_string(),
+        branch: "HEAD".to_string(),
+        enabled: true,
+    };
+    db.save_skill_repo(&orig).unwrap();
+
+    // 1. 仅走本地回退（非 symref）时不永久改写 HEAD
+    let service = SkillService {
+        repo_fixture: Some(remote.path().to_path_buf()),
+        ..SkillService::new()
+    };
+    let report = service
+        .discover_available_for_db(&db, false)
+        .await
+        .expect("discover for db");
+    assert_eq!(report.skills.len(), 1);
+    assert_eq!(db.get_skill_repos().unwrap()[0].branch, "HEAD");
+
+    // 2. 同名仓库已被替换到另一主机时，旧主机的 symref 解析结果不得改写新主机
+    let replaced = SkillRepo {
+        host: "new.example.com".to_string(),
+        ..orig.clone()
+    };
+    db.save_skill_repo(&replaced).unwrap();
+    SkillService::persist_resolved_branch(&db, &orig, "old-default");
+    let current = &db.get_skill_repos().unwrap()[0];
+    assert_eq!(current.host, "new.example.com");
+    assert_eq!(current.branch, "HEAD");
+
+    // 3. 主机、原始哨兵分支与启用状态一致时，回写成功
+    SkillService::persist_resolved_branch(&db, &replaced, "develop");
+    assert_eq!(db.get_skill_repos().unwrap()[0].branch, "develop");
+}
+
+#[test]
+#[serial_test::serial]
+fn discovery_disk_cache_round_trips_and_scrubs_on_token_change() {
+    let _home = temp_home();
+    let target = gitlab_repo("git.example.com", "team", "skills", "main");
+    let other = branch_fallback_repo("main");
+    let sample_skill = DiscoverableSkill {
+        key: "team/skills:demo".to_string(),
+        name: "demo".to_string(),
+        description: "desc".to_string(),
+        directory: "demo".to_string(),
+        readme_url: None,
+        repo_host: "git.example.com".to_string(),
+        repo_owner: "team".to_string(),
+        repo_name: "skills".to_string(),
+        repo_branch: "main".to_string(),
+    };
+
+    let writer = SkillService::new();
+    let epoch = writer.credential_epoch.load(Ordering::SeqCst);
+    writer.store_discovery_cache(
+        &target,
+        Instant::now(),
+        epoch,
+        Some("a".repeat(40)),
+        "main".to_string(),
+        vec![sample_skill.clone()],
+        true,
+        false,
+    );
+    writer.store_discovery_cache(
+        &other,
+        Instant::now(),
+        epoch,
+        Some("b".repeat(40)),
+        "main".to_string(),
+        Vec::new(),
+        true,
+        false,
+    );
+
+    // 模拟重启：新实例从磁盘载入缓存，commit_sha 与技能列表保留
+    let reader = SkillService::new();
+    reader.ensure_discovery_cache_loaded();
+    {
+        let cache = reader.discovery_cache.lock_recover();
+        let loaded = cache
+            .get(&SkillService::discovery_cache_key(&target))
+            .expect("persisted entry");
+        assert_eq!(loaded.commit_sha.as_deref(), Some("a".repeat(40).as_str()));
+        assert_eq!(loaded.skills.len(), 1);
+        assert_eq!(loaded.skills[0].name, "demo");
+    }
+
+    // 旧扫描版本可能遗漏链接技能；即使远端 SHA 未变，下次发现也必须重新扫描。
+    let path = SkillService::discovery_cache_path();
+    let mut entries: Vec<serde_json::Value> =
+        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    for entry in &mut entries {
+        entry.as_object_mut().unwrap().remove("scan_version");
+    }
+    fs::write(&path, serde_json::to_vec(&entries).unwrap()).unwrap();
+    let reader = SkillService::new();
+    reader.ensure_discovery_cache_loaded();
+    assert!(reader
+        .discovery_cache
+        .lock_recover()
+        .values()
+        .all(|entry| entry.commit_sha.is_none()));
+
+    // 旧版缓存仍须参与令牌清理，不能因版本失效而将私有元数据遗留在磁盘。
+    reader.forget_platform("git.example.com");
+    let after = SkillService::new();
+    after.ensure_discovery_cache_loaded();
+    let cache = after.discovery_cache.lock_recover();
+    assert!(!cache.contains_key(&SkillService::discovery_cache_key(&target)));
+    assert!(cache.contains_key(&SkillService::discovery_cache_key(&other)));
+}
+
+/// Web 版：添加仓库时主机名统一成小写再校验入库（上游 `add_skill_repo` 命令里做）。
+#[test]
+fn add_skill_repo_lowercases_host_and_rejects_bad_coordinates() {
+    let db = Arc::new(Database::memory().expect("memory db"));
+    let state = crate::store::AppState::new(Arc::clone(&db));
+    let mut gitlab = gitlab_repo(" GitLab.Example.com:8443 ", "group/sub", "skills", "main");
+    assert!(crate::commands::add_skill_repo_internal(&state, gitlab.clone()).unwrap());
+    let repos = db.get_skill_repos().unwrap();
+    assert_eq!(repos[0].host, "gitlab.example.com:8443");
+    assert_eq!(repos[0].owner, "group/sub");
+
+    gitlab.host = "gitlab.example.com/evil".to_string();
+    assert!(crate::commands::add_skill_repo_internal(&state, gitlab).is_err());
+    assert_eq!(db.get_skill_repos().unwrap().len(), 1);
 }

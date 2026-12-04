@@ -117,27 +117,30 @@ impl SkillService {
         let mut updates = Vec::new();
         let mut failures = Vec::new();
 
-        // 按 (owner, name, branch) 分组
-        let mut repo_groups: HashMap<(String, String, String), Vec<InstalledSkill>> =
-            HashMap::new();
+        // 按 (host, owner, name, branch) 分组
+        let mut repo_groups: HashMap<RepoCacheKey, Vec<InstalledSkill>> = HashMap::new();
 
         for skill in skills.into_values() {
-            let (owner, name, branch) =
-                match (&skill.repo_owner, &skill.repo_name, &skill.repo_branch) {
-                    (Some(o), Some(n), Some(b)) => (o.clone(), n.clone(), b.clone()),
-                    (Some(o), Some(n), None) => (o.clone(), n.clone(), "main".to_string()),
-                    _ => continue,
-                };
+            let (owner, name) = match (&skill.repo_owner, &skill.repo_name) {
+                (Some(o), Some(n)) => (o.clone(), n.clone()),
+                _ => continue,
+            };
+            let host = skill.repo_host.clone().unwrap_or_else(default_repo_host);
+            let branch = skill
+                .repo_branch
+                .clone()
+                .unwrap_or_else(|| "main".to_string());
             repo_groups
-                .entry((owner, name, branch))
+                .entry((host, owner, name, branch))
                 .or_default()
                 .push(skill);
         }
 
         let ssot_dir = Self::get_ssot_dir()?;
 
-        for ((owner, name, branch), group_skills) in &repo_groups {
+        for ((host, owner, name, branch), group_skills) in &repo_groups {
             let repo = SkillRepo {
+                host: host.clone(),
                 owner: owner.clone(),
                 name: name.clone(),
                 branch: branch.clone(),
@@ -279,7 +282,9 @@ impl SkillService {
             _ => return Err(anyhow!("Cannot update local skill: {skill_id}")),
         };
 
+        let host = skill.repo_host.clone().unwrap_or_else(default_repo_host);
         let repo = SkillRepo {
+            host: host.clone(),
             owner: owner.clone(),
             name: name.clone(),
             branch: branch.clone(),
@@ -329,6 +334,7 @@ impl SkillService {
             .get_installed_skill(&skill.id)?
             .ok_or_else(|| anyhow!("Skill was uninstalled while update was downloading"))?;
         if current_skill.directory != skill.directory
+            || current_skill.repo_host != skill.repo_host
             || current_skill.repo_owner != skill.repo_owner
             || current_skill.repo_name != skill.repo_name
             || current_skill.repo_branch != skill.repo_branch
@@ -356,18 +362,21 @@ impl SkillService {
             skill.readme_url.as_deref(),
             &skill.directory,
         );
-        let readme_url = Some(Self::build_skill_doc_url(
+        let readme_url = Self::build_skill_doc_url(
+            self.known_platform(&host),
+            &host,
             &owner,
             &name,
             &used_branch,
             &doc_path,
-        ));
+        );
 
         let updated_skill = InstalledSkill {
             id: skill.id.clone(),
             name: new_name,
             description: new_description,
             directory: skill.directory.clone(),
+            repo_host: skill.repo_host.clone(),
             repo_owner: skill.repo_owner.clone(),
             repo_name: skill.repo_name.clone(),
             repo_branch: Some(used_branch),

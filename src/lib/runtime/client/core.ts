@@ -231,6 +231,9 @@ import {
   downloadWebdavSync,
   listWebDailyMemoryFiles,
   removeWebSkillRepo,
+  getWebSkillRepoTokens,
+  setWebSkillRepoToken,
+  deleteWebSkillRepoToken,
   removeWebCustomEndpoint,
   removeWebProviderFromLiveConfig,
   addWebProviderToLiveConfig,
@@ -1010,6 +1013,15 @@ export async function invoke<T>(
         args?.owner as string,
         args?.name as string,
       )) as T;
+    case "get_skill_repo_tokens":
+      return (await getWebSkillRepoTokens()) as T;
+    case "set_skill_repo_token":
+      return (await setWebSkillRepoToken(
+        args?.host as string,
+        args?.token as string,
+      )) as T;
+    case "delete_skill_repo_token":
+      return (await deleteWebSkillRepoToken(args?.host as string)) as T;
     case "delete_skill_backup":
       return (await deleteWebSkillBackup(args?.backupId as string)) as T;
     case "install_skills_from_archives":

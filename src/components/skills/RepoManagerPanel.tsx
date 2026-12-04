@@ -19,6 +19,18 @@ import type {
 } from "@/lib/api/skills";
 import { skillErrorReason } from "@/lib/errors/skillErrorParser";
 import { repoFailureKey } from "./repoFailures";
+import {
+  RepoTokenSection,
+  type RepoTokenSectionProps,
+} from "./RepoTokenSection";
+import {
+  GITHUB_HOST,
+  isInsecureRepoUrl,
+  parseRepoUrl,
+  repoWebUrl,
+} from "./repoUrl";
+
+export { parseRepoUrl };
 
 interface RepoManagerPanelProps {
   repos: SkillRepo[];
@@ -29,6 +41,8 @@ interface RepoManagerPanelProps {
   onRemove: (owner: string, name: string) => Promise<void>;
   /** 勾掉 = 停用（不参与发现），不删除 */
   onToggle?: (repo: SkillRepo, enabled: boolean) => Promise<void>;
+  /** 访问令牌区（读私有仓库用）；不传就不显示 */
+  tokens?: Omit<RepoTokenSectionProps, "knownHosts">;
   onClose: () => void;
 }
 
@@ -48,15 +62,49 @@ function resolvableBranches(branch: string | undefined): string[] {
   return branches;
 }
 
-/** 这个仓库（含分支）在发现结果里有几个 Skill */
+function isDefaultBranchSentinel(branch: string | undefined): boolean {
+  const trimmed = branch?.trim() ?? "";
+  return !trimmed || trimmed.toUpperCase() === "HEAD";
+}
+
+function sameRepoOrigin(skill: DiscoverableSkill, repo: SkillRepo): boolean {
+  return (
+    (skill.repoHost || GITHUB_HOST) === (repo.host || GITHUB_HOST) &&
+    skill.repoOwner === repo.owner &&
+    skill.repoName === repo.name
+  );
+}
+
+/**
+ * 这个仓库（含分支、主机）在发现结果里有几个 Skill。分支是哨兵值（HEAD / 空串）时，
+ * 后端会按远端默认分支解析（不一定是 main / master），所以不按分支过滤。
+ */
 export function countRepoSkills(skills: DiscoverableSkill[], repo: SkillRepo) {
+  if (isDefaultBranchSentinel(repo.branch)) {
+    return skills.filter((skill) => sameRepoOrigin(skill, repo)).length;
+  }
   const branches = resolvableBranches(repo.branch);
   return skills.filter(
     (skill) =>
-      skill.repoOwner === repo.owner &&
-      skill.repoName === repo.name &&
+      sameRepoOrigin(skill, repo) &&
       branches.includes(skill.repoBranch || "main"),
   ).length;
+}
+
+/** 展示用分支名：存量哨兵值 HEAD / 空串优先显示发现结果里的真实分支。 */
+export function displayRepoBranch(
+  skills: DiscoverableSkill[],
+  repo: SkillRepo,
+): string {
+  const configured = repo.branch?.trim();
+  if (configured && configured.toUpperCase() !== "HEAD") return configured;
+  const resolved = skills.find(
+    (skill) =>
+      sameRepoOrigin(skill, repo) &&
+      skill.repoBranch &&
+      skill.repoBranch.toUpperCase() !== "HEAD",
+  )?.repoBranch;
+  return resolved || "main";
 }
 
 export function RepoManagerPanel({
@@ -66,9 +114,13 @@ export function RepoManagerPanel({
   onAdd,
   onRemove,
   onToggle,
+  tokens,
   onClose,
 }: RepoManagerPanelProps) {
   const { t } = useTranslation();
+  const knownHosts = [
+    ...new Set(repos.map((repo) => repo.host || GITHUB_HOST)),
+  ];
   const failureByRepo = new Map(
     failures.map((failure) => [repoFailureKey(failure), failure]),
   );
@@ -98,24 +150,12 @@ export function RepoManagerPanel({
     );
   };
 
-  const parseRepoUrl = (
-    url: string,
-  ): { owner: string; name: string } | null => {
-    let cleaned = url.trim();
-    cleaned = cleaned.replace(/^https?:\/\/github\.com\//, "");
-    cleaned = cleaned.replace(/\.git$/, "");
-
-    const parts = cleaned.split("/");
-    if (parts.length === 2 && parts[0] && parts[1]) {
-      return { owner: parts[0], name: parts[1] };
-    }
-
-    return null;
-  };
-
   const handleAdd = async () => {
     setError("");
-
+    if (isInsecureRepoUrl(repoUrl)) {
+      setError(t("skills.repo.httpsOnly"));
+      return;
+    }
     const parsed = parseRepoUrl(repoUrl);
     if (!parsed) {
       setError(t("skills.repo.invalidUrl"));
@@ -124,9 +164,10 @@ export function RepoManagerPanel({
 
     try {
       await onAdd({
+        ...(parsed.host ? { host: parsed.host } : {}),
         owner: parsed.owner,
         name: parsed.name,
-        branch: branch || "main",
+        branch: branch.trim() || "main",
         enabled: true,
       });
 
@@ -137,9 +178,9 @@ export function RepoManagerPanel({
     }
   };
 
-  const handleOpenRepo = async (owner: string, name: string) => {
+  const handleOpenRepo = async (repo: SkillRepo) => {
     try {
-      await settingsApi.openExternal(`https://github.com/${owner}/${name}`);
+      await settingsApi.openExternal(repoWebUrl(repo));
     } catch (error) {
       console.error("Failed to open URL:", error);
     }
@@ -179,67 +220,70 @@ export function RepoManagerPanel({
         </div>
 
         <div className="grid gap-6 xl:grid-cols-[minmax(0,420px)_1fr]">
-          <div className="glass-card rounded-[28px] border border-border-default p-5 sm:p-6">
-            <div className="mb-5 flex items-start gap-4">
-              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-background/80 shadow-sm">
-                <FolderGit2 className="h-5 w-5 theme-primary-text" />
-              </div>
-              <div className="space-y-2">
-                <h3 className="text-lg font-semibold text-foreground">
-                  {t("skills.addRepo")}
-                </h3>
-                <p className="text-sm leading-6 text-muted-foreground">
-                  {t("skills.repo.formDescription", {
-                    defaultValue:
-                      "支持填入 `owner/name` 或 GitHub 完整地址，新仓库会立即进入发现流程。",
-                  })}
-                </p>
-              </div>
-            </div>
-
-            <div className="space-y-4">
-              <div>
-                <Label htmlFor="repo-url" className="text-foreground">
-                  {t("skills.repo.url")}
-                </Label>
-                <Input
-                  autoCorrect="off"
-                  autoCapitalize="off"
-                  id="repo-url"
-                  placeholder={t("skills.repo.urlPlaceholder")}
-                  value={repoUrl}
-                  onChange={(e) => setRepoUrl(e.target.value)}
-                  className="mt-2 h-11 rounded-2xl border-border-default bg-background/80"
-                />
-              </div>
-              <div>
-                <Label htmlFor="branch" className="text-foreground">
-                  {t("skills.repo.branch")}
-                </Label>
-                <Input
-                  autoCorrect="off"
-                  autoCapitalize="off"
-                  id="branch"
-                  placeholder={t("skills.repo.branchPlaceholder")}
-                  value={branch}
-                  onChange={(e) => setBranch(e.target.value)}
-                  className="mt-2 h-11 rounded-2xl border-border-default bg-background/80"
-                />
-              </div>
-              {error && (
-                <div className="rounded-2xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-600 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300">
-                  {error}
+          <div className="space-y-6">
+            <div className="glass-card rounded-[28px] border border-border-default p-5 sm:p-6">
+              <div className="mb-5 flex items-start gap-4">
+                <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-background/80 shadow-sm">
+                  <FolderGit2 className="h-5 w-5 theme-primary-text" />
                 </div>
-              )}
-              <Button
-                onClick={handleAdd}
-                className="theme-primary-solid h-11 w-full rounded-2xl"
-                type="button"
-              >
-                <Plus className="mr-2 h-4 w-4" />
-                {t("skills.repo.add")}
-              </Button>
+                <div className="space-y-2">
+                  <h3 className="text-lg font-semibold text-foreground">
+                    {t("skills.addRepo")}
+                  </h3>
+                  <p className="text-sm leading-6 text-muted-foreground">
+                    {t("skills.repo.formDescription", {
+                      defaultValue:
+                        "支持填入 `owner/name`，或 GitHub / GitLab / Gitea 仓库地址（GitLab / Gitea 只支持 https），新仓库会立即进入发现流程。",
+                    })}
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-4">
+                <div>
+                  <Label htmlFor="repo-url" className="text-foreground">
+                    {t("skills.repo.url")}
+                  </Label>
+                  <Input
+                    autoCorrect="off"
+                    autoCapitalize="off"
+                    id="repo-url"
+                    placeholder={t("skills.repo.urlPlaceholder")}
+                    value={repoUrl}
+                    onChange={(e) => setRepoUrl(e.target.value)}
+                    className="mt-2 h-11 rounded-2xl border-border-default bg-background/80"
+                  />
+                </div>
+                <div>
+                  <Label htmlFor="branch" className="text-foreground">
+                    {t("skills.repo.branch")}
+                  </Label>
+                  <Input
+                    autoCorrect="off"
+                    autoCapitalize="off"
+                    id="branch"
+                    placeholder={t("skills.repo.branchPlaceholder")}
+                    value={branch}
+                    onChange={(e) => setBranch(e.target.value)}
+                    className="mt-2 h-11 rounded-2xl border-border-default bg-background/80"
+                  />
+                </div>
+                {error && (
+                  <div className="rounded-2xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-600 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300">
+                    {error}
+                  </div>
+                )}
+                <Button
+                  onClick={handleAdd}
+                  className="theme-primary-solid h-11 w-full rounded-2xl"
+                  type="button"
+                >
+                  <Plus className="mr-2 h-4 w-4" />
+                  {t("skills.repo.add")}
+                </Button>
+              </div>
             </div>
+            {tokens && <RepoTokenSection {...tokens} knownHosts={knownHosts} />}
           </div>
 
           <div className="space-y-4">
@@ -293,9 +337,14 @@ export function RepoManagerPanel({
                         {repo.owner}/{repo.name}
                       </div>
                       <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                        {repo.host && repo.host !== GITHUB_HOST && (
+                          <span className="theme-chip-neutral inline-flex items-center rounded-full px-3 py-1 font-mono">
+                            {repo.host}
+                          </span>
+                        )}
                         <span className="theme-chip-neutral inline-flex items-center rounded-full px-3 py-1">
                           <GitBranch className="mr-1.5 h-3 w-3" />
-                          {repo.branch || "main"}
+                          {displayRepoBranch(skills, repo)}
                         </span>
                         {renderSkillCount(repo)}
                       </div>
@@ -305,7 +354,7 @@ export function RepoManagerPanel({
                         variant="ghost"
                         size="icon"
                         type="button"
-                        onClick={() => handleOpenRepo(repo.owner, repo.name)}
+                        onClick={() => void handleOpenRepo(repo)}
                         title={t("common.view", { defaultValue: "查看" })}
                         className="rounded-xl hover:bg-black/5 dark:hover:bg-white/5"
                       >

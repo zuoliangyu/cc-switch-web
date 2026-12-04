@@ -38,6 +38,7 @@ pub(crate) mod session_usage_pi;
 pub mod session_usage_workbuddy;
 pub mod session_usage_zcode;
 pub(crate) mod skill;
+pub(crate) mod skill_repo_tokens;
 pub(crate) mod speedtest;
 pub(crate) mod sql_helpers;
 pub(crate) mod stream_check;

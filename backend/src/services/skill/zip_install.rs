@@ -128,6 +128,7 @@ impl SkillService {
                 name,
                 description,
                 directory: install_name.clone(),
+                repo_host: None,
                 repo_owner: None,
                 repo_name: None,
                 repo_branch: None,

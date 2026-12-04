@@ -97,8 +97,22 @@ export function useDeleteSkillBackup() {
 
 const DISCOVERABLE_QUERY_KEY = ["skills", "discoverable"];
 const DISCOVERABLE_FAILURES_KEY = ["skills", "discoverable-failures"];
+const DEFAULT_REPO_HOST = "github.com";
 // 下一次发现绕过后端按仓库的缓存（只有手动刷新会置位）
 let discoverForceNext = false;
+// 凭据变更代次：防止令牌删改前发起的单仓发现把旧身份读到的私有结果写回缓存（上游 df5069cf）
+let discoverTokenEpoch = 0;
+
+const isDefaultBranchSentinel = (branch?: string) =>
+  !branch || branch.toUpperCase() === "HEAD";
+
+/** 仓库分支是哨兵值（HEAD / 空串）时，发现后端会把解析出的真实分支写回仓库表，重读一次 */
+function syncSentinelRepoBranches(queryClient: QueryClient) {
+  const repos = queryClient.getQueryData<SkillRepo[]>(["skills", "repos"]);
+  if (repos?.some((repo) => isDefaultBranchSentinel(repo.branch))) {
+    void queryClient.invalidateQueries({ queryKey: ["skills", "repos"] });
+  }
+}
 
 /**
  * 发现可安装的 Skills（从仓库获取）
@@ -114,6 +128,7 @@ export function useDiscoverableSkills() {
       discoverForceNext = false;
       const report = await skillsApi.discoverReport(force);
       queryClient.setQueryData(DISCOVERABLE_FAILURES_KEY, report.failures);
+      syncSentinelRepoBranches(queryClient);
       return report.skills;
     },
     staleTime: Infinity,
@@ -122,7 +137,7 @@ export function useDiscoverableSkills() {
 }
 
 /**
- * 手动刷新发现列表：绕过后端缓存，所有启用的仓库都重新下载
+ * 手动刷新发现列表：绕过缓存有效期，后端仍按远端 commit SHA 跳过没变的归档
  */
 export function useRefreshDiscoverableSkills() {
   const queryClient = useQueryClient();
@@ -168,16 +183,22 @@ async function patchRepoDiscovery(
 }
 
 // 同一仓库的增删改各记一个序号：单仓库发现要下载归档，期间如果又停用 /
-// 删除 / 改了分支，晚到的旧结果不能再写回缓存
+// 删除 / 改了分支或改了令牌，晚到的旧结果不能再写回缓存
 const repoMutationSeq = new Map<string, number>();
 const nextRepoMutation = (repo: { owner: string; name: string }) => {
   const key = `${repo.owner}/${repo.name}`;
   const seq = (repoMutationSeq.get(key) ?? 0) + 1;
   repoMutationSeq.set(key, seq);
-  return { key, seq };
+  return { key, seq, tokenEpoch: discoverTokenEpoch };
 };
-const isLatestRepoMutation = (ctx?: { key: string; seq: number }) =>
-  !!ctx && repoMutationSeq.get(ctx.key) === ctx.seq;
+const isLatestRepoMutation = (ctx?: {
+  key: string;
+  seq: number;
+  tokenEpoch: number;
+}) =>
+  !!ctx &&
+  repoMutationSeq.get(ctx.key) === ctx.seq &&
+  ctx.tokenEpoch === discoverTokenEpoch;
 
 /**
  * 安装 Skill
@@ -413,7 +434,12 @@ export function useAddSkillRepo() {
       void queryClient.invalidateQueries({ queryKey: ["skills", "repos"] });
       if (!repo.enabled) return { skills: [], failures: [] };
       try {
-        return await skillsApi.discoverRepo(repo.owner, repo.name);
+        const result = await skillsApi.discoverRepo(repo.owner, repo.name);
+        // 分支填的是 HEAD / 空串：后端发现时把解析出的默认分支写回了仓库表
+        if (isDefaultBranchSentinel(repo.branch)) {
+          void queryClient.invalidateQueries({ queryKey: ["skills", "repos"] });
+        }
+        return result;
       } catch (error) {
         console.error("[useAddSkillRepo] discover repo failed", error);
         return null;
@@ -431,6 +457,60 @@ export function useAddSkillRepo() {
       }
     },
   });
+}
+
+const REPO_TOKENS_QUERY_KEY = ["skills", "repoTokens"];
+
+/**
+ * 设置了访问令牌的主机（上游 #9666；令牌本身不回前端）
+ */
+export function useSkillRepoTokens() {
+  return useQuery({
+    queryKey: REPO_TOKENS_QUERY_KEY,
+    queryFn: () => skillsApi.getRepoTokens(),
+  });
+}
+
+/**
+ * 保存或删除一台主机的访问令牌。
+ *
+ * 成功后先把这台主机的发现结果从缓存里拿掉（旧身份读到的私有仓库内容不能留着），
+ * 令牌代次加一（进行中的单仓发现晚到不再写回），再重新发现一次：后端按 commit SHA
+ * 判重，读成功过且没变的仓库不会再下一遍。
+ */
+export function useSkillRepoTokenActions() {
+  const queryClient = useQueryClient();
+  const onSuccess = async (host: string) => {
+    discoverTokenEpoch += 1;
+    await queryClient.cancelQueries({
+      queryKey: DISCOVERABLE_QUERY_KEY,
+      exact: true,
+    });
+    queryClient.setQueryData<DiscoverableSkill[]>(
+      DISCOVERABLE_QUERY_KEY,
+      (old) =>
+        old?.filter((skill) => (skill.repoHost || DEFAULT_REPO_HOST) !== host),
+    );
+    void queryClient.invalidateQueries({ queryKey: REPO_TOKENS_QUERY_KEY });
+    void queryClient.invalidateQueries({
+      queryKey: DISCOVERABLE_QUERY_KEY,
+      exact: true,
+    });
+  };
+  const setToken = useMutation({
+    mutationFn: ({ host, token }: { host: string; token: string }) =>
+      skillsApi.setRepoToken(host, token),
+    onSuccess,
+  });
+  const deleteToken = useMutation({
+    mutationFn: (host: string) => skillsApi.deleteRepoToken(host),
+    onSuccess,
+  });
+  return {
+    setToken: (host: string, token: string) =>
+      setToken.mutateAsync({ host, token }),
+    deleteToken: (host: string) => deleteToken.mutateAsync(host),
+  };
 }
 
 /**

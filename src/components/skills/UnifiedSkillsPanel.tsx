@@ -45,6 +45,8 @@ import {
   useRestoreSkillBackup,
   useScanUnmanagedSkills,
   useSkillBackups,
+  useSkillRepoTokenActions,
+  useSkillRepoTokens,
   useSkillRepos,
   useToggleSkillApp,
   useUninstallSkill,
@@ -80,6 +82,7 @@ import {
 } from "./SkillArchiveInstallDialog";
 import { useSkillInstallTargets } from "./useSkillInstallTargets";
 import { describeRepoFailures } from "./repoFailures";
+import { repoWebUrl } from "./repoUrl";
 import type { SkillArchiveInstallResult } from "@/lib/api/skills";
 
 const BACKUP_DIR = "~/.cc-switch-web/skill-backups";
@@ -910,7 +913,11 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     const url =
       skill.readmeUrl ||
       (skill.repoOwner && skill.repoName
-        ? `https://github.com/${skill.repoOwner}/${skill.repoName}`
+        ? repoWebUrl({
+            host: skill.repoHost,
+            owner: skill.repoOwner,
+            name: skill.repoName,
+          })
         : undefined);
     if (!url) return;
     try {
@@ -2191,6 +2198,8 @@ function RepoManagerContainer({ onClose }: { onClose: () => void }) {
   const { data: discoverable = [] } = useDiscoverableSkills();
   const { data: failures = [] } = useDiscoverableSkillsFailures();
   const { addRepo, removeRepo, setRepoEnabled } = useSkillRepoActions();
+  const { data: repoTokens } = useSkillRepoTokens();
+  const { setToken, deleteToken } = useSkillRepoTokenActions();
   return (
     <RepoManagerPanel
       repos={repos}
@@ -2199,6 +2208,12 @@ function RepoManagerContainer({ onClose }: { onClose: () => void }) {
       onAdd={addRepo}
       onRemove={removeRepo}
       onToggle={setRepoEnabled}
+      tokens={{
+        hosts: repoTokens?.hosts ?? [],
+        secureStorage: repoTokens?.secureStorage ?? true,
+        onSave: setToken,
+        onRemove: deleteToken,
+      }}
       onClose={onClose}
     />
   );

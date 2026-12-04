@@ -10,6 +10,7 @@ use crate::services::skill::{
     SkillDiscoveryResult, SkillRepo, SkillService, SkillStorageLocation, SkillUninstallResult,
     SkillUpdateCheckResult, SkillsShSearchResult, ZipInstallResult,
 };
+use crate::services::skill_repo_tokens::RepoTokenList;
 use crate::store::AppState;
 use std::path::Path;
 
@@ -118,9 +119,8 @@ pub(crate) async fn discover_available_skills_internal(
     app_state: &AppState,
     force_refresh: bool,
 ) -> Result<SkillDiscoveryResult, String> {
-    let repos = app_state.db.get_skill_repos().map_err(|e| e.to_string())?;
     SkillService::new()
-        .discover_available_report(repos, force_refresh)
+        .discover_available_for_db(&app_state.db, force_refresh)
         .await
         .map_err(|e| e.to_string())
 }
@@ -139,7 +139,9 @@ pub(crate) async fn discover_repo_skills_internal(
     else {
         return Ok(SkillDiscoveryResult::default());
     };
-    Ok(SkillService::new().discover_repo(&repo).await)
+    Ok(SkillService::new()
+        .discover_repo_for_db(&app_state.db, &repo)
+        .await)
 }
 
 pub(crate) async fn check_skill_updates_internal(
@@ -186,10 +188,13 @@ pub(crate) fn get_skill_repos_internal(app_state: &AppState) -> Result<Vec<Skill
 
 pub(crate) fn add_skill_repo_internal(
     app_state: &AppState,
-    repo: SkillRepo,
+    mut repo: SkillRepo,
 ) -> Result<bool, String> {
-    SkillService::validate_repo_ref(&repo.owner, &repo.name, &repo.branch)
-        .map_err(|e| e.to_string())?;
+    // 主机名不分大小写，统一存小写；校验只认规范形式。
+    repo.host = repo.host.trim().to_ascii_lowercase();
+    // 整个结构体由前端反序列化而来，host/owner/name/branch 会被拼进归档下载 URL。
+    // 主防线在 download_repo，这里让非法值当场报错而不是沉淀进表。
+    SkillService::validate_repo(&repo).map_err(|e| e.to_string())?;
     app_state
         .db
         .save_skill_repo(&repo)
@@ -207,4 +212,31 @@ pub(crate) fn remove_skill_repo_internal(
         .delete_skill_repo(&owner, &name)
         .map_err(|e| e.to_string())?;
     Ok(true)
+}
+
+// ========== 仓库访问令牌（上游 #9666） ==========
+//
+// 令牌按主机存在本机（系统凭据库或 0600 文件），不进数据库、不随 WebDAV 同步与备份。
+// 读写凭据库可能起子进程或走 D-Bus，路由层放到阻塞线程里调。令牌只进不出：
+// 列表只回主机名，不回令牌本身。
+
+/// 设置了访问令牌的主机（不含令牌本身）
+pub(crate) fn get_skill_repo_tokens_internal() -> Result<RepoTokenList, String> {
+    SkillService::new()
+        .repo_token_list()
+        .map_err(|e| e.to_string())
+}
+
+/// 保存（覆盖）一台主机的访问令牌，返回规范化后的主机名
+pub(crate) fn set_skill_repo_token_internal(host: &str, token: &str) -> Result<String, String> {
+    SkillService::new()
+        .set_repo_token(host, token)
+        .map_err(|e| e.to_string())
+}
+
+/// 删除一台主机的访问令牌，返回规范化后的主机名
+pub(crate) fn delete_skill_repo_token_internal(host: &str) -> Result<String, String> {
+    SkillService::new()
+        .delete_repo_token(host)
+        .map_err(|e| e.to_string())
 }

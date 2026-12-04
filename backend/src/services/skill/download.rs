@@ -153,43 +153,107 @@ impl SkillService {
     }
 
     /// 下载仓库
+    ///
+    /// 这里是仓库坐标进入 URL 的**唯一收敛点**——`fetch_repo_skills`、`install`、
+    /// `check_updates`、`update_skill` 四条路径都经过它，而 `skill_repos` / `skills`
+    /// 两张表都会被同步导入的远端快照整表覆盖，入库校验管不住它们。所以主防线放这里。
     pub(super) async fn download_repo(
         &self,
         repo: &SkillRepo,
     ) -> Result<(tempfile::TempDir, String)> {
-        Self::validate_repo_ref(&repo.owner, &repo.name, &repo.branch)?;
+        Self::validate_repo(repo)?;
 
-        let temp_dir = tempfile::tempdir()?;
-        let temp_path = temp_dir.path();
+        // 单元测试不联网，用夹具目录走真实的安装 / 更新流程。
         #[cfg(test)]
         if let Some(fixture) = &self.repo_fixture {
-            Self::copy_dir_recursive(fixture, temp_path)?;
+            let temp_dir = tempfile::tempdir()?;
+            Self::copy_dir_recursive(fixture, temp_dir.path())?;
             return Ok((temp_dir, repo.branch.clone()));
         }
 
-        let branch = Self::try_repo_branches(repo, temp_path, |url| async move {
-            self.download_and_extract(&url, temp_path).await
+        let epoch = self.credential_epoch.load(Ordering::SeqCst);
+        let token = self.repo_token(&repo.host).await?;
+        let token = token.as_deref();
+        let platform = self.resolve_platform(&repo.host, token, epoch).await;
+        Self::try_repo_branches(repo, platform, token.is_some(), |url| async move {
+            self.download_and_extract_temp(&url, token).await
         })
-        .await?;
-        Ok((temp_dir, branch))
+        .await
     }
 
-    /// 依次尝试「配置分支 → main → master」，返回第一个下载成功的分支。
+    /// 这台主机的访问令牌。读系统凭据库可能起子进程，放到阻塞线程里做。
+    pub(super) async fn repo_token(&self, host: &str) -> Result<Option<String>> {
+        let store = Arc::clone(&self.repo_tokens);
+        let host = host.to_string();
+        tokio::task::spawn_blocking(move || store.get(&host)).await?
+    }
+
+    /// 设置了访问令牌的主机，给仓库管理面板看（不含令牌本身）。
+    pub fn repo_token_list(&self) -> Result<RepoTokenList> {
+        self.repo_tokens.list()
+    }
+
+    /// 保存一台主机的访问令牌（覆盖旧的），返回规范化后的主机名。
+    pub fn set_repo_token(&self, host: &str, token: &str) -> Result<String> {
+        let host = self.repo_tokens.set(host, token)?;
+        self.forget_platform(&host);
+        Ok(host)
+    }
+
+    /// 删除一台主机的访问令牌，返回规范化后的主机名。
+    pub fn delete_repo_token(&self, host: &str) -> Result<String> {
+        let host = self.repo_tokens.remove(host)?;
+        self.forget_platform(&host);
+        Ok(host)
+    }
+
+    /// 令牌变了，平台要按新身份重新探测：没令牌时强制登录的 Gitea 会被认成 GitLab。
+    /// 这台主机的发现缓存也作废：删了令牌，私有仓库的技能列表不该再显示或留在磁盘缓存里。
+    pub(super) fn forget_platform(&self, host: &str) {
+        {
+            let mut cache = self.platform_cache.lock_recover();
+            self.credential_epoch.fetch_add(1, Ordering::SeqCst);
+            cache.remove(host);
+        }
+        let had_disk_cache = self.discovery_cache_loaded.load(Ordering::Acquire)
+            || Self::discovery_cache_path().exists();
+        if had_disk_cache {
+            self.ensure_discovery_cache_loaded();
+        }
+        let removed = {
+            let mut cache = self.discovery_cache.lock_recover();
+            let before = cache.len();
+            cache.retain(|key, _| key.0 != host);
+            cache.len() != before
+        };
+        if had_disk_cache && removed {
+            self.persist_discovery_cache();
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_repo_tokens(mut self, store: RepoTokenStore) -> Self {
+        self.repo_tokens = Arc::new(store);
+        self
+    }
+
+    /// 依次尝试「配置分支 → main → master」，返回第一个下载成功的结果及真实分支。
     ///
     /// 只有「分支不存在」（HTTP 404）才换下一个分支：超时、超过体积上限、解压失败、
     /// 网络错误换个分支也不会好，继续试只会让 master 的 404 盖掉真实原因，界面变成
     /// 「仓库或分支不存在」。抽成接收 `attempt` 的函数是为了不联网也能单测这条规则。
-    pub(super) async fn try_repo_branches<F, Fut>(
+    pub(super) async fn try_repo_branches<T, F, Fut>(
         repo: &SkillRepo,
-        temp_path: &Path,
+        platform: RepoPlatform,
+        authenticated: bool,
         mut attempt: F,
-    ) -> Result<String>
+    ) -> Result<(T, String)>
     where
         F: FnMut(String) -> Fut,
-        Fut: std::future::Future<Output = Result<()>>,
+        Fut: std::future::Future<Output = Result<T>>,
     {
         let mut branches = Vec::new();
-        if !repo.branch.is_empty() && !repo.branch.eq_ignore_ascii_case("HEAD") {
+        if !Self::is_default_branch_sentinel(&repo.branch) {
             branches.push(repo.branch.as_str());
         }
         if !branches.contains(&"main") {
@@ -201,19 +265,11 @@ impl SkillService {
 
         let mut last_error = None;
         for branch in branches {
-            let url = format!(
-                "https://github.com/{}/{}/archive/refs/heads/{}.zip",
-                repo.owner, repo.name, branch
-            );
-            Self::assert_github_archive_url(&url, &repo.owner, &repo.name)?;
+            let url = Self::build_archive_url(repo, platform, branch, authenticated)?;
 
             match attempt(url).await {
-                Ok(()) => return Ok(branch.to_string()),
+                Ok(value) => return Ok((value, branch.to_string())),
                 Err(e) if Self::is_branch_not_found(&e) => {
-                    // 每个分支各自重算预算，所以失败后必须把上一轮的残留清掉——
-                    // 否则 N 个候选分支等于 N 倍的落盘量堆在同一个目录里。
-                    let _ = fs::remove_dir_all(temp_path);
-                    let _ = fs::create_dir_all(temp_path);
                     last_error = Some(e);
                 }
                 Err(e) => return Err(Self::with_repo_context(e, repo)),
@@ -223,6 +279,104 @@ impl SkillService {
         Err(last_error
             .map(|e| Self::with_repo_context(e, repo))
             .unwrap_or_else(|| anyhow::anyhow!("所有分支下载失败")))
+    }
+
+    /// 探测仓库目标分支及最新 commit SHA（Git Smart HTTP `info/refs`）。
+    ///
+    /// 请求头与整段响应共用同一个 `PLATFORM_PROBE_TIMEOUT` 截止时间，防止慢速代理滴流阻塞。
+    /// 失败、非 200、超时或超过上限一律返回 `None`，由调用方无感回退到归档下载。
+    pub(super) async fn probe_repo_ref(
+        &self,
+        repo: &SkillRepo,
+        platform: RepoPlatform,
+        token: Option<&str>,
+    ) -> Option<ProbedGitRef> {
+        let url = Self::build_git_info_refs_url(repo).ok()?;
+        let client = Self::http_client(token.is_some()).ok()?;
+        let mut request = client
+            .get(&url)
+            .header(reqwest::header::USER_AGENT, SKILL_DOWNLOAD_USER_AGENT);
+        if let Some(token) = token {
+            let username = match platform {
+                RepoPlatform::GitLab => "oauth2",
+                RepoPlatform::GitHub | RepoPlatform::Gitea => "x-access-token",
+            };
+            request = Self::with_basic_auth(request, username, token).ok()?;
+        }
+
+        timeout(PLATFORM_PROBE_TIMEOUT, async {
+            let mut response = request.send().await.ok()?;
+            if !response.status().is_success() {
+                return None;
+            }
+
+            let mut buf = Vec::new();
+            loop {
+                match response.chunk().await {
+                    Ok(Some(chunk)) => {
+                        let remaining = GIT_INFO_REFS_MAX_BYTES.saturating_sub(buf.len());
+                        let take = chunk.len().min(remaining);
+                        buf.extend_from_slice(&chunk[..take]);
+                        let hit_cap = buf.len() >= GIT_INFO_REFS_MAX_BYTES;
+                        // 传 `eof = false`：命中分支或越过 `refs/heads/` 立即返回 Complete；
+                        // 达到 512 KiB 上限仍未越过 `refs/heads/` 时返回 NeedMore，由下一分支回退。
+                        match Self::parse_git_info_refs(&buf, &repo.branch, false) {
+                            repo::GitRefParseOutcome::Complete(res) => return res,
+                            repo::GitRefParseOutcome::Invalid => return None,
+                            repo::GitRefParseOutcome::NeedMore if hit_cap => return None,
+                            repo::GitRefParseOutcome::NeedMore => {}
+                        }
+                    }
+                    Ok(None) => {
+                        return match Self::parse_git_info_refs(&buf, &repo.branch, true) {
+                            repo::GitRefParseOutcome::Complete(res) => res,
+                            repo::GitRefParseOutcome::Invalid
+                            | repo::GitRefParseOutcome::NeedMore => None,
+                        };
+                    }
+                    Err(_) => return None,
+                }
+            }
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+
+    /// 按不可变 commit SHA 下载仓库归档到匿名临时文件，保证内容与缓存 SHA 严格一致。
+    pub(super) async fn download_commit_archive_bounded(
+        &self,
+        repo: &SkillRepo,
+        platform: RepoPlatform,
+        commit_sha: &str,
+        token: Option<&str>,
+    ) -> Result<fs::File> {
+        let url = Self::build_commit_archive_url(repo, platform, commit_sha, token.is_some())?;
+        timeout(
+            DOWNLOAD_TOTAL_TIMEOUT,
+            self.download_archive_file(&url, token),
+        )
+        .await
+        .map_err(|_| anyhow!(Self::download_timeout_error(repo)))?
+        .map_err(|e| Self::with_repo_context(e, repo))
+    }
+
+    /// 仅下载仓库归档到匿名临时文件（不解压落盘），供发现阶段在内存中只读 `SKILL.md`。
+    pub(super) async fn download_repo_archive_bounded(
+        &self,
+        repo: &SkillRepo,
+        platform: RepoPlatform,
+        token: Option<&str>,
+    ) -> Result<(fs::File, String)> {
+        Self::validate_repo(repo)?;
+        timeout(
+            DOWNLOAD_TOTAL_TIMEOUT,
+            Self::try_repo_branches(repo, platform, token.is_some(), |url| async move {
+                self.download_archive_file(&url, token).await
+            }),
+        )
+        .await
+        .map_err(|_| anyhow!(Self::download_timeout_error(repo)))?
     }
 
     /// 归档地址返回 404，即这个分支（或整个仓库）不存在。
@@ -254,28 +408,36 @@ impl SkillService {
         anyhow::anyhow!(value.to_string())
     }
 
-    /// 下载并解压 ZIP
-    pub(super) async fn download_and_extract(&self, url: &str, dest: &Path) -> Result<()> {
-        let client = crate::proxy::http_client::get();
+    /// 流式下载归档到匿名临时文件，按实际字节数卡住上限。
+    pub(super) async fn download_archive_file(
+        &self,
+        url: &str,
+        token: Option<&str>,
+    ) -> Result<fs::File> {
+        let client = Self::http_client(token.is_some())?;
         // 共享客户端不带默认 User-Agent；GitHub 归档下载对无 UA 请求更容易被限流成 429（#8813）
-        let request = client
+        let mut request = client
             .get(url)
-            .header(reqwest::header::USER_AGENT, SKILL_DOWNLOAD_USER_AGENT)
-            .send();
-        let response = timeout(DOWNLOAD_STALL_TIMEOUT, request)
+            .header(reqwest::header::USER_AGENT, SKILL_DOWNLOAD_USER_AGENT);
+        if let Some(token) = token {
+            request = Self::with_bearer(request, token)?;
+        }
+        let response = timeout(DOWNLOAD_STALL_TIMEOUT, request.send())
             .await
             .map_err(|_| Self::download_stalled_error())??;
         if !response.status().is_success() {
-            let status = response.status().as_u16().to_string();
+            let status = response.status().as_u16();
+            let github = url::Url::parse(url)
+                .is_ok_and(|u| matches!(u.host_str(), Some("github.com" | "api.github.com")));
+            let status = status.to_string();
             return Err(anyhow::anyhow!(format_skill_error(
                 "DOWNLOAD_FAILED",
                 &[("status", &status)],
-                match status.as_str() {
-                    "403" => Some("http403"),
-                    "404" => Some("http404"),
-                    "429" => Some("http429"),
-                    _ => Some("checkNetwork"),
-                },
+                Some(Self::download_failure_hint(
+                    &status,
+                    token.is_some(),
+                    github
+                )),
             )));
         }
 
@@ -299,9 +461,26 @@ impl SkillService {
             std::io::Write::write_all(&mut body, &chunk)?;
         }
 
-        let file = body.into_inner().map_err(|e| e.into_error())?;
-        let archive = Self::open_downloaded_archive(file)?;
-        Self::extract_repo_archive(archive, dest)
+        body.into_inner()
+            .map_err(|e| anyhow::Error::from(e.into_error()))
+    }
+
+    /// 下载并解压到独占临时目录。`TempDir` 守卫由阻塞任务全程持有，超时取消时由任务结束自动清理，
+    /// 避免外层先 drop 守卫后阻塞解压继续重建目录留下残留。
+    pub(super) async fn download_and_extract_temp(
+        &self,
+        url: &str,
+        token: Option<&str>,
+    ) -> Result<tempfile::TempDir> {
+        let file = self.download_archive_file(url, token).await?;
+        tokio::task::spawn_blocking(move || -> Result<tempfile::TempDir> {
+            let temp_dir = tempfile::tempdir()?;
+            let archive = Self::open_downloaded_archive(file)?;
+            Self::extract_repo_archive(archive, temp_dir.path())?;
+            Ok(temp_dir)
+        })
+        .await
+        .map_err(|e| anyhow!("解压归档任务异常中止: {e}"))?
     }
 
     /// 打开下载到的归档。不兼容 GitHub / GitLab / Gitea 接口的站点（如 cnb.cool，#9812）
@@ -328,6 +507,28 @@ impl SkillService {
             &[("timeout", &seconds)],
             Some("checkNetwork"),
         ))
+    }
+
+    /// 归档下载失败时给前端的提示键。带没带令牌要分开说：私有仓库不带令牌时 GitHub、
+    /// GitLab 都回 404，只说「仓库不存在」会把人引到检查地址上；带了令牌还被拒，
+    /// 就是令牌本身的问题。强制登录的 Gitea 对匿名请求回 401 / 403。
+    pub(super) fn download_failure_hint(
+        status: &str,
+        authenticated: bool,
+        github: bool,
+    ) -> &'static str {
+        match (status, authenticated) {
+            ("401", true) => "http401Token",
+            ("403", true) => "http403Token",
+            ("404", true) => "http404Token",
+            ("401", false) => "httpAuthRequired",
+            // GitHub 匿名 403 多半是限流（#8813），别的主机匿名 403 是要求登录
+            ("403", false) if github => "http403",
+            ("403", false) => "httpAuthRequired",
+            ("404", false) => "http404",
+            ("429", _) => "http429",
+            _ => "checkNetwork",
+        }
     }
 
     pub(super) fn copy_entry_within_budget<R: std::io::Read, W: std::io::Write>(

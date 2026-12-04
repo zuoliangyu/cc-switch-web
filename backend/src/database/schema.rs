@@ -148,7 +148,8 @@ impl Database {
             enabled_zcode BOOLEAN NOT NULL DEFAULT 0,
             installed_at INTEGER NOT NULL DEFAULT 0,
             content_hash TEXT,
-            updated_at INTEGER NOT NULL DEFAULT 0
+            updated_at INTEGER NOT NULL DEFAULT 0,
+            repo_host TEXT
         )",
             [],
         )
@@ -158,7 +159,8 @@ impl Database {
         conn.execute(
             "CREATE TABLE IF NOT EXISTS skill_repos (
             owner TEXT NOT NULL, name TEXT NOT NULL, branch TEXT NOT NULL DEFAULT 'main',
-            enabled BOOLEAN NOT NULL DEFAULT 1, PRIMARY KEY (owner, name)
+            enabled BOOLEAN NOT NULL DEFAULT 1, host TEXT NOT NULL DEFAULT 'github.com',
+            PRIMARY KEY (owner, name)
         )",
             [],
         )
@@ -458,6 +460,8 @@ impl Database {
                 Self::add_column_if_missing(conn, table, column, "BOOLEAN NOT NULL DEFAULT 0")?;
             }
         }
+        // 技能仓库主机列（skill_repos.host、skills.repo_host）同理按列兜底，桌面端 v27 起才有
+        Self::migrate_v26_to_v27(conn)?;
         // 同理补用量维度列（桌面端早已有，Web v22 才加）
         Self::ensure_usage_dimension_columns(conn)?;
 
@@ -644,6 +648,11 @@ impl Database {
                         log::info!("迁移数据库从 v25 到 v26（Skills/MCP 添加 ZCode 支持）");
                         Self::migrate_v25_to_v26(conn)?;
                         Self::set_user_version(conn, 26)?;
+                    }
+                    26 => {
+                        log::info!("迁移数据库从 v26 到 v27（技能仓库支持 GitLab / Gitea 主机）");
+                        Self::migrate_v26_to_v27(conn)?;
+                        Self::set_user_version(conn, 27)?;
                     }
                     _ => {
                         return Err(AppError::Database(format!(
@@ -1689,6 +1698,26 @@ impl Database {
                     "BOOLEAN NOT NULL DEFAULT 0",
                 )?;
             }
+        }
+        Ok(())
+    }
+
+    /// v26 -> v27 迁移：技能仓库支持 GitLab / Gitea，仓库和已安装的技能各记一个主机
+    /// （上游 dbc7eb71，上游编号 v26 -> v27）。缺列才加，可重复执行。
+    ///
+    /// 老行不用回填——`skill_repos.host` 靠列默认值就是 github.com，
+    /// `skills.repo_host` 为 NULL 也按 github.com 读。
+    pub(crate) fn migrate_v26_to_v27(conn: &Connection) -> Result<(), AppError> {
+        if Self::table_exists(conn, "skill_repos")? {
+            Self::add_column_if_missing(
+                conn,
+                "skill_repos",
+                "host",
+                "TEXT NOT NULL DEFAULT 'github.com'",
+            )?;
+        }
+        if Self::table_exists(conn, "skills")? {
+            Self::add_column_if_missing(conn, "skills", "repo_host", "TEXT")?;
         }
         Ok(())
     }

@@ -44,12 +44,21 @@ export interface SkillApps {
   zcode?: boolean;
 }
 
+/** 设置了访问令牌的主机（读私有仓库用，令牌本身不经前端读回） */
+export interface SkillRepoTokens {
+  hosts: string[];
+  /** 令牌存在系统凭据存储里；false 时存在本机仅自己可读的文件里 */
+  secureStorage: boolean;
+}
+
 /** 已安装的 Skill（v3.10.0+ 统一结构） */
 export interface InstalledSkill {
   id: string;
   name: string;
   description?: string;
   directory: string;
+  /** 仓库所在主机；不写即 github.com，GitLab / Gitea 仓库是实例的主机名 */
+  repoHost?: string;
   repoOwner?: string;
   repoName?: string;
   repoBranch?: string;
@@ -115,6 +124,8 @@ export interface DiscoverableSkill {
   description: string;
   directory: string;
   readmeUrl?: string;
+  /** 仓库所在主机；不写即 github.com（后端总会带上，skills.sh 的结果不带） */
+  repoHost?: string;
   repoOwner: string;
   repoName: string;
   repoBranch: string;
@@ -137,6 +148,11 @@ export interface ImportSkillSelection {
 
 /** 仓库配置 */
 export interface SkillRepo {
+  /**
+   * 仓库所在主机；不写即 github.com，其余是 GitLab 或 Gitea / Forgejo 实例（可带端口）。
+   * 只是属性：仓库仍按 owner + name 定位，GitLab 的 owner 是分组路径，可含 `/`。
+   */
+  host?: string;
   owner: string;
   name: string;
   branch: string;
@@ -305,6 +321,23 @@ export const skillsApi = {
   /** 删除仓库 */
   async removeRepo(owner: string, name: string): Promise<boolean> {
     return await invoke("remove_skill_repo", { owner, name });
+  },
+
+  // ========== 仓库访问令牌（按主机，只在运行服务的这台机器上） ==========
+
+  /** 设置了访问令牌的主机（不含令牌本身） */
+  async getRepoTokens(): Promise<SkillRepoTokens> {
+    return await invoke("get_skill_repo_tokens");
+  },
+
+  /** 保存（覆盖）一台主机的访问令牌，返回规范化后的主机名 */
+  async setRepoToken(host: string, token: string): Promise<string> {
+    return await invoke("set_skill_repo_token", { host, token });
+  },
+
+  /** 删除一台主机的访问令牌，返回规范化后的主机名 */
+  async deleteRepoToken(host: string): Promise<string> {
+    return await invoke("delete_skill_repo_token", { host });
   },
 
   /** Web 模式下从上传的 ZIP 归档安装 Skills */

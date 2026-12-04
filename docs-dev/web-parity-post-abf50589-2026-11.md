@@ -1969,3 +1969,53 @@ S1、C2、G1、F1 四批合入 main 后跑 `pnpm verify:docker -- verify`（`rus
 - 累加式应用启动自动导入（用户 12-04 定下，见第 4 节）：`089f76ee4`（先只做 ZCode）→ `928969bcf`（扩到 OpenCode / OpenClaw / Hermes / Pi / Oh My Pi / ZCode，按上游启动步骤 1.6 顺序，失败只记警告）。`cargo check` lib / tests / bin 无警告、rustfmt 干净；没有用例覆盖，没实际启动验证。**这两个提交之后也还没跑全量复核**。12-04 续做时在 main `286cbeb53`（含 D6 与两次启动导入改动）补跑（`CARGO_JOBS=8`，带前端）：`cargo check` lib / tests / bin 无警告，`cargo test --locked --lib` 4804 通过 / 0 失败 / 13 忽略，`pnpm typecheck` 通过，vitest 320 个文件 / 3567 个用例全过。
 - `f29d0804` 由不适用改判待迁移（`b07b4e436`，用户定下照上游迁，含绑号 Grok 卡额度关着时登录状态每 15 秒重查），交 D7，未派。
 - 执行记录由分身写在 `%TEMP%\ccparity\records\D6.md`，原样追加到本节（命令行追加），无字面替换字符。
+
+### 2026-12-04 批次 J2（CodeBuddy 批 J 的余项 + WorkBuddy / CodeBuddy 收尾：`e6fd4acc`、`f2420dc8`、`7fe93085`、`9d464634` 余项，另做用户定下的应用页 CodeBuddy 接入状态与 `UnifiedSkillsPanel` 不稳定用例）
+
+本批分两个分身完成：第一个分身做完全部代码与用例改动、`e6fd4acc` / `f2420dc8` 两行台账后被叫停（未提交）；第二个分身在同一 worktree / 分支（`batch-J2`，起点 `87ed2cb3f`）接手，逐项对照上游 `5eeac32c` 核对已有改动、查清 `UnifiedSkillsPanel` 不稳定用例的根因、补 `9d464634` / `7fe93085` 两行台账、重跑快检查并提交。
+
+- worktree：`E:/zuolan_lib/AI_Hub/cc-switch-web/.claude/worktrees/agent-a1c3a21ca70b5cb70`，分支 `batch-J2`，起点 `87ed2cb3f`。
+- **处置统计**：4 行全部改为 / 保持已迁移：`e6fd4acc`（部分迁移 → 已迁移）、`f2420dc8`（部分迁移 → 已迁移）、`9d464634`（部分迁移 → 已迁移）、`7fe93085`（已迁移，追加 J2 说明）。`63798b89` 只作参照，未改。
+
+**做法**
+
+- `e6fd4acc` 余项：
+  - 深链：`linkRules.MCP_LINK_APPS` 与 `importer.mergeMcpApps` 收 `codebuddy`（上游 `deeplink/parser.rs` / `mcp.rs`）；供应商链接 `app=codebuddy` 照上游终态拒绝（上游 `deeplink/provider.rs` 报「Add CodeBuddy models from the CodeBuddy page」，Web 在 `parser.ts` 解析阶段报同义中文错误）。`deeplinkImport` 用例 2 条。
+  - 上游前端用例：`ProviderPresetSelector` 1 条、`UsageScriptModal`（只收 CodeBuddy 的）1 条、`modelMetadataFill` 1 条、`providerPresentation` 2 条、`managedAccountUsage` CodeBuddy 1 条（顺带补 I1 没收的 WorkBuddy 1 条）、`useProviderActions`「已添加到配置」加 `codebuddy`、`AppsPage` CodeBuddy 4 条（排在 WorkBuddy 后并单独升级、缺失时可安装、侧栏开关、最后一个可见时关不掉；上游「下一行是 ZCode」一句不收）。Skills 用例的 `codebuddy: false` 前端由 J 合入修正 `c8f131887`、后端 `services/skill/tests.rs` 由 J 补上，本批不用再动。
+  - 配置文件锁：`codebuddy_config.rs` 的 `MODELS_LOCK` 与 `mcp/codebuddy.rs` 的 `WRITE_LOCK`（`sync` / `sync_and_commit` 两处）改用 C6 的 `sync_utils::lock_file_operation`（毒化后恢复，不再报错）。**注意**：派活说明写的是「与上游终态一致」，实际上游 `5eeac32c` 这两处仍是毒化后报错的普通 `Mutex::lock()`；Web 改用 `lock_file_operation` 是为与 Web 的 WorkBuddy 等其他应用一致，属有意偏离上游。账号管理器里的 tokio 锁不是文件操作锁，不动。
+- `f2420dc8` 余项：`AgyOAuthSection` 的「在用」标记与菜单项改用 `authCenter.inUseBy` / `switchAppTo`（`app: "agy"`），与上游终态逐字一致；删 zh / en / ja 的 `authCenter.agy.current` / `switchTo`（仓库内已无引用）。`AgyOAuthSection` 用例断言的「agy 在用」「切换 agy 到这个账号」与上游一致，不用改。
+- `7fe93085` 余项：`UsageDashboard.test.tsx` 两条排序用例改回上游写法（WorkBuddy / CodeBuddy），与上游 `5eeac32c` 的用例一致。
+- `9d464634` 余项（与上游终态一致）：`useWorkBuddyAccountQuota` 与 `useCodebuddyAccountQuota` 按 `quotaPolicy` 门控（关自动查询时 `enabled: false`、不定时，返回 `manualIdle`）；`WorkBuddyQuotaFooter` / `CodebuddyAccountQuotaFooter` 未查过时显示 `ManualQuotaIdle`；`AccountQuota.tsx` 的 WorkBuddy / CodeBuddy 行传 `idle`；新增 `markWorkBuddyQuotaForceRefresh`，`RefreshAllQuotaButton` 同时标记 WorkBuddy / CodeBuddy 跳过后端 5 分钟缓存，并把 `WORKBUDDY_QUOTA_KEY` 算作账号额度查询；`quotaManualOnly` 补回上游 WorkBuddy / CodeBuddy 3 条（10 条，与上游同名同序）。
+- 应用页 CodeBuddy 接入状态（用户 2026-12-03 定下，上游没有）：`providersApi.getCodebuddyConfigStatus`（运行时客户端与 `GET /api/codebuddy/config-status` 由 J 已接好）；`AppsPage` 的 `ToolRow` 加可选 `status`，CodeBuddy 工具行页脚写「接入状态：已接入 / 未接入」+ 帮助提示；三语新增 `appsPage.configStatus`、`appsPage.codebuddyHelp`（写明看的是服务端机器上的 `~/.codebuddy/models.json` / `settings.json`）。CodeBuddy 仍是可安装 / 升级的命令行工具行。用例 1 条（`AppsPage`「shows whether CodeBuddy is connected under its tool row」，在上面上游 4 条之外）。
+- `UnifiedSkillsPanel` 不稳定用例「filters to Skills with updates from the status filter and updates them after confirming」——**根因已查清并修复**：
+  - 现象：单独跑偶发「Test timed out in 5000ms」。
+  - 根因：`src/components/ui/overlay-animation-guard.ts` 在下拉菜单开 / 关时把触发器锁 200ms（防连点闪烁），锁期间的 pointerdown 被 `preventDefault` 吞掉、菜单不开。该用例「状态筛选 → 选『可更新』→ 勾选一行 → 点『取消』→ 再开状态筛选」，两次开菜单之间的勾选 + 取消只花约 150ms，正好卡在 200ms 锁的边缘，第二次点击时有时被吞；之后 `findByRole("menuitem")` 一直等不到，而 `tests/setupTests.ts` 把 `asyncUtilTimeout` 设成 5000ms，与用例超时相同，所以报成用例超时而不是「找不到 menuitem」。
+  - 排查：临时在 `openMenu` 里打时间戳（已撤掉）去掉等待连跑，第 7 次失败，失败那次第二次开菜单的点击停在「clicked」后再无「found」，与上一次选菜单项结束只隔约 150ms；通过的几次间隔相近但略多。
+  - 修复：用例辅助函数 `openMenu` 选完菜单项后调用已有的 `tests/utils/overlayTransition.ts` 的 `waitForOverlayTransition()`（等 220ms，`AppsPage` / `UnifiedMcpPanel` / `SessionContentSearchToggle` 用例已在用同一做法）。产品行为（200ms 锁）不改。修复后单条连跑 6 次、整文件连跑 5 次（38 条）全过。
+
+**用过的命令行机械操作**：第二个分身没有用（没有 `git apply`、rustfmt / Prettier `--write`；只跑了 `--check`）。第一个分身是否用过 Prettier `--write` 等无从核对（改动文件现在 Prettier / rustfmt 都干净）。其余改动均用 Edit / Write；临时插入的调试日志用 Edit 加、用 Edit 撤，已确认 diff 里只剩修复。
+
+**与上游的差异**
+
+- 供应商深链拒绝 CodeBuddy 的位置：上游在导入时（Rust `provider.rs`），Web 在前端解析时，错误文字为中文同义句。
+- CodeBuddy 两处文件锁用 `lock_file_operation`（上游终态是毒化后报错的普通 `Mutex`），有意偏离，与 Web 其他应用一致。
+- 应用页 CodeBuddy 接入状态行是 Web 专有（用户定下），上游没有。
+- `AppsPage` 用例不断言 CodeBuddy 下一行（上游是 ZCode，K 批另做）。
+- 托盘部分（`9d464634`）不适用。
+
+**快检查**
+
+- 后端（`backend`，`-j 4`，PATH 去掉 `~/.bun/bin` 与 `Programs/OpenAI/Codex/bin`）：`cargo check --locked --lib --tests` 0 警告；`cargo check --locked --bin cc-switch-web` 通过、0 警告。`cargo test --locked --lib -- codebuddy workbuddy sync_utils mcp::` 201 通过 / 0 失败 / 0 忽略；`cargo test --locked --lib -- services::provider services::mcp` 273 通过 / 0 失败 / 0 忽略。`rustfmt --check --edition 2021 src/codebuddy_config.rs src/mcp/codebuddy.rs` 干净。
+- 前端：`npx tsc --noEmit` 0 错误。`npx vitest run --exclude '.claude/**'`：第一批 26 个文件 496 条全过（`deeplinkImport`、`deeplinkRisk`、`deeplinkSecurity`、`AgyOAuthSection`、`AgyAccountQuota`、`AuthCenterGroups`、`AuthCenterPanel`、`UsageDashboard`、`UsageDashboard.smoke`、`quotaManualOnly`、`AppsPage`、`UnifiedSkillsPanel`、`agyLocales`、`managementListLocales`、`providerFormLocales`、`jsxUiText`、`ProviderPresetSelector`、`UsageScriptModal`、`modelMetadataFill`、`providerPresentation`、`managedAccountUsage`、`useProviderActions`、`SubscriptionQuotaFooter`、`CodebuddyAccountSection`、`ProviderCard.codebuddyOfficial`、`WorkBuddyAccountSection`）；第二批引用改动模块的 10 个文件 110 条全过（`ClaudeOfficialSection`、`CodexOAuthSection`、`DeepLinkImportDialog`、`DshAddProviderDialog`、`KimiAddProviderDialog`、`OpenTerminalDialog`、`ProviderCard.agyModel`、`workbuddyQuota`、`xaiOauthLocales`、`ProviderCard.usageExpansion`）。`UnifiedSkillsPanel`：不稳定那条单独连跑 6 次全过，整文件连跑 5 次各 38 条全过。仓库里没有 `RefreshAllQuotaButton` 的单独用例文件（「全部刷新」的用例在 `quotaManualOnly` 里）。
+- 改动的 26 个 ts / tsx / json 文件 `npx prettier --check` 干净；改动文件无 U+FFFD；`ProviderForm.presetRows` 快照未被改动。
+- 台账 `ledger_check.py`：`bad rows: 0`；第 5 节只改 `e6fd4acc`、`f2420dc8`、`9d464634`、`7fe93085` 四行。
+
+**未做的检查**：全量 `cargo test --lib` / 全量 vitest（按并行规则由协调者在 main 上跑）；没有在浏览器里看应用页 CodeBuddy 接入状态行、「自动查询额度」关闭时 WorkBuddy / CodeBuddy 卡与授权中心的占位、深链导入对话框；没有真实 CodeBuddy / WorkBuddy 账号冒烟；Docker 未跑。
+
+### 2026-12-04 J2 合入（协调者）
+
+- 12-04 晚叫停后续做：先在 main `286cbeb53` 补跑全量复核（通过，数字见上一段），再派三个分身在原 worktree / 分支接手 J2、E4、A7 半成品。
+- J2：`batch-J2`（起点 `87ed2cb3f`）的 `c9290198a` → main `a6002ffaa`。九处冲突都是 K（ZCode）与 J2（CodeBuddy）在同一位置各加一段，两边都留：`AppsPage.tsx`（ZCode 与 CodeBuddy 两个 `config-status` 查询各自完整）、`lib/api/providers.ts`（`getZCodeConfigStatus` 与 `getCodebuddyConfigStatus`）、`deeplink/importer.ts` 与 `linkRules.ts` 的 `MCP_LINK_APPS`（`zcode`、`codebuddy`；供应商链接仍按 J2 在 `parser.ts` 拒绝 `app=codebuddy`）、`AppsPage.test.tsx`（两个桩、两组用例）、`deeplinkImport.test.ts`（「ZCode 的链接」与「CodeBuddy 的链接」拆成两个完整 describe，各带 `beforeEach`）、zh / en / ja 的 `appsPage.zcodeHelp` 与 `codebuddyHelp` / `configStatus`。台账自动合并。合入后快检查：prettier 干净，三份语言包 JSON 合法，`pnpm typecheck` 通过，`AppsPage`、`deeplinkImport`、`UsageScriptModal`、`UnifiedSkillsPanel`、`quotaManualOnly`、`UsageDashboard` 6 个文件 248 条通过，`cargo check` lib / tests 无警告，`ledger_check` `bad rows: 0`。全量复核等本波（E4、A7、D7）合完一起跑。
+- J2 有意偏离上游一处：`codebuddy_config.rs` 与 `mcp/codebuddy.rs` 的文件锁换成 `sync_utils::lock_file_operation`（上游 `5eeac32c` 仍是普通锁），与 Web 的 WorkBuddy 等一致，保留。
+- `UnifiedSkillsPanel` 不稳定用例根因（J2 查明）：下拉菜单触发按钮开关后有 200ms 防连点锁（`overlay-animation-guard`），用例两次打开菜单只隔约 150ms，第二次点击偶尔被吞；`asyncUtilTimeout` 与用例超时同为 5000ms，所以表现为用例超时。用例的 `openMenu` 选完后调 `waitForOverlayTransition()`，产品行为不变。
+- 执行记录由分身写在 `%TEMP%\ccparity\records\J2.md`，原样追加到本节（命令行追加）。

@@ -2,7 +2,6 @@ import * as React from "react";
 import * as PopoverPrimitive from "@radix-ui/react-popover";
 import { cn } from "@/lib/utils";
 import {
-  OVERLAY_MOTION_CLASS,
   type OverlayAnimationGuard,
   useOverlayAnimationGuard,
 } from "./overlay-animation-guard";
@@ -67,7 +66,6 @@ const PopoverContent = React.forwardRef<
         sideOffset={sideOffset}
         className={cn(
           "z-50 rounded-md border bg-popover text-popover-foreground shadow-md outline-none",
-          OVERLAY_MOTION_CLASS,
           className,
         )}
         {...props}

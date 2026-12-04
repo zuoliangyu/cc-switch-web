@@ -311,7 +311,7 @@ export function QuotaLines({
         aria-hidden
         data-testid={`quota-refresh-${refresh.phase}`}
         className={cn(
-          "h-[11px] w-[11px] shrink-0 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:zoom-in-75",
+          "h-[11px] w-[11px] shrink-0",
           refresh.phase === "failed"
             ? "text-destructive"
             : "text-muted-foreground",

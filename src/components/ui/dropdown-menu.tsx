@@ -2,7 +2,6 @@ import * as React from "react";
 import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu";
 import { cn } from "@/lib/utils";
 import {
-  OVERLAY_MOTION_CLASS,
   type OverlayAnimationGuard,
   useOverlayAnimationGuard,
 } from "./overlay-animation-guard";
@@ -148,7 +147,6 @@ const DropdownMenuContent = React.forwardRef<
           sideOffset={sideOffset}
           className={cn(
             "z-[100] min-w-[8rem] overflow-hidden rounded-md border border-border-default bg-popover p-1 text-popover-foreground shadow-md",
-            OVERLAY_MOTION_CLASS,
             className,
           )}
           onPointerDownOutside={(event) => {

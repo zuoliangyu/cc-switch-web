@@ -27,7 +27,7 @@ const DialogOverlay = React.forwardRef<
     <DialogPrimitive.Overlay
       ref={ref}
       className={cn(
-        "fixed inset-0 bg-black/50 backdrop-blur-sm data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0",
+        "fixed inset-0 bg-black/50 backdrop-blur-sm",
         zIndexMap[zIndex],
         className,
       )}
@@ -69,7 +69,7 @@ const DialogContent = React.forwardRef<
       // h-fit 下可滚动的正文要用 flex-auto + min-h-0，别用 flex-1：WebKit（Safari）会把 flex-basis: 0% 的
       // 正文按 0 高计入，弹窗被压扁（Chromium 系浏览器不会，所以在 Chrome / Edge 里看着正常）
       default:
-        "fixed inset-0 m-auto flex h-fit flex-col w-full max-w-lg max-h-[90vh] border border-border-default bg-background text-foreground shadow-lg duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 sm:rounded-lg",
+        "fixed inset-0 m-auto flex h-fit flex-col w-full max-w-lg max-h-[90vh] border border-border-default bg-background text-foreground shadow-lg duration-200 sm:rounded-lg",
       fullscreen:
         "fixed inset-0 flex flex-col w-screen h-screen translate-x-0 translate-y-0 bg-background text-foreground p-0 sm:rounded-none shadow-none",
     }[variant];

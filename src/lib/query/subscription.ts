@@ -19,6 +19,10 @@ import type { ManagedAuthStatus } from "@/lib/api/auth";
 import { authApi } from "@/lib/api";
 import { resolveManagedAccountId } from "@/lib/authBinding";
 import { PROVIDER_TYPES } from "@/config/constants";
+import {
+  managedAuthStatusQuery,
+  managedAuthStatusQueryKey,
+} from "./managedAuth";
 import { resolveDisplayUsage, type LastGoodSnapshot } from "./usageDisplay";
 import { isManualIdle, useQuotaPolicy, type QuotaPolicy } from "./quotaPolicy";
 import { extractErrorMessage } from "@/utils/errorUtils";
@@ -38,7 +42,7 @@ export const subscriptionKeys = {
  */
 export async function invalidateGrokCliLoginCaches(queryClient: QueryClient) {
   await queryClient.invalidateQueries({
-    queryKey: ["managed-auth-status", "xai_oauth"],
+    queryKey: managedAuthStatusQueryKey("xai_oauth"),
   });
   await queryClient.invalidateQueries({
     queryKey: subscriptionKeys.quota("grokbuild"),
@@ -50,10 +54,8 @@ export async function invalidateGrokCliLoginCaches(queryClient: QueryClient) {
  * agy 的登录可能在服务端终端里被 `/logout`、`/login` 换掉，窗口重新聚焦时跳过 30s staleTime
  * 重读钥匙串，及时同步「agy 在用」徽标。
  */
-export const agyAuthStatusQuery = queryOptions({
-  queryKey: ["managed-auth-status", "agy_oauth"],
-  queryFn: () => authApi.authGetStatus("agy_oauth"),
-  staleTime: 30_000,
+export const agyAuthStatusQuery = queryOptions<ManagedAuthStatus>({
+  ...managedAuthStatusQuery("agy_oauth"),
   refetchOnWindowFocus: "always",
 });
 

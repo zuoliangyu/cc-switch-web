@@ -13,10 +13,6 @@ export async function deleteEnvVars(
   return invoke("delete_env_vars", { conflicts });
 }
 
-export async function restoreEnvBackup(backupPath: string): Promise<void> {
-  return invoke("restore_env_backup", { backupPath });
-}
-
 export async function checkAllEnvConflicts(): Promise<
   Record<string, EnvConflict[]>
 > {

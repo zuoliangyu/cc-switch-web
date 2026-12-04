@@ -2,7 +2,7 @@
 
 use crate::error::AppError;
 use crate::services::model_pricing::{ModelPricingInfo, ModelsDevSyncConfig, ModelsDevSyncState};
-use crate::services::session_usage::{DataSourceSummary, SessionSyncResult};
+use crate::services::session_usage::SessionSyncResult;
 use crate::services::usage_stats::*;
 use crate::store::AppState;
 
@@ -150,12 +150,6 @@ pub async fn rebuild_codex_usage_internal(state: &AppState) -> Result<SessionSyn
     .map_err(|error| AppError::Message(format!("Codex 用量重建任务失败: {error}")))?
 }
 
-pub fn get_usage_data_sources_internal(
-    state: &AppState,
-) -> Result<Vec<DataSourceSummary>, AppError> {
-    crate::services::session_usage::get_data_source_breakdown(&state.db)
-}
-
 /// 取 USD 对各显示币种的汇率：主源 open.er-api.com，失败退 floatrates.com。
 /// 只用于金额换算显示；失败时前端保留上次缓存或手填的汇率。
 pub async fn fetch_exchange_rates_internal(
@@ -261,14 +255,6 @@ pub fn record_models_dev_sync_result_internal(
     error: Option<String>,
 ) -> Result<(), AppError> {
     crate::services::model_pricing::record_models_dev_sync_result(&state.db, synced_at, error)
-}
-
-pub fn check_provider_limits_internal(
-    state: &AppState,
-    provider_id: String,
-    app_type: String,
-) -> Result<crate::services::usage_stats::ProviderLimitStatus, AppError> {
-    state.db.check_provider_limits(&provider_id, &app_type)
 }
 
 pub fn delete_model_pricing_internal(state: &AppState, model_id: String) -> Result<(), AppError> {

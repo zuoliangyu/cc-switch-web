@@ -384,7 +384,8 @@ const getTopLevelModelProviderLineIndex = (lines: string[]): number => {
 // Chat Completions 发到上游；这里提供 wire_api 的解析/写回工具。
 // ---------------------------------------------------------------------------
 
-// 后端 codex_config::CHAT_WIRE_APIS / ANTHROPIC_WIRE_APIS 的前端副本（上游 #9576）。
+// 后端 codex_config::CHAT_WIRE_APIS / ANTHROPIC_WIRE_APIS 的前端副本（上游 #9576），
+// 由 tests/config/backendConstants.test.ts 对照后端生成的夹具核对。
 export const CODEX_CHAT_WIRE_API_VALUES: readonly string[] = [
   "chat",
   "chat_completions",
@@ -642,21 +643,6 @@ export const extractCodexExperimentalBearerToken = (
         ? providerToken
         : parsed.experimental_bearer_token;
     return typeof value === "string" && value.trim() ? value.trim() : undefined;
-  } catch {
-    return undefined;
-  }
-};
-
-// 从 Provider 对象中提取 Codex base_url（当 settingsConfig.config 为 TOML 字符串时）
-export const getCodexBaseUrl = (
-  provider: { settingsConfig?: Record<string, any> } | undefined | null,
-): string | undefined => {
-  try {
-    const text =
-      typeof provider?.settingsConfig?.config === "string"
-        ? (provider as any).settingsConfig.config
-        : "";
-    return extractCodexBaseUrl(text);
   } catch {
     return undefined;
   }

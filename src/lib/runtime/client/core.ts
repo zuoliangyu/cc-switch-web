@@ -35,8 +35,6 @@ import {
   extractWebCommonConfigSnippet,
   getWebCopilotModels,
   getWebCopilotModelsForAccount,
-  getWebCopilotToken,
-  getWebCopilotTokenForAccount,
   getWebCopilotUsage,
   getWebCopilotUsageForAccount,
   getWebCopilotCliSignedInAccount,
@@ -67,7 +65,6 @@ import {
   getWebLogConfig,
   getWebConfigDir,
   getWebLatestReleaseInfo,
-  getWebAutoLaunchStatus,
   setWebAutoLaunch,
   applyWebClaudePluginConfig,
   applyWebClaudeOnboardingSkip,
@@ -128,7 +125,6 @@ import {
   getWebUnmanagedSkills,
   getWebOptimizerConfig,
   getWebPrivacyFilterConfig,
-  listWebManagedAuthAccounts,
   listWebDbBackups,
   listWebBackupLocations,
   deleteWebBackupLocation,
@@ -141,7 +137,6 @@ import {
   resetWebCircuitBreaker,
   restoreWebDbBackup,
   restoreWebCodexUnifiedHistory,
-  restoreWebEnvBackup,
   saveWebSettings,
   hasWebCodexUnifyHistoryBackup,
   scanWebLocalProxies,
@@ -178,7 +173,6 @@ import {
   importWebConfigUpload,
   migrateWebFromCcSwitch,
   importWebDefaultProviderConfig,
-  streamCheckAllWebProviders,
   streamCheckWebProvider,
   importWebPromptFromFile,
   importWebSkillsFromApps,
@@ -210,11 +204,9 @@ import {
   getWebModelPricing,
   getWebModelsDevSyncConfig,
   getWebModelStats,
-  getWebProviderLimits,
   getWebProviderStats,
   getWebRequestDetail,
   getWebRequestLogs,
-  getWebUsageDataSources,
   getWebUsageSummary,
   getWebUsageSummaryByApp,
   getWebUsageFirstDate,
@@ -277,7 +269,6 @@ import {
   updateWebProvider,
   updateWebProvidersSortOrder,
   updateWebProxyConfigForApp,
-  updateWebEndpointLastUsed,
   enableWebPrompt,
   upsertWebUniversalProvider,
   deleteWebUniversalProvider,
@@ -402,11 +393,6 @@ export async function invoke<T>(
         args?.appType as AppId,
         args?.providerId as string,
       )) as T;
-    case "stream_check_all_providers":
-      return (await streamCheckAllWebProviders(
-        args?.appType as AppId,
-        Boolean(args?.proxyTargetsOnly),
-      )) as T;
     case "queryProviderUsage":
       return (await getWebProviderUsage(
         args?.app as AppId,
@@ -489,12 +475,6 @@ export async function invoke<T>(
       )) as T;
     case "remove_custom_endpoint":
       return (await removeWebCustomEndpoint(
-        args?.app as AppId,
-        args?.providerId as string,
-        args?.url as string,
-      )) as T;
-    case "update_endpoint_last_used":
-      return (await updateWebEndpointLastUsed(
         args?.app as AppId,
         args?.providerId as string,
         args?.url as string,
@@ -795,8 +775,6 @@ export async function invoke<T>(
       )) as T;
     case "set_auto_launch":
       return (await setWebAutoLaunch(Boolean(args?.enabled))) as T;
-    case "get_auto_launch_status":
-      return (await getWebAutoLaunchStatus()) as T;
     case "apply_claude_plugin_config":
       return (await applyWebClaudePluginConfig(Boolean(args?.official))) as T;
     case "apply_claude_onboarding_skip":
@@ -819,10 +797,6 @@ export async function invoke<T>(
         args?.authProvider as string,
         args?.deviceCode as string,
       )) as T;
-    case "auth_list_accounts":
-      return (await listWebManagedAuthAccounts(
-        args?.authProvider as string,
-      )) as T;
     case "auth_get_status":
       return (await getWebManagedAuthStatus(args?.authProvider as string)) as T;
     case "auth_remove_account":
@@ -837,12 +811,6 @@ export async function invoke<T>(
       )) as T;
     case "auth_logout":
       return (await logoutWebManagedAuth(args?.authProvider as string)) as T;
-    case "copilot_get_token":
-      return (await getWebCopilotToken()) as T;
-    case "copilot_get_token_for_account":
-      return (await getWebCopilotTokenForAccount(
-        args?.accountId as string,
-      )) as T;
     case "copilot_get_models":
       return (await getWebCopilotModels()) as T;
     case "copilot_get_models_for_account":
@@ -889,8 +857,6 @@ export async function invoke<T>(
       return (await deleteWebEnvVars(
         (args?.conflicts as import("@/types/env").EnvConflict[]) ?? [],
       )) as T;
-    case "restore_env_backup":
-      return (await restoreWebEnvBackup(args?.backupPath as string)) as T;
     case "get_mcp_servers":
       return (await getWebMcpServers()) as T;
     case "get_unreadable_mcp_servers":
@@ -1228,11 +1194,6 @@ export async function invoke<T>(
       )) as T;
     case "delete_model_pricing":
       return (await deleteWebModelPricing(args?.modelId as string)) as T;
-    case "check_provider_limits":
-      return (await getWebProviderLimits(
-        args?.providerId as string,
-        args?.appType as string,
-      )) as T;
     case "get_session_usage_last_sync":
       return (await getWebLastSessionScan()) as T;
     case "fetch_exchange_rates":
@@ -1241,8 +1202,6 @@ export async function invoke<T>(
       return (await syncWebSessionUsage()) as T;
     case "rebuild_codex_usage":
       return (await rebuildWebCodexUsage()) as T;
-    case "get_usage_data_sources":
-      return (await getWebUsageDataSources()) as T;
     case "get_app_mode":
       return (await getWebAppMode(args?.appType as AppId)) as T;
     case "restart_codex_daemon":

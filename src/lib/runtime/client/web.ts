@@ -98,7 +98,6 @@ import type {
   DailyMemorySearchResult,
 } from "@/lib/api/workspace";
 import type {
-  DataSourceSummary,
   DailyStats,
   LogFilters,
   ModelPricing,
@@ -106,7 +105,6 @@ import type {
   ModelsDevSyncState,
   ModelStats,
   PaginatedLogs,
-  ProviderLimitStatus,
   ProviderStats,
   RequestLog,
   SessionSyncResult,
@@ -526,10 +524,6 @@ export async function getWebLatestReleaseInfo(
   );
 }
 
-export async function getWebAutoLaunchStatus(): Promise<boolean> {
-  return requestJson<boolean>("/api/settings/auto-launch");
-}
-
 export async function setWebAutoLaunch(enabled: boolean): Promise<boolean> {
   return requestWithBody<boolean>("/api/settings/auto-launch", "PUT", {
     enabled,
@@ -614,12 +608,6 @@ export async function pollWebManagedAuthAccount(
   });
 }
 
-export async function listWebManagedAuthAccounts(
-  authProvider: string,
-): Promise<import("@/lib/api/auth").ManagedAuthAccount[]> {
-  return requestJson(`/api/auth/${encodeURIComponent(authProvider)}/accounts`);
-}
-
 export async function getWebManagedAuthStatus(
   authProvider: string,
 ): Promise<import("@/lib/api/auth").ManagedAuthStatus> {
@@ -664,18 +652,6 @@ export async function logoutWebManagedAuth(
   authProvider: string,
 ): Promise<void> {
   await requestWithBody("/api/auth/logout", "POST", { authProvider });
-}
-
-export async function getWebCopilotToken(): Promise<string> {
-  return requestJson<string>("/api/copilot/token");
-}
-
-export async function getWebCopilotTokenForAccount(
-  accountId: string,
-): Promise<string> {
-  return requestJson<string>(
-    `/api/copilot/accounts/${encodeURIComponent(accountId)}/token`,
-  );
 }
 
 export async function getWebCopilotModels(): Promise<
@@ -807,10 +783,6 @@ export async function deleteWebEnvVars(
   );
 }
 
-export async function restoreWebEnvBackup(backupPath: string): Promise<void> {
-  return requestWithBody<void>("/api/env/restore", "POST", { backupPath });
-}
-
 export async function getWebOpenCodeDefaultModel(): Promise<string | null> {
   return requestJson<string | null>("/api/opencode/default-model");
 }
@@ -868,17 +840,6 @@ export async function streamCheckWebProvider(
     `/api/providers/${appId}/stream-check/${encodeURIComponent(providerId)}`,
     "POST",
   );
-}
-
-export async function streamCheckAllWebProviders(
-  appId: AppId,
-  proxyTargetsOnly: boolean,
-): Promise<Array<[string, import("@/lib/api/model-test").StreamCheckResult]>> {
-  return requestWithBody<
-    Array<[string, import("@/lib/api/model-test").StreamCheckResult]>
-  >(`/api/providers/${appId}/stream-check-all`, "POST", {
-    proxyTargetsOnly,
-  });
 }
 
 export async function getWebLiveProviderSettings(
@@ -1008,18 +969,6 @@ export async function removeWebCustomEndpoint(
   await requestWithBody<void>(
     `/api/providers/${appId}/${encodeURIComponent(providerId)}/custom-endpoints`,
     "DELETE",
-    { url },
-  );
-}
-
-export async function updateWebEndpointLastUsed(
-  appId: AppId,
-  providerId: string,
-  url: string,
-): Promise<void> {
-  await requestWithBody<void>(
-    `/api/providers/${appId}/${encodeURIComponent(providerId)}/custom-endpoints/last-used`,
-    "POST",
     { url },
   );
 }
@@ -2815,15 +2764,6 @@ export async function deleteWebModelPricing(modelId: string): Promise<void> {
   );
 }
 
-export async function getWebProviderLimits(
-  providerId: string,
-  appType: string,
-): Promise<ProviderLimitStatus> {
-  return requestJson<ProviderLimitStatus>(
-    `/api/usage/provider-limits/${encodeURIComponent(appType)}/${encodeURIComponent(providerId)}`,
-  );
-}
-
 export async function getWebLastSessionScan(): Promise<number | null> {
   return requestJson<number | null>("/api/usage/session-sync");
 }
@@ -2883,10 +2823,6 @@ export async function clearWebCurrentProfile(
     `/api/profiles/current/${encodeURIComponent(scope)}`,
     "DELETE",
   );
-}
-
-export async function getWebUsageDataSources(): Promise<DataSourceSummary[]> {
-  return requestJson<DataSourceSummary[]>("/api/usage/data-sources");
 }
 
 export async function getWebAppMode(appId: AppId): Promise<AppModeView> {

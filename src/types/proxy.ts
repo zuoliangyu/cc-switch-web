@@ -47,15 +47,6 @@ export interface ProviderHealth {
   updated_at: string;
 }
 
-// 熔断器相关类型
-export interface CircuitBreakerConfig {
-  failureThreshold: number;
-  successThreshold: number;
-  timeoutSeconds: number;
-  errorRateThreshold: number;
-  minRequests: number;
-}
-
 export type CircuitState = "closed" | "open" | "half_open";
 
 // 供应商健康状态枚举
@@ -64,24 +55,6 @@ export enum ProviderHealthStatus {
   Degraded = "degraded",
   Failed = "failed",
   Unknown = "unknown",
-}
-
-// 扩展 ProviderHealth 以包含前端计算的状态
-export interface ProviderHealthWithStatus extends ProviderHealth {
-  status: ProviderHealthStatus;
-  circuitState?: CircuitState;
-}
-
-export interface ProxyUsageRecord {
-  provider_id: string;
-  app_type: string;
-  endpoint: string;
-  request_tokens: number | null;
-  response_tokens: number | null;
-  status_code: number;
-  latency_ms: number;
-  error: string | null;
-  timestamp: string;
 }
 
 // 故障转移队列条目

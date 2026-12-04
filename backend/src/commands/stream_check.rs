@@ -2,11 +2,8 @@
 
 use crate::app_config::AppType;
 use crate::error::AppError;
-use crate::services::stream_check::{
-    HealthStatus, StreamCheckConfig, StreamCheckResult, StreamCheckService,
-};
+use crate::services::stream_check::{StreamCheckConfig, StreamCheckResult, StreamCheckService};
 use crate::store::AppState;
-use std::collections::HashSet;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 
@@ -49,101 +46,6 @@ pub async fn stream_check_provider_internal(
         .save_stream_check_log(provider_id, &provider.name, app_type.as_str(), &result);
 
     Ok(result)
-}
-
-pub async fn stream_check_all_providers_internal(
-    state: &AppState,
-    copilot_state: &Arc<RwLock<crate::proxy::providers::copilot_auth::CopilotAuthManager>>,
-    app_type: AppType,
-    proxy_targets_only: bool,
-) -> Result<Vec<(String, StreamCheckResult)>, AppError> {
-    let config = state.db.get_stream_check_config()?;
-    // 只检查、不写库：读不出来的那家跳过（记一条警告），其余照常检查（上游 fca6b1bb 的只读列表规则）。
-    let providers = state
-        .db
-        .get_provider_rows(&app_type)?
-        .into_readable("批量流式检查");
-
-    let mut results = Vec::new();
-    let allowed_ids: Option<HashSet<String>> = if proxy_targets_only {
-        let mut ids = HashSet::new();
-        if let Ok(Some(current_id)) = state.db.get_current_provider(&app_type) {
-            ids.insert(current_id);
-        }
-        if let Ok(queue) = state.db.get_failover_queue(&app_type) {
-            for item in queue {
-                ids.insert(item.provider_id);
-            }
-        }
-        Some(ids)
-    } else {
-        None
-    };
-
-    for (id, provider) in providers {
-        if let Some(ids) = &allowed_ids {
-            if !ids.contains(&id) {
-                continue;
-            }
-        }
-
-        let auth_override = resolve_copilot_auth_override(&provider, copilot_state).await?;
-        let claude_api_format_override = resolve_claude_api_format_override(
-            &app_type,
-            &provider,
-            &config,
-            copilot_state,
-            auth_override.as_ref(),
-        )
-        .await
-        .unwrap_or_else(|e| {
-            log::warn!(
-                "[StreamCheck] Failed to resolve Claude API format override for {}: {}",
-                provider.id,
-                e
-            );
-            None
-        });
-        let result = StreamCheckService::check_with_retry(
-            &app_type,
-            &provider,
-            &config,
-            auth_override,
-            None,
-            claude_api_format_override,
-        )
-        .await
-        .unwrap_or_else(|e| {
-            let (http_status, message) = match &e {
-                AppError::HttpStatus { status, .. } => (
-                    Some(*status),
-                    StreamCheckService::classify_http_status(*status).to_string(),
-                ),
-                _ => (None, e.to_string()),
-            };
-
-            StreamCheckResult {
-                status: HealthStatus::Failed,
-                success: false,
-                message,
-                response_time_ms: None,
-                http_status,
-                model_used: String::new(),
-                tested_at: chrono::Utc::now().timestamp(),
-                retry_count: 0,
-                error_category: None,
-                error_kind: None,
-            }
-        });
-
-        let _ = state
-            .db
-            .save_stream_check_log(&id, &provider.name, app_type.as_str(), &result);
-
-        results.push((id, result));
-    }
-
-    Ok(results)
 }
 
 pub(crate) fn get_stream_check_config_internal(

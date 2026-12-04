@@ -111,12 +111,6 @@ struct AddProviderRequest {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct BackupPathRequest {
-    backup_path: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct OptionalPathRequest {
     path: Option<String>,
 }
@@ -196,12 +190,6 @@ struct FetchModelsRequest {
 #[serde(rename_all = "camelCase")]
 struct ManagedAccountModelsQuery {
     account_id: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct StreamCheckAllProvidersRequest {
-    proxy_targets_only: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1709,23 +1697,6 @@ async fn stream_check_provider(
     Ok(Json(result))
 }
 
-async fn stream_check_all_providers(
-    State(state): State<WebApiState>,
-    Path(app): Path<String>,
-    Json(payload): Json<StreamCheckAllProvidersRequest>,
-) -> Result<Json<Vec<(String, crate::services::stream_check::StreamCheckResult)>>, ApiError> {
-    let app_type = AppType::from_str(&app).map_err(|e| ApiError::bad_request(e.to_string()))?;
-    let result = crate::commands::stream_check_all_providers_internal(
-        state.app_state.as_ref(),
-        &state.copilot_auth_state,
-        app_type,
-        payload.proxy_targets_only,
-    )
-    .await
-    .map_err(|e| ApiError::internal(format!("failed to stream check all providers: {e}")))?;
-    Ok(Json(result))
-}
-
 async fn read_live_provider_settings(
     Path(app): Path<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
@@ -1910,21 +1881,6 @@ async fn remove_custom_endpoint(
         payload.url,
     )
     .map_err(|e| ApiError::internal(format!("failed to remove custom endpoint: {e}")))?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-async fn update_endpoint_last_used(
-    State(state): State<WebApiState>,
-    Path((app, id)): Path<(String, String)>,
-    Json(payload): Json<CustomEndpointUrlRequest>,
-) -> Result<StatusCode, ApiError> {
-    crate::commands::update_endpoint_last_used_internal(
-        state.app_state.as_ref(),
-        app,
-        id,
-        payload.url,
-    )
-    .map_err(|e| ApiError::internal(format!("failed to update endpoint last used: {e}")))?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -2974,14 +2930,6 @@ async fn rebuild_codex_usage(
     Ok(Json(result))
 }
 
-async fn get_usage_data_sources(
-    State(state): State<WebApiState>,
-) -> Result<Json<Vec<crate::services::session_usage::DataSourceSummary>>, ApiError> {
-    let sources = crate::commands::get_usage_data_sources_internal(state.app_state.as_ref())
-        .map_err(|e| ApiError::internal(format!("failed to load usage data sources: {e}")))?;
-    Ok(Json(sources))
-}
-
 async fn get_usage_model_pricing(
     State(state): State<WebApiState>,
 ) -> Result<Json<Vec<UsageModelPricingInfo>>, ApiError> {
@@ -3069,19 +3017,6 @@ async fn delete_usage_model_pricing(
     crate::commands::delete_model_pricing_internal(state.app_state.as_ref(), model_id)
         .map_err(|e| ApiError::internal(format!("failed to delete model pricing: {e}")))?;
     Ok(StatusCode::NO_CONTENT)
-}
-
-async fn get_usage_provider_limits(
-    State(state): State<WebApiState>,
-    Path((app_type, provider_id)): Path<(String, String)>,
-) -> Result<Json<crate::services::usage_stats::ProviderLimitStatus>, ApiError> {
-    let limits = crate::commands::check_provider_limits_internal(
-        state.app_state.as_ref(),
-        provider_id,
-        app_type,
-    )
-    .map_err(|e| ApiError::internal(format!("failed to load provider limits: {e}")))?;
-    Ok(Json(limits))
 }
 
 fn sanitize_uploaded_archive_name(file_name: &str, index: usize) -> String {
@@ -3517,12 +3452,6 @@ async fn restore_codex_unified_history(
         .map_err(|error| ApiError::internal(format!("failed to restore Codex history: {error}")))
 }
 
-async fn get_auto_launch_status() -> Result<Json<bool>, ApiError> {
-    crate::commands::get_auto_launch_status_internal()
-        .map(Json)
-        .map_err(|e| ApiError::internal(format!("failed to get auto launch status: {e}")))
-}
-
 async fn set_auto_launch(Json(payload): Json<EnabledRequest>) -> Result<Json<bool>, ApiError> {
     crate::commands::set_auto_launch_internal(payload.enabled)
         .map(Json)
@@ -3897,21 +3826,6 @@ async fn auth_cancel_login(
     Ok(Json(cancelled))
 }
 
-async fn auth_list_accounts(
-    State(state): State<WebApiState>,
-    Path(auth_provider): Path<String>,
-) -> Result<Json<Vec<crate::commands::ManagedAuthAccount>>, ApiError> {
-    let accounts = crate::commands::auth_list_accounts_internal(
-        &auth_provider,
-        &state.copilot_auth_state,
-        &state.codex_oauth_state,
-        &state.xai_oauth_state,
-    )
-    .await
-    .map_err(|e| ApiError::internal(format!("failed to list auth accounts: {e}")))?;
-    Ok(Json(accounts))
-}
-
 async fn auth_get_status(
     State(state): State<WebApiState>,
     Path(auth_provider): Path<String>,
@@ -3974,31 +3888,6 @@ async fn auth_logout(
     .await
     .map_err(|e| ApiError::internal(format!("failed to logout auth provider: {e}")))?;
     Ok(StatusCode::NO_CONTENT)
-}
-
-async fn get_copilot_token(State(state): State<WebApiState>) -> Result<Json<String>, ApiError> {
-    let auth_manager = state.copilot_auth_state.read().await;
-    let token = auth_manager
-        .get_valid_token()
-        .await
-        .map_err(|e| ApiError::internal(format!("failed to load copilot token: {e}")))?;
-    Ok(Json(token))
-}
-
-async fn get_copilot_token_for_account(
-    State(state): State<WebApiState>,
-    Path(account_id): Path<String>,
-) -> Result<Json<String>, ApiError> {
-    let auth_manager = state.copilot_auth_state.read().await;
-    let token = auth_manager
-        .get_valid_token_for_account(&account_id)
-        .await
-        .map_err(|e| {
-            ApiError::internal(format!(
-                "failed to load copilot token for account {account_id}: {e}"
-            ))
-        })?;
-    Ok(Json(token))
 }
 
 /// 当前默认账号可供用户选择的 Copilot 模型，加上账号是否支持 Auto 路由。
@@ -4172,14 +4061,6 @@ async fn delete_env_conflicts(
     let backup = crate::commands::delete_env_vars_internal(payload.conflicts)
         .map_err(|e| ApiError::internal(format!("failed to delete env vars: {e}")))?;
     Ok(Json(backup))
-}
-
-async fn restore_env_conflicts(
-    Json(payload): Json<BackupPathRequest>,
-) -> Result<StatusCode, ApiError> {
-    crate::commands::restore_env_backup_internal(payload.backup_path)
-        .map_err(|e| ApiError::internal(format!("failed to restore env backup: {e}")))?;
-    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn create_db_backup(State(state): State<WebApiState>) -> Result<Json<String>, ApiError> {
@@ -5676,10 +5557,7 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
             "/api/settings/codex-unify-history-restore",
             post(restore_codex_unified_history),
         )
-        .route(
-            "/api/settings/auto-launch",
-            get(get_auto_launch_status).put(set_auto_launch),
-        )
+        .route("/api/settings/auto-launch", put(set_auto_launch))
         .route(
             "/api/settings/claude-plugin",
             post(apply_claude_plugin_config),
@@ -5778,7 +5656,6 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
         .route("/api/auth/start-login", post(auth_start_login))
         .route("/api/auth/poll-for-account", post(auth_poll_for_account))
         .route("/api/auth/cancel-login", post(auth_cancel_login))
-        .route("/api/auth/:auth_provider/accounts", get(auth_list_accounts))
         .route("/api/auth/:auth_provider/status", get(auth_get_status))
         .route("/api/auth/remove-account", post(auth_remove_account))
         .route(
@@ -5848,11 +5725,6 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
             "/api/auth/codex_oauth/models",
             get(fetch_codex_oauth_models),
         )
-        .route("/api/copilot/token", get(get_copilot_token))
-        .route(
-            "/api/copilot/accounts/:account_id/token",
-            get(get_copilot_token_for_account),
-        )
         .route("/api/copilot/models", get(get_copilot_models))
         .route(
             "/api/copilot/accounts/:account_id/models",
@@ -5883,7 +5755,6 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
         .route("/api/subscription/:tool", get(get_subscription_quota))
         .route("/api/env/conflicts/:app", get(get_env_conflicts))
         .route("/api/env/delete", post(delete_env_conflicts))
-        .route("/api/env/restore", post(restore_env_conflicts))
         .route(
             "/api/backups/db",
             get(list_db_backups).post(create_db_backup),
@@ -5954,10 +5825,6 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
             post(stream_check_provider),
         )
         .route(
-            "/api/providers/:app/stream-check-all",
-            post(stream_check_all_providers),
-        )
-        .route(
             "/api/providers/:app/live-settings",
             get(read_live_provider_settings),
         )
@@ -5982,10 +5849,6 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
             get(get_custom_endpoints)
                 .post(add_custom_endpoint)
                 .delete(remove_custom_endpoint),
-        )
-        .route(
-            "/api/providers/:app/:id/custom-endpoints/last-used",
-            post(update_endpoint_last_used),
         )
         .route(
             "/api/providers/:app/live-provider-ids",
@@ -6167,7 +6030,6 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
             post(sync_usage_session_logs).get(last_session_scan),
         )
         .route("/api/usage/codex/rebuild", post(rebuild_codex_usage))
-        .route("/api/usage/data-sources", get(get_usage_data_sources))
         .route("/api/usage/request-logs", post(get_usage_request_logs))
         .route(
             "/api/usage/request-logs/:request_id",
@@ -6189,10 +6051,6 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
         .route(
             "/api/usage/models-dev-sync/result",
             post(record_models_dev_sync_result),
-        )
-        .route(
-            "/api/usage/provider-limits/:app_type/:provider_id",
-            get(get_usage_provider_limits),
         )
         .route("/api/prompts/:app", get(get_prompts))
         .route("/api/prompts/:app/import", post(import_prompt_from_file))

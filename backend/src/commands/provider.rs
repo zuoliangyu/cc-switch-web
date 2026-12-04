@@ -428,17 +428,6 @@ pub(crate) fn remove_custom_endpoint_internal(
         .map_err(|e| e.to_string())
 }
 
-pub(crate) fn update_endpoint_last_used_internal(
-    state: &AppState,
-    app: String,
-    provider_id: String,
-    url: String,
-) -> Result<(), String> {
-    let app_type = AppType::from_str(&app).map_err(|e| e.to_string())?;
-    ProviderService::update_endpoint_last_used(state, app_type, &provider_id, url)
-        .map_err(|e| e.to_string())
-}
-
 pub(crate) fn update_providers_sort_order_internal(
     state: &AppState,
     app: String,

@@ -52,21 +52,6 @@ export function useProxyTakeoverStatus(poll = true) {
 
 // ========== 代理服务器控制 Hooks ==========
 
-/**
- * 设置应用接管状态
- */
-export function useSetProxyTakeoverForApp() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: ({ appType, enabled }: { appType: string; enabled: boolean }) =>
-      proxyApi.setProxyTakeoverForApp(appType, enabled),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: proxyKeys.takeoverStatus });
-    },
-  });
-}
-
 // ========== v3+ 全局/应用级配置 Hooks ==========
 
 /**

@@ -7,7 +7,7 @@ export interface OverlayAnimationGuard {
   beginTransition: () => void;
 }
 
-/** 开关动画期间（200ms）锁住触发器，连点不会让浮层来回闪。 */
+/** 浮层开关后 200ms 内锁住触发器（防连点），连点不会让浮层来回闪。Web 的浮层没有开关动画，只保留这段防连点。 */
 export function useOverlayAnimationGuard(): OverlayAnimationGuard {
   const transitioningRef = React.useRef(false);
   const timerRef = React.useRef<number>();

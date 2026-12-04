@@ -1761,3 +1761,97 @@ S1、C2、G1、F1 四批合入 main 后跑 `pnpm verify:docker -- verify`（`rus
 - J 合入后全量复核：`cargo test --locked --lib` 4690 通过 / 0 失败 / 13 忽略；vitest 2 条失败，都是 J 加 CodeBuddy 后旧用例没跟上：`CodexOAuthSection.test.tsx`（渲染授权中心时 CodeBuddy 卡用到 `useQuotaPlansByKey`，照上游桩掉 `CodebuddyAccountSection`）、`UnifiedSkillsPanel.test.tsx` 导入载荷期望补 `codebuddy: false`。修正提交 `c8f131887`。**修正后的全量复核被用户叫停打断，没跑完**；两个文件单独跑时修的两条通过。2026-12-04 在 main `44fb6c440` 补跑（`CARGO_JOBS=8`，带前端）：`cargo check` lib / tests / bin 无警告，`cargo test --locked --lib` 4690 通过 / 0 失败 / 13 忽略，`pnpm typecheck` 通过，vitest 314 个文件 / 3515 个用例全过（不稳定的那条这次也过了）。
 - 不稳定用例：`UnifiedSkillsPanel` 的「filters to Skills with updates from the status filter and updates them after confirming」单独跑约一半卡到 5 秒超时（`--testTimeout=30000` 时约 1 秒通过；CPU 占用约 28%，不是负载问题），I1 时就记过，与 J 无关，根因待查（交 J2）。
 - 三批执行记录由分身写在 `%TEMP%\ccparity\records\`，原样追加到本节（命令行追加）；J 记录里一处字面写出的替换字符改成「U+FFFD」。
+
+### 2026-12-04 批次 C8（MCP / 供应商行读不回来时回滚开关：`fca6b1bb`、`52497306`，2 项；外加用户定下的「没绑号官方卡默认不查官方额度」，记在 `3b8e5f3f` 行）
+
+- worktree：`E:/zuolan_lib/AI_Hub/cc-switch-web/.claude/worktrees/agent-a1c3a21ca70b5cb70`，分支 `batch-C8`，起点 `1983e153e`（批次 J）。
+- **本批分两个分身完成**：第一个分身 2026-12-03 晚做到一半被叫停（未提交、未编译验证、未写记录：DAO 已从 C6 的 `fca6b1bb-dao-wip.diff` 换好，mcp/* 与 mode / provider_router / 部分 service 调用点已改，范围 1 的前端已改）；第二个分身 2026-12-04 接手，逐项对照上游核对已有改动，补齐剩余调用点、HTTP 路由、前端、文案、用例并验证。
+- 处置统计：已迁移 2（`fca6b1bb`、`52497306`）；`3b8e5f3f` 处置不变（部分迁移，`ProviderCard.grokAccount` 用例仍未收），说明末尾追加「C8：…」。
+
+**做法**
+
+- 范围 1（用户 2026-12-03 定下跟上游）：`ProviderCard.tsx` 的 `officialSubscriptionEnabled` 改为上游终态 `supportsOfficialSubscription && usageEnabled && isOfficialSubscriptionUsage`：没绑号的官方卡没配置过、或存的是别的模板时都不查官方额度。`UsageScriptModal.tsx` 初始开关同此：没绑号的官方卡没存过官方订阅模板时默认关（存的是别的模板时改回官方订阅且关着），绑号卡没存过仍默认开（同上游 `defaultsToEnabled`）。用例：`ProviderCard.configureUsage` 改 2 条、`ProviderCard.xaiQuota` 改 2 条（Grok Build 官方卡先断言默认不显示，再开官方订阅；Codex 官方卡用例带上开着的官方订阅脚本）、`UsageScriptModal.codexAccount` 改 3 条。
+- `fca6b1bb` 后端：
+  - DAO（第一个分身，核对与上游一致）：`dao/mod.rs` 的 `json_column` / `UnreadableEntry` / `Rows`（`into_strict` / `into_readable` / `into_readable_and_unreadable_ids` / `get`）/ `read_row`；`dao/providers.rs` 的 `PROVIDER_SELECT` + `row_to_provider` 合一、`get_provider_rows` / `get_unreadable_provider` / `read_provider` / `provider_exists` / `clear_omo_category_current`；`dao/mcp.rs` 解码不再给默认值、`get_mcp_server_rows` / `get_unreadable_mcp_server`、开关更新与读回同一事务；`dao/failover.rs` 路由跳过坏成员；`database/mod.rs` 只多导出 `UnreadableEntry`（版本号与迁移链未动）。上游 DAO 用例迁入。
+  - 服务层：`McpService::get_all_servers` 走可读行、新增 `list_unreadable`，`upsert_server` / `toggle_app` 只在自己这个 id 读不出时拒绝，`delete_server` 对坏行只删库行，导入跳过读不出的 id；`ProviderService::list` 走可读行（原生合并的应用与 Copilot 遇坏行不合并、直接返回可读行）、新增 `list_unreadable`、`delete` 对坏行走 `delete_unreadable`（只删库行；正在使用的照样拒删，判断沿用 Web 普通删除的「settings 指针 / 库指针 / `is_referenced`」）、`switch` 只在目标行读不出时报错。
+  - 调用点按上游选严格 / 可读 / 按 id（第一个分身做了大半，本分身逐个核对并补齐）：`mode/current`（`proxy_route_id` 只看在不在）、`mode/stack`（坏成员跳过并记日志）、`mode/controller`、`proxy/provider_router`（上游用例迁入）、`services/profile`（快照 / 切换用可读 MCP 行，指针用 `provider_exists`）、`usage`、`endpoints`、`claude_official` / `codex_direct` / `agy_direct`、`omp` / `pi`、`session_usage_copilot`（`get_provider_ids`）、`settings::get_effective_current_provider`（`provider_exists`）、`commands/omo`（`clear_omo_category_current`）、`mcp/` 的 agy / copilot / dsh / json_file / omp / pi / workbuddy / codebuddy。J 的 CodeBuddy 导入：按上游终态跳过读不出的行，上游「跳过读不出的行」用例收回（J 当时改写的那条保留为 Web 补充用例）。
+  - 本分身补的：`commands/provider.rs` 用量查询按 id 读、新增 `get_unreadable_providers_internal`；`commands/mcp.rs` 新增 `get_unreadable_mcp_servers_internal`；`commands/stream_check.rs` 单个按 id 读、批量（Web 专有）跳过坏行；`commands/proxy.rs` 故障恢复日志取名改按 id 读；`services/proxy.rs` 旧代理恢复（Web 专有）按 id 读当前那家；`endpoints::update_endpoint_last_used`（Web 专有）按 id 读；`live.rs` 的 OpenCode / OpenClaw / Hermes 从 live 导入改 `get_provider_ids`（上游此时已是），坏行算「已有」、不会被导入盖掉；`switch_normal` 的 Codex / Grok Build 分支，上一家改从可读列表取（Web 原来用 `codex_direct::current_provider` / `grok_direct::current_provider` 按 id 严格读，坏行会拦住「从它切走」，上游的结构不同、行为是坏行当不在库里）。`get_all_mcp_servers` 在 Web 非测试代码已无调用方（Web 是二进制 crate 会报死代码），加 `#[cfg(test)]`。
+  - HTTP：`GET /api/providers/:app/unreadable`、`GET /api/mcp/servers/unreadable`（与同级 `current`、`import` 等静态段一致）。
+  - 用例：上游 `services/provider/mod.rs` 的 3 条改写为新文件 `services/provider/unreadable_tests.rs`（夹具换成 Web 的 `TestHome` + `EnvVars`，MCode 先建目录）；`services/mcp.rs` 收 2 条（去掉深链段；项目快照 / 切换改用从 Claude 导入的服务器代替深链导入的那条；`ProfileService::apply` 在 Web 是 async，用 `block_on`）。
+- `52497306`：`dao/mcp.rs` 抽出 `mcp_flag_column`、新增 `mcp_server_ids_enabled_for`；`live.rs::initialize_dsh_profiles` 分可读 / 不可读行，别的应用的坏 MCP 行忽略，DSH 自己的坏行延后播种、不写回执，只在有待播种 profile 时报错；`dsh_config.rs` 新增 `has_uninitialized_profiles`；上游 dsh 用例迁入（第一个分身做，本分身核对与上游一致）。
+- 前端：`src/types.ts` 加 `UnreadableEntry`；运行时客户端 `web.ts` 加 `getWebUnreadableProviders` / `getWebUnreadableMcpServers`，`core.ts` 分派 `get_unreadable_providers` / `get_unreadable_mcp_servers`；`providersApi.getUnreadable`、`mcpApi.getUnreadableServers`；新组件 `src/components/common/UnreadableEntriesNotice.tsx`（toast 改用 sonner、按钮 `neutral` → `outline`）；`ProviderList` 在空列表与正常列表都放通知（空列表分支改为总是包一层 `space-y-4`，通知没有条目时不渲染）；`UnifiedMcpPanel` 在通知槽下方接入；zh / en / ja 加 `unreadableEntry.*`（取上游原文）；MSW 加两个空处理器。用例：`UnreadableEntriesNotice.test.tsx` 3 条（`tauri.local` → `runtime.local`）、`ProviderList.test.tsx` 2 条（本文件模拟了 `providersApi`，改用模拟返回；Web 没有 `useDragSort`）、`UnifiedMcpPanel.test.tsx` 1 条。
+
+**用过的命令行机械操作（用户允许的三类）**
+
+- `git apply --include=src/components/common/UnreadableEntriesNotice.tsx --include=tests/components/UnreadableEntriesNotice.test.tsx %TEMP%\ccparity\c6\fca6b1bb.patch`（两个新文件，随后用编辑工具适配）。第一个分身用 `fca6b1bb-dao-wip.diff` 起步换 DAO（具体命令未留记录，按 C6 记录应为 `git apply`）。
+- rustfmt：`rustfmt --edition 2021 backend/src/services/provider/mod.rs backend/src/web_server.rs`（新加模块声明的顺序与一处折行）。
+- Prettier：`npx prettier --write src/lib/runtime/client/web.ts tests/components/ProviderList.test.tsx tests/components/UnreadableEntriesNotice.test.tsx`（`web.ts` 在 HEAD 时 Prettier 干净）。
+- 其余全部用编辑工具。
+
+**与上游的差异**
+
+- Web 没有托盘、深链、启动时 OMO 本地导入，这些上游改动不适用；上游 `commands/failover.rs` 两处读整表，Web 的故障转移路由（`web_server.rs`）不读整表，不适用；上游 `lock_native_provider_operations` Web 没有。
+- Web 的 `commands/*` 是内部函数 + HTTP 路由，没带上游 Tauri 命令；路由名见上。
+- `delete_unreadable` 的「正在使用」判断沿用 Web 普通删除的三项（上游只看 `is_referenced`）。
+- Web 专有位置（批量流式检查、旧代理恢复、`update_endpoint_last_used`、Codex / Grok 切换的上一家、故障恢复日志取名）按上游同一规则处理。
+- `get_all_mcp_servers` 只在用例里用，标 `#[cfg(test)]`。
+- 范围 1：绑号卡的弹窗初始值，上游在「存的是别的模板」时沿用保存的开关，Web 绑号卡按保存的开关、没存过默认开，与上游一致；Web 的 agy 不算官方订阅额度应用（R2a 定的），不变。
+
+**公共文件改动（协调者合并时留意 K / A6）**
+
+`backend/src/database/dao/{mod,mcp,providers,providers_tests,failover}.rs`、`database/mod.rs`（一行导出）、`services/mcp.rs`、`services/provider/{mod,live,endpoints,usage,codex_direct,agy_direct,claude_official,omp,pi}.rs`、新文件 `services/provider/unreadable_tests.rs`、`services/proxy.rs`、`services/profile.rs`、`mode/{controller,current,stack}.rs`、`proxy/provider_router.rs`、`mcp/*.rs`（八个）、`dsh_config.rs`、`settings.rs`、`commands/{mcp,omo,provider,proxy,stream_check}.rs`、`web_server.rs`（两个处理函数与路由）；前端 `ProviderList.tsx`、`UnifiedMcpPanel.tsx`、`ProviderCard.tsx`、`UsageScriptModal.tsx`、`types.ts`、`lib/api/{providers,mcp}.ts`、`lib/runtime/client/{core,web}.ts`、三个语言包末尾、`tests/msw/handlers.ts`。K 给 `services/mcp.rs`、`services/provider`、`dao/mcp.rs` 的应用列映射加 ZCode 分支时，`mcp_flag_column` 也要加 `enabled_zcode`（它现在是 `update_mcp_server_app_enabled` 与 `mcp_server_ids_enabled_for` 共用的穷尽 match）。
+
+**快检查（`-j 4`，PATH 去掉 `~/.bun/bin` 与 `Programs/OpenAI/Codex/bin`）**
+
+- `cargo check --locked --lib --tests -j 4`、`cargo check --locked --bin cc-switch-web -j 4` 均无警告（接手时有 3 个死代码警告：`get_all_mcp_servers` 与两个 `list_unreadable`，补完路由与 `#[cfg(test)]` 后清零）。
+- `cargo test --locked --lib -j 4 <过滤>`，全部 0 失败：`database::` 136 通过（4 忽略）、`services::mcp` 28、`services::provider` 245、`mode::` 83、`proxy::provider_router` 9、`dsh` 84、`mcp::` 84、`commands::` 256、`web_server` 14、`frontend_parity` 1、`services::profile` 3、`services::proxy` 37、`settings` 64、`session_usage_copilot` 3（1 忽略）、`codex_history` 15、`stream_check` 31；另单跑 `unreadable` 24 条（含本批新增 / 迁入的全部坏行用例）。过滤之间有重叠，不累加。忽略的是原有的手动基准 / 环境限定用例。中途 `services::provider::unreadable_tests::an_unreadable_row_only_fails_what_reads_that_row` 首跑失败（从坏行切走被 `codex_direct::current_provider` 严格读拦住），改 `switch_normal` 后通过。
+- 改动 / 新增的 40 个 Rust 文件 `rustfmt --check --edition 2021` 干净（`services/provider/mod.rs`、`web_server.rs` 先格式化过，见上）。
+- 前端：`npx tsc --noEmit` 通过（中途修了 `ProviderCard.xaiQuota` 用例里 `templateType` 的字面量类型）；`npx vitest run --exclude '.claude/**'`：`tests/components/ProviderCard*`（11 个文件）、`UsageScriptModal*`（3 个）、`ProviderList.test.tsx`、`UnifiedMcpPanel.test.tsx`、`UnreadableEntriesNotice.test.tsx` 共 17 个文件 143 条全部通过；`tests/integration/App.test.tsx` + `tests/utils/webRuntimeClient.baseUrl.test.ts` 2 个文件 14 条通过。改动 / 新增的前端文件（含三个语言包与 MSW）`npx prettier --check` 干净。`ProviderForm.presetRows.golden` 快照没有变化。
+- 台账 `ledger_check.py`：`bad rows: 0`；第 5 节只改 `fca6b1bb`、`52497306` 两行与 `3b8e5f3f` 行末追加。含中文的改动文件无 U+FFFD。
+
+**未做的检查**
+
+- 全量 `cargo test` / 全量 vitest（按并行规则由协调者在 main 上跑）。
+- 没在浏览器里实际造一行坏数据看供应商页 / MCP 页的通知与删除；没跑 Docker。
+
+### 2026-12-04 批次 A6（Copilot Fusion Auto 模型路由 `6da092fa` / `c18f4b0a`、主库 WAL 与代理热路径读缓存 `4e10bd85`、代理请求计数按客户端请求计（上游 `f2ae9823c` / `c26e6ec3` 计数部分））
+
+- 分两个分身完成：第一个分身 2026-12-03 晚做到后端大部分（未提交、未编译验证）被叫停；第二个分身 12-04 在同一 worktree（`.claude/worktrees/agent-a85ef71ba51f6afc4`，分支 `batch-A6`，起点 `b126d8a74`）接手：逐文件对照上游核对后端、补前端与用例、做计数口径、收尾验证。全程未用 `git stash`，没有 switch / reset / rebase / merge。
+- 处置：已迁移 2（`6da092fa`、`c18f4b0a`）；再推迟 1（`4e10bd85`，保持待迁移，未动代码，没有进度 diff 需要保存）；另做 1 项不在台账的用户决定（代理总数 / 失败数按客户端请求计，2026-12-03 用户定下跟上游）。
+- 做法：
+  - **`6da092fa` + `c18f4b0a` 后端**（第一个分身完成主体，第二个分身用脚本 `ccparity/a6/cmp_added.py` 把两个上游提交新增的每一行与 Web 现有文件逐行比对，剩下的差异逐条核对为 Web 结构差异，编译 0 警告）：`copilot_auto.rs`、`copilot_auto_session.rs` 原样合入；`copilot_auth.rs`（`CopilotModelOptions`、`billing.auto_discount`、`fetch_model_options*`、Free 账号目录无计价字段时探测一次 `/auto`、令牌按值失效、`ModelsUnauthorized`、凭据代号）、`copilot_model_map.rs`（`advertised_transport`）、`codex_config.rs` 模型目录投影 Auto、`hyper_client.rs` 的 `SuccessTerminalHook` / `ProxyResponse::WithSuccessTerminalHook`、`response_processor.rs` 的 `SuccessTerminalTracker` 与 `create_logged_passthrough_stream_with_terminal_hook`、handlers 各转换出口的完成钩子（流式与非流式都只在原协议语义成功时触发）、`forwarder/{copilot,send,headers,response_check}.rs`（Auto 端点判断、`resolve_copilot_auto_route`、`copilot_auto_claude_transport`、`Copilot-Session-Token` 头、`deadline` 总时限）。Web 单文件 `forward()` 拆出 `forward_with_original` / `forward_once`：Auto 选型、`/models` 或 `/auto` 或上游 401 时作废令牌与会话后重选一次（重发正文从 `ForwardBody::replay` 重建，整流后的正文只在 Copilot 路径留副本）、成功时续会话、压缩回合成功后作废会话。Copilot 鉴权直接用转发器注入的 `copilot_auth_state`（上游经 AppHandle，`managed_auth.rs` 的改动不适用）；`ProxyState.copilot_auto_sessions` 经 `RequestContext::create_forwarder` 注入。Tauri 命令 `copilot_get_models*` 对应 Web 既有路由 `GET /api/copilot/models`、`GET /api/copilot/accounts/:account_id/models`，改为返回 `CopilotModelOptions`（`web_server.rs`），运行时客户端原样透传 JSON。
+  - **前端**：`src/lib/api/copilot.ts`（`CopilotModelOptions`、`billing`）、`model-fetch.ts`（`FetchedModel.billing` / `isCopilotAuto`）、新增 `src/lib/copilot-model-options.ts`（`git apply` 原样）；`ClaudeFormFields`：Web 是登录后自动拉模型（上游是按钮拉），按 Web 结构加 `copilotAutoRoutingSupported`、模型下拉与聚合列表都用 `copilotFetchedModels`（含 Auto 项）、账号只有 Auto 时不提示「无可选模型」、Auto 不能勾 1M 且选 Auto 时去掉 1M 标记；`ClaudeDesktopProviderForm`：拉取结果走 `copilotFetchedModels`、非 Copilot 卡下拉过滤掉 Auto 项；`CodexFormFields`（Web 字段名 `modelName` / `onModelNameChange`、建议列表叫 `modelSuggestions`）：Auto 目录项（保留已有可编辑元数据，`[1M]` 写法算同一项）放在目录最前、默认模型是 Auto 时刷新列表不改写、不提示「不在列表」、仍显示默认模型框、建议列表带 Auto；计数提示含 Auto。zh / en / ja 加 `copilot.autoModelName`（其余语言不加）。
+  - **代理计数口径（用户 2026-12-03 定下）**：`ActiveConnectionGuard::acquire` 照上游终态（`5eeac32c`）在客户端请求维度记 `total_requests` 与 `last_request_at`，重试循环里不再按每次尝试加总数（只刷「正在尝试哪家」）；新增 `RequestForwarder::record_failed_request` 与 `refresh_success_rate`（上游 `c26e6ec3`），所有「这个客户端请求最终失败」的出口（不可重试错误、整流后仍失败 / 无可整流内容、全部被熔断拦下、全部供应商失败、`finish_neutral_failure`，以及上游同样计数的 classifier 循环本地 400）都经它失败数加一；换下一家前的单次失败本来就只写最近错误。成功仍每个请求一次。于是成功率 = 成功请求 / 客户端请求。Stack 模型请求（`routing_state_enabled()` 为假）仍不碰代理状态。`server.rs` 自转发拦截用例（期望总数 +1）不受影响。providers 为空的早退与上游一样不计失败。
+  - **`4e10bd85` 再推迟的原因与已查结论**：上游改 `database/mod.rs`、`dao/{providers,proxy,settings,failover}.rs`、`proxy/provider_router.rs`、`handler_context.rs`、usage logger，与同时进行的 K（`database/` 迁移链）、C8（`dao/*`、`provider_router.rs`）大面积重叠，`read_cache` 的失效点要等 C8 定下 DAO 读路径后逐个核对 Web 全部写入口（Web 比上游多 `web_server.rs` 的写路径），本批不做半截。已查：Web 备份 `backup_database_file_from_conn_with_hook` 用 SQLite backup API 生成备份（WAL 下不会丢未检查点的数据），删备份已连带 `-journal` / `-wal` / `-shm`；开 WAL 时需补上游 `replace_from_staging`（导入 / 恢复时 staging 与主库 `page_size` 不同先重建 staging，备份回主库后清缓存并重设连接 PRAGMA）；三语 README 只写到数据目录含 `cc-switch.db`，没写「复制数据库文件」，目前无须改；WebDAV 上传 / 恢复路径与 Docker Linux 实测留给该批。
+- 用过的命令行机械操作（用户允许的三类）：
+  - `git show 6da092fa --format= -- src/components src/lib src/i18n/... tests > ccparity/a6/6da092fa-front.patch` 导出补丁（临时目录，未进仓库），`git apply --include=src/lib/copilot-model-options.ts --include=tests/components/ProviderForm.claudeCopilot.test.tsx` 套用两个新文件（干净套上；后者随后用编辑工具按 Web 的 `useManagedAuth` 改写 mock、补 `toast.info`、等自动拉模型结束再取输入框）。第一个分身用 `git apply` / 搬移合入了后端新文件与大部分改动（补丁在 `ccparity/a6/`）。
+  - rustfmt：`rustfmt --edition 2021 backend/src/proxy/forwarder/tests.rs`（只改到 A5 那条 passthrough 用例里本批改名的调用）；Prettier：`--write` 格式化 `ClaudeFormFields.tsx`、`CodexFormFields.tsx`、`ProviderForm.codexCopilot.test.tsx`（三者 HEAD 版本 Prettier 干净，只改到本批写的行）。
+  - 只读比对脚本 `ccparity/a6/cmp_added.py`（不改文件）。其余全部用编辑工具。
+- 与上游的差异：
+  - Web 的 Claude 侧转发器没接 Copilot 优化器（见 A1），上游「warmup 探针降级、不走 Auto」这一步不适用；Auto 转发集成用例去掉 warmup 那一轮，其余轮次与断言照上游。
+  - 上游给 `sub_agent_hold_has_one_deadline_despite_heartbeats` 加 `start_paused`，Web 没有该用例。
+  - 上游 `managed_auth.rs` 的 AppHandle → `copilot_auth()` 改动、`commands/copilot.rs` 不适用（Web 是注入的鉴权状态与 HTTP 路由）。
+  - `ClaudeFormFields` 在 Web 是自动拉模型：成功时不弹数量提示（保持 Web 原行为），只在既无模型又不支持 Auto 时提示。
+  - 前端用例：上游 Codex「旧 fusion 策略 meta 无效」一条未迁（Web 从未有 `copilotModelSelection`），Claude Desktop / Claude 两边的同类用例已迁；`ClaudeFormFields.test.tsx` 上游只是把 mock 返回值改成 options，Web 版本没 mock Copilot 接口，无须改。
+  - 用户手册部分不适用。
+- 用例增减：后端按函数计 +47（新文件 `copilot_auto.rs` / `copilot_auto_session.rs` 36 条，其余文件 diff 新增 11 条：Auto 转发集成、`copilot_auto_prefers_responses_for_non_anthropic_models`、Free 账号探测 `/auto`、目录投影等），并在 A5 的 `active_connection_guard_follows_the_response_and_failures_replay_only_for_failover` 里加计数口径断言（换家才成功：总数 1、成功 1、失败 0、成功率 100；单家失败：总数 1、失败 1）。前端：新增 `ProviderForm.claudeCopilot.test.tsx` 3 条；`ClaudeDesktopProviderForm.test.tsx` +3；`ProviderForm.codexCopilot.test.tsx` +4（含 `[1M]` 一条参数化）；`CodexFormFields.modelFetch.test.tsx` +4（Auto 发布、只剩 Auto、Auto 元数据保留、Auto 默认模型不被改写），其余用例改成 `modelOptions(...)` 返回值。
+- 公共文件改动（协调者合并时注意）：`backend/src/web_server.rs`（两个 Copilot 模型路由的返回类型）、`backend/src/proxy/server.rs`（`ProxyState.copilot_auto_sessions`）、`backend/src/proxy/handler_context.rs`（一行注入）、`backend/src/proxy/forwarder.rs`（计数口径与 Auto）、`src/components/providers/forms/{ClaudeFormFields,ClaudeDesktopProviderForm,CodexFormFields}.tsx`、三个 locale 文件。没有动 `database/`、`proxy/provider_router.rs`、`services/mcp.rs`、`services/provider`。
+- 验证（只跑快检查；`backend`，cargo 全部 `-j 4`；PATH 去掉 `~/.bun/bin` 与 `Programs/OpenAI/Codex/bin`）：
+  - `cargo check --locked --lib --tests` 与 `cargo check --locked --bin cc-switch-web` 无警告。
+  - `cargo test --locked --lib -j 4 <过滤>`：`proxy::` 1973 通过、0 失败、0 忽略；`copilot` 314 通过、0 失败、1 忽略（既有的真实环境用例 `services::session_usage_copilot::tests::real_copilot_home_sessions_and_usage_parse`）；`codex_config` 159 通过；`services::proxy` 37 通过；`frontend_parity` 1 通过。计数改动前后 `proxy::` 各跑一次都全过。
+  - 改动与新增的 Rust 文件 `rustfmt --check --edition 2021` 干净（HEAD 版本都干净）。
+  - 前端：`npx tsc --noEmit` 通过；`npx vitest run --exclude '.claude/**'` 跑 `ProviderForm.claudeCopilot`、`ProviderForm.codexCopilot`、`CodexFormFields.modelFetch`、`ClaudeDesktopProviderForm`、`ClaudeFormFields`、`ProviderForm.presetRows.golden` 6 个文件 90 条全过（快照无变化）；改动的前端文件 `prettier --check` 干净。
+  - 台账与改动文件无 U+FFFD；`ledger_check.py`：`bad rows: 0`。
+- 未做的检查：全量 `cargo test --lib` 与全量 vitest（协调者在 main 上跑）；clippy；Docker Linux 检查；没有用真实 Copilot 账号验证 Auto（Free / 付费账号的 `/auto` 选模、会话粘连与过期、401 恢复、Claude 客户端选到非 Anthropic 模型走 `/responses`）与界面上代理统计数字的变化。
+- 遗留 / 需要拿主意：
+  1. `4e10bd85`（WAL + read_cache）建议在 C8、K 合入后单独成批，并在那批做 WebDAV 路径核对与 Docker 实测。
+  2. 计数口径改变后，界面上的「总请求数」会比原来少（不再按每次尝试计），成功率口径变为按客户端请求；属用户已定，提醒一下发布说明里是否要写。
+
+### 2026-12-04 C8、A6 合入与复核（协调者）
+
+- 12-04 续做：先在 main `44fb6c440` 补跑 J 合入修正后的全量复核（数字见上一段），再派三个分身在原 worktree / 分支接手 12-03 晚叫停的 K、C8、A6 半成品。
+- C8：`batch-C8`（起点 `1983e153e`）的 `bd1ba98ec` → main `39fe90c80`，无冲突。合入后快检查：`pnpm typecheck` 通过，`cargo check` lib / tests / bin 无警告，`ledger_check` `bad rows: 0`。
+- A6：`batch-A6`（起点 `b126d8a74`）的 `12d86c483` → main `0b705cff6`，无冲突（`zh.json` 等自动合并）。`4e10bd85`（WAL 与读缓存）再推迟，等 K 合入后单独成批（含 `replace_from_staging`、WebDAV 路径核对与 Docker 实测）。
+- C8 + A6 合入后全量复核（`CARGO_JOBS=8`）：`cargo check` lib / tests / bin 无警告，`cargo test --locked --lib` 4750 通过 / 0 失败 / 13 忽略，`pnpm typecheck` 通过，vitest 316 个文件 / 3535 个用例全过。
+- 合 K 时注意：C8 在 `database/dao/mcp.rs` 新增的 `mcp_flag_column` 是按应用穷尽 match，需补 ZCode 的 `enabled_zcode`。
+- 两批执行记录由分身写在 `%TEMP%\ccparity\records\`，原样追加到本节（命令行追加），均无字面替换字符。

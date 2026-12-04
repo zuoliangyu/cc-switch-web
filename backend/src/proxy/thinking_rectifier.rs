@@ -52,6 +52,14 @@ pub fn should_rectify_thinking_signature(
         return true;
     }
 
+    // 场景1b: Gemini/第三方渠道返回 "Thought signature is not valid"（上游 #1918，Web 迁 Gemini 原生时漏了这条）
+    // 错误示例: "Unable to submit request because Thought signature is not valid"
+    if lower.contains("thought signature")
+        && (lower.contains("not valid") || lower.contains("invalid"))
+    {
+        return true;
+    }
+
     // 场景2: assistant 消息必须以 thinking block 开头
     // 错误示例: "must start with a thinking block"
     if lower.contains("must start with a thinking block") {
@@ -252,10 +260,9 @@ mod tests {
     fn should_rectify_thinking_signature_rules() {
         let cfg = enabled_config();
         let nested_sig = r#"{"error":{"message":"{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"***.content.0: Invalid `signature` in `thinking` block\"},\"request_id\":\"req_xxx\"}"}}"#;
+        let nested_thought = r#"{"error":{"message":"Unable to submit request because Thought signature is not valid.. Learn more: https://example.com/help","type":"upstream_error","param":"","code":400}}"#;
         let nested_required = r#"{"error":{"type":"<nil>","message":"{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"***.***.***.***.***.signature: Field required\"},\"request_id\":\"req_xxx\"}"}}"#;
 
-        // 上游表里还有 "Thought signature is not valid"（Gemini / 第三方渠道）两行：
-        // Web 的签名整流器没有这条识别规则（上游 #1918 加的，Web 未迁），不收这两行。
         for (case, msg, expected) in [
             (
                 "invalid_signature_backticks",
@@ -267,7 +274,13 @@ mod tests {
                 Some("Messages.1.Content.0: invalid signature in thinking block"),
                 true,
             ),
+            (
+                "invalid_thought_signature",
+                Some("Unable to submit request because Thought signature is not valid.. Learn more: https://example.com/help"),
+                true,
+            ),
             ("invalid_signature_nested_json", Some(nested_sig), true),
+            ("invalid_thought_nested_json", Some(nested_thought), true),
             (
                 "expected_thinking_found_tool_use",
                 Some("messages.69.content.0.type: Expected `thinking` or `redacted_thinking`, but found `tool_use`."),

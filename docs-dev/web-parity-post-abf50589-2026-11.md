@@ -552,7 +552,7 @@
 | `9964217e` | 未发布 | fix(claude-desktop): add Full URL toggle to provider form (#8713) | C | C3：`ClaudeDesktopProviderForm` 加 `isFullUrl` 状态与 `FullUrlToggle`（非托管 OAuth 且路由模式时显示，Gemini Native 用对应提示），切换预设、清空到自定义、切回直连时复位，保存时 `isFullUrl: isFullUrl \|\| undefined`，去掉原来的 `delete meta.isFullUrl`；上游用例迁入 `ClaudeDesktopProviderForm.test.tsx`。原说明：Claude Desktop 表单在路由模式的自定义供应商上加「完整 URL」开关（`FullUrlToggle`），切换预设或切回直连时复位。Web `ClaudeDesktopProviderForm.tsx:736`、`:952` 只会删掉 `isFullUrl`，没有这个开关 | 已迁移 |
 | `a34b8b71` | 未发布 | fix(agy): avoid caching failed quota, clean up process tree, and fix Windows CLI checks (#10062) | D | D4：已迁。`commands/agy_account.rs` 的 `query_live_with_cache`（失败结果只复用 20 s，查询中换号不记录、回退快照）、Windows 登录命令（非 ASCII 路径退回 `%LOCALAPPDATA%\agy\bin`、`%` 转义、`.cmd` 用 `call`）与 Unix 引号转义、`agy_running` 的 Windows `tasklist` 检查、`subscription_agy` 用 `process-wrap` 清理子进程树并补日志、前端 `useAgyAccountQuota` 不重试且 not_found 立即过期；上游用例全收。与上游差异：`/usage` 子进程仍用 `agy_config::background_command`（上游这里改回裸 `Command::new`，会丢掉 `2212741f` 给 agy 子进程的全局代理）。D3 曾推迟。原说明：依赖 9f387c2e 的 `agy /usage` 路径：失败结果不缓存，清理 agy 进程树，修复 Windows 上的 CLI 检查（`commands/agy_account.rs`、`subscription_agy.rs`）。随 9f387c2e 一起迁 | 已迁移 |
 | `8bbee9ef` | 未发布 | test(deeplink): prune redundant regression tests and consolidate table-driven cases (#10077) | — | 上游把后端 `deeplink/tests.rs` 的用例合并成表驱动；Web 的深链在前端解析，后端没有 `deeplink` 模块 | 不适用 |
-| `bc824204` | 未发布 | test(proxy): consolidate table-driven unit tests for pure proxy helpers (#10079) | R | R1：`model_mapper.rs` 与上游改前逐字相同，补丁直接合入。其余四个（`gemini_url`、`thinking_budget_rectifier`、`thinking_optimizer`、`thinking_rectifier`）Web 的实现还落后上游（本轮批次 A 的行为补丁未迁），表驱动用例会测到 Web 没有的行为，等批次 A 把实现对齐后再取上游用例、补回 Web 自加的用例。R9：先核对四个文件的非测试部分与上游改前（`bc824204^`）一致——`gemini_url` 只差一个函数的位置，`thinking_budget_rectifier` 相同，`thinking_optimizer` 只差文档注释与 `append_beta` 的借用写法（行为相同），`thinking_rectifier` 少上游 #1918（`03a0f966`）加的「Thought signature is not valid」识别（场景 1b，A5 只迁了 #1918 的出站头判断）；上游本提交只改测试。做法：`gemini_url` 直接 `git apply`；`thinking_budget_rectifier` / `thinking_rectifier` 先用编辑工具把测试配置的 `..Default::default()` 写回两个显式字段（与上游改前相同、等价），`thinking_rectifier` 再临时补回上游改前的两条 thought signature 用例，然后 `git apply`；`thinking_optimizer` 先用编辑工具把测试头部排回上游改前的样子（合并 Web 拆出的 `adaptive_default_covers_5x_generations_only`、补上游有而 Web 缺的 `test_adaptive_opus_4_8`、暂去 `cache_ttl`），`git apply` 后再给 `enabled_config` 加回 Web 的 `cache_ttl`。Web 原有用例的输入与期望都在表里（四个文件 Web 没有上游改前之外的自加用例；`thinking_optimizer` 的 5.x 断言随上游并进 `current_generation_models_use_adaptive_thinking`）。与上游差异：`thinking_rectifier` 的签名表不收两行 thought signature（Web 实现没有这条规则，没为用例改业务代码，表上留注释说明） | 已迁移 |
+| `bc824204` | 未发布 | test(proxy): consolidate table-driven unit tests for pure proxy helpers (#10079) | R | R1：`model_mapper.rs` 与上游改前逐字相同，补丁直接合入。其余四个（`gemini_url`、`thinking_budget_rectifier`、`thinking_optimizer`、`thinking_rectifier`）Web 的实现还落后上游（本轮批次 A 的行为补丁未迁），表驱动用例会测到 Web 没有的行为，等批次 A 把实现对齐后再取上游用例、补回 Web 自加的用例。R9：先核对四个文件的非测试部分与上游改前（`bc824204^`）一致——`gemini_url` 只差一个函数的位置，`thinking_budget_rectifier` 相同，`thinking_optimizer` 只差文档注释与 `append_beta` 的借用写法（行为相同），`thinking_rectifier` 少上游 #1918（`03a0f966`）加的「Thought signature is not valid」识别（场景 1b，A5 只迁了 #1918 的出站头判断）；上游本提交只改测试。做法：`gemini_url` 直接 `git apply`；`thinking_budget_rectifier` / `thinking_rectifier` 先用编辑工具把测试配置的 `..Default::default()` 写回两个显式字段（与上游改前相同、等价），`thinking_rectifier` 再临时补回上游改前的两条 thought signature 用例，然后 `git apply`；`thinking_optimizer` 先用编辑工具把测试头部排回上游改前的样子（合并 Web 拆出的 `adaptive_default_covers_5x_generations_only`、补上游有而 Web 缺的 `test_adaptive_opus_4_8`、暂去 `cache_ttl`），`git apply` 后再给 `enabled_config` 加回 Web 的 `cache_ttl`。Web 原有用例的输入与期望都在表里（四个文件 Web 没有上游改前之外的自加用例；`thinking_optimizer` 的 5.x 断言随上游并进 `current_generation_models_use_adaptive_thinking`）。与上游差异：`thinking_rectifier` 的签名表不收两行 thought signature（Web 实现没有这条规则，没为用例改业务代码，表上留注释说明）。协调者 2026-12-05：这条规则来自上游 #1918（`03a0f966`，Gemini 原生代理），Web 迁 Gemini 原生时漏了；照上游在 `should_rectify_thinking_signature` 补「场景1b」（`thought signature` + `not valid` / `invalid`），用例表补回两行，与上游终态一致 | 已迁移 |
 | `f7e71011` | 未发布 | test(proxy): consolidate table-driven unit tests for copilot helpers (#10080) | R | R6：copilot_auto `git apply` 原样合入；copilot_model_map 先按 22015c9d 合后 `git apply` 干净套上，测试模块与上游终态逐字相同，另在 `resolve_against_models_and_catalog_semantics` 表里补一行 Web 原用例的 `claude-opus-4.7` 输入；copilot_optimizer `git apply --3way` 后手工解两处冲突：warmup 行换成 Web 的单 token 探针规则（`.` / 带临时缓存标记的 `Hi`、无 beta、max_tokens 非 1、非探针文本、空消息、带 tools 共 8 行，Web 原 5 条 warmup 用例的输入与期望全部进表），删上游 `merge_tool_results_with_changes_tracks_merges_without_cloning_history`（Web 没有 `_with_changes` 函数，见 A1 / R4）；其余与上游终态相同。原说明：未做（R1 推迟）：`copilot_optimizer` / `copilot_model_map` 的实现同样落后上游，`copilot_auto.rs` 要等 `6da092fa`；随批次 A（Copilot Auto）之后再合并用例 | 已迁移 |
 | `78b3aa24` | 未发布 | fix(proxy): route Codex standalone web search to the stack member (#9864) | A | 上游在透传 `/alpha/search` 前用 `resolve_stack_target` 解析聚合成员。Web `proxy/handlers.rs:1389` 的 `handle_codex_standalone_passthrough` 对所有独立透传端点（包括 `/alpha/search`）都已解析聚合成员；上游在 `server.rs` 新加的回归用例可以补上 | 已有 |
 | `ac3dc02b` | 未发布 | fix(ci): remove inactive stale exemptions and dead filters (#8131) | — | 上游 CI / labeler 配置 | 不适用 |
@@ -2394,3 +2394,117 @@ S1、C2、G1、F1 四批合入 main 后跑 `pnpm verify:docker -- verify`（`rus
 - R6：`batch-R6`（起点 `68a9f3730`）的 `cfa4e4c00` → main `22d4ef3b9`；台账与 R5 相邻行冲突，`ledger_merge.py` 解（1 处，`bad rows: 0`）。`148ca40a` 的 `commands/tool_discovery/tests.rs` 推迟，交 R7。R6 照上游删掉的几条同形用例（`test_npm_dist_tags_url`、dsh 的 npm 卸载、kimi / omp / mcode 元数据三条、`resolve_launch_cwd` 两条）按上游判定已被覆盖，不恢复。
 - 合入后全量复核（main `22d4ef3b9`，`CARGO_JOBS=8`）：`cargo check` lib / tests / bin 无警告，`cargo test --locked --lib` 4583 通过 / 0 失败 / 13 忽略（比上一次 4847 少 264，即 R6 合并 / 删除的用例数），`pnpm typecheck` 通过，vitest 324 个文件 / 3634 个用例全过。
 - 四批执行记录由分身写在 `%TEMP%\ccparity\records\`，原样追加到本节（命令行追加）。
+
+### 2026-12-04 批次 R8（上游 `5a629f3e`：测试里没有 MSW handler 的请求让用例失败，1 项）
+
+- 处置：已迁移 1（`5a629f3e`）。分支 `batch-R8`，起点 main `5a9859900`。
+- 做法：
+  - `tests/setupTests.ts`：照上游把 `onUnhandledRequest: "warn"` 改为把未处理请求记进数组，`afterEach` 末尾（清理 localStorage 之后）有记录就抛错让该用例失败；错误信息照上游英文，后面附一句中文说明。
+  - `tests/msw/handlers.ts`：协调者在 main 上统计出 16 个未处理接口（686 次、26 个文件、154 条用例），按 Web 的 `http://runtime.local/<命令>` 写法各补一个默认 handler，放在数组末尾、加中文注释。取值按 Web 服务端全新安装、什么都没登录 / 配置时的真实返回：
+    - `auth_get_status`：`commands/auth.rs` 的 `ManagedAuthStatus`，`provider` 回显请求里的 `authProvider`，`authenticated: false`、`default_account_id` / `migration_error` 为 null、`accounts: []`。
+    - `get_usage_summary`、`get_session_usage_summary`：`services/usage_stats.rs` 的 `UsageSummary`，没有记录时各项为 0，`totalCost` 按 `{:.6}` 为 `"0.000000"`。
+    - `get_auto_failover_enabled`：false（`proxy_config.auto_failover_enabled` 列默认 0）。
+    - `get_proxy_config_for_app`：初始化时 Claude 一行单独写值（max_retries 6、首字 90、静默 180、非流式 600、熔断 8/3/90/0.7/15），其余应用用列默认（3、60、120、600、4/2/60/0.6/10），来源 `database/schema.rs` 与 `dao/proxy.rs::init_proxy_config_rows`。上游统一用列默认；Web 按应用区分。
+    - `get_proxy_client_host`：空串（`web_server.rs` 里 `unwrap_or_default()`）。
+    - `get_global_proxy_url`：null。
+    - `get_rectifier_config` / `get_optimizer_config`：`proxy/types.rs` 的 `Default`（整流器 5 个开关全开；优化器总开关关、两个子开关开、`cacheTtl` "1h"）。
+    - `apply_claude_onboarding_skip` / `clear_claude_onboarding_skip`：写操作，返回 true。
+    - `get_hermes_model_config`：null（config.yaml 没有 model 段）。
+    - `agy_account_supported`：false（Docker / 没有 D-Bus 的 Linux 服务端；与原来请求失败时界面拿到的结果一致）。
+    - `workbuddy_account_live_state`：running / signedIn / recognized / imported 全 false。
+    - `workbuddy_account_quota`：`{ snapshot: null, current: false, unavailable: "not_current", error: null }`。上游写的是 `not_running`；Web 后端 `services/workbuddy_account/quota.rs` 先判断是不是 WorkBuddy 当前登着的号，不是就返回 `not_current`，按 Web 取值。
+    - `get_claude_desktop_status`：Linux 服务端的 `claude_desktop_config::get_status`，`supported: true`，未安装、未接入，`profilePath` / `configLibraryPath` 填 `~/.config/Claude-3p/configLibrary` 下的路径，其余 null / false。
+  - 上游另补的 handler：`get_privacy_filter_config`、`get_codex_session_compression`、`get_codex_sessions_disk_usage`、`get_claude_default_plan` Web 已有；`get_openclaw_env`、`get_current_omo_provider_id`、`get_current_omo_slim_provider_id`、`dsh_account_status` 在 Web 用例里没有被打到，没有补。
+  - `ProviderForm.openclawHeaders.test.tsx`：Web 里没有单文件的 `server.listen`，无需删除。
+  - 用例：补完 handler 后全量一次通过，没有用例因为默认值改变而失败，也没有用例依赖“缺 handler 时请求报错”的路径，所以没有改用例。
+- 验证：
+  - 全量 `npx vitest run --exclude '.claude/**'`：324 个文件、3634 条用例全部通过（与 main 的 324 / 3634 相同），日志里没有 "Requests without an MSW handler"。
+  - 机制自检：临时新建 `tests/tmpR8Unhandled.test.ts` 调用一个不存在的命令，`npx vitest run` 单跑该文件，用例按预期失败并列出该请求；之后删掉该文件。
+  - `npx tsc --noEmit` 通过；`npx prettier --check tests/msw/handlers.ts tests/setupTests.ts` 通过；三个改动文件没有 `�`。
+  - `ProviderForm.presetRows.golden.test.tsx.snap` 跑完后只有换行变化（忽略 CR 后 diff 为空），已 `git checkout` 还原。
+  - 台账 `ledger_check.py`：`bad rows: 0`。
+- 用过的命令行操作：`npx prettier --write tests/msw/handlers.ts tests/setupTests.ts`（格式化）；`rm tests/tmpR8Unhandled.test.ts`（删除自检用的临时文件）；`git checkout` 还原快照。其余改动都用 Edit / Write。
+
+### 2026-12-04 批次 R7（`148ca40a` 余项：`commands/tool_discovery/tests.rs` 的用例精简与表驱动，1 项）
+
+- 起点：worktree `.claude/worktrees/agent-a85ef71ba51f6afc4`，分支 `batch-R7`，起点 `22d4ef3b9`（R6 合入后）。全程未用 `git stash`，没有 reset / rebase / merge；只动 `backend/src/commands/tool_discovery/tests.rs`（纯测试）与台账第 5 节 `148ca40a` 一行。
+- 处置：`148ca40a` 部分迁移 → 已迁移（R6 做了其余文件，本批做完推迟的 `tool_discovery/tests.rs`）。
+- 先查清差异：逐行对比 Web 版与上游 `148ca40a^` 的这个文件，除缩进外只有三类差异——
+  1. 后续上游提交已由 G 批迁入的用例：登录 shell 环境两条（`21d083ce`，替换了 `path_line_from_env_output_survives_shell_noise`）、`command_v_abs_path_line` 三条断言与 pnpm 搜索路径两条 / 多调用符号链接一条（`3cf5865c`）、PATHEXT 两条与 `windows_preferred_path_default` 第三个参数（`37ebb8aa`）、Pi 托管 bin 一条（`d07f86ef`）、OpenCode 2 一条（`3c49b5cd`，Web 当时没有表，改写成单独的 `opencode_v2_installs_upgrade_their_own_package`）；
+  2. Web 专有：`pi_search_paths_include_managed_install_bin` 放在模块顶层（各平台都跑、`#[serial_test::serial]`）、Web 独有的 `vscode_copilot_shim_is_not_treated_as_the_copilot_cli`、多一行 `use std::path::{Path, PathBuf};`；
+  3. 缩进：R2b 拆分时 rustfmt 折不动的超长行留下的多一层缩进。R6 记的「几十处 Web 专有夹具差异」实际就是这些缩进，3-way 的 17 处冲突也由此而来。
+- 做法：
+  1. 用编辑工具把第 1、2 类临时撤回成上游改前的形状（删去后续用例、恢复 `path_line_from_env_output_survives_shell_noise`、`windows_preferred_path_default` 改回两参），`diff -w` 与上游 `148ca40a^` 一致；
+  2. `git apply -p2 --directory=backend --ignore-whitespace` 套用上游 `git diff 148ca40a^ 5eeac32c -- src-tauri/src/commands/tool_discovery/tests.rs`（即 148ca40a 加上后续 6 个提交对这个文件的改动），干净套上；
+  3. rustfmt 格式化后，`--ignore-whitespace` 沿用的 Web 旧缩进还剩 31 行（9 处）与上游不同，用编辑工具逐处改正，测试模块与上游 `5eeac32c` 逐字相同；
+  4. 加回 Web 差异：`pi_search_paths_include_managed_install_bin` 从上游 Unix 限定的 `anchored_upgrade` 模块移回顶层（保留 Web 注释与 `serial`）；`vscode_copilot_shim_is_not_treated_as_the_copilot_cli` 的四条断言（正斜杠路径、无扩展名 shim、npm 下真正的 copilot、非 copilot 工具）并进上游 `foreign_shims_are_rejected`，加 Web 注释；`use std::path::{Path, PathBuf};` 不再需要（父模块 `tool_management.rs` 已导入，glob 可见），按上游去掉，编译无警告。最终与上游终态只差这两处。
+- 合并与删除（都是上游的做法，Web 被删 / 被合的用例与上游改前逐字相同，只差缩进）：
+  - 合成表驱动 / 合并：约 30 条锚定升级用例 → `anchored_command_by_install_channel`（Web 的 `opencode_v2_installs_upgrade_their_own_package` 三种输入与期望在表里逐字已有）；4 条非托管原生二进制 → `resolve_update_command_guards_unmanaged_native_binaries`；来源分类 → `infer_install_source_classifies_channels`；brew 两条 + `sibling_bin_returns_none_*` → `brew_token_extraction`；`default_install_*` 3 条 → `default_install_selection`；Codex 自愈门控 9 条 → `codex_broken_self_heal_gate`；`first_abs_path_line_*`、`merge_path_segments_*` → `shell_output_and_path_parsing`；两条非 UTF-8 / 登录 PATH → `install_probe_base_path_and_non_utf8_preservation`；`expand_env_chars_*` 2 条 → 1；PATHEXT 2 条 → `same_dir_cmd_is_shadowed_by_pathext_sibling`；OpenCode Desktop sidecar 5 条 → `windows_opencode_desktop_sidecar_resolution`；Windows shim 过滤 2 条 → `windows_executable_candidates_filter_foreign_and_shadowed_shims`；pip pi 与 VS Code shim → `foreign_shims_are_rejected`。
+  - 上游合并时没进表的输入（上游判为与表内其他行同路径）：Windows 来源分类 4 个（Volta / pnpm 在 LOCALAPPDATA、nvm 退回 system、scoop）、grok nvm、claude nvm / fnm 循环与 `.npm-global` / `/usr/bin` 系统前缀、OpenCode `{dir}` 循环与 `/usr/local` 前缀、claude 其他来源 4 种（nvm 指向原生、brew formula、volta、bun）、omp `~/.local/bin` 原生、含空格的 volta / brew 路径、agy 带逗号版本的 Caskroom、go bin 的 OpenCode、Codex 独立安装默认目录一条。
+  - 上游原样删除（无表行）：搜索路径类 `opencode_extra_search_paths_*` 3、`grok_extra_search_paths_*` 2、`mcode_extra_search_paths_*` 2、`unique_search_paths_*` 4、`cli_path_env_search_paths_*`、`child_search_paths_*`、`env_child_dir_*`、`fnm_default_alias_dir_candidates_*`、`build_tool_search_paths_includes_standalone_installer_dirs`、`omp_search_paths_include_the_bun_global_bin`、`mise_node_search_paths_*`、`tool_executable_candidates_non_windows_uses_plain_binary_name`、`tool_executable_candidates_windows_includes_cmd_exe_and_plain_name`。其中 `build_tool_search_paths_includes_standalone_installer_dirs`、`omp_search_paths_include_the_bun_global_bin` 是此前全量测试里已知的环境性失败用例，随上游一起去掉。
+  - 新增覆盖：表里随上游带上 `e6fd4acc` 的两行 CodeBuddy（`~/.local/bin` 原生只走 `codebuddy update`；mise 的 npm 安装 `codebuddy update || … npm i -g @tencent-ai/codebuddy-code@latest`）。Web 的 `ToolSpec("codebuddy")` 与 `tool_lifecycle_command.rs` 非测试代码与上游终态相同（只差空行与一处注释），行为一致；这两行在 Unix 限定模块里，本机编不到。
+- Web 专有覆盖没有减少：Pi 托管 bin（顶层、各平台）、VS Code Copilot shim 的 Web 断言、OpenCode 2 三种输入全部保留。本文件没有 WorkBuddy / ZCode / WSL 的用例。
+- 用例数：`#[test]` 122 → 33（上游终态 33：Web 移出一条、并进一条，合计不变）。`cargo test --locked --lib -j 4 commands::tool_`（PATH 去掉 `~/.bun/bin` 与 `Programs/OpenAI/Codex/bin`）改前 111 通过 → 改后 75 通过，0 失败、0 忽略；按模块：`tool_management::tool_discovery` 52 → 16，`tool_management::tests` 18、`tool_lifecycle_command` 15、`tool_lifecycle_progress` 3、`tool_node_requirement` 2、`tool_uninstall` 15、`tool_version` 6 均不变。本机是 Windows，`cfg(not(windows))` / `cfg(unix)` 的用例（含 `anchored_upgrade` 整个模块）不在计数内。
+- 命令行机械操作（用户允许的三类）：
+  - `git apply -p2 --directory=backend --ignore-whitespace`：上游 `148ca40a^..5eeac32c` 这个文件的补丁（导出到临时目录 `ccparity/r7/`）。先试过只套 `148ca40a` 的补丁（`--reject`，19 块拒 6 块），已删 `.rej` 并 `git checkout HEAD` 退回，改用上面的做法。
+  - rustfmt：`rustfmt --edition 2021 backend/src/commands/tool_discovery/tests.rs`。
+  - 只读：`diff` / `diff -w` 对比、临时脚本 `ccscripts/r7_cover.py` 检查被删用例的字符串字面量是否还在新文件里（不改文件）。其余全部用编辑工具（含台账）。
+- 验证（只跑快检查；`backend`，cargo 全部 `-j 4`）：`cargo check --locked --lib --tests` 与 `cargo check --locked --bin cc-switch-web` 无警告；上述过滤测试 75 通过、0 失败；`rustfmt --check --edition 2021` 改动文件干净；改动文件与台账无 U+FFFD；`ledger_check.py`：`bad rows: 0`。没动前端。
+- 未做的检查：全量 `cargo test --lib`（协调者在 main 上跑）；非 Windows cfg 的用例本机编不到——`anchored_upgrade` 模块与其余 Unix 用例与上游终态逐字相同，调用的函数、常量都已在改前的 Web 用例里出现过（标识符对比无新增函数名），Web 对应的非测试代码与上游相同，但仍需 Docker Linux 检查确认（含两行 CodeBuddy）。
+
+### 2026-12-04 批次 R9（部分迁移 4 项的余项：`cfe78474`、`a9f9b80f`、`bc824204`、`eaa1fffa`，4 项）
+
+- 起点 `c5f4662cf`，分支 `batch-R9`（worktree `agent-a112d195bdb49fe40`）。
+- 处置：4 项全部由部分迁移改为已迁移。逐项见第 5 节。
+
+#### 逐项
+
+- `eaa1fffa`：`proxy/providers/transform_responses/tests.rs` 补 `test_responses_reasoning_model_without_thinking_sends_no_reasoning`，与上游逐字相同；Web 的 `anthropic_to_responses(input, None, false, false)` 签名一致，行为与上游一致（客户端没给 thinking / output_config 时 gpt-5.4 不带 `reasoning`），用例通过。
+- `a9f9b80f`：`frontend_parity_tests.rs` 的常量加 `codexWireApis`（`chat` / `anthropic` 取 `codex_config::CHAT_WIRE_APIS` / `ANTHROPIC_WIRE_APIS`）；`tests/config/backendConstants.json` 用编辑工具补同样两段（后端用例逐字节核对通过，没有用 `CC_SWITCH_UPDATE_GOLDEN=1` 生成）；`backendConstants.test.ts` 加上游的 wire_api 用例（前端副本在 Web 的 `codexConfigUtils.ts`，上游在 `providerConfigUtils.ts`）；`codexConfigUtils.ts` 的副本注释改指向这份用例。
+- `bc824204`：先核对四个文件的非测试部分与上游 `bc824204^` 一致（上游本提交只改测试）：`gemini_url` 只差 `matches_structured_gemini_models_path` 的位置；`thinking_budget_rectifier` 相同；`thinking_optimizer` 只差顶部文档注释与 `append_beta` 的借用写法（`get` + `as_array_mut` 对 `get_mut`，行为相同）；`thinking_rectifier` 少上游 #1918（`03a0f966`）加的「Thought signature is not valid」识别（A5 只迁了 #1918 的出站 Anthropic 头判断）。
+  - `gemini_url`：`git apply` 直接合入。
+  - `thinking_budget_rectifier`：测试的三个配置把 `..Default::default()` 写回 `request_media_fallback: true, request_media_heuristic: true`（与上游改前逐字相同、语义等价），然后 `git apply`，结果与上游 `bc824204` 逐字相同。
+  - `thinking_rectifier`：同上写回显式字段，并临时补回上游改前的两条 thought signature 用例让补丁上下文对上，`git apply` 后从 `should_rectify_thinking_signature_rules` 表里去掉这两行（`invalid_thought_signature`、`invalid_thought_nested_json`）与 `nested_thought` 变量，表上留注释说明 Web 没有这条规则。没有改业务代码去迎合用例。
+  - `thinking_optimizer`：先把 Web 的测试头部排回上游改前（把 Web 拆出的 `adaptive_default_covers_5x_generations_only` 合回 `current_generation_models_use_adaptive_thinking`、补上游有而 Web 缺的 `test_adaptive_opus_4_8`、暂去 `cache_ttl` 字段），`git apply` 后给 `enabled_config` 加回 Web 的 `cache_ttl: "1h"`。
+  - Web 用例覆盖：四个文件里 Web 没有上游改前之外的自加用例，原有用例的输入与期望都进了表；`thinking_optimizer` 的 5.x / Fable 断言原样在 `current_generation_models_use_adaptive_thinking` 里。
+- `cfe78474`：
+  - 11 个命令：保留 3 个（`get/set/extract_common_config_snippet`：`configApi` 被 `useCommonConfigSnippet` / `useCodexCommonConfig` / `useGeminiCommonConfig` 读写与提取，Web 在用）；删 8 个（`update_endpoint_last_used`、`restore_env_backup`、`get_auto_launch_status`、`check_provider_limits`、`get_usage_data_sources`、`auth_list_accounts`、`copilot_get_token`、`copilot_get_token_for_account`）。核对依据：`src/`、`tests/` 里只剩封装本身（`providerRuntimeApi.updateEndpointLastUsed`、`restoreEnvBackup`、`settingsApi.getAutoLaunchStatus`、`usageApi.checkProviderLimits` → 只被同样没人用的 `useProviderLimits` 调、`usageApi.getDataSourceBreakdown`、`authApi.authListAccounts`、`copilotGetToken(_ForAccount)`），`backend/` 与 `tests/` 没有直接请求这些路径的用例；C8 把 `update_endpoint_last_used` 改成按 id 读之后，调用方仍只有那个没人调的封装。
+  - 随之删除：`web_server.rs` 路由（`GET /api/settings/auto-launch`（PUT 保留）、`GET /api/auth/:auth_provider/accounts`、`GET /api/copilot/token`、`GET /api/copilot/accounts/:account_id/token`、`POST /api/env/restore`、`POST /api/providers/:app/:id/custom-endpoints/last-used`、`GET /api/usage/data-sources`、`GET /api/usage/provider-limits/:app_type/:provider_id`）与处理函数、`BackupPathRequest`；`commands` 的 `restore_env_backup_internal`、`auth_list_accounts_internal`、`get_auto_launch_status_internal`、`get_usage_data_sources_internal`、`check_provider_limits_internal`、`update_endpoint_last_used_internal`；由编译器报出、只被它们用到的 `auto_launch::is_auto_launch_enabled`、`env_manager::restore_from_backup` / `restore_single_env`（Windows / 非 Windows 两份；用例 `delete_and_restore_file_env_with_colon_in_path` 同上游改名 `delete_file_env_with_colon_in_path`、只测删除）、`endpoints::update_endpoint_last_used` / `now_millis` 与 `ProviderService::update_endpoint_last_used`、`session_usage::DataSourceSummary` / `get_data_source_breakdown`、`usage_stats::check_provider_limits` / `ProviderLimitStatus`（`folded_app_type_sql` 注释同上游去掉对它的引用）；前端 `core.ts` 分支与导入、`web.ts` 请求函数与类型导入、各封装、`useProviderLimits` / `usageKeys.limits`、`types/usage.ts` 的 `DataSourceSummary` / `ProviderLimitStatus`。
+  - 前端死导出（逐个 `grep -w` `src/`、`tests/` 只剩定义）：`git apply` 上游补丁的 7 个文件（`formatters.ts`、`textNormalization.ts`、`tomlUtils.ts`、`types/icon.ts`、`types.ts`、`geminiProviderPresets.ts`、`query/omo.ts`），与上游结果相同；`types/omo.ts` 用 `git apply --3way` 套后手工解两处冲突（删 Web 的 14 个常量，不收上游另加的 `OMO_SLIM_DISABLEABLE_AGENTS`），再 `git restore --staged` 清掉冲突留下的索引状态；手工删 `types/proxy.ts` 的 `CircuitBreakerConfig` / `ProviderHealthWithStatus` / `ProxyUsageRecord`（`CircuitState` 照上游保留）、`types/usage.ts` 的 `TokenUsage` / `StatsFilters`、`universalProviderPresets.ts` 的 `findPresetByType`、`query/proxy.ts` 的 `useSetProxyTakeoverForApp`（`proxyApi.setProxyTakeoverForApp` 仍被 `useProxyStatus` 用，保留）、`providerCapabilities.ts` 的 `KIMI_OFFICIAL_PROVIDER_ID`、`codexConfigUtils.ts` 的 `getCodexBaseUrl`。
+  - Web 在用、保留：`BrandIcons` 的 `McpIcon`（`App.tsx` 用）、`providerConfigUtils.ts` 的 `validateJsonConfig`（`useCommonConfigSnippet` 与本文件内部用）、`useResetCircuitBreaker`（`useStreamCheck`）。Web 本来没有：`navigation.ts`、`query/prompts.ts`、`lib/api/deeplink.ts`、`CLAUDE_DESKTOP_DEFAULT_CONFIG`、`mcpApi` 的 `upsertServer` 等、`ensureCodexOfficialProvider`、`getDirectProvider`、`getClaudeCodeConfigPath` / `getAppConfigPath`、`useCircuitBreakerStats`、`api/index.ts` 的 Copilot 类型导出。`ProviderForm.opencodeNative.test.tsx` 上游删的 `get_common_config_snippet` 处理器 Web 仍需要（命令保留），不动。
+  - 查询键失效调用（`availableProvidersForFailover`、`circuitBreakerConfig`、`upstreamProxyStatus`）与 `getDefaultProxyConfig`：R4 已清，复查无残留。
+  - 新增 `tests/lib/registeredCommands.test.ts`（Web 版）：用 TypeScript AST 解析 `core.ts` 里 `invoke()` 的每个 `case` 命令名，判定逻辑照上游（命令字符串所在的封装函数在 `src/` 里有使用；`invoke` 模板字符串按通配匹配；`core.ts` 的 case 标签自身不算调用点）。它另查出两个：
+    - `stream_check_all_providers`：上游在本轮基线之前就已删掉，Web 遗留，`streamCheckAllProviders` 没有调用方。删掉路由 `POST /api/providers/:app/stream-check-all`、处理函数、`StreamCheckAllProvidersRequest`、`commands::stream_check_all_providers_internal`（C8 给它加的「跳过坏行」随之删除）、`core.ts` 分支、`web.ts` 的 `streamCheckAllWebProviders`、`model-test.ts` 的 `streamCheckAllProviders`。
+    - `update_providers_sort_order`：上游仍用于拖拽排序；Web 在 v4.0.0 迁移（`33cb2883d`）去掉了拖拽排序界面，前端封装 `providersApi.updateSortOrder` 无调用方，但后端只改排序的 DAO `update_provider_sort_indexes` 与并发用例（`database/tests.rs`）都在。暂保留，在用例里列入 `KEPT_WITHOUT_CALLER` 白名单并写原因（白名单项不再有 case 时用例也会失败），删不删待用户定。
+  - `tests/msw/handlers.ts`：没有已删命令的处理器，不需要改（`update_providers_sort_order` 的处理器随命令保留）。
+
+#### 命令行操作（用户允许的机械操作）
+
+- `git apply -p2 --directory=backend`：上游 `bc824204` 的 `gemini_url.rs`、`thinking_budget_rectifier.rs`、`thinking_rectifier.rs`、`thinking_optimizer.rs` 各自的补丁（后三个先用编辑工具把测试段改成上游改前形状，见上）。
+- `git apply --include=<7 个文件>`：上游 `cfe78474` 的前端补丁（`formatters.ts`、`textNormalization.ts`、`tomlUtils.ts`、`types/icon.ts`、`types.ts`、`geminiProviderPresets.ts`、`query/omo.ts`）。
+- `git apply --3way --include=src/types/omo.ts`：同一补丁的 `types/omo.ts`，冲突用编辑工具解，之后 `git restore --staged src/types/omo.ts`。
+- 补丁文件只放在临时目录。其余全部用编辑工具；没有用 rustfmt / Prettier 改写文件（只做 `--check`）。
+
+#### 验证
+
+- `cargo check --locked --lib --tests -j 4`、`cargo check --locked --bin cc-switch-web -j 4`：无警告。
+- `cargo test --locked --lib -j 4 -- proxy::thinking proxy::gemini_url proxy::model_mapper proxy::providers::transform_responses frontend_parity services::env_manager services::provider services::usage_stats services::session_usage services::stream_check web_server commands:: database:: auto_launch`（PATH 去掉 `~/.bun/bin` 与 Codex bin）：1144 通过、0 失败、7 忽略。
+- 改动的 19 个 Rust 文件 `rustfmt --check --edition 2021` 干净。
+- `npx tsc --noEmit` 通过。
+- `npx vitest run --exclude '.claude/**'`：`tests/lib/registeredCommands.test.ts`、`tests/config/backendConstants.test.ts` 与相关的 21 个文件（`textNormalization`、`types/usage`、`omoConfig`、`providerCapabilities`、`providerConfigUtils.baseUrl` / `.codex`、`webRuntimeClient.baseUrl` / `.plugins` / `.profiles` / `.skills` / `.usage`、`useMcpValidation`、`useManagedAuth`、`useProxyStatus`、`useCommonConfigSave`、`deeplinkImport`、`copilotQuota`、`ProviderForm.codexEditor` / `.geminiEditor`、`UsageDashboard`、`CopilotVscodeSettings`）共 23 个文件、351 个用例全部通过。
+- 改动的前端文件 `npx prettier --check`：除 `tests/config/backendConstants.json` 外全部通过；该夹具在 HEAD 上就不是 Prettier 格式（由后端 `serde_json::to_string_pretty` 的格式逐字节核对），不能用 Prettier 改。
+- 没有出现 `ProviderForm.presetRows` 快照换行变化。
+
+#### 未做的检查
+
+- 全量 `cargo test --lib`、全量 `pnpm test:unit`（按并行规则留给协调者在 main 上跑）；Docker 严格检查。
+
+### 2026-12-05 R8、R7、R9 合入与复核（协调者）
+
+- `5a629f3e` 统计（协调者，2026-12-04）：在 main `5a9859900` 上临时把 `onUnhandledRequest` 改成把未处理请求连同用例文件 / 用例名写进临时文件，跑全量 vitest（324 / 3634 全过）：686 次未处理请求，16 个接口、26 个用例文件、154 条用例（`auth_get_status` 449 次最多）；临时改动已撤回、未提交。数量可控，交 R8 补 handler 并照上游改严。
+- 部分迁移收尾复核（协调者）：`7dec90e9` 遗留文件与依赖已由后续批次删掉，改判已迁移（`c5f4662cf`）；`cfe78474`、`a9f9b80f`、`bc824204`、`eaa1fffa` 的余项依赖都已到位，交 R9；`906189c3`、`048466e9`、`3b7a7ed9`（托盘、`useSettingsQuery` 拆文件）、`a02c3a16`（Hermes MCP，Web 后端无 Hermes MCP 同步）的说明仍成立，保持部分迁移。
+- R8：`batch-R8`（起点 `5a9859900`）的 `f580fb0ea` → main `c8e2d7ad2`，无冲突。R7：`batch-R7`（起点 `22d4ef3b9`）的 `9f030a114` → main `7c687718f`，无冲突（R7 更正了 R6 的判断：`tool_discovery/tests.rs` 与上游的「几十处差异」主要是 R2b 拆分留下的缩进；照上游删掉的搜索路径类用例里含两条以前的环境性失败）。R9：`batch-R9`（起点 `c5f4662cf`）的 `7f430174d` → main `0187d4ae1`，无冲突。
+- 合入后全量复核（main `0187d4ae1`，`CARGO_JOBS=8`）：`cargo check` lib / tests / bin 无警告，`cargo test --locked --lib` 4479 通过 / 0 失败 / 13 忽略（比上次 4583 少 104：R7 的表驱动合并与删除、R9 删去无人调用的命令及其用例），`pnpm typecheck` 通过，vitest 325 个文件 / 3636 个用例全过（R8 改严后没有未处理请求），`ledger_check` `bad rows: 0`。
+- 合入后补漏（协调者）：R9 发现 `thinking_rectifier` 缺上游 #1918（`03a0f966`）的「Thought signature is not valid」识别规则（Web 迁 Gemini 原生时漏了，A5 只迁了 #1918 的出站头判断），照上游补上，用例表补回两行；`cargo test --lib thinking_rectifier` 4 通过，`cargo check` lib / tests 无警告，rustfmt 干净；记在 `bc824204` 行。
+- R9 遗留待用户定：`update_providers_sort_order`（上游用于拖拽排序；Web 在 v4.0.0 迁移时去掉了拖拽排序界面，前端无调用方），R9 暂留并列入新用例 `registeredCommands.test.ts` 的 `KEPT_WITHOUT_CALLER` 白名单。R9 另删了上游早已删除、Web 遗留无调用方的 `stream_check_all_providers`。
+- 三批执行记录由分身写在 `%TEMP%\ccparity\records\`，原样追加到本节（命令行追加）。

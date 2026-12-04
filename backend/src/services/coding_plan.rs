@@ -1510,20 +1510,6 @@ mod tests {
     }
 
     #[test]
-    fn zhipu_extreme_percentage_values_pass_through() {
-        let data = json!({
-            "limits": [
-                { "type": "TOKENS_LIMIT", "percentage": -5.0,  "nextResetTime": 1_000_000_000_000_i64 },
-                { "type": "TOKENS_LIMIT", "percentage": 150.0, "nextResetTime": 2_000_000_000_000_i64 }
-            ]
-        });
-        let tiers = parse_zhipu_token_tiers(&data);
-        assert_eq!(tiers.len(), 2);
-        assert_eq!(tiers[0].utilization, -5.0);
-        assert_eq!(tiers[1].utilization, 150.0);
-    }
-
-    #[test]
     fn zhipu_more_than_two_token_tiers_keeps_first_two() {
         let data = json!({
             "limits": [

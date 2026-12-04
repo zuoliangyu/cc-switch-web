@@ -337,15 +337,44 @@ mod tests {
     }
 
     #[test]
-    fn save_settings_should_keep_the_existing_proxy_client_host() {
+    fn save_settings_preserves_backend_owned_fields_and_omitted_sync_configs() {
         let existing = AppSettings {
             proxy_client_host: Some("172.25.144.1".to_string()),
+            webdav_sync: Some(WebDavSyncSettings {
+                base_url: "https://dav.example.com".to_string(),
+                username: "alice".to_string(),
+                password: "secret".to_string(),
+                ..WebDavSyncSettings::default()
+            }),
             ..AppSettings::default()
         };
 
         let merged = merge_settings_for_save(AppSettings::default(), &existing);
-
         assert_eq!(merged.proxy_client_host.as_deref(), Some("172.25.144.1"));
+        assert_eq!(
+            merged.webdav_sync.as_ref().map(|v| v.base_url.as_str()),
+            Some("https://dav.example.com")
+        );
+
+        // Explicit incoming sync settings replace the previous values.
+        let incoming = AppSettings {
+            webdav_sync: Some(WebDavSyncSettings {
+                base_url: "https://dav.new.example.com".to_string(),
+                username: "new".to_string(),
+                password: "new-pass".to_string(),
+                ..WebDavSyncSettings::default()
+            }),
+            ..AppSettings::default()
+        };
+        let replaced = merge_settings_for_save(incoming, &existing);
+        assert_eq!(
+            replaced.webdav_sync.as_ref().map(|v| v.base_url.as_str()),
+            Some("https://dav.new.example.com")
+        );
+        assert_eq!(
+            replaced.webdav_sync.as_ref().map(|v| v.password.as_str()),
+            Some("new-pass")
+        );
     }
 
     #[test]
@@ -379,108 +408,38 @@ mod tests {
         );
     }
 
+    /// Frontend receives redacted empty secrets from `get_settings_for_frontend()`;
+    /// saving a spread settings object must never wipe stored credentials.
     #[test]
-    fn save_settings_should_preserve_existing_webdav_when_payload_omits_it() {
-        let mut existing = AppSettings::default();
-        existing.webdav_sync = Some(WebDavSyncSettings {
-            base_url: "https://dav.example.com".to_string(),
-            username: "alice".to_string(),
-            password: "secret".to_string(),
-            ..WebDavSyncSettings::default()
-        });
-
-        let incoming = AppSettings::default();
-        let merged = merge_settings_for_save(incoming, &existing);
-
-        assert!(merged.webdav_sync.is_some());
-        assert_eq!(
-            merged.webdav_sync.as_ref().map(|v| v.base_url.as_str()),
-            Some("https://dav.example.com")
-        );
-    }
-
-    #[test]
-    fn save_settings_should_keep_incoming_webdav_when_present() {
-        let mut existing = AppSettings::default();
-        existing.webdav_sync = Some(WebDavSyncSettings {
-            base_url: "https://dav.old.example.com".to_string(),
-            username: "old".to_string(),
-            password: "old-pass".to_string(),
-            ..WebDavSyncSettings::default()
-        });
-
-        let mut incoming = AppSettings::default();
-        incoming.webdav_sync = Some(WebDavSyncSettings {
-            base_url: "https://dav.new.example.com".to_string(),
-            username: "new".to_string(),
-            password: "new-pass".to_string(),
-            ..WebDavSyncSettings::default()
-        });
-
-        let merged = merge_settings_for_save(incoming, &existing);
-
-        assert_eq!(
-            merged.webdav_sync.as_ref().map(|v| v.base_url.as_str()),
-            Some("https://dav.new.example.com")
-        );
-    }
-
-    /// Regression test: frontend always receives empty password from
-    /// get_settings_for_frontend(). If a component accidentally spreads
-    /// the full settings object into save_settings, the empty password
-    /// must NOT overwrite the existing one.
-    #[test]
-    fn save_settings_should_preserve_password_when_incoming_has_empty_password() {
-        let mut existing = AppSettings::default();
-        existing.webdav_sync = Some(WebDavSyncSettings {
-            base_url: "https://dav.example.com".to_string(),
-            username: "alice".to_string(),
-            password: "secret".to_string(),
-            ..WebDavSyncSettings::default()
-        });
-
-        // Simulate frontend sending settings with cleared password
-        let mut incoming = AppSettings::default();
-        incoming.webdav_sync = Some(WebDavSyncSettings {
-            base_url: "https://dav.example.com".to_string(),
-            username: "alice".to_string(),
-            password: "".to_string(),
-            ..WebDavSyncSettings::default()
-        });
-
-        let merged = merge_settings_for_save(incoming, &existing);
-
+    fn save_settings_preserves_existing_secrets_when_incoming_is_empty() {
+        let existing = AppSettings {
+            webdav_sync: Some(WebDavSyncSettings {
+                base_url: "https://dav.example.com".to_string(),
+                username: "alice".to_string(),
+                password: "secret".to_string(),
+                ..WebDavSyncSettings::default()
+            }),
+            ..AppSettings::default()
+        };
+        let incoming = AppSettings {
+            webdav_sync: Some(WebDavSyncSettings {
+                base_url: "https://dav.example.com".to_string(),
+                username: "alice".to_string(),
+                password: String::new(),
+                ..WebDavSyncSettings::default()
+            }),
+            ..AppSettings::default()
+        };
+        let merged = merge_settings_for_save(incoming.clone(), &existing);
         assert_eq!(
             merged.webdav_sync.as_ref().map(|v| v.password.as_str()),
-            Some("secret"),
-            "empty password from frontend must not overwrite existing password"
+            Some("secret")
         );
-    }
 
-    /// When both incoming and existing have no password, merge should
-    /// work without panicking and keep the empty state.
-    #[test]
-    fn save_settings_should_handle_both_empty_passwords() {
-        let mut existing = AppSettings::default();
-        existing.webdav_sync = Some(WebDavSyncSettings {
-            base_url: "https://dav.example.com".to_string(),
-            username: "alice".to_string(),
-            password: "".to_string(),
-            ..WebDavSyncSettings::default()
-        });
-
-        let mut incoming = AppSettings::default();
-        incoming.webdav_sync = Some(WebDavSyncSettings {
-            base_url: "https://dav.example.com".to_string(),
-            username: "alice".to_string(),
-            password: "".to_string(),
-            ..WebDavSyncSettings::default()
-        });
-
-        let merged = merge_settings_for_save(incoming, &existing);
-
+        // Both empty stays empty without panicking.
+        let both_empty = merge_settings_for_save(incoming.clone(), &incoming);
         assert_eq!(
-            merged.webdav_sync.as_ref().map(|v| v.password.as_str()),
+            both_empty.webdav_sync.as_ref().map(|v| v.password.as_str()),
             Some("")
         );
     }

@@ -201,7 +201,7 @@ mod tests {
     }
 
     #[test]
-    fn test_empty_body_no_injection() {
+    fn test_single_user_text_block_without_breakpoint_targets_is_not_injected() {
         let mut body = json!({"model": "test", "messages": [{"role": "user", "content": [{"type": "text", "text": "hi"}]}]});
         let original = body.clone();
         inject(&mut body, &default_config());

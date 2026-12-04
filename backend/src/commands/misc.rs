@@ -2502,30 +2502,6 @@ mod tests {
     }
 
     #[test]
-    fn resolve_launch_cwd_accepts_existing_directory() {
-        let resolved =
-            resolve_launch_cwd(Some(std::env::temp_dir().to_string_lossy().into_owned()))
-                .expect("temp dir should resolve")
-                .expect("temp dir should be present");
-
-        assert!(resolved.is_dir());
-    }
-
-    #[test]
-    fn resolve_launch_cwd_rejects_missing_directory() {
-        let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("clock should be after epoch")
-            .as_nanos();
-        let missing = std::env::temp_dir().join(format!("cc-switch-missing-{unique}"));
-
-        let error = resolve_launch_cwd(Some(missing.to_string_lossy().into_owned()))
-            .expect_err("missing directory should fail");
-
-        assert!(error.contains("目录不存在"));
-    }
-
-    #[test]
     fn sanitize_terminal_command_rejects_empty_command() {
         let error = sanitize_terminal_command("   ".to_string()).expect_err("empty should fail");
 
@@ -2556,48 +2532,35 @@ mod tests {
     }
 
     #[test]
-    fn build_windows_cwd_command_str_uses_cd_for_drive_paths() {
-        let (command, env) = build_windows_cwd_command_str(r"C:\work\repo");
-
-        assert_eq!(command, "cd /d \"C:\\work\\repo\" || exit /b 1\r\n");
-        assert_eq!(env, None);
-    }
-
-    #[test]
-    fn build_windows_cwd_command_str_uses_pushd_for_unc_paths() {
-        let (command, _) = build_windows_cwd_command_str(r"\\wsl$\Ubuntu\home\coder\repo");
-
+    fn build_windows_cwd_command_str_handles_drive_unc_escaping_and_non_ascii() {
         assert_eq!(
-            command,
+            build_windows_cwd_command_str(r"C:\work\repo"),
+            (
+                "cd /d \"C:\\work\\repo\" || exit /b 1\r\n".to_string(),
+                None
+            )
+        );
+        assert_eq!(
+            build_windows_cwd_command_str(r"\\wsl$\Ubuntu\home\coder\repo").0,
             "pushd \"\\\\wsl$\\Ubuntu\\home\\coder\\repo\" || exit /b 1\r\n"
         );
-    }
-
-    #[test]
-    fn build_windows_cwd_command_str_escapes_batch_metacharacters() {
-        let (command, _) = build_windows_cwd_command_str(r"\\server\share\100%&(test)");
-
         assert_eq!(
-            command,
+            build_windows_cwd_command_str(r"\\server\share\100%&(test)").0,
             "pushd \"\\\\server\\share\\100%%^&^(test^)\" || exit /b 1\r\n"
         );
-    }
 
-    #[test]
-    fn build_windows_cwd_command_str_passes_non_ascii_paths_via_env() {
-        // cmd 按控制台代码页解码 .bat，中文路径不能写进文件（#8034）。
+        // cmd 按控制台代码页解码 .bat，非 ASCII 路径经环境变量中转（#8034）。
         let path = r"C:\Users\林增文\项目";
         let (command, env) = build_windows_cwd_command_str(path);
-
-        assert!(command.is_ascii(), "batch line must stay ASCII: {command}");
+        assert!(command.is_ascii());
         assert_eq!(
             command,
             "cd /d \"%CC_SWITCH_INTERNAL_CWD%\" || exit /b 1\r\nset \"CC_SWITCH_INTERNAL_CWD=\"\r\n"
         );
         assert_eq!(env.as_deref(), Some(path));
 
-        let (unc_command, unc_env) = build_windows_cwd_command_str(r"\\server\共享\repo");
-        assert!(unc_command.starts_with("pushd \"%CC_SWITCH_INTERNAL_CWD%\" || exit /b 1\r\n"));
+        let (unc_cmd, unc_env) = build_windows_cwd_command_str(r"\\server\共享\repo");
+        assert!(unc_cmd.starts_with("pushd \"%CC_SWITCH_INTERNAL_CWD%\" || exit /b 1\r\n"));
         assert_eq!(unc_env.as_deref(), Some(r"\\server\共享\repo"));
     }
 

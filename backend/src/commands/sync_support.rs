@@ -55,32 +55,18 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn post_sync_warning_from_result_returns_none_on_success() {
-        let warning = post_sync_warning_from_result(Ok(Ok(())));
-        assert!(warning.is_none());
-    }
+    fn post_sync_warning_formats_errors_and_attaches_to_payload() {
+        assert!(post_sync_warning_from_result(Ok(Ok(()))).is_none());
+        assert!(
+            post_sync_warning_from_result(Ok(Err(crate::error::AppError::Config("boom".into()))))
+                .is_some()
+        );
+        assert!(post_sync_warning_from_result(Err("task panicked".into())).is_some());
 
-    #[test]
-    fn post_sync_warning_from_result_returns_some_on_sync_error() {
-        let warning =
-            post_sync_warning_from_result(Ok(Err(crate::error::AppError::Config("boom".into()))));
-        assert!(warning.is_some());
-    }
-
-    #[tokio::test]
-    async fn post_sync_warning_from_result_returns_some_on_join_error() {
-        let handle = tokio::spawn(async move {
-            panic!("forced join error");
-        });
-        let join_err = handle.await.expect_err("task should panic");
-        let warning = post_sync_warning_from_result(Err(join_err.to_string()));
-        assert!(warning.is_some());
-    }
-
-    #[test]
-    fn attach_warning_adds_warning_without_dropping_existing_fields() {
-        let payload = json!({ "status": "downloaded" });
-        let updated = attach_warning(payload, Some("post sync warning".to_string()));
+        let updated = attach_warning(
+            json!({ "status": "downloaded" }),
+            Some("post sync warning".to_string()),
+        );
         assert_eq!(
             updated.get("status").and_then(|v| v.as_str()),
             Some("downloaded")

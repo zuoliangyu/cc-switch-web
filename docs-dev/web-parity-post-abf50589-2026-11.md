@@ -1966,6 +1966,6 @@ S1、C2、G1、F1 四批合入 main 后跑 `pnpm verify:docker -- verify`（`rus
 ### 2026-12-04 D6 合入、启动自动导入与 f29d0804 改判（协调者；12-04 晚用户叫停）
 
 - D6：`batch-D6`（起点 `87ed2cb3f`）的 `090711998` → main `60b0be03b`，无冲突。D6 工作期间安全审查器不可用，协调者合入前核对了提交范围（12 个文件，与汇报一致；唯一业务改动 `useAppServerEvents.ts` 收到 grokbuild 的 `provider-switched` 时调 `invalidateGrokCliLoginCaches`；删去的 `claudeAccount.label` / `missing` / `reauthBadge` 在分支上已无引用）。合入后快检查：`pnpm typecheck` 通过；`ProviderCard.grokAccount`、`UsageScriptModal`、`useManagedAuth`、`useUpdateProviderMutation`、`useAppServerEvents` 5 个文件 64 条通过；`cargo test --lib grok` 133 通过；`ledger_check` `bad rows: 0`。**D6 合入后的全量复核没跑**（原计划等 J2 合入后一起跑）。
-- 累加式应用启动自动导入（用户 12-04 定下，见第 4 节）：`089f76ee4`（先只做 ZCode）→ `928969bcf`（扩到 OpenCode / OpenClaw / Hermes / Pi / Oh My Pi / ZCode，按上游启动步骤 1.6 顺序，失败只记警告）。`cargo check` lib / tests / bin 无警告、rustfmt 干净；没有用例覆盖，没实际启动验证。**这两个提交之后也还没跑全量复核**。
+- 累加式应用启动自动导入（用户 12-04 定下，见第 4 节）：`089f76ee4`（先只做 ZCode）→ `928969bcf`（扩到 OpenCode / OpenClaw / Hermes / Pi / Oh My Pi / ZCode，按上游启动步骤 1.6 顺序，失败只记警告）。`cargo check` lib / tests / bin 无警告、rustfmt 干净；没有用例覆盖，没实际启动验证。**这两个提交之后也还没跑全量复核**。12-04 续做时在 main `286cbeb53`（含 D6 与两次启动导入改动）补跑（`CARGO_JOBS=8`，带前端）：`cargo check` lib / tests / bin 无警告，`cargo test --locked --lib` 4804 通过 / 0 失败 / 13 忽略，`pnpm typecheck` 通过，vitest 320 个文件 / 3567 个用例全过。
 - `f29d0804` 由不适用改判待迁移（`b07b4e436`，用户定下照上游迁，含绑号 Grok 卡额度关着时登录状态每 15 秒重查），交 D7，未派。
 - 执行记录由分身写在 `%TEMP%\ccparity\records\D6.md`，原样追加到本节（命令行追加），无字面替换字符。

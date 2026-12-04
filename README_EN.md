@@ -74,7 +74,7 @@ See [Pi Native Contract and Implementation Boundaries](docs/pi-native-contract-z
    ~/.cc-switch-web
    ```
 
-   This includes `settings.json`, `cc-switch.db`, backup data, and unified Skills storage. On first startup, if this directory does not exist and `~/.cc-switch/cc-switch.db` is found, it is migrated read-only; the source database is never modified by Web. If no CC Switch database is found, migration is skipped and a fresh Web data store is initialized. Legacy `config.json` is not part of the active Web runtime data path.
+   This includes `settings.json`, `cc-switch.db`, backup data, and unified Skills storage. On first startup, if this directory does not exist and `~/.cc-switch/cc-switch.db` is found, it is migrated read-only; the source database is never modified by Web. If no CC Switch database is found, migration is skipped and a fresh Web data store is initialized. Legacy `config.json` is not part of the active Web runtime data path. The database runs in WAL mode, so `cc-switch.db-wal` and `cc-switch.db-shm` sit next to it while the service is running. When you back up or move the data directory by hand (including the Docker volume), stop the service or container first, or copy those two files along with it; otherwise recent changes may be lost. In-app backup, export, and WebDAV sync are not affected.
 
 #### Option 2: Docker
 
@@ -246,7 +246,7 @@ Script entry layout:
    ~/.cc-switch-web
    ```
 
-   This includes files such as `settings.json`, `cc-switch.db`, backup data, and unified Skills storage. On first startup, if this directory does not exist, data is migrated read-only from `~/.cc-switch`. Settings → Data also provides a manual re-migration action that backs up Web data first. Web never modifies the CC Switch source database. Legacy `config.json` is not part of the active Web runtime data path.
+   This includes files such as `settings.json`, `cc-switch.db`, backup data, and unified Skills storage. On first startup, if this directory does not exist, data is migrated read-only from `~/.cc-switch`. Settings → Data also provides a manual re-migration action that backs up Web data first. Web never modifies the CC Switch source database. Legacy `config.json` is not part of the active Web runtime data path. The database runs in WAL mode, so `cc-switch.db-wal` and `cc-switch.db-shm` sit next to it while the service is running. When you back up or move the data directory by hand (including the Docker volume), stop the service or container first, or copy those two files along with it; otherwise recent changes may be lost. In-app backup, export, and WebDAV sync are not affected.
 
 ### Access Key (Optional)
 

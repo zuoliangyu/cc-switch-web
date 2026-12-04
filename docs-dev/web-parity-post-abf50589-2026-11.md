@@ -95,6 +95,7 @@
   - Schema 编号：I1 = 24（WorkBuddy）、J = 25（CodeBuddy）、之后 K（ZCode）与 E（GitLab 等）按合入顺序接着编。
   - 稍晚又定（均跟上游，除注明外）：没绑号的官方卡默认不查官方额度（C7 保留了 Web 原来的默认显示，交 C8 改）；代理总请求数 / 失败数按客户端请求计（一个请求重试多家只计一次），对应上游基线前的 `f2ae9823c` 与 `c26e6ec3c` 的计数部分（已追加给 A6）；全量同步遇官方卡（WorkBuddy / CodeBuddy）`write_live_snapshot` **保留跳过不报错**（有意偏离上游的报错）；应用页给 CodeBuddy 加接入状态行（照 WorkBuddy，交 J2）。
 - 2026-12-04 用户定下：代理请求计数改按客户端请求计（A6）后，界面上的「总请求数」会比以前少（不再按每次尝试计），本轮发版时在 CHANGELOG「升级注意」里提一句。
+- 2026-12-04 用户定下（A7 之后）：三语 README 两处「数据存放位置」段落补一句——数据库是 WAL 模式，手动备份或迁移数据目录（含 Docker volume）时先停服务 / 容器，或连同 `cc-switch.db-wal` / `-shm` 一起复制；应用内备份、导出、WebDAV 不受影响。
 - 2026-12-04 用户定下：ZCode 照上游在启动时自动导入原生供应商（K 原先按 Web 做法只留手动导入）。随后用户又定：上游启动时自动导入的另外五个累加式应用（OpenCode / OpenClaw / Hermes / Pi / Oh My Pi）也照上游改为启动时自动导入（Web 早先的取舍是 Pi / Oh My Pi 读列表时同步、其余三个用导入按钮）；`run_web_server_with_options` 里按上游顺序逐个调用，失败只记警告，列表上的导入按钮与 Pi / Oh My Pi 读列表时同步都保留。
 - 待用户确认的项见第 6 节执行记录开头。
 
@@ -2019,3 +2020,171 @@ S1、C2、G1、F1 四批合入 main 后跑 `pnpm verify:docker -- verify`（`rus
 - J2 有意偏离上游一处：`codebuddy_config.rs` 与 `mcp/codebuddy.rs` 的文件锁换成 `sync_utils::lock_file_operation`（上游 `5eeac32c` 仍是普通锁），与 Web 的 WorkBuddy 等一致，保留。
 - `UnifiedSkillsPanel` 不稳定用例根因（J2 查明）：下拉菜单触发按钮开关后有 200ms 防连点锁（`overlay-animation-guard`），用例两次打开菜单只隔约 150ms，第二次点击偶尔被吞；`asyncUtilTimeout` 与用例超时同为 5000ms，所以表现为用例超时。用例的 `openMenu` 选完后调 `waitForOverlayTransition()`，产品行为不变。
 - 执行记录由分身写在 `%TEMP%\ccparity\records\J2.md`，原样追加到本节（命令行追加）。
+
+### 2026-12-04 批次 A7（主库 WAL 与代理热路径读缓存 `4e10bd85`，1 项）
+
+- worktree：`E:/zuolan_lib/AI_Hub/cc-switch-web/.claude/worktrees/agent-a85ef71ba51f6afc4`，分支 `batch-A7`，起点 `60b0be03b`（批次 D6）。
+- **本批分两个分身完成**：第一个分身 2026-12-04 晚做到后端大部分（14 个文件 + 新文件 `read_cache.rs`，未提交、未编译验证、未写记录）时被叫停，停在 `handlers.rs` / `response_processor.rs` 的 `log_usage`；第二个分身在同一 worktree / 分支接手，逐文件对照上游 `git show 4e10bd85` 核对已有改动、补齐缺漏（`handlers.rs` 的 `log_usage`、`replace_from_snapshot`、退出时检查点、备份文件日志模式、用例），然后验证。全程未用 `git stash`，没有 switch / reset / rebase / merge。
+- 处置：已迁移 1（`4e10bd85`）。
+
+**做法**
+
+- **WAL 与连接设置**（`database/mod.rs`）：`configure_connection` 照上游设 `busy_timeout = 5000`、`journal_mode = WAL`、`synchronous = NORMAL`、`temp_store = MEMORY`、`cache_size = -16000`，在 `foreign_keys` / 新库 `auto_vacuum` 之后执行；`init` 与 `memory` 共用新拆的 `from_connection`（注册钩子、建 `read_cache`）。`Database` 改 `#[derive(Clone)]`，`conn` / `log_count_cache` / `read_cache` / `route_revisions`（A4 `e8eb86d3` 的 Web 专有字段，改为 `Arc<[AtomicU64; N]>`，与 `read_cache` 并列）都包 `Arc`，克隆出来是同一个库。`run_blocking`：有 Tokio 运行时走 `spawn_blocking`，没有时就地执行（上游退到 `tauri::async_runtime`，Web 没有 Tauri）。`checkpoint_wal`（`wal_checkpoint(TRUNCATE)`）。版本号与迁移链未动。
+- **退出时检查点**：上游在退出清理与重启前调 `checkpoint_wal`。Web 没有自重启，退出流程在 `web_server.rs` 的 `run_web_server_with_options` 末尾：撤回客户端成功、删完墓碑之后 `run_blocking(|db| db.checkpoint_wal())`，失败只记警告。
+- **整库替换路径**（逐个核对）：
+  - SQL 导入（设置页导入、`web_server.rs` 的导入路由）与 WebDAV 下载恢复（`webdav_sync.rs` → `import_sql_string_for_sync`）都走 `import_sql_string_inner_with_options`，替换主库改经 `replace_from_staging`（照上游：暂存库与主库 `page_size` 不同时先把暂存库改 DELETE、改页大小、VACUUM，绝不关主库 WAL；Backup 完成后不论成败清读缓存，再重设连接 PRAGMA）。
+  - 从备份恢复（`restore_from_backup*`，设置页恢复路由与 Web 迁移回滚共用）同上。
+  - **Web 专有**：从 CC Switch 数据目录手动迁移（`cc_switch_migration::migrate_from_cc_switch` → `replace_from_snapshot`）原来直接 `Backup::new(snapshot, main)`，改经 `replace_from_staging`。上游桌面端从这一提交起主库是 WAL，迁移暂存库带着 WAL 标记与桌面端的页大小，不对齐会在 WAL 主库上报 READONLY。启动时自动迁移（`migrate_default_data_dir_if_needed`）在 `Database::init` 之前整目录发布，暂存连接关闭时 SQLite 已检查点并删掉侧车文件，不涉及主库连接，不用改。
+  - 备份 / 导出：备份文件（`backup_database_file_from_conn_with_hook`）、内存快照（导出 SQL、WebDAV 上传的 `export_sql_string_for_sync`）都用 SQLite Backup API 从主库连接读，WAL 里没检查点的数据一并带上。WebDAV 上传 / 下载的是 SQL 文本，不复制数据库文件，不涉及 `-wal` / `-shm`。
+  - **Web 另加**：Backup 会把主库文件头的 WAL 标记复制到备份文件，备份写完后在发布前对备份连接执行 `PRAGMA journal_mode = DELETE`：单个 `.db` 就是完整的库，恢复时只读打开、改名、在存储页查看都不会在 `backups/` 里留下 `-wal` / `-shm`。删备份已连带删侧车文件（A6 已查）。
+  - 主库旁旧 `-wal` / `-shm`：所有替换都在同一条主库连接上经 Backup API 写入，不替换文件、不删侧车，不会出现旧侧车把新库盖回去；没有别的路径直接覆盖 `cc-switch.db` 文件。
+- **读缓存**（新文件 `database/read_cache.rs`，照上游；`ReadCache` 按代数失效、不缓存错误、加载前取代数，加载期间失效则不写入，键数上限 512）：缓存 `get_proxy_config_for_app`、`get_pricing_model_source`（含同步版 `get_pricing_model_source_sync`）、`get_setting` 的 `rectifier_config` / `optimizer_config` / `privacy_filter_config`（Web 没有 `copilot_optimizer_config`）、`cached_model_pricing`（用量写入的定价查找）、`get_provider_by_id`、`provider_exists`、`get_current_provider`、`get_failover_providers`。读路径建在 C8 的可读 / 不可读分流之上：故障转移队列缓存的是 `into_readable` 之后的结果，`provider_exists` 只看行在不在。
+- **接入**：`handler_context` 把三项设置、当前供应商（`provider_for(InUse)`）与 Stack 模式下发往的那家放进一次 `run_blocking`（Web 保留自己的写法：Stack 判断不以故障转移开关为前提、`provider_for` 出错仍报数据库错误）；`provider_router` 的故障转移队列与关着故障转移时的当前那家各一次 `run_blocking`；代理 DAO（全局 / 应用代理配置读写、计费来源读写、健康状态读写与清空、Live 备份读写删）移到阻塞线程（`init_proxy_config_rows` Web 原来就是同步的）；`UsageLogger::get_model_pricing` 走 `cached_model_pricing`，`resolve_pricing_config` 改同步，`handlers.rs` 与 `response_processor.rs` 的 `log_usage` 在阻塞线程里直接调，不再 `Handle::block_on`。
+- **失效点清单**：
+  - 连接级钩子（`register_db_change_hook`，主库唯一一条连接）：update hook 对 `proxy_config`（代理配置、计费来源）、`settings`、`model_pricing`、`providers` / `provider_endpoints`（按 id 供应商、是否存在、当前供应商、故障转移队列）的 INSERT / UPDATE / DELETE 按表失效，原有的 WebDAV 自动同步通知保留在同一钩子里；authorizer 对这五张表的 DELETE 返回 IGNORE（关掉无 WHERE 的 DELETE 截断优化，让行钩子照常触发，包括复用的预编译语句），`DROP TABLE` 时先按表失效并放行随之而来的 DELETE（不破坏重建表的迁移）；rollback hook 全部失效（含 commit hook 否决提交）。
+  - 显式失效：`replace_from_staging`（导入、WebDAV 恢复、从备份恢复、从 CC Switch 手动迁移）在 Backup 之后 `invalidate_all`。
+  - 核对过的写入口（都经这条连接，因而都被钩子覆盖）：DAO 写方法（`dao/providers`、`failover`、`proxy`、`settings`、`mcp` 等）；`database/` 外直接拿连接写库的模块只有用量 / 会话用量（`proxy/usage/logger.rs`、`response_processor.rs`、`proxy/server.rs`、`services/usage_stats.rs`、`session_usage_*`、`commands/usage.rs`）与 `services/model_pricing.rs`（写 `model_pricing`，钩子失效），没有另开连接写主库；Web 专有 HTTP 写路由（`web_server.rs`）都调 DAO / service；ZCode 写路径（`import_zcode_providers_from_live` 等）与启动时六个累加式应用的自动导入（`run_web_server_with_options` 里的 OpenCode / OpenClaw / Hermes / Pi / Oh My Pi / ZCode）都走 `save_provider` 等 DAO；生产代码只有 `web_server.rs` 一处 `Database::init()`，主库没有第二条连接。没有 WITHOUT ROWID 表（update hook 不覆盖这种表）。
+  - 用例里替换生产 update hook 的两处（`providers_tests.rs`）照上游在计数钩子里转调 `invalidate_table`。
+- **Docker / Linux**：主库与侧车文件都在数据目录（Docker 是数据卷）。WAL 依赖 `-shm` 的共享内存映射，数据卷放在网络文件系统（NFS / SMB）或某些桌面版 Docker 的宿主机绑定挂载上可能出现锁或 I/O 错误；正常退出时检查点截断 `-wal`，但 `docker kill` / 断电后 `-wal` 会留在卷里，下次启动由 SQLite 自动回放（复制数据卷时要连同 `-wal` / `-shm` 一起复制，或先正常停容器）。这些留到最后的 Docker 检查实测：容器内 `PRAGMA journal_mode` 为 `wal`、侧车文件权限 0600（已加 Unix 用例）、`docker stop` 后 `-wal` 为 0 字节、`docker kill` 后重启数据不丢、Docker Desktop（Windows / macOS）绑定挂载目录下能正常开 WAL。文档未改：三语 README 只写到数据目录含 `cc-switch.db`，没写复制数据库文件；是否在 README / Docker 说明里补一句「备份数据卷时连同 `cc-switch.db-wal` / `-shm`，或先停容器」由协调者定。
+
+**用过的命令行机械操作（用户允许的三类）**
+
+- rustfmt：`rustfmt --edition 2021 backend/src/database/backup/tests.rs backend/src/database/dao/proxy.rs`、`rustfmt --edition 2021 --config skip_children=true backend/src/database/backup.rs`（三者 HEAD 版本 rustfmt 干净，只改到本批写的行）。
+- 第一个分身导出的上游补丁在 `ccparity/a7/4e10bd85.patch`（临时目录，未进仓库），`read_cache.rs` 与各处改动按上游原样合入后用编辑工具适配（具体命令未留记录）。
+- 其余全部用编辑工具（含台账）。
+
+**与上游的差异**
+
+- 没有 Tauri：`run_blocking` 没有运行时时就地执行；上游 `lib.rs` 的退出 / 重启检查点对应 Web 退出流程（Web 没有自重启）。
+- Web 没有 Copilot 优化器设置，缓存的设置键少一项，用例相应少读一项。
+- `handler_context` 保留 Web 的 Stack 判断（不以故障转移开关为前提）与 `provider_for(InUse)` 取当前供应商 id。
+- Web 专有整库替换（从 CC Switch 手动迁移）也经 `replace_from_staging`；备份文件写完改回 rollback journal（上游没有）。
+- 上游 `copilot_optimizer_config`、`lib.rs` 的托盘 / single-instance 相关部分不适用。
+
+**用例**（按函数计）：上游迁入 `read_cache.rs` 5 条（Web 少读 Copilot 优化器一项）、`backup/tests.rs` 1 条（`wal_import_and_restore_keep_pragmas_and_invalidate_cached_reads`，数据目录换 `.cc-switch-web`）、`providers_tests.rs` 两处钩子改动；Web 新增 2 条：`backups_of_the_wal_database_are_self_contained_files`（未检查点的写入进备份、备份为 `delete` 模式、只读打开后不留侧车）、`manual_migration_from_a_wal_desktop_database_with_another_page_size`（WAL + 8192 页大小的桌面端库手动迁移进 4096 页大小的 WAL 主库，缓存的「没有这家」失效）；`database_init_restricts_db_file_to_0600_on_unix` 加 `-wal` / `-shm` 0600 断言（只在 Unix 跑，本机 Windows 未跑）。
+
+**公共文件改动（协调者合并时注意）**：`backend/src/database/mod.rs`（`Database` 字段改 `Arc`、`from_connection`、钩子、`configure_connection` / `run_blocking` / `checkpoint_wal`、`mod read_cache`；未碰 `SCHEMA_VERSION` 与迁移链，E4 改迁移链时注意 `init` / `memory` 已改用 `from_connection`）；`backend/src/database/dao/skills.rs`（只改测试里手工构造的 `Database { .. }` 字段）；`backend/src/web_server.rs`（退出流程一处）；`backend/src/proxy/{handlers,handler_context,provider_router,response_processor}.rs`、`proxy/usage/logger.rs`；`backend/src/database/{backup,backup/tests,cc_switch_migration}.rs`、`dao/{failover,providers,providers_tests,proxy,settings}.rs`、`services/session_usage_dsh.rs`（测试构造）。别的分支若新增手工构造 `Database { .. }` 的用例，要补 `read_cache: Default::default()` 并把字段包 `Arc`。
+
+**验证**（只跑快检查；`backend`，cargo 全部 `-j 4`；PATH 去掉 `~/.bun/bin` 与 `Programs/OpenAI/Codex/bin`）
+
+- `cargo check --locked --lib --tests` 与 `cargo check --locked --bin cc-switch-web` 无警告。
+- `cargo test --locked --lib -j 4 <过滤>`：`database::` 145 通过 / 0 失败 / 4 忽略（既有的手动基准与性能用例）；`webdav` 64 通过；`backup` 76 通过 / 3 忽略（同上）；`proxy::` 1974 通过；`services::proxy` 37 通过；`services::provider` 251 通过；`settings` 64 通过；`read_cache` 5 通过；`web_server` 14 通过；`session_usage` 322 通过 / 3 忽略（既有的真实环境用例：Codex 语料回放、Copilot 真实目录、MCode 真实流程）；`mode::` 83 通过；`cc_switch_migration` 7 通过。新增 / 迁入的 8 条（`read_cache` 5、两条 WAL 备份恢复、WAL 桌面端迁移）都在其中跑过。
+- 改动与新增的 Rust 文件 `rustfmt --check --edition 2021` 干净。
+- 没有前端改动。
+- 台账与本记录无 U+FFFD；`ledger_check.py`：`bad rows: 0`。
+
+**未做的检查**：全量 `cargo test --lib`（协调者在 main 上跑）；clippy；Docker Linux 检查（见上，WAL 实测项都留到那时）；Unix 权限用例（本机 Windows）；没有压测读缓存对代理延迟的实际收益。
+
+**遗留 / 需要拿主意**
+
+1. 是否在三语 README / Docker 说明里补「备份或迁移数据卷时连同 `cc-switch.db-wal` / `-shm` 一起复制，或先正常停止服务 / 容器」（本批未改文档）。
+2. 备份文件改回 rollback journal 是 Web 自加的（上游备份文件保留 WAL 标记），如要严格照上游可去掉。
+
+### 2026-12-04 批次 D7（ProviderCard 各应用托管账号查询拆分：`f29d0804`，1 项）
+
+- worktree：`E:/zuolan_lib/AI_Hub/cc-switch-web/.claude/worktrees/agent-a1c3a21ca70b5cb70`，分支 `batch-D7`，起点 `a6002ffaa`（main，含 K、C8、D6、J2）。全程未用 `git stash`，没有 reset / rebase / merge。
+- 处置统计：已迁移 1（`f29d0804`，原判不适用 → 协调者改判待迁移 → 本批迁完）。逐项见第 5 节。
+
+**做法**（对照上游 `f29d0804` 与终态 `5eeac32c`，这几个文件两者一致）
+
+- 新增 `src/lib/query/managedAuth.ts`：`managedAuthStatusQueryKey`、`managedAuthStatusQuery`（30 秒 staleTime）、`xaiAuthStatusQuery`（再加 15 秒 `refetchInterval`），照上游。
+- `src/lib/query/subscription.ts`：`agyAuthStatusQuery` 改为 `queryOptions<ManagedAuthStatus>({ ...managedAuthStatusQuery("agy_oauth"), refetchOnWindowFocus: "always" })`（与上游终态一致）；`invalidateGrokCliLoginCaches` 用键工厂。
+- `forms/shared/ManagedAccountSelect.tsx`：`useManagedAccounts` 改用工厂；`ManagedBoundAccountLine` 遇 `xai_oauth` 用 `xaiAuthStatusQuery`。于是绑号 Grok 官方卡在额度关着（`usage_script.enabled = false`，没有 `XaiOauthQuotaFooter` 带着刷新）时，副标题的登录状态也每 15 秒重查（用户 12-04 定下要的行为）。
+- 新增 `src/components/providers/ProviderCardAccountLines.tsx`（上游同名文件）：`AgyInUseChip`、`AgyOfficialSubtitle`、`CodebuddyOfficialAccountLine`、`CodebuddyOfficialQuota`、`CodexOauthAccountLine`、`CopilotAccountSubtitle`、`XaiAccountSubtitle`。每个组件自己订阅对应账号类的缓存，只在对应卡片上挂载。
+- `ProviderCard.tsx`：去掉 Codex / Copilot / xAI / agy 四个 `useQuery` 与 `authApi`、`AlertTriangle` 引用；照上游提出 `isCodebuddyOfficial` / `codebuddyAccountId`；副标题照上游的回落链组织：`defaultUrlSubtitle`（Web 的网址按钮，含 `ClaudeDefaultPlanSuffix`）→ `xaiSubtitle`（xAI OAuth 卡，读不到且没绑号回落网址）→ `oauthSubtitle`（Copilot 反代卡，读不到且没绑号回落 xAI / 网址）；分支顺序同上游终态：CodeBuddy → WorkBuddy → Codex 跟随登录 → Codex OAuth → Grok 绑号 → Claude 绑号 → 支持切号的 agy 官方卡（`AgyOfficialSubtitle`，没账号也没模型时回落 `oauthSubtitle`）→ 有模型（agy / Copilot CLI）→ `oauthSubtitle`。标题旁「agy 在用」改由 `AgyInUseChip` 渲染（`renderChip` 交回 Web 的 `CardChip` + `CHIP_TONE`）。
+- J 的 `src/components/providers/CodebuddyOfficialAccountLine.tsx`（Web 当时没有 `ProviderCardAccountLines.tsx`，单独成文件）按上游并入新文件后删除，不留薄封装（只有 `ProviderCard` 用它）。CodeBuddy 官方卡照上游传 `manualNote`（J 接线时漏传，原来有备注也写账号）。
+- 上游 `fix(providers): preserve account subtitle fallback and refresh`：回落链与 xAI 15 秒刷新都已带上（Web 原来的平铺分支本来也回落，这次按上游组件结构写）。
+
+**修掉的 Web 既有问题**
+
+- 原 `ProviderCard` 里 agy 账号查询 `enabled: canShowAgyAccount`，但禁用的 observer 仍返回已有缓存，且副标题分支 `agyModel || agyAccount` 不看应用：授权中心的 agy 列表已在缓存时，任何应用里没走前面分支的卡（中转卡等）都会把 agy 登录写成副标题，agy 卡上的「agy 在用」同理。新的 `ProviderCard.cacheIsolation` 用例覆盖。
+- `useAgyAccountSupported` 原来每张卡都问服务端，改为只在 Antigravity 官方卡上启用（`useAgyAccountSupported(isAgyOfficial)`）。
+
+**用过的命令行机械操作**
+
+- `git rm src/components/providers/CodebuddyOfficialAccountLine.tsx`：文件内容已整段并入 `ProviderCardAccountLines.tsx`（并入时用 Write 写新文件，换了 Web 配色、改用工厂），删除旧文件属搬移的收尾。
+- 没有用 `git apply`、rustfmt / Prettier `--write`；其余改动全部用 Edit / Write。
+
+**与上游的差异**
+
+- 配色沿用 Web 主题：灰字 `text-xs text-muted-foreground`、警告 `text-amber-600 dark:text-amber-400`、按钮 `text-primary`；Codex 行保留 Web 原有的 `ms-2` 间距。J 迁入的 CodeBuddy 行用的是上游令牌 `text-caption` / `text-fg-2` / `text-warning-text` / `text-action-text` / `text-body`，这些在 Web 的 Tailwind 配置与样式表里都没有定义（实际没有样式），并入时换成 Web 的写法。
+- 套餐后缀仍用 Web 的 `PlanSuffix`（`ms-1 text-muted-foreground`），默认网址副标题仍是 Web 的单个按钮（上游拆成按钮 + 后缀两种写法），没绑号 Claude 官方卡仍用 Web 的 `ClaudeDefaultPlanSuffix` 组件。
+- agy：上游用平台判断 `canSwitchAgyAccount()`，Web 用服务端回答的 `useAgyAccountSupported`；账号行与徽标订阅 `agyAuthStatusQuery`（带窗口聚焦重读，Web 卡片原来就是这样；上游终态卡片用不带聚焦重读的 `managedAuthStatusQuery("agy_oauth")`），行为保持 Web 原样。
+- `isCodexOauth`、`usageEnabled`、额度列等其余 Web 逻辑不动（只搬查询与副标题）。
+- WorkBuddy 官方卡账号行 `WorkBuddyOfficialAccountLine.tsx` 上游也是单独文件，不动；它同样用了 Web 未定义的上游令牌，不在本批范围，见遗留。
+
+**用例**
+
+- 新增 `tests/components/ProviderCard.cacheIsolation.test.tsx`：上游 1 条 `it.each(APP_IDS)`，Web 有 18 个应用即 18 条；中转配置照上游「configure actual relays」（`ANTHROPIC_BASE_URL` / `GOOGLE_GEMINI_BASE_URL` / `OPENAI_API_KEY`）。上游 mock `@/lib/platform` 的 `isLinux` 让 agy 可切号，Web 改为预置 `["agy","account-supported"] = true` 的缓存。
+- `ProviderCard.grokAccount.test.tsx` 收上游「refreshes bound Grok login status while quota is disabled」（D6 没收的那条；假定时器推进 15 秒后副标题出现「需要重新登录」）。
+- `ProviderCard.xaiAccount.test.tsx` 收上游「falls back to the xAI account when the legacy Copilot template has no account」。
+- Web 现有 `ProviderCard.*` 用例不用改，全部通过（`ProviderCard.codebuddyOfficial` 不断言样式类）。
+
+**快检查**
+
+- `npx tsc --noEmit`：0 错误。
+- `npx vitest run --exclude '.claude/**'`：先跑本批新增 / 改动 3 个文件 32 条全过（`cacheIsolation` 18、`grokAccount` 8、`xaiAccount` 6）；再跑相关一组 38 个文件 353 条全过：`tests/components/ProviderCard*`（全部 13 个，含 `ProviderCardActions`、`ProviderCardLayout`）、`ProviderList`、`UsageScriptModal` / `.codexAccount` / `.omp`、`AgyAccountQuota`、`AgyOAuthSection`、`AuthCenterGroups`、`AuthCenterPanel`、`ClaudeOfficialSection`、`CodebuddyAccountSection`、`CodexOAuthSection`、`CopilotProviderForm`、`GrokBuildProviderForm`、`tests/config/{agyLocales,jsxUiText,providerFormLocales,xaiOauthLocales}`、`tests/hooks/{useAppServerEvents,useManagedAuth,useSwitchProviderResult,useUpdateProviderMutation}`、`tests/integration/App`、`tests/lib/{managedAccountUsage,quotaManualOnly}`、`tests/lib/query/subscription`。输出里 `[ManagedAuth] Failed to …` 是 `useManagedAuth` 失败路径用例的预期日志。
+- 改动 / 新增的 8 个前端文件 `npx prettier --check` 干净；含中文的改动文件无 U+FFFD；`ProviderForm.presetRows` 快照没有变化。
+- 无后端改动，没跑 cargo。
+- 台账 `ledger_check.py`：`bad rows: 0`；第 5 节只改 `f29d0804` 一行（说明末尾追加「D7：…」，处置改已迁移）。
+
+**未做的检查 / 遗留**
+
+- 全量 vitest（按并行规则由协调者在 main 上跑）；没在浏览器里看各应用卡片副标题与 CodeBuddy 行换色后的样子；没用真实 xAI 账号看 15 秒重查。
+- 没在改动前的代码上实跑 `cacheIsolation` 确认它会失败（禁用 stash，未另建对照）；失败原因按代码推断（见「修掉的 Web 既有问题」）。
+- `WorkBuddyOfficialAccountLine.tsx`（以及 J / I1 迁入的若干表单文件，如 `CodebuddyAccountSection`、`WorkBuddyOfficialSection`）仍用 Web 未定义的上游令牌（`text-fg-2` 等），显示为无样式文字；建议另做一次统一换成 Web 配色。
+
+### 2026-12-04 批次 E4（Skills 仓库平台层：GitLab `dbc7eb71`、Gitea / Forgejo `8cb33413`、私有仓库按主机令牌 `ef9467ad`、发现优化 `df5069cf`，4 项）
+
+本批分两个分身完成：第一个分身 12-04 晚被叫停（未提交、未编译验证；做了后端：`app_config.rs` / `dao/skills.rs` / `database/{mod,schema,tests}.rs`（Schema 26 → 27 与迁移用例）、`proxy/http_client.rs` 的 `https_only`、`services/skill.rs` 与 `services/skill/{discovery,download,repo,update,zip_install}.rs` 的平台层、令牌、发现优化，新文件 `services/skill_repo_tokens.rs`；前端没动、执行记录没写）；第二个分身在同一 worktree / 分支接手，逐项对照上游核对已有改动，补齐命令层与路由、Rust 用例、全部前端与三语，跑快检查并提交。
+
+- worktree：`E:/zuolan_lib/AI_Hub/cc-switch-web/.claude/worktrees/agent-a112d195bdb49fe40`，分支 `batch-E4`，起点 `70798435f`，提交 `dd60333c8`。
+
+**处置统计**：已迁移 4（`dbc7eb71`、`8cb33413`、`ef9467ad`、`df5069cf`），逐项见第 5 节。
+
+**做法**
+
+- 核对第一个分身的后端改动：`services/skill/{discovery,repo}.rs` 与上游 5eeac32c 终态只差注释与写法（`discover_available` 包装没搬，见下）；`download.rs`、`update.rs`、`zip_install.rs` 的差异都是 Web 原有写法或 Web 没有的上游功能（Pi / 原生副本等），行为一致；`skill_repo_tokens.rs` 取上游终态后按 Web 改了路径与 Linux 分支（见下）。修正两处：`database/tests.rs` 里被误删的一行旧用例文档注释（`create_tables_patches_copilot_flags_into_current_version_snapshots` 的首行）补回；`discover_available_report` / `discover_repo` 在路由改走 `*_for_db` 后只剩用例在用，标 `#[cfg(test)]`（否则 lib 有未使用警告）。
+- **Schema 26 → 27**（`database/mod.rs` `SCHEMA_VERSION = 27`，`schema.rs`）：`migrate_v26_to_v27` 给 `skill_repos` 加 `host TEXT NOT NULL DEFAULT 'github.com'`、给 `skills` 加 `repo_host TEXT`，表存在且缺列才加、可重复执行，老行不回填（NULL 按 github.com 读）；迁移链 `26 => …` 一步；建表语句两表同步加列；「桌面端快照补列」阶段也调一次 `migrate_v26_to_v27`。上游编号同为 v26 → v27（巧合，按 Web 链编）。用例：v22 迁移用例的目标版本改为 `SCHEMA_VERSION`（断言 27）、新增 `migration_v26_to_v27_adds_skill_repo_host`（含重复执行）与 `skill_repo_host_columns_exist_on_fresh_and_patched_snapshots`。DAO：`INSTALLED_SKILL_SELECT` / `save_skill` / `get_skill_repos` / `save_skill_repo` 读写两列，新增 `update_skill_repo_branch`（只改同主机、仍是哨兵值且启用的行）。
+- **平台层（`dbc7eb71`、`8cb33413`）**：`SkillRepo.host`（serde 缺省 github.com，旧前端 / 旧配置 / 深链不带也能读）、`InstalledSkill.repo_host`、`DiscoverableSkill.repo_host`；GitLab API v4、Gitea API v1 归档地址，文档链接按平台拼、按位置解析；Gitea 探测按主机缓存。Web 每个请求新建 `SkillService`，上游单例里的发现缓存、落盘锁、载入标记、平台缓存、凭据代次、令牌存储放进进程级共享的 `SkillServiceShared`（测试里各用各的）。命令层 `add_skill_repo_internal` 照上游：主机 `trim` + 小写后用 `validate_repo` 校验再入库。Web 删除仓库路由 `/api/skills/repos/:owner/:name` 不变，前端把 owner / name 做 URL 编码（GitLab 分组含 `/`，axum 路径参数会解码回来）。
+- **私有仓库令牌（`ef9467ad`）与存储实现**：`services/skill_repo_tokens.rs`：清单 `~/.cc-switch-web/skill-repo-tokens.json`（`get_default_app_config_dir()`，不受数据目录覆盖影响，0600，只列主机）；令牌 Windows 存凭据管理器（目标名 `cc-switch-web-skill-repo:<主机>`，`windows-sys` 的 `Win32_Security_Credentials` 已有）、macOS 用 `/usr/bin/security` 存钥匙串（service `cc-switch-web-skill-repo`）、Linux 新增 `SecretServiceBackend`（`secret-service` 已是 Linux 依赖，与 agy 切号相同属性 `service` / `username`）：首次使用时看有没有会话总线并试连默认集合，结果用 `OnceLock` 记住；不可用（多数容器、无桌面会话）时 `SecretBackend::available()` 为 false，令牌直接写进 0600 清单文件，界面显示「存在本机文件里」的说明（`secureStorage: false`）。令牌不写日志（日志只出现主机名），不回前端（`RepoTokenList` 只有 `hosts` 与 `secureStorage`），不进 WebDAV 同步（只打包 db.sql / skills.zip）与备份导出（只导数据库）。下载带 `Authorization: Bearer`，带令牌的请求一律用 `http_client::https_only()`；GitHub 带令牌走 `api.github.com/repos/.../zipball/refs/heads/<分支>`。路由：`GET /api/skills/repo-tokens`、`POST /api/skills/repo-tokens`（`{host, token}`，令牌只在请求体）、`DELETE /api/skills/repo-tokens/:host`，都经 `blocking_json` 放阻塞线程池；命令层 `get/set/delete_skill_repo_token_internal`；前端运行时 `get_skill_repo_tokens` / `set_skill_repo_token` / `delete_skill_repo_token`。
+- **发现优化（`df5069cf`）**：后端照上游终态（并发上限 3、`info/refs` 探测与 HEAD symref、按 commit 归档与 SHA 跳过、只读 `SKILL.md` 的归档扫描与三道预算、链式链接与环路、`skill-discovery-cache.json` 落盘在数据目录、令牌增删清盘上缓存）；路由 `discover_available_skills_internal` / `discover_repo_skills_internal` 改走 `discover_available_for_db` / `discover_repo_for_db`（回写哨兵分支）。前端按行为迁：`countRepoSkills` 按主机、哨兵分支不按分支过滤，新增 `displayRepoBranch`（仓库面板与发现页仓库弹层）；添加仓库提示数用单仓发现结果数；`useDiscoverableSkills` 发现后仓库表里有 HEAD / 空分支就重读仓库表；`useAddSkillRepo` 加 HEAD 仓库后重读；`useSkillRepoTokenActions` 成功后先取消在途整体发现、从缓存去掉该主机的技能、令牌代次加一（变更前发起的单仓发现晚到不写回），再让发现失效。
+- 前端其余：新增 `src/components/skills/repoUrl.ts`（上游终态原样）、`RepoTokenSection.tsx`（上游用了 Web 没有的 `quiet` / `neutral` 按钮与 `HoverTip` 抽屉样式，按 Web 仓库面板的卡片样式重写，标签 / id / 行为与上游一致，上游用例原样通过）；`RepoManagerPanel` 用 `repoUrl.ts`（`parseRepoUrl` 再导出）、http 的 GitLab / Gitea 地址提示只支持 https、非 GitHub 仓库显示主机标签、按主机打开仓库首页、左栏下方加令牌区（`tokens` 不传不显示）；`SkillsPage` 已安装键含主机、文档回落地址按主机；`UnifiedSkillsPanel` 文档地址按主机、仓库管理接上令牌 hook；`skillErrorParser` 加 `INVALID_TOKEN_HOST` / `INVALID_REPO_TOKEN` / `REPO_TOKEN_STORAGE_FAILED` 与 `http401Token` / `http403Token` / `http404Token` / `httpAuthRequired`，一句话原因的正则同上游；`api/skills.ts` 类型与三个令牌接口。
+- 三语（zh / en / ja）：`skills.repo.description` / `urlPlaceholder` / `httpsOnly` / `token.*`，`skills.error.http404` 及 7 个新错误文案取上游终态；`token.description` / `descriptionFile` 按 Web 改写（令牌保存在运行本服务的那台机器上，Linux 加 Secret Service，「不随云同步」改为「不随 WebDAV 同步和备份导出」，文件存储点明「没有系统凭据存储，多数容器如此」）。仓库面板表单说明的 `defaultValue`（Web 没有对应键）改为提到 GitLab / Gitea。
+- 用例：Rust `skill/tests.rs` 迁入上游 24 条（`dbc7eb71` 6、`8cb33413` 6、`ef9467ad` 3、`df5069cf` 9）与辅助 `gitlab_repo` / `pkt_line`，`TestHomeGuard` 换 Web 的 `temp_home()`、`tempdir()` 换 `tempfile::tempdir()`；`run_branch_fallback` 按上游新签名改；已有用例的 `InstalledSkill` / `SkillRepo` 字面量补 `repo_host: None` / `host: default_repo_host()`；Web 新增 `add_skill_repo_lowercases_host_and_rejects_bad_coordinates`。`skill_repo_tokens.rs` 内联用例（上游）+ Web 的 `unavailable_keychain_falls_back_to_the_private_index`。DAO `repo_and_skill_hosts_round_trip`（上游）与 `update_skill_repo_branch_only_rewrites_matching_sentinel_rows`（Web）。前端：`skillRepoUrl.test.tsx`、`RepoTokenSection.test.tsx`（上游原样）、`SkillsPageInstall` 1 条（apps 补 `claude-desktop`）、`UnifiedSkillsPanel` mock 两个令牌 hook、`skillErrorReason` 1 条、`RepoManagerPanelCount` 照上游改（HEAD 解析出 develop 也计数，删去旧的「HEAD 不计 feature」断言）、`useSkillRepoDiscovery` 3 条（Web 改写：HEAD 发现后重读仓库表、加 HEAD 仓库重读、令牌变更清主机缓存且挡住晚到的单仓结果）、`webRuntimeClient.skills` 2 条（嵌套分组删除地址编码、令牌只在请求体）。
+
+**命令行机械操作**（用户允许的三类）：
+- `git apply`：从上游 `dbc7eb71`、`8cb33413`、`ef9467ad`、`df5069cf` 依次只取 `tests/components/skillRepoUrl.test.tsx` 与 `tests/components/RepoTokenSection.test.tsx` 两个文件的补丁（`git show <hash> --format= -- <两文件>` 导到 `%TEMP%\ccparity\e4\`，补丁不进仓库），四个都干净套上，结果与上游 5eeac32c 逐字相同。
+- rustfmt：`services/skill/tests.rs`、`services/skill_repo_tokens.rs`（新写的用例与 Linux 模块折行）。
+- Prettier `--write`：`RepoManagerPanel.tsx`（左栏包一层后的缩进）与 `tests/hooks/useSkillRepoDiscovery.test.tsx`；其余文件 Prettier 未改动。
+- 上游测试函数用只读脚本 `%TEMP%\ccscripts\e4_extract_fns.py` 从上游 `skill/tests.rs` 导出到 `%TEMP%\ccparity\e4\new_tests.rs` 供对照，插入仓库用编辑工具。语言包键值用只读 Python 打印对照。
+- 第一个分身是否用过命令行机械操作无从核对（`discovery.rs` / `repo.rs` 与上游终态只差注释，看起来是取上游终态后手改）。其余改动均用 Edit / Write。
+
+**与上游的差异**
+- 令牌存储：Linux 上游一律写文件，Web 有 Secret Service 时用它、没有才退回 0600 文件；清单在 `~/.cc-switch-web/`；凭据名前缀 `cc-switch-web-skill-repo`。
+- Tauri 命令改 HTTP 路由；Web 每请求新建 `SkillService`，共享状态放进程级 `SkillServiceShared`。
+- 前端发现 hook：Web 发现结果不存 localStorage，上游的本地持久缓存、`skillRepoConfigKey` 比对与 `discoverNeedsRefresh` 不适用；只迁哨兵分支重读、令牌清主机缓存与代次。
+- `RepoTokenSection` 按 Web 样式重写；`skillsPage.repos.openAria` Web 没有，不加；令牌说明文案按 Web 部署改写。
+- 删除仓库仍按 owner / name（与上游同，主机不参与身份），Web 路由改为前端编码路径参数。
+- 上游 `discover_available` 包装（Web 无调用方）没搬；`discover_available_report` / `discover_repo` 仅测试可见。
+
+**公共文件改动（协调者合并时留意）**：`database/mod.rs`（`SCHEMA_VERSION` 27）、`database/schema.rs`（建表、迁移链、快照补列）、`database/tests.rs`、`database/dao/skills.rs`（A7 在改 `dao/*` 的缓存失效，本批改了 `INSTALLED_SKILL_SELECT`、`save_skill`、`get_skill_repos`、`save_skill_repo`，新增 `update_skill_repo_branch`，可能需要补 A7 的缓存失效调用）、`proxy/http_client.rs`（只新增 `https_only()`，A7 在改 `proxy/`）、`web_server.rs`（三条令牌路由与三个处理函数）、`commands/skill.rs`、`services/mod.rs`、`src/lib/runtime/client/{core,web}.ts`、三语语言包（`skills.repo` / `skills.error` 段）。
+
+**验证（快检查）**
+- 后端（worktree 的 `backend/target`，`-j 4`，PATH 去掉 `~/.bun/bin` 与 `Programs/OpenAI/Codex/bin`）：`cargo check --locked --lib --tests`、`cargo check --locked --bin cc-switch-web` 0 警告。`cargo test --locked --lib -j 4 -- skill database:: webdav backup web_server frontend_parity`：322 通过、0 失败、4 忽略、4522 被过滤，一次跑通（37.87s）（中途接手后第一次 `skill database:: web_server`：251 通过、0 失败、4 忽略）。改动与新增的 17 个 Rust 文件 `rustfmt --check --edition 2021` 干净。
+- 前端：`npx tsc --noEmit` 0 错误；`npx vitest run --exclude '.claude/**'`：`skillRepoUrl`（11）、`RepoTokenSection`（8）、`useSkillRepoDiscovery`（12）、`SkillsPageInstall`（13）、`skillErrorReason`（5）、`RepoManagerPanelCount`（4）全部通过；`UnifiedSkillsPanel` 38 项里 37 通过，「filters to Skills with updates…」整文件跑时 5 秒超时（I1 / K 记录过的同一条不稳定用例），`--testTimeout=30000 -t` 单独跑 1.0 秒通过；`webRuntimeClient.skills`、`jsxUiText`、`managementListLocales` 3 个文件 18 项通过。改动 / 新增的 21 个前端文件 `npx prettier --check` 干净；含中文的改动文件、新文件与台账无 U+FFFD；`ProviderForm.presetRows` 快照未变。台账 `ledger_check.py`：`bad rows: 0`。
+
+**未做的检查**：全量 `cargo test --lib` / 全量 vitest（按并行规则）；Linux 的 `SecretServiceBackend`、macOS 钥匙串分支、`#[cfg(unix)]` 的清单文件 0600 权限断言（`skill_repo_tokens.rs` 内联用例）本机 Windows 编不到，留给最后的 Docker 检查（容器里应走 0600 文件、界面显示文件存储说明）；没有联网对真实 GitLab / Gitea / Codeberg / 私有 GitHub 仓库实测发现、安装、更新与令牌；没有在浏览器里看仓库面板令牌区与主机标签；嵌套分组删除路由（`%2F` 解码）没有路由级用例，只测了前端编码。
+
+### 2026-12-04 A7、D7、E4 合入（协调者）
+
+- A7：`batch-A7`（起点 `60b0be03b`）的 `741fc9dee` → main `20cda64c0`，无冲突。合入后 `cargo check` lib / tests / bin 无警告，`cargo test --lib database::` 145 通过 / 4 忽略、`read_cache` 5 通过。
+- D7：`batch-D7`（起点 `a6002ffaa`）的 `b289e6c88` → main `c46608840`，无冲突（只动前端；删去 J 的 `CodebuddyOfficialAccountLine.tsx`，并入 `ProviderCardAccountLines.tsx`）。
+- E4：`batch-E4`（起点 `70798435f`）的 `dd60333c8` → main `8f3129046`（Schema 26 → 27），无文本冲突。与 A7 同改 `database/mod.rs`、`dao/skills.rs`：A7 的缓存失效靠主库连接上的 update / authorizer / rollback 钩子，E4 新加的 `update_skill_repo_branch` 等写入走同一连接、自动覆盖，Skills 表也不在读缓存范围；E4 没有手工构造 `Database { .. }`。合入后 `cargo check` lib / tests / bin 无警告。
+- 本波（J2、A7、D7、E4）合完后全量复核（main `8f3129046`，`CARGO_JOBS=8`）：`cargo check` lib / tests / bin 无警告，`cargo test --locked --lib` 4847 通过 / 0 失败 / 13 忽略，`pnpm typecheck` 通过，vitest 323 个文件 / 3631 个用例全过，`ledger_check` `bad rows: 0`。
+- 用户定下 A7 之后给三语 README 补 WAL 手动备份提示（见第 4 节），与本段同一提交。
+- 分身报的取舍与遗留：
+  - A7：备份文件写完改回 rollback journal（Web 自加，单个 `.db` 即完整库，上游备份保留 WAL 标记），保留；从 CC Switch 手动迁移改经 `replace_from_staging`；退出流程最后 `checkpoint_wal`。容器内 WAL 与 `-wal` / `-shm` 0600、`docker stop` / `kill` 后数据、Docker Desktop 绑定挂载留给最后的 Docker 检查。
+  - E4：令牌凭据名与清单文件用 Web 自己的命名（`cc-switch-web-skill-repo`、`~/.cc-switch-web/skill-repo-tokens.json`），不与桌面版共享；Linux 有 Secret Service 时优先用它（按第 4 节 E3 取舍，与上游「其他平台一律写文件」不同）。Linux / macOS 凭据分支与 0600 断言留给 Docker 检查；未联网实测 GitLab / Gitea / 私有仓库。
+  - D7：顺带修了 agy 账号副标题串到别的应用卡上、每张卡都询问 agy 切号支持；J 迁入的 CodeBuddy 账号行改用 Web 配色。`WorkBuddyOfficialAccountLine.tsx`、`CodebuddyAccountSection`、`WorkBuddyOfficialSection` 等仍用 Web 未定义的上游颜色类，归入本轮末尾的样式类名清理。
+- 三批执行记录由分身写在 `%TEMP%\ccparity\records\`，原样追加到本节（命令行追加）。

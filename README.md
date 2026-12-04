@@ -74,7 +74,7 @@ Pi 的配置所有权、同步规则、模型能力和界面约束见 [Pi 原生
    ~/.cc-switch-web
    ```
 
-   其中包括 `settings.json`、`cc-switch.db`、备份目录以及统一 Skills 存储。首次启动且该目录不存在时，如果检测到 `~/.cc-switch/cc-switch.db`，会从中只读迁移；源数据库不会被 Web 修改。如果未检测到 CC Switch 数据库，则跳过迁移并初始化一套全新的 Web 数据。旧的 `config.json` 不再属于当前 Web 运行时的主数据路径。
+   其中包括 `settings.json`、`cc-switch.db`、备份目录以及统一 Skills 存储。首次启动且该目录不存在时，如果检测到 `~/.cc-switch/cc-switch.db`，会从中只读迁移；源数据库不会被 Web 修改。如果未检测到 CC Switch 数据库，则跳过迁移并初始化一套全新的 Web 数据。旧的 `config.json` 不再属于当前 Web 运行时的主数据路径。数据库使用 WAL 模式，服务运行时旁边会有 `cc-switch.db-wal`、`cc-switch.db-shm` 两个文件；手动备份或迁移数据目录（包括 Docker volume）时，请先停止服务或容器，或者把这两个文件一起复制，否则可能丢失最近的改动。应用内的备份、导出和 WebDAV 同步不受影响。
 
 #### 方式二：Docker
 
@@ -246,7 +246,7 @@ MCP 编辑器支持结构化字段、密文掩码和多服务器粘贴；MCP/Ski
    ~/.cc-switch-web
    ```
 
-   其中包括 `settings.json`、`cc-switch.db`、备份目录以及统一 Skills 存储等内容。首次启动且该目录不存在时，会从 `~/.cc-switch` 只读迁移；也可在「设置 → 数据」手动重新迁移，迁移前先备份 Web 数据。CC Switch 源数据库不会被 Web 修改。旧的 `config.json` 不再属于当前 Web 运行时的主数据路径。
+   其中包括 `settings.json`、`cc-switch.db`、备份目录以及统一 Skills 存储等内容。首次启动且该目录不存在时，会从 `~/.cc-switch` 只读迁移；也可在「设置 → 数据」手动重新迁移，迁移前先备份 Web 数据。CC Switch 源数据库不会被 Web 修改。旧的 `config.json` 不再属于当前 Web 运行时的主数据路径。数据库使用 WAL 模式，服务运行时旁边会有 `cc-switch.db-wal`、`cc-switch.db-shm` 两个文件；手动备份或迁移数据目录（包括 Docker volume）时，请先停止服务或容器，或者把这两个文件一起复制，否则可能丢失最近的改动。应用内的备份、导出和 WebDAV 同步不受影响。
 
 ### 访问密钥（可选）
 

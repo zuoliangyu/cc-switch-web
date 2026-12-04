@@ -17,11 +17,6 @@ export interface ProviderEditorView {
   inactive: { path: string[]; value: unknown }[];
 }
 
-export interface ProviderSortUpdate {
-  id: string;
-  sortIndex: number;
-}
-
 /**
  * Codex 切换让新会话换了组（openai ↔ custom），统一会话历史又关着：
  * 新版 Codex 只能继续当前组的会话，切换前那组从此只读。
@@ -215,13 +210,6 @@ export const providersApi = {
 
   async importDefault(appId: AppId): Promise<boolean> {
     return await invoke("import_default_config", { app: appId });
-  },
-
-  async updateSortOrder(
-    updates: ProviderSortUpdate[],
-    appId: AppId,
-  ): Promise<boolean> {
-    return await invoke("update_providers_sort_order", { updates, app: appId });
   },
 
   /**

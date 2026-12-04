@@ -31,7 +31,7 @@ use crate::proxy::types::{
 };
 use crate::services::omo::OmoLocalFileData;
 use crate::services::profile::{ProfilePayload, ProfileScope, ProfileService};
-use crate::services::provider::{ProviderSortUpdate, SwitchResult};
+use crate::services::provider::SwitchResult;
 use crate::services::skill::{
     DiscoverableSkill, ImportSkillSelection, MigrationResult, SkillBackupEntry, SkillRepo,
     SkillStorageLocation, SkillUninstallResult, SkillsShSearchResult,
@@ -4459,20 +4459,6 @@ async fn delete_provider(
     .await
 }
 
-async fn update_providers_sort_order(
-    State(state): State<WebApiState>,
-    Path(app): Path<String>,
-    Json(updates): Json<Vec<ProviderSortUpdate>>,
-) -> Result<Json<bool>, ApiError> {
-    let updated = crate::commands::update_providers_sort_order_internal(
-        state.app_state.as_ref(),
-        app,
-        updates,
-    )
-    .map_err(|e| ApiError::internal(format!("failed to update provider sort order: {e}")))?;
-    Ok(Json(updated))
-}
-
 async fn switch_provider(
     State(state): State<WebApiState>,
     Path((app, id)): Path<(String, String)>,
@@ -5807,10 +5793,6 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
             post(save_claude_editor),
         )
         .route("/api/providers/:app", get(get_providers).post(add_provider))
-        .route(
-            "/api/providers/:app/sort-order",
-            put(update_providers_sort_order),
-        )
         .route("/api/providers/:app/current", get(get_current_provider))
         .route(
             "/api/providers/:app/unreadable",

@@ -51,7 +51,6 @@ mod usage;
 mod workbuddy_tests;
 
 use indexmap::IndexMap;
-use serde::Deserialize;
 use serde_json::Value;
 
 use crate::app_config::AppType;
@@ -4661,20 +4660,6 @@ impl ProviderService {
         endpoints::remove_custom_endpoint(state, app_type, provider_id, url)
     }
 
-    /// Update provider sort order
-    pub fn update_sort_order(
-        state: &AppState,
-        app_type: AppType,
-        updates: Vec<ProviderSortUpdate>,
-    ) -> Result<bool, AppError> {
-        let updates: Vec<(String, usize)> = updates
-            .into_iter()
-            .map(|update| (update.id, update.sort_index))
-            .collect();
-        state.db.update_provider_sort_indexes(&app_type, &updates)?;
-        Ok(true)
-    }
-
     /// Query provider usage (re-export)
     pub async fn query_usage(
         state: &AppState,
@@ -4981,13 +4966,6 @@ pub(crate) fn normalize_claude_models_in_value(settings: &mut Value) -> bool {
     }
 
     changed
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct ProviderSortUpdate {
-    pub id: String,
-    #[serde(rename = "sortIndex")]
-    pub sort_index: usize,
 }
 
 // ============================================================================

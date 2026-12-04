@@ -63,7 +63,6 @@ import type {
   DeleteSessionResult,
   LaunchSessionTerminalOptions,
 } from "@/lib/api/sessions";
-import type { ProviderSortUpdate } from "@/lib/api/providers";
 import type {
   Profile,
   ProfilesResponse,
@@ -1027,17 +1026,6 @@ export async function deleteWebCustomIcon(id: string): Promise<void> {
   await requestWithBody<void>(
     `/api/custom-icons/${encodeURIComponent(id)}`,
     "DELETE",
-  );
-}
-
-export async function updateWebProvidersSortOrder(
-  appId: AppId,
-  updates: ProviderSortUpdate[],
-): Promise<boolean> {
-  return requestWithBody<boolean>(
-    `/api/providers/${appId}/sort-order`,
-    "PUT",
-    updates,
   );
 }
 

@@ -14,11 +14,7 @@ const CORE = path.join(ROOT, "src/lib/runtime/client/core.ts");
 const isCore = (file: ts.SourceFile) => path.resolve(file.fileName) === CORE;
 
 // 暂无前端调用方、但有意保留的分支（每条写明原因）。
-const KEPT_WITHOUT_CALLER: Record<string, string> = {
-  // 上游仍用（拖拽排序）；Web 在 v4.0.0 迁移时去掉了拖拽排序界面，后端只改排序的
-  // DAO（update_provider_sort_indexes）与并发用例保留，是否删掉待定。
-  update_providers_sort_order: "provider drag sort removed from the Web UI",
-};
+const KEPT_WITHOUT_CALLER: Record<string, string> = {};
 
 function frontendFiles(dir: string): ts.SourceFile[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {

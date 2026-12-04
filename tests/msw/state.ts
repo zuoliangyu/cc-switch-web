@@ -311,19 +311,6 @@ export const deleteProvider = (appType: AppId, providerId: string) => {
   }
 };
 
-export const updateSortOrder = (
-  appType: AppId,
-  updates: { id: string; sortIndex: number }[],
-) => {
-  if (!providers[appType]) return;
-  updates.forEach(({ id, sortIndex }) => {
-    const provider = providers[appType][id];
-    if (provider) {
-      providers[appType][id] = { ...provider, sortIndex };
-    }
-  });
-};
-
 export const listProviders = (appType: AppId) =>
   JSON.parse(JSON.stringify(providers[appType] ?? {})) as Record<
     string,

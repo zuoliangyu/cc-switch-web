@@ -15,7 +15,6 @@ import {
   resetProviderState,
   setCurrentProviderId,
   updateProvider,
-  updateSortOrder,
   getSettings,
   setSettings,
   getAppConfigDirOverride,
@@ -148,18 +147,6 @@ export const handlers = [
     const { app } = await withJson<{ app: AppId }>(request);
     return success(getCurrentProviderId(app));
   }),
-
-  http.post(
-    `${RUNTIME_ENDPOINT}/update_providers_sort_order`,
-    async ({ request }) => {
-      const { updates = [], app } = await withJson<{
-        updates: { id: string; sortIndex: number }[];
-        app: AppId;
-      }>(request);
-      updateSortOrder(app, updates);
-      return success(true);
-    },
-  ),
 
   http.post(`${RUNTIME_ENDPOINT}/switch_provider`, async ({ request }) => {
     const { id, app } = await withJson<{ id: string; app: AppId }>(request);

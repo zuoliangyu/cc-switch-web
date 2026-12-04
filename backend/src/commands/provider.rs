@@ -1,7 +1,7 @@
 use crate::app_config::AppType;
 use crate::error::AppError;
 use crate::provider::Provider;
-use crate::services::provider::{ProviderService, ProviderSortUpdate, SwitchResult};
+use crate::services::provider::{ProviderService, SwitchResult};
 use crate::services::speedtest::{EndpointLatency, SpeedtestService};
 use crate::store::AppState;
 use indexmap::IndexMap;
@@ -426,15 +426,6 @@ pub(crate) fn remove_custom_endpoint_internal(
     let app_type = AppType::from_str(&app).map_err(|e| e.to_string())?;
     ProviderService::remove_custom_endpoint(state, app_type, &provider_id, url)
         .map_err(|e| e.to_string())
-}
-
-pub(crate) fn update_providers_sort_order_internal(
-    state: &AppState,
-    app: String,
-    updates: Vec<ProviderSortUpdate>,
-) -> Result<bool, String> {
-    let app_type = AppType::from_str(&app).map_err(|e| e.to_string())?;
-    ProviderService::update_sort_order(state, app_type, updates).map_err(|e| e.to_string())
 }
 
 use crate::provider::UniversalProvider;

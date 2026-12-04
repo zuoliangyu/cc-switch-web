@@ -2392,38 +2392,6 @@ fn create_tables_patches_usage_dimensions_into_current_version_snapshots() {
     assert_usage_dimensions_upgraded(&conn);
 }
 
-/// 排序只改 `sort_index`（上游 71524045）：和删除、编辑并发时不复活删掉的行，也不盖掉别处刚存的字段。
-#[test]
-fn sort_index_updates_touch_only_existing_rows_and_the_index() {
-    let db = Database::memory().unwrap();
-    for id in ["a", "b"] {
-        let provider = Provider::with_id(id.into(), id.into(), json!({ "env": {} }), None);
-        db.save_provider(&AppType::Claude, &provider).unwrap();
-    }
-    // 拖动开始后 b 被删、a 被改名：排序写入只动 a 的 sort_index。
-    db.delete_provider(&AppType::Claude, "b").unwrap();
-    let mut renamed = db
-        .get_provider_by_id("a", &AppType::Claude)
-        .unwrap()
-        .unwrap();
-    renamed.name = "renamed".into();
-    db.save_provider(&AppType::Claude, &renamed).unwrap();
-
-    db.update_provider_sort_indexes(&AppType::Claude, &[("b".into(), 0), ("a".into(), 1)])
-        .unwrap();
-
-    assert!(db
-        .get_provider_by_id("b", &AppType::Claude)
-        .unwrap()
-        .is_none());
-    let a = db
-        .get_provider_by_id("a", &AppType::Claude)
-        .unwrap()
-        .unwrap();
-    assert_eq!(a.sort_index, Some(1));
-    assert_eq!(a.name, "renamed");
-}
-
 // 上游 4aeaccf1：删托管账号时解绑绑着它的 Codex 卡，别的账号保持原样
 #[test]
 fn unbind_codex_managed_accounts_detaches_only_the_removed_accounts() {

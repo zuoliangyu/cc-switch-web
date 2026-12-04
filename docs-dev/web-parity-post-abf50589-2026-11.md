@@ -96,6 +96,7 @@
   - 稍晚又定（均跟上游，除注明外）：没绑号的官方卡默认不查官方额度（C7 保留了 Web 原来的默认显示，交 C8 改）；代理总请求数 / 失败数按客户端请求计（一个请求重试多家只计一次），对应上游基线前的 `f2ae9823c` 与 `c26e6ec3c` 的计数部分（已追加给 A6）；全量同步遇官方卡（WorkBuddy / CodeBuddy）`write_live_snapshot` **保留跳过不报错**（有意偏离上游的报错）；应用页给 CodeBuddy 加接入状态行（照 WorkBuddy，交 J2）。
 - 2026-12-04 用户定下：代理请求计数改按客户端请求计（A6）后，界面上的「总请求数」会比以前少（不再按每次尝试计），本轮发版时在 CHANGELOG「升级注意」里提一句。
 - 2026-12-04 用户定下（A7 之后）：三语 README 两处「数据存放位置」段落补一句——数据库是 WAL 模式，手动备份或迁移数据目录（含 Docker volume）时先停服务 / 容器，或连同 `cc-switch.db-wal` / `-shm` 一起复制；应用内备份、导出、WebDAV 不受影响。
+- 2026-12-05 用户定下：删掉 `update_providers_sort_order`（上游用于拖拽排序，Web 在 v4.0.0 迁移时去掉了拖拽排序界面，前端无调用方；R9 暂留）——连同 `/api/providers/:app/sort-order` 路由、`update_providers_sort_order_internal`、`ProviderService::update_sort_order`、`ProviderSortUpdate`、DAO `update_provider_sort_indexes` 与它的并发用例、前端 `providersApi.updateSortOrder` / `updateWebProvidersSortOrder` / 运行时分支、MSW handler 与 `state.updateSortOrder`；`registeredCommands.test.ts` 的 `KEPT_WITHOUT_CALLER` 清空。`sort_index` 列与按它排序的读取不动。
 - 2026-12-04 用户定下：ZCode 照上游在启动时自动导入原生供应商（K 原先按 Web 做法只留手动导入）。随后用户又定：上游启动时自动导入的另外五个累加式应用（OpenCode / OpenClaw / Hermes / Pi / Oh My Pi）也照上游改为启动时自动导入（Web 早先的取舍是 Pi / Oh My Pi 读列表时同步、其余三个用导入按钮）；`run_web_server_with_options` 里按上游顺序逐个调用，失败只记警告，列表上的导入按钮与 Pi / Oh My Pi 读列表时同步都保留。
 - 待用户确认的项见第 6 节执行记录开头。
 

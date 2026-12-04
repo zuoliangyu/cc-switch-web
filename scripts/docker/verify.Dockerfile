@@ -52,7 +52,9 @@ RUN echo "[verify] vite build (strict)" \
          echo "[verify] vite build emitted warnings" >&2; exit 1; \
        fi
 
-RUN echo "[verify] vitest" && pnpm exec vitest run --exclude '.claude/**'
+# 只开一半核数的 worker：满核并行时 jsdom 环境准备与首屏渲染被拖慢，
+# 个别重用例（应用页、Plugins 页等）会随机超时或撞上弹层开关的时序；单独跑都能通过。
+RUN echo "[verify] vitest" && pnpm exec vitest run --exclude '.claude/**' --maxWorkers=50%
 
 RUN --mount=type=cache,id=ccsw-cargo-registry,target=/usr/local/cargo/registry \
     --mount=type=cache,id=ccsw-cargo-target-strict,target=/cache/target \

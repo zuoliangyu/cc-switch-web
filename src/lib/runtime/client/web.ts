@@ -840,6 +840,16 @@ export async function importWebProvidersFromLive(
   return requestWithBody<number>(`/api/providers/${appId}/import-live`, "POST");
 }
 
+/** 应用页 ZCode 行的接入状态（服务端上的 `~/.zcode/v2/provider_config.json`） */
+export async function getWebZCodeConfigStatus(): Promise<{
+  exists: boolean;
+  path: string;
+}> {
+  return requestJson<{ exists: boolean; path: string }>(
+    "/api/zcode/config-status",
+  );
+}
+
 export async function importWebDefaultProviderConfig(
   appId: AppId,
 ): Promise<boolean> {

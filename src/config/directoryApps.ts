@@ -69,6 +69,12 @@ export const DIRECTORY_APPS = [
     placeholderKey: "settings.browsePlaceholderDsh",
     syncsLive: false,
   },
+  {
+    app: "zcode",
+    field: "zcodeConfigDir",
+    placeholderKey: "settings.browsePlaceholderZcode",
+    syncsLive: true,
+  },
 ] as const satisfies readonly {
   app: AppId;
   field: keyof Settings;

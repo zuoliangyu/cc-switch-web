@@ -8,6 +8,7 @@ import type { OpenCodeProviderPreset } from "@/config/opencodeProviderPresets";
 import type { OpenClawProviderPreset } from "@/config/openclawProviderPresets";
 import type { ClaudeDesktopProviderPreset } from "@/config/claudeDesktopProviderPresets";
 import type { HermesProviderPreset } from "@/config/hermesProviderPresets";
+import type { ZCodeProviderPreset } from "@/config/zcodeProviderPresets";
 import { extractBaseUrlForUsageDetection } from "@/config/codingPlanProviders";
 import { extractCodexBaseUrl } from "@/utils/codexConfigUtils";
 
@@ -20,7 +21,8 @@ type PresetEntry = {
     | OpenCodeProviderPreset
     | OpenClawProviderPreset
     | ClaudeDesktopProviderPreset
-    | HermesProviderPreset;
+    | HermesProviderPreset
+    | ZCodeProviderPreset;
 };
 
 interface UseApiKeyLinkProps {
@@ -158,7 +160,8 @@ export function useApiKeyLink({
       appId === "gemini" ||
       appId === "opencode" ||
       appId === "openclaw" ||
-      appId === "hermes"
+      appId === "hermes" ||
+      appId === "zcode"
         ? shouldShowApiKeyLink
         : false,
     websiteUrl: getWebsiteUrl,

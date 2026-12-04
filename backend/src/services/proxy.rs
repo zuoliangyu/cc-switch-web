@@ -477,7 +477,8 @@ impl ProxyService {
             | AppType::Copilot
             | AppType::Omp
             | AppType::WorkBuddy
-            | AppType::Codebuddy => return Err("该应用不支持代理功能".to_string()),
+            | AppType::Codebuddy
+            | AppType::ZCode => return Err("该应用不支持代理功能".to_string()),
         };
 
         self.sync_live_config_to_provider(app_type, &live_config)
@@ -749,7 +750,8 @@ impl ProxyService {
             | AppType::Copilot
             | AppType::Omp
             | AppType::WorkBuddy
-            | AppType::Codebuddy => {}
+            | AppType::Codebuddy
+            | AppType::ZCode => {}
         }
 
         Ok(())
@@ -850,7 +852,8 @@ impl ProxyService {
             | AppType::Copilot
             | AppType::Omp
             | AppType::WorkBuddy
-            | AppType::Codebuddy => return Err("该应用不支持代理功能".to_string()),
+            | AppType::Codebuddy
+            | AppType::ZCode => return Err("该应用不支持代理功能".to_string()),
         };
 
         if Self::live_has_proxy_placeholder_for_app(&self.db, app_type, &config) {
@@ -1231,7 +1234,8 @@ impl ProxyService {
             | AppType::Copilot
             | AppType::Omp
             | AppType::WorkBuddy
-            | AppType::Codebuddy => return Err("该应用不支持代理功能".to_string()),
+            | AppType::Codebuddy
+            | AppType::ZCode => return Err("该应用不支持代理功能".to_string()),
         }
 
         Ok(())
@@ -1301,7 +1305,8 @@ impl ProxyService {
             | AppType::Copilot
             | AppType::Omp
             | AppType::WorkBuddy
-            | AppType::Codebuddy => {}
+            | AppType::Codebuddy
+            | AppType::ZCode => {}
         }
 
         Ok(())
@@ -1442,7 +1447,8 @@ impl ProxyService {
             | AppType::Copilot
             | AppType::Omp
             | AppType::WorkBuddy
-            | AppType::Codebuddy => Err("该应用不支持代理功能".to_string()),
+            | AppType::Codebuddy
+            | AppType::ZCode => Err("该应用不支持代理功能".to_string()),
         }
     }
 
@@ -1485,7 +1491,8 @@ impl ProxyService {
             | AppType::Copilot
             | AppType::Omp
             | AppType::WorkBuddy
-            | AppType::Codebuddy => false,
+            | AppType::Codebuddy
+            | AppType::ZCode => false,
         }
     }
 
@@ -1565,7 +1572,8 @@ impl ProxyService {
             | AppType::Copilot
             | AppType::Omp
             | AppType::WorkBuddy
-            | AppType::Codebuddy => Ok(()),
+            | AppType::Codebuddy
+            | AppType::ZCode => Ok(()),
         }
     }
 
@@ -1892,7 +1900,8 @@ impl ProxyService {
             | AppType::Copilot
             | AppType::Omp
             | AppType::WorkBuddy
-            | AppType::Codebuddy => {
+            | AppType::Codebuddy
+            | AppType::ZCode => {
                 return Err(format!("未知的应用类型: {app_type}"));
             }
         };

@@ -216,20 +216,34 @@ describe("injectCodingPlanUsageScript (Kimi For Coding Global)", () => {
   });
 });
 
-// 上游同一用例还测 ZCode；Web 还没有 ZCode 应用（随批次 K），只收 DeepSeek Harness
+// 上游 f4aac4c5（D3 先迁 DeepSeek Harness，ZCode 部分随批次 K 补上）
 describe("options.baseURL apps", () => {
-  it("reads DeepSeek Harness cards like OpenCode", () => {
-    expect(
-      extractBaseUrlForUsageDetection("dsh", {
-        options: { baseURL: "https://open.bigmodel.cn/api/anthropic" },
-      }),
-    ).toBe("https://open.bigmodel.cn/api/anthropic");
+  it("reads DeepSeek Harness and ZCode cards like OpenCode", () => {
+    for (const appId of ["dsh", "zcode"]) {
+      expect(
+        extractBaseUrlForUsageDetection(appId, {
+          options: { baseURL: "https://open.bigmodel.cn/api/anthropic" },
+        }),
+      ).toBe("https://open.bigmodel.cn/api/anthropic");
+    }
     const dsh = injectCodingPlanUsageScript("dsh", {
       settingsConfig: {
         options: { baseURL: "https://open.bigmodel.cn/api/anthropic" },
       },
     }) as TestProvider;
     expect(dsh.meta?.usage_script).toMatchObject({
+      enabled: true,
+      templateType: "token_plan",
+      codingPlanProvider: "zhipu",
+    });
+    // ZCode 是智谱的客户端：GLM Coding Plan 卡新建时就要自动开额度
+    const zcode = injectCodingPlanUsageScript("zcode", {
+      settingsConfig: {
+        kind: "anthropic",
+        options: { baseURL: "https://open.bigmodel.cn/api/anthropic" },
+      },
+    }) as TestProvider;
+    expect(zcode.meta?.usage_script).toMatchObject({
       enabled: true,
       templateType: "token_plan",
       codingPlanProvider: "zhipu",

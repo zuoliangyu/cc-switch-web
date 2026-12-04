@@ -34,6 +34,7 @@ fn commits_with_db(app: &AppType) -> bool {
             | AppType::Omp
             | AppType::WorkBuddy
             | AppType::Codebuddy
+            | AppType::ZCode
     )
 }
 
@@ -212,14 +213,25 @@ impl McpService {
                 save_with_agy()
             }
         };
+        let save_with_zcode = || {
+            if server.apps.zcode || prev_apps.zcode {
+                mcp::zcode::sync_and_commit(
+                    &server.id,
+                    server.apps.zcode.then_some(&server.server),
+                    save_with_pi,
+                )
+            } else {
+                save_with_pi()
+            }
+        };
         if server.apps.mcode || prev_apps.mcode {
             mcp::mcode::sync_and_commit(
                 &server.id,
                 server.apps.mcode.then_some(&server.server),
-                save_with_pi,
+                save_with_zcode,
             )?;
         } else {
-            save_with_pi()?;
+            save_with_zcode()?;
         }
 
         // 处理禁用：若旧版本启用但新版本取消，则需要从该应用的 live 配置移除
@@ -310,10 +322,17 @@ impl McpService {
                     delete_with_agy()
                 }
             };
+            let delete_with_zcode = || {
+                if server.apps.zcode {
+                    mcp::zcode::sync_and_commit(id, None, delete_with_pi)
+                } else {
+                    delete_with_pi()
+                }
+            };
             if server.apps.mcode {
-                mcp::mcode::sync_and_commit(id, None, delete_with_pi)?;
+                mcp::mcode::sync_and_commit(id, None, delete_with_zcode)?;
             } else {
-                delete_with_pi()?;
+                delete_with_zcode()?;
             }
             if !server.apps.pi {
                 // 取消勾选只在 Pi 里禁用、条目还留着：服务器删了就一并清掉（尽力而为）
@@ -377,6 +396,8 @@ impl McpService {
                     mcp::workbuddy::sync_and_commit(server_id, spec, commit)?;
                 } else if app == AppType::Codebuddy {
                     mcp::codebuddy::sync_and_commit(server_id, spec, commit)?;
+                } else if app == AppType::ZCode {
+                    mcp::zcode::sync_and_commit(server_id, spec, commit)?;
                 } else if app == AppType::Agy {
                     mcp::agy::sync_and_commit(
                         server_id,
@@ -466,6 +487,7 @@ impl McpService {
             AppType::Copilot => mcp::copilot::sync(&server.id, Some(&server.server))?,
             AppType::WorkBuddy => mcp::workbuddy::sync(&server.id, Some(&server.server))?,
             AppType::Codebuddy => mcp::codebuddy::sync(&server.id, Some(&server.server))?,
+            AppType::ZCode => mcp::zcode::sync_single_server_to_zcode(&server.id, &server.server)?,
             AppType::Omp => mcp::omp::sync_single_server_to_omp(&server.id, &server.server)?,
             AppType::ClaudeDesktop => {
                 // C-Phase0：claude-desktop 运行时尚未实现，跳过 MCP 同步
@@ -518,6 +540,7 @@ impl McpService {
             AppType::Copilot => mcp::copilot::sync(id, None)?,
             AppType::WorkBuddy => mcp::workbuddy::sync(id, None)?,
             AppType::Codebuddy => mcp::codebuddy::sync(id, None)?,
+            AppType::ZCode => mcp::zcode::remove_server_from_zcode(id)?,
             AppType::Omp => mcp::omp::remove_server_from_omp(id)?,
             AppType::ClaudeDesktop => {
                 // C-Phase0：claude-desktop 运行时尚未实现，跳过 MCP 移除
@@ -663,6 +686,7 @@ impl McpService {
             AppType::Copilot => return mcp::copilot::import(state),
             AppType::WorkBuddy => return mcp::workbuddy::import(state),
             AppType::Codebuddy => return mcp::codebuddy::import(state),
+            AppType::ZCode => return mcp::zcode::import(state),
             // Web 后端还没有 Hermes 的 MCP 同步（见 `sync_server_to_app`），不导入。
             AppType::ClaudeDesktop | AppType::OpenClaw | AppType::Hermes => return Ok(0),
         };
@@ -694,6 +718,7 @@ impl McpService {
             AppType::Agy,
             AppType::Omp,
             AppType::Copilot,
+            AppType::ZCode,
         ] {
             match Self::import_from_app(state, &app) {
                 Ok(count) => total += count,
@@ -1110,6 +1135,61 @@ mod tests {
         let disabled: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert!(disabled["mcpServers"].get("context7").is_none());
+    }
+
+    /// 上游 61fcc543（tests/mcp_commands.rs）：ZCode 和 Kimi Code 等应用一样先写
+    /// `cli/config.json`、成功才入库：文件坏了时开关和删除都报错，库里保持原样，界面才能按原值重试。
+    #[test]
+    #[serial]
+    fn zcode_mcp_writes_file_before_db_and_write_failure_keeps_db() {
+        let _home = TestHome::new();
+        let path = crate::config::get_home_dir().join(".zcode/cli/config.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            serde_json::json!({"hooks": {"keep": true}}).to_string(),
+        )
+        .unwrap();
+        let state = AppState::new(Arc::new(
+            crate::database::Database::memory().expect("database"),
+        ));
+
+        let server: McpServer = serde_json::from_value(serde_json::json!({
+            "id":"demo","name":"Demo","server":{"type":"stdio","command":"node"},"apps":{"zcode":true}
+        }))
+        .unwrap();
+        McpService::upsert_server(&state, server.clone()).unwrap();
+        let written: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(written["mcp"]["servers"]["demo"]["command"], "node");
+        assert_eq!(written["mcp"]["servers"]["demo"]["enabled"], true);
+        assert_eq!(written["hooks"]["keep"], true);
+
+        std::fs::write(&path, "invalid json").unwrap();
+        assert!(McpService::toggle_app(&state, &server.id, AppType::ZCode, false).is_err());
+        assert!(
+            state.db.get_all_mcp_servers().unwrap()[&server.id]
+                .apps
+                .zcode
+        );
+        assert!(McpService::delete_server(&state, &server.id).is_err());
+        assert!(state
+            .db
+            .get_all_mcp_servers()
+            .unwrap()
+            .contains_key(&server.id));
+
+        std::fs::write(
+            &path,
+            serde_json::json!({"hooks": {"keep": true}, "mcp": {"servers": {"demo": {"type": "stdio", "command": "node", "enabled": true}}}})
+                .to_string(),
+        )
+        .unwrap();
+        assert!(McpService::delete_server(&state, &server.id).unwrap());
+        let written: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(written["mcp"]["servers"].get("demo").is_none());
+        assert_eq!(written["hooks"]["keep"], true);
     }
 
     #[test]

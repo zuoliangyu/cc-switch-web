@@ -18,5 +18,6 @@ pub mod pi;
 mod pi_blocks;
 pub(crate) mod utils;
 pub mod workbuddy;
+pub mod zcode;
 
 pub mod mcode;

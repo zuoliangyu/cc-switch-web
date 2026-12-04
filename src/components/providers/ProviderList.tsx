@@ -24,6 +24,10 @@ import {
   useHermesLiveProviderIds,
   useHermesModelConfig,
 } from "@/hooks/useHermes";
+import {
+  invalidateZcodeProviderCaches,
+  useZcodeLiveProviderIds,
+} from "@/hooks/useZcode";
 import { useStreamCheck } from "@/hooks/useStreamCheck";
 import { ProviderCard } from "@/components/providers/ProviderCard";
 import { ProviderEmptyState } from "@/components/providers/ProviderEmptyState";
@@ -153,6 +157,11 @@ export function ProviderList({
     error: hermesLiveIdsError,
   } = useHermesLiveProviderIds(appId === "hermes");
   const { data: hermesModelConfig } = useHermesModelConfig(appId === "hermes");
+  const {
+    data: zcodeLiveIds,
+    isPending: zcodeLivePending,
+    error: zcodeLiveIdsError,
+  } = useZcodeLiveProviderIds(appId === "zcode");
   // WorkBuddy 官方登录卡：有这种卡时才去读账号和运行状态
   const hasWorkBuddyOfficial =
     appId === "workbuddy" &&
@@ -185,6 +194,8 @@ export function ProviderList({
           return openclawLiveIds?.includes(provider.id) ?? false;
         case "hermes":
           return hermesLiveIds?.includes(provider.id) ?? false;
+        case "zcode":
+          return zcodeLiveIds?.includes(provider.id) ?? false;
         case "pi":
           return piLiveIds?.includes(provider.id) ?? false;
         case "omp":
@@ -198,6 +209,7 @@ export function ProviderList({
       opencodeLiveIds,
       openclawLiveIds,
       hermesLiveIds,
+      zcodeLiveIds,
       piLiveIds,
       ompState,
     ],
@@ -295,6 +307,10 @@ export function ProviderList({
         const count = await providersApi.importOmpFromLive();
         return count > 0;
       }
+      if (appId === "zcode") {
+        const count = await providersApi.importZCodeFromLive();
+        return count > 0;
+      }
       return providersApi.importDefault(appId);
     },
     onSuccess: (imported) => {
@@ -305,6 +321,9 @@ export function ProviderList({
         }
         if (appId === "pi" || appId === "omp") {
           void invalidatePiProviderCaches(queryClient, appId);
+        }
+        if (appId === "zcode") {
+          void invalidateZcodeProviderCaches(queryClient);
         }
         toast.success(t("provider.importCurrentDescription"));
       } else {
@@ -543,6 +562,7 @@ export function ProviderList({
     (appId === "opencode" && opencodeLivePending) ||
     (appId === "openclaw" && openclawLivePending) ||
     (appId === "hermes" && hermesLivePending) ||
+    (appId === "zcode" && zcodeLivePending) ||
     (appId === "pi" && piLivePending) ||
     (appId === "omp" && ompStatePending);
   // 累加式应用读不了 live 配置（如 YAML 写坏了）时，列表和空状态看起来跟没配置过一样，
@@ -554,7 +574,9 @@ export function ProviderList({
         ? openclawLiveIdsError
         : appId === "hermes"
           ? hermesLiveIdsError
-          : null;
+          : appId === "zcode"
+            ? zcodeLiveIdsError
+            : null;
   const liveIdsErrorMessage = liveIdsError
     ? extractErrorMessage(liveIdsError)
     : "";

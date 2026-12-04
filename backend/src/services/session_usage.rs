@@ -228,6 +228,10 @@ pub fn sync_all_unlocked(db: &Database) -> SessionSyncResult {
                 crate::services::session_usage_kimi::sync_kimi_usage,
             ),
             (
+                "ZCode",
+                crate::services::session_usage_zcode::sync_zcode_usage_with_cursors,
+            ),
+            (
                 "GitHub Copilot CLI",
                 crate::services::session_usage_copilot::sync_copilot_usage,
             ),

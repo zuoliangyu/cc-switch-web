@@ -57,6 +57,7 @@ mod usage_script;
 mod web_auth;
 mod web_server;
 mod workbuddy_config;
+mod zcode_config;
 
 pub(crate) use commands::*;
 pub use web_server::{run_web_server, run_web_server_with_options, WebServerOptions};

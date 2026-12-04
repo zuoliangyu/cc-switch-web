@@ -1068,6 +1068,69 @@ describe("WorkBuddy 的供应商链接", () => {
     );
   });
 });
+
+// 上游 d26be6ec / 04140e06：ZCode 的供应商链接与 MCP `apps=zcode`
+describe("ZCode 的链接", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("kind 用 ZCode 卡片认的取值，凭据放在 options，模型必填", () => {
+    for (const [format, kind] of [
+      ["anthropic", "anthropic"],
+      ["openai_chat", "openai-compatible"],
+      ["openai_responses", "openai"],
+    ]) {
+      const provider = buildFromLink("zcode", { apiFormat: format });
+      expect(provider.settingsConfig).toEqual({
+        name: "Example",
+        kind,
+        options: { baseURL: "https://api.example.com/v1", apiKey: "sk-test" },
+        models: { "example-model": {} },
+      });
+      // ZCode 的 providerId 只认 `[A-Za-z0-9:_-]`
+      expect(provider.id).toMatch(/^[A-Za-z0-9:_-]+$/);
+    }
+    // 没写 apiFormat 时同上游 native_protocol(ZCode, None)
+    expect(buildFromLink("zcode").settingsConfig.kind).toBe(
+      "openai-compatible",
+    );
+    const url = new URL(providerLink("zcode"));
+    url.searchParams.delete("model");
+    expect(() => parseDeepLinkUrl(url.toString())).toThrow("model");
+  });
+
+  it("中文名也能得到 ASCII 的供应商 id", () => {
+    const provider = buildFromLink("zcode", { name: "智谱 GLM" });
+    expect(provider.name).toBe("智谱 GLM");
+    expect(provider.id).toMatch(/^glm-[A-Za-z0-9]+$/);
+  });
+
+  it("导入时默认写进 provider_config.json", async () => {
+    await importFromDeepLink(parseDeepLinkUrl(providerLink("zcode")));
+    expect(providersApiMock.add).toHaveBeenLastCalledWith(
+      expect.anything(),
+      "zcode",
+      true,
+    );
+  });
+
+  it("MCP 链接接受 apps=zcode", async () => {
+    const config = encodeBase64Utf8(
+      JSON.stringify({ mcpServers: { fetch: { command: "uvx" } } }),
+    );
+    for (const apps of ["zcode", "claude,zcode"]) {
+      const request = parseDeepLinkUrl(
+        `ccswitch://v1/import?resource=mcp&apps=${apps}&config=${config}`,
+      );
+      await importFromDeepLink(request);
+      const saved = mcpApiMock.upsertUnifiedServer.mock.calls.at(-1)?.[0] as {
+        apps: Record<string, boolean>;
+      };
+      expect(saved.apps.zcode).toBe(true);
+    }
+  });
+});
 describe("GitHub Copilot CLI 的供应商链接", () => {
   beforeEach(() => {
     vi.clearAllMocks();

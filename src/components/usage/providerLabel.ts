@@ -21,6 +21,7 @@ const SESSION_PROVIDER_APPS: Record<string, AppId> = {
   "Copilot CLI (Session)": "copilot",
   "WorkBuddy (Session)": "workbuddy",
   "CodeBuddy (Session)": "codebuddy",
+  "ZCode (Session)": "zcode",
   "DeepSeek Harness (Session)": "dsh",
 };
 

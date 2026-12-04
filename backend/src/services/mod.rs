@@ -36,6 +36,7 @@ pub mod session_usage_omp;
 pub(crate) mod session_usage_opencode;
 pub(crate) mod session_usage_pi;
 pub mod session_usage_workbuddy;
+pub mod session_usage_zcode;
 pub(crate) mod skill;
 pub(crate) mod speedtest;
 pub(crate) mod sql_helpers;

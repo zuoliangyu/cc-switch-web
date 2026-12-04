@@ -17,6 +17,7 @@ import {
 import { generateUUID } from "@/utils/uuid";
 import { openclawKeys } from "@/hooks/useOpenClaw";
 import { invalidateHermesProviderCaches } from "@/hooks/useHermes";
+import { invalidateZcodeProviderCaches } from "@/hooks/useZcode";
 import {
   CLAUDE_DESKTOP_OFFICIAL_PROVIDER_ID,
   CODEX_OFFICIAL_PROVIDER_ID,
@@ -105,7 +106,8 @@ export const useAddProviderMutation = (appId: AppId) => {
         appId === "kimi" ||
         appId === "dsh" ||
         appId === "workbuddy" ||
-        appId === "codebuddy"
+        appId === "codebuddy" ||
+        appId === "zcode"
       ) {
         if (
           providerInput.category === "omo" ||
@@ -168,6 +170,9 @@ export const useAddProviderMutation = (appId: AppId) => {
 
       if (appId === "hermes") {
         await invalidateHermesProviderCaches(queryClient);
+      }
+      if (appId === "zcode") {
+        await invalidateZcodeProviderCaches(queryClient);
       }
       if (appHas(appId, "piFamily")) {
         await invalidatePiProviderCaches(queryClient, appId);
@@ -251,6 +256,9 @@ export const useUpdateProviderMutation = (appId: AppId) => {
       if (appId === "hermes") {
         await invalidateHermesProviderCaches(queryClient);
       }
+      if (appId === "zcode") {
+        await invalidateZcodeProviderCaches(queryClient);
+      }
       if (appHas(appId, "piFamily")) {
         await invalidatePiProviderCaches(queryClient, appId);
       }
@@ -333,6 +341,9 @@ export const useDeleteProviderMutation = (appId: AppId) => {
 
       if (appId === "hermes") {
         await invalidateHermesProviderCaches(queryClient);
+      }
+      if (appId === "zcode") {
+        await invalidateZcodeProviderCaches(queryClient);
       }
 
       if (appHas(appId, "piFamily")) {
@@ -418,6 +429,9 @@ export const useSwitchProviderMutation = (appId: AppId) => {
       }
       if (appId === "hermes") {
         await invalidateHermesProviderCaches(queryClient);
+      }
+      if (appId === "zcode") {
+        await invalidateZcodeProviderCaches(queryClient);
       }
       if (appHas(appId, "piFamily")) {
         await invalidatePiProviderCaches(queryClient, appId);

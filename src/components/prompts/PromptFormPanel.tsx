@@ -42,6 +42,7 @@ const PromptFormPanel: React.FC<PromptFormPanelProps> = ({
     copilot: "~/.copilot/copilot-instructions.md",
     workbuddy: "~/.workbuddy/MEMORY.md",
     codebuddy: "~/.codebuddy/CODEBUDDY.md",
+    zcode: "~/.zcode/AGENTS.md",
   };
   const filename = filenameMap[appId];
   const [name, setName] = useState("");

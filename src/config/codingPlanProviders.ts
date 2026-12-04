@@ -134,6 +134,7 @@ export function extractBaseUrlForUsageDetection(
     case "opencode":
     case "mcode":
     case "dsh":
+    case "zcode":
       raw = settingsConfig.options?.baseURL;
       break;
     case "pi":

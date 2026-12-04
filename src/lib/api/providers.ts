@@ -240,6 +240,20 @@ export const providersApi = {
     return await invoke("get_opencode_live_provider_ids");
   },
 
+  /**
+   * 从 ZCode live 配置导入供应商到数据库
+   */
+  async importZCodeFromLive(): Promise<number> {
+    return await invoke("import_zcode_providers_from_live");
+  },
+
+  /**
+   * 获取 ZCode live 配置中的供应商 ID 列表
+   */
+  async getZCodeLiveProviderIds(): Promise<string[]> {
+    return await invoke("get_zcode_live_provider_ids");
+  },
+
   /** OpenCode 顶层 model（`<provider>/<model>`），没写时为 null */
   async getOpenCodeDefaultModel(): Promise<string | null> {
     return await invoke("get_opencode_default_model");
@@ -295,6 +309,11 @@ export const providersApi = {
   /** 「应用」页 WorkBuddy 行：服务端这台机器上有没有 WorkBuddy 的 models.json。 */
   async getWorkBuddyConfigStatus(): Promise<{ exists: boolean; path: string }> {
     return await invoke("get_workbuddy_config_status");
+  },
+
+  /** 应用页 ZCode 行：服务端上有没有 `~/.zcode/v2/provider_config.json`（上游 `get_config_status("zcode")`） */
+  async getZCodeConfigStatus(): Promise<{ exists: boolean; path: string }> {
+    return await invoke("get_zcode_config_status");
   },
 };
 

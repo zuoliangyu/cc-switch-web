@@ -469,6 +469,8 @@ export interface Settings {
   ompConfigDir?: string;
   // 覆盖 DeepSeek Harness 主目录（相当于 DSH_HOME，可选）
   dshConfigDir?: string;
+  // 覆盖 ZCode 配置目录（可选）
+  zcodeConfigDir?: string;
 
   // ===== 当前供应商 ID（设备级）=====
   // 当前 Claude 供应商 ID（优先于数据库 is_current）
@@ -789,6 +791,7 @@ export interface McpApps {
   copilot?: boolean;
   workbuddy?: boolean;
   codebuddy?: boolean;
+  zcode?: boolean;
 }
 
 // MCP 服务器条目（v3.7.0 统一结构）
@@ -1024,4 +1027,49 @@ export interface HermesMemoryLimits {
   user: number;
   memoryEnabled: boolean;
   userEnabled: boolean;
+}
+
+// ============================================================================
+// ZCode Agent 专属配置
+// 对应 ~/.zcode/v2/provider_config.json 的个人规则（providerConfigRules.providerRules[]）
+// ============================================================================
+
+// ZCode 模型配置
+export interface ZCodeModel {
+  name?: string;
+  limit?: {
+    context?: number;
+    output?: number;
+  };
+  modalities?: {
+    input: string[];
+    output: string[];
+  };
+  reasoning?: {
+    enabled?: boolean;
+    variants?: string[];
+    defaultVariant?: string;
+  };
+  // 支持任意额外字段（cost 等）
+  [key: string]: unknown;
+}
+
+// ZCode 供应商选项
+export interface ZCodeProviderOptions {
+  baseURL?: string;
+  apiKey?: string;
+  // 支持额外选项（headers 等）
+  [key: string]: unknown;
+}
+
+// ZCode 供应商配置（settings_config 结构）
+export interface ZCodeProviderConfig {
+  name?: string;
+  kind?: string; // "anthropic" | "openai-compatible" | "openai"
+  options?: ZCodeProviderOptions;
+  enabled?: boolean | null;
+  source?: string;
+  models?: Record<string, ZCodeModel>;
+  // 支持任意额外字段
+  [key: string]: unknown;
 }

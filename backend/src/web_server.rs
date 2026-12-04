@@ -1249,6 +1249,8 @@ async fn get_live_provider_ids(Path(app): Path<String>) -> Result<Json<Vec<Strin
             .map(|providers| providers.keys().cloned().collect()),
         Ok(AppType::Pi) => crate::pi_config::read_pi_native_providers()
             .map(|providers| providers.keys().cloned().collect()),
+        Ok(AppType::ZCode) => crate::zcode_config::get_providers()
+            .map(|providers| providers.keys().cloned().collect()),
         Ok(app_type) => {
             return Err(ApiError::bad_request(format!(
                 "{} does not support live provider ids",
@@ -1278,6 +1280,9 @@ async fn import_providers_from_live(
         }
         Ok(AppType::Omp) => {
             crate::services::provider::import_omp_providers_from_live(state.app_state.as_ref())
+        }
+        Ok(AppType::ZCode) => {
+            crate::services::provider::import_zcode_providers_from_live(state.app_state.as_ref())
         }
         Ok(app_type) => {
             return Err(ApiError::bad_request(format!(
@@ -1459,6 +1464,15 @@ async fn workbuddy_model_owners(
 /// 「应用」页 WorkBuddy 行的接入状态（服务端这台机器上有没有 models.json）。
 async fn workbuddy_config_status() -> Json<crate::commands::WorkBuddyConfigStatus> {
     Json(crate::commands::workbuddy_config_status_internal())
+}
+
+/// 「应用」页 ZCode 行的接入状态（上游走通用 `get_config_status`：服务端这台机器上有没有
+/// `~/.zcode/v2/provider_config.json`，路径给 ZCode 配置根目录）。
+async fn zcode_config_status() -> Json<Value> {
+    Json(json!({
+        "exists": crate::zcode_config::get_zcode_provider_config_path().exists(),
+        "path": crate::zcode_config::get_zcode_dir().to_string_lossy(),
+    }))
 }
 
 /// CodeBuddy 官方账号：账号副本、CodeBuddy 凭据文件和登录终端都在服务端这台机器上（列表、
@@ -5777,6 +5791,7 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
         .route("/api/auth/workbuddy/quota", get(workbuddy_account_quota))
         .route("/api/workbuddy/model-owners", get(workbuddy_model_owners))
         .route("/api/workbuddy/config-status", get(workbuddy_config_status))
+        .route("/api/zcode/config-status", get(zcode_config_status))
         .route("/api/auth/codebuddy/live", get(codebuddy_account_live))
         .route(
             "/api/auth/codebuddy/import-current",

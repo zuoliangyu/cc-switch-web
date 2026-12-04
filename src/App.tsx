@@ -48,6 +48,7 @@ import {
   useHermesHealth,
   useOpenHermesWebUI,
 } from "@/hooks/useHermes";
+import { zcodeKeys } from "@/hooks/useZcode";
 import { openclawKeys, useOpenClawHealth } from "@/hooks/useOpenClaw";
 import { refreshAdditiveLiveState as refreshAdditiveLiveStateFor } from "@/lib/query/additiveLiveState";
 import { useProxyStatus } from "@/hooks/useProxyStatus";
@@ -349,6 +350,7 @@ function App() {
     copilot: true,
     workbuddy: true,
     codebuddy: true,
+    zcode: true,
   };
 
   // 默认打开的应用跟应用页拖出来的顺序走
@@ -773,6 +775,7 @@ function App() {
       activeApp === "opencode" ||
       activeApp === "openclaw" ||
       activeApp === "hermes" ||
+      activeApp === "zcode" ||
       activeApp === "pi" ||
       activeApp === "omp"
     ) {
@@ -794,17 +797,22 @@ function App() {
                     queryKey: hermesKeys.liveProviderIds,
                     queryFn: () => providersApi.getHermesLiveProviderIds(),
                   })
-                : activeApp === "omp"
-                  ? (
-                      await queryClient.ensureQueryData({
-                        queryKey: ["omp", "state"],
-                        queryFn: () => piApi.getCurrentState("omp"),
-                      })
-                    ).enabledProviderIds
-                  : await queryClient.ensureQueryData({
-                      queryKey: ["piLiveProviderIds"],
-                      queryFn: () => providersApi.getPiLiveProviderIds(),
-                    });
+                : activeApp === "zcode"
+                  ? await queryClient.ensureQueryData({
+                      queryKey: zcodeKeys.liveProviderIds,
+                      queryFn: () => providersApi.getZCodeLiveProviderIds(),
+                    })
+                  : activeApp === "omp"
+                    ? (
+                        await queryClient.ensureQueryData({
+                          queryKey: ["omp", "state"],
+                          queryFn: () => piApi.getCurrentState("omp"),
+                        })
+                      ).enabledProviderIds
+                    : await queryClient.ensureQueryData({
+                        queryKey: ["piLiveProviderIds"],
+                        queryFn: () => providersApi.getPiLiveProviderIds(),
+                      });
       } catch (error) {
         console.error(
           "[App] Failed to load live provider IDs for duplication",

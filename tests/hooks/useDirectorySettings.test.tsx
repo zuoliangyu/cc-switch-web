@@ -61,6 +61,7 @@ describe("useDirectorySettings", () => {
       if (app === "gemini") return "/remote/gemini";
       if (app === "grokbuild") return "/remote/grokbuild";
       if (app === "dsh") return "/remote/dsh";
+      if (app === "zcode") return "/remote/zcode";
       return "/remote/opencode";
     });
     getDefaultConfigDirMock.mockImplementation(
@@ -90,6 +91,7 @@ describe("useDirectorySettings", () => {
       pi: "/remote/opencode",
       omp: "/remote/opencode",
       dsh: "/remote/dsh",
+      zcode: "/remote/zcode",
     });
   });
 

@@ -45,6 +45,8 @@ pub fn prompt_file_path(app: &AppType) -> Result<PathBuf, AppError> {
         AppType::WorkBuddy => crate::services::workbuddy_account::user_data_dir(),
         // CodeBuddy Code 的用户级说明是数据目录下的 CODEBUDDY.md（默认 `~/.codebuddy`）
         AppType::Codebuddy => crate::codebuddy_config::data_dir(),
+        // ZCode 的全局指令是 `$ZCODE_HOME/AGENTS.md`（cli/ 上一级）。
+        AppType::ZCode => crate::zcode_config::get_zcode_dir(),
     };
 
     let filename = match app {
@@ -62,6 +64,7 @@ pub fn prompt_file_path(app: &AppType) -> Result<PathBuf, AppError> {
         AppType::Copilot => "copilot-instructions.md",
         AppType::WorkBuddy => "MEMORY.md",
         AppType::Codebuddy => "CODEBUDDY.md",
+        AppType::ZCode => "AGENTS.md",
     };
 
     Ok(base_dir.join(filename))

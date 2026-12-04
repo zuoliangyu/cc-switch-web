@@ -245,7 +245,12 @@ impl StreamCheckService {
 
         if matches!(
             app_type,
-            AppType::OpenCode | AppType::OpenClaw | AppType::Hermes | AppType::Pi | AppType::Omp
+            AppType::OpenCode
+                | AppType::OpenClaw
+                | AppType::Hermes
+                | AppType::Pi
+                | AppType::Omp
+                | AppType::ZCode
         ) {
             return Self::check_once_without_adapter(app_type, provider, config, start).await;
         }
@@ -376,6 +381,9 @@ impl StreamCheckService {
             }
             AppType::Codebuddy => {
                 unreachable!("CodeBuddy 在入口处已拒绝")
+            }
+            AppType::ZCode => {
+                unreachable!("ZCode 已通过 check_once_without_adapter 处理")
             }
             AppType::Copilot => {
                 unreachable!("Copilot CLI 已通过 check_once_without_adapter 处理")
@@ -814,6 +822,16 @@ impl StreamCheckService {
             // Oh My Pi 的 models.yml 节点与 Pi 的 models.json 同形（baseUrl、apiKey、api）
             AppType::Pi | AppType::Omp => {
                 Self::check_openclaw_stream(
+                    &client,
+                    provider,
+                    &model_to_test,
+                    test_prompt,
+                    request_timeout,
+                )
+                .await
+            }
+            AppType::ZCode => {
+                Self::check_zcode_stream(
                     &client,
                     provider,
                     &model_to_test,
@@ -1319,6 +1337,56 @@ impl StreamCheckService {
         }
     }
 
+    /// ZCode：`kind` 决定协议（`anthropic` / `openai-compatible` / `openai`），凭据在
+    /// `options.baseURL` / `options.apiKey`（同 OpenCode V1）。上游此处已改为只探测 baseURL
+    /// 可达；Web 仍做真实流式请求，按 `kind` 选择请求格式。
+    async fn check_zcode_stream(
+        client: &Client,
+        provider: &Provider,
+        model: &str,
+        test_prompt: &str,
+        timeout: std::time::Duration,
+    ) -> Result<(u16, String), AppError> {
+        let settings = &provider.settings_config;
+        let base_url = settings
+            .pointer("/options/baseURL")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.trim_end_matches('/').to_string())
+            .ok_or_else(|| AppError::Message("ZCode provider is missing options.baseURL".into()))?;
+        let api_key = settings
+            .pointer("/options/apiKey")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .ok_or_else(|| AppError::Message("ZCode provider is missing options.apiKey".into()))?;
+        let extra_headers = settings
+            .pointer("/options/headers")
+            .and_then(|v| v.as_object())
+            .filter(|m| !m.is_empty());
+        let (strategy, api_format) =
+            match settings.get("kind").and_then(|v| v.as_str()).unwrap_or("") {
+                "openai-compatible" => (AuthStrategy::Bearer, "openai_chat"),
+                "openai" => (AuthStrategy::Bearer, "openai_responses"),
+                _ => (AuthStrategy::ClaudeAuth, "anthropic"),
+            };
+        let auth = AuthInfo::new(api_key, strategy);
+        Self::check_claude_stream(
+            client,
+            &base_url,
+            &auth,
+            model,
+            test_prompt,
+            timeout,
+            provider,
+            Some(api_format),
+            extra_headers,
+        )
+        .await
+    }
+
     /// OpenCode 供应商是否按 V2 原生格式（`package` + `settings`）存储（#8969）。
     fn opencode_is_native(provider: &Provider) -> bool {
         crate::opencode_config::provider_format(
@@ -1536,6 +1604,9 @@ impl StreamCheckService {
                 // Try to extract first model from the models object
                 Self::extract_opencode_model(provider).unwrap_or_else(|| "gpt-4o".to_string())
             }
+            // ZCode 与 OpenCode V1 同形：`models` 是以模型 ID 为键的对象
+            AppType::ZCode => Self::extract_opencode_model(provider)
+                .unwrap_or_else(|| config.claude_model.clone()),
             AppType::OpenClaw => {
                 // OpenClaw uses models array in settings_config
                 // Try to extract first model from the models array

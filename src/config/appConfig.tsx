@@ -154,6 +154,12 @@ export const APP_ICON_MAP: Record<AppId, AppConfig> = {
     activeClass: "theme-chip-primary",
     badgeClass: "theme-chip-primary border-0 gap-1.5",
   },
+  zcode: {
+    label: "ZCode",
+    icon: <ProviderIcon icon="zcode" name="ZCode" size={14} />,
+    activeClass: "theme-chip-tertiary",
+    badgeClass: "theme-chip-tertiary border-0 gap-1.5",
+  },
 };
 
 export const DEFAULT_VISIBLE_APPS = Object.fromEntries(

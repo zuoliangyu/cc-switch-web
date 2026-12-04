@@ -107,7 +107,8 @@ impl Database {
             enabled_dsh BOOLEAN NOT NULL DEFAULT 0,
             enabled_copilot BOOLEAN NOT NULL DEFAULT 0,
             enabled_workbuddy BOOLEAN NOT NULL DEFAULT 0,
-            enabled_codebuddy BOOLEAN NOT NULL DEFAULT 0
+            enabled_codebuddy BOOLEAN NOT NULL DEFAULT 0,
+            enabled_zcode BOOLEAN NOT NULL DEFAULT 0
         )",
             [],
         )
@@ -144,6 +145,7 @@ impl Database {
             enabled_copilot BOOLEAN NOT NULL DEFAULT 0,
             enabled_workbuddy BOOLEAN NOT NULL DEFAULT 0,
             enabled_codebuddy BOOLEAN NOT NULL DEFAULT 0,
+            enabled_zcode BOOLEAN NOT NULL DEFAULT 0,
             installed_at INTEGER NOT NULL DEFAULT 0,
             content_hash TEXT,
             updated_at INTEGER NOT NULL DEFAULT 0
@@ -449,6 +451,8 @@ impl Database {
             ("skills", "enabled_workbuddy"),
             ("mcp_servers", "enabled_codebuddy"),
             ("skills", "enabled_codebuddy"),
+            ("mcp_servers", "enabled_zcode"),
+            ("skills", "enabled_zcode"),
         ] {
             if Self::table_exists(conn, table)? {
                 Self::add_column_if_missing(conn, table, column, "BOOLEAN NOT NULL DEFAULT 0")?;
@@ -635,6 +639,11 @@ impl Database {
                         log::info!("迁移数据库从 v24 到 v25（Skills/MCP 添加 CodeBuddy 支持）");
                         Self::migrate_v24_to_v25(conn)?;
                         Self::set_user_version(conn, 25)?;
+                    }
+                    25 => {
+                        log::info!("迁移数据库从 v25 到 v26（Skills/MCP 添加 ZCode 支持）");
+                        Self::migrate_v25_to_v26(conn)?;
+                        Self::set_user_version(conn, 26)?;
                     }
                     _ => {
                         return Err(AppError::Database(format!(
@@ -1661,6 +1670,22 @@ impl Database {
                     conn,
                     table,
                     "enabled_codebuddy",
+                    "BOOLEAN NOT NULL DEFAULT 0",
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    /// v25 -> v26 迁移：为 mcp_servers、skills 添加 enabled_zcode 列（ZCode 的 MCP 与
+    /// Skills 开关）。上游 d26be6ec，上游编号 v28 -> v29；缺列才加，可重复执行。
+    fn migrate_v25_to_v26(conn: &Connection) -> Result<(), AppError> {
+        for table in ["mcp_servers", "skills"] {
+            if Self::table_exists(conn, table)? {
+                Self::add_column_if_missing(
+                    conn,
+                    table,
+                    "enabled_zcode",
                     "BOOLEAN NOT NULL DEFAULT 0",
                 )?;
             }

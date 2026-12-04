@@ -61,6 +61,7 @@ export function AppSwitcher({
     copilot: "githubcopilot",
     workbuddy: "workbuddy",
     codebuddy: "codebuddy",
+    zcode: "zcode",
   };
   const appDisplayName: Record<AppId, string> = {
     claude: "Claude",
@@ -80,6 +81,7 @@ export function AppSwitcher({
     copilot: "Copilot CLI",
     workbuddy: "WorkBuddy",
     codebuddy: "CodeBuddy",
+    zcode: "ZCode",
   };
 
   // Filter apps based on visibility settings (default all visible)

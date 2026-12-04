@@ -324,8 +324,13 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           apiKey: root.apiKey,
           baseUrl: firstModel?.baseUrl || root.baseUrl,
         };
-      } else if (appId === "opencode" || appId === "dsh" || appId === "mcode") {
-        // OpenCode / DeepSeek Harness / MiniMax Code: 凭据嵌在 options.{baseURL, apiKey}
+      } else if (
+        appId === "opencode" ||
+        appId === "dsh" ||
+        appId === "mcode" ||
+        appId === "zcode"
+      ) {
+        // OpenCode / DeepSeek Harness / MiniMax Code / ZCode: 凭据嵌在 options.{baseURL, apiKey}
         const options = (config as any).options || {};
         return {
           apiKey: options.apiKey,

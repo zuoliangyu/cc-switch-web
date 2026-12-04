@@ -93,24 +93,16 @@ export function SkillImportDialog({
           }
           return {
             directory: skill.directory,
+            // 按导入清单逐个取，免得新应用漏写（ZCode 曾在这里被漏掉，勾了也不生效）
             apps: {
-              claude: chosen.has("claude"),
-              "claude-desktop": skill.foundIn.includes("claude-desktop"),
-              codex: chosen.has("codex"),
-              gemini: chosen.has("gemini"),
-              grokbuild: chosen.has("grokbuild"),
-              opencode: chosen.has("opencode"),
               openclaw: false,
-              hermes: chosen.has("hermes"),
               pi: false,
-              mcode: chosen.has("mcode"),
-              kimi: chosen.has("kimi"),
-              dsh: chosen.has("dsh"),
-              agy: chosen.has("agy"),
-              copilot: chosen.has("copilot"),
-              workbuddy: chosen.has("workbuddy"),
-              codebuddy: chosen.has("codebuddy"),
-            },
+              ...Object.fromEntries(
+                IMPORT_APP_IDS.map((app) => [app, chosen.has(app)]),
+              ),
+              // Web：Claude Desktop 跟着发现位置走，不提供勾选
+              "claude-desktop": skill.foundIn.includes("claude-desktop"),
+            } as ImportSkillSelection["apps"],
           };
         }),
     );

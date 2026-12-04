@@ -52,6 +52,7 @@ import icon_stringai from "@/icons/extracted/stringai.png";
 import icon_teleai from "@/icons/extracted/teleai.png";
 import icon_fastaitoken from "@/icons/extracted/fastaitoken.png";
 import icon_apione from "@/icons/extracted/apione.png";
+import icon_zcode from "@/icons/extracted/zcode.png";
 
 const localIcons: Record<string, string> = {
   tuzi: icon_tuzi,
@@ -108,6 +109,7 @@ const localIcons: Record<string, string> = {
   teleai: icon_teleai,
   fastaitoken: icon_fastaitoken,
   apione: icon_apione,
+  zcode: icon_zcode,
 };
 
 export const localIconList = Object.keys(localIcons);

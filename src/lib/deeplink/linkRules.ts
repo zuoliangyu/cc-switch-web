@@ -24,12 +24,13 @@ export const PROVIDER_LINK_APPS: readonly AppId[] = [
   "dsh",
   "omp",
   "workbuddy",
+  "zcode",
 ];
 
 /**
  * 这几家的节点没有模型就选不到任何模型：链接必须带 `model`。Copilot CLI 不调上游 /models
  * 也要模型，但模型可以来自内嵌 config，合并后构建卡片时再查（上游 required_link_model）。
- * WorkBuddy 的卡至少要一个模型才能保存。
+ * WorkBuddy 的卡至少要一个模型才能保存，ZCode 的自定义地址没有内置模型可回落（上游 04140e06）。
  */
 export const MODEL_REQUIRED_LINK_APPS: readonly AppId[] = [
   "pi",
@@ -38,6 +39,7 @@ export const MODEL_REQUIRED_LINK_APPS: readonly AppId[] = [
   "dsh",
   "omp",
   "workbuddy",
+  "zcode",
 ];
 
 /** 可以通过链接导入提示词的应用 */
@@ -71,6 +73,7 @@ export const MCP_LINK_APPS: readonly AppId[] = [
   "omp",
   "copilot",
   "workbuddy",
+  "zcode",
 ];
 
 /**
@@ -178,6 +181,12 @@ const NATIVE_VALUES: Partial<
     openai_responses: "codex_responses",
   },
   workbuddy: { openai_chat: "openai-completions" },
+  // ZCode 卡片的 `kind` 是 CC Switch 自己的取值，写盘时后端 zcode_config 再换成 ZCode 原生的 api.type
+  zcode: {
+    anthropic: "anthropic",
+    openai_chat: "openai-compatible",
+    openai_responses: "openai",
+  },
 };
 
 /** 链接没写 `apiFormat` 时各应用用的格式（保持旧链接的行为） */

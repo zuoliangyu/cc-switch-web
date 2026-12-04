@@ -59,7 +59,8 @@ const randomSuffix = () =>
     ? crypto.randomUUID().replace(/-/g, "")
     : `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
 
-/** 原生键有 slug 规则的应用（DeepSeek Harness 只收小写连字符 id，MCode 只收 ASCII 字母数字） */
+/** 原生键有 slug 规则的应用（DeepSeek Harness 只收小写连字符 id，MCode 只收 ASCII 字母数字，
+ *  ZCode 只收 `[A-Za-z0-9:_-]`） */
 const SLUG_ID_APPS = new Set<AppId>([
   "opencode",
   "mcode",
@@ -67,6 +68,7 @@ const SLUG_ID_APPS = new Set<AppId>([
   "dsh",
   "omp",
   "workbuddy",
+  "zcode",
 ]);
 
 /**
@@ -633,6 +635,20 @@ const buildProviderSettings = (
         models: [{ id: model, supportsToolCall: true }],
       };
     }
+    case "zcode": {
+      // ZCode 卡片（`~/.zcode/v2/provider_config.json` 的个人规则）：结构同 OpenCode 一类，`kind`
+      // 指定协议，凭据在 `options.baseURL` / `options.apiKey`（上游 build_zcode_settings）
+      const model = requiredLinkModel(request);
+      const options: Record<string, string> = {};
+      if (endpoint) options.baseURL = endpoint;
+      if (request.apiKey) options.apiKey = request.apiKey;
+      return {
+        name: request.name ?? "",
+        kind: nativeProtocol("zcode", apiFormat),
+        options,
+        models: { [model]: {} },
+      };
+    }
     default:
       throw new Error(`不支持的 provider app：${String(request.app)}`);
   }
@@ -782,6 +798,7 @@ const mergeMcpApps = (apps: string | undefined) => {
     omp: targets.includes("omp"),
     copilot: targets.includes("copilot"),
     workbuddy: targets.includes("workbuddy"),
+    zcode: targets.includes("zcode"),
   };
 };
 

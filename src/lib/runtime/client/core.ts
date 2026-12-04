@@ -226,6 +226,7 @@ import {
   getWebWorkspaceDirectoryPath,
   getWebWorkspaceFile,
   importWebProvidersFromLive,
+  getWebZCodeConfigStatus,
   installWebSkillArchives,
   downloadWebdavSync,
   listWebDailyMemoryFiles,
@@ -623,6 +624,12 @@ export async function invoke<T>(
       return (await getWebLiveProviderIds("openclaw")) as T;
     case "get_pi_live_provider_ids":
       return (await getWebLiveProviderIds("pi")) as T;
+    case "get_zcode_live_provider_ids":
+      return (await getWebLiveProviderIds("zcode")) as T;
+    case "import_zcode_providers_from_live":
+      return (await importWebProvidersFromLive("zcode")) as T;
+    case "get_zcode_config_status":
+      return (await getWebZCodeConfigStatus()) as T;
     case "import_omp_providers_from_live":
       return (await importWebProvidersFromLive("omp")) as T;
     case "import_opencode_providers_from_live":

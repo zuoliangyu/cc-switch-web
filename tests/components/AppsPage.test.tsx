@@ -52,11 +52,18 @@ const mocks = vi.hoisted(() => ({
     exists: true,
     path: "/home/me/.workbuddy",
   })),
+  getZCodeConfigStatus: vi.fn(async () => ({
+    exists: true,
+    path: "/home/me/.zcode",
+  })),
 }));
 
 vi.mock("@/lib/api", () => ({ settingsApi: mocks }));
 vi.mock("@/lib/api/providers", () => ({
-  providersApi: { getWorkBuddyConfigStatus: mocks.getWorkBuddyConfigStatus },
+  providersApi: {
+    getWorkBuddyConfigStatus: mocks.getWorkBuddyConfigStatus,
+    getZCodeConfigStatus: mocks.getZCodeConfigStatus,
+  },
 }));
 vi.mock("@/lib/api/claudeDesktop", () => ({
   claudeDesktopApi: {
@@ -2404,5 +2411,28 @@ describe("AppsPage visibility column", () => {
             button.getAttribute("aria-label") !== "appsPage.dragHandle",
         ),
     ).toEqual([within(row).getByRole("button", { name: "WorkBuddy" })]);
+  });
+
+  // 上游 d26be6ec：ZCode 是桌面应用，同样只有侧栏开关、接入状态和说明
+  it("gives ZCode only the sidebar switch and its config status", async () => {
+    vi.resetModules();
+    await renderApps();
+    const row = screen
+      .getByText("ZCode", { selector: "span" })
+      .closest("[data-tool-row]") as HTMLElement;
+    expect(row).not.toBeNull();
+    expect(within(row).getByRole("switch")).toBeInTheDocument();
+    expect(
+      await within(row).findByText("appsPage.desktopConnected"),
+    ).toBeInTheDocument();
+    expect(mocks.getZCodeConfigStatus).toHaveBeenCalled();
+    expect(
+      within(row)
+        .getAllByRole("button")
+        .filter(
+          (button) =>
+            button.getAttribute("aria-label") !== "appsPage.dragHandle",
+        ),
+    ).toEqual([within(row).getByRole("button", { name: "ZCode" })]);
   });
 });

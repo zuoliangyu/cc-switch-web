@@ -9,6 +9,7 @@
 //! - `codex` - Codex MCP 同步和导入（含 TOML 转换）
 //! - `gemini` - Gemini MCP 同步和导入
 //! - `opencode` - OpenCode MCP 同步和导入（含 local/remote 格式转换）
+//! - `zcode` - ZCode MCP 同步和导入（标准 stdio 格式，直接透传）
 
 mod claude;
 mod codex;
@@ -59,6 +60,7 @@ pub(crate) fn merge_imported_server(
                 copilot: false,
                 workbuddy: false,
                 codebuddy: false,
+                zcode: false,
             },
             description: None,
             homepage: None,
@@ -94,3 +96,4 @@ pub(crate) mod mcode;
 pub(crate) mod omp;
 pub(crate) mod pi;
 pub(crate) mod workbuddy;
+pub(crate) mod zcode;

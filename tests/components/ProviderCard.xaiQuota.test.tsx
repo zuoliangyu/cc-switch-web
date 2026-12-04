@@ -84,6 +84,13 @@ function renderCard(
 }
 
 describe("ProviderCard subscription quota", () => {
+  const officialSubscriptionOn = {
+    enabled: true,
+    language: "javascript" as const,
+    code: "",
+    templateType: "official_subscription" as const,
+  };
+
   beforeEach(() => {
     codexQuotaFooterProps.mockClear();
     useUsageQueryOptions.mockClear();
@@ -104,14 +111,20 @@ describe("ProviderCard subscription quota", () => {
     expect(screen.getByTestId("xai-quota")).toBeInTheDocument();
   });
 
-  it("Grok Build 官方 Provider 使用官方订阅额度 footer", () => {
+  it("Grok Build 官方 Provider 开了官方订阅额度才用官方订阅额度 footer", () => {
+    // 没绑号的官方卡没配置过时默认不查（同上游，C8）
+    const provider = {
+      id: "grokbuild-official",
+      name: "Grok Official",
+      category: "official",
+      settingsConfig: { config: "" },
+    } as Provider;
+    const { unmount } = renderCard(provider, "grokbuild");
+    expect(screen.queryByTestId("grokbuild-quota")).not.toBeInTheDocument();
+    unmount();
+
     renderCard(
-      {
-        id: "grokbuild-official",
-        name: "Grok Official",
-        category: "official",
-        settingsConfig: { config: "" },
-      } as Provider,
+      { ...provider, meta: { usage_script: officialSubscriptionOn } },
       "grokbuild",
     );
 
@@ -221,6 +234,7 @@ describe("ProviderCard subscription quota", () => {
       category: "official",
       websiteUrl: "https://chatgpt.com",
       settingsConfig: { auth: {}, config: "" },
+      meta: { usage_script: officialSubscriptionOn },
     } as Provider;
     const { unmount } = renderCard(provider, "codex", vi.fn(), [
       [

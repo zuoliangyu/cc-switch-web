@@ -400,8 +400,8 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
       };
     }
     if (isOfficialSubscription) {
-      // 绑号卡按保存的开关（没存过默认开）；没绑号的官方卡与卡片一致：只有存了官方订阅模板且
-      // 关掉才算关，没配置过或存的是别的模板都算开（Web 默认显示官方额度，上游默认关）
+      // 绑号卡按保存的开关（没存过默认开）；没绑号的官方卡与卡片一致（同上游）：只有存了官方
+      // 订阅模板且开着才算开，没配置过或存的是别的模板都算关
       const savedOfficial =
         savedScript?.templateType === TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION
           ? savedScript
@@ -409,7 +409,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
       return {
         enabled: isBoundOfficial
           ? (savedScript?.enabled ?? true)
-          : (savedOfficial?.enabled ?? true),
+          : (savedOfficial?.enabled ?? false),
         language: "javascript",
         code: "",
         timeout: savedScript?.timeout ?? 10,

@@ -14,6 +14,7 @@ const getClaudeDesktopStatusMock = vi.hoisted(() => vi.fn());
 const importDefaultMock = vi.hoisted(() => vi.fn());
 const getHermesLiveProviderIdsMock = vi.hoisted(() => vi.fn());
 const toastErrorMock = vi.hoisted(() => vi.fn());
+const getUnreadableMock = vi.hoisted(() => vi.fn());
 
 vi.mock("sonner", () => ({
   toast: { error: toastErrorMock, info: vi.fn(), success: vi.fn() },
@@ -26,6 +27,8 @@ vi.mock("@/lib/api/providers", () => ({
     importOpenClawFromLive: vi.fn(),
     getOpenCodeLiveProviderIds: vi.fn(),
     getHermesLiveProviderIds: getHermesLiveProviderIdsMock,
+    getUnreadable: getUnreadableMock,
+    delete: vi.fn(),
   },
 }));
 
@@ -170,6 +173,8 @@ beforeEach(() => {
   providerCardRenderSpy.mockClear();
   importDefaultMock.mockReset();
   toastErrorMock.mockReset();
+  getUnreadableMock.mockReset();
+  getUnreadableMock.mockResolvedValue([]);
   getClaudeDesktopStatusMock.mockResolvedValue({
     supported: true,
     configured: false,
@@ -369,6 +374,59 @@ describe("ProviderList Component", () => {
     fireEvent.click(addButton);
 
     expect(handleCreate).toHaveBeenCalledTimes(1);
+  });
+
+  // 上游 fca6b1bb：库里读不出来的供应商单独列出（Web 的 providersApi 在本文件里是模拟的）
+  const serveOneUnreadableProvider = () =>
+    getUnreadableMock.mockResolvedValue([
+      {
+        id: "broken",
+        name: "Broken",
+        error: "供应商 broken 的 meta 无法解析",
+      },
+    ]);
+  const listProps = {
+    currentProviderId: "",
+    onSwitch: vi.fn(),
+    onEdit: vi.fn(),
+    onDelete: vi.fn(),
+    onDuplicate: vi.fn(),
+    onOpenWebsite: vi.fn(),
+    onCreate: vi.fn(),
+  };
+
+  it("lists unreadable providers apart, even when no readable one is left", async () => {
+    serveOneUnreadableProvider();
+    renderWithQueryClient(
+      <ProviderList {...listProps} providers={{}} appId="claude" />,
+    );
+
+    expect(
+      await screen.findByText("「Broken」的数据无法读取"),
+    ).toBeInTheDocument();
+    expect(getUnreadableMock).toHaveBeenCalledWith("claude");
+    expect(
+      screen.getByRole("button", { name: "provider.addProvider" }),
+    ).toBeInTheDocument();
+  });
+
+  it("lists unreadable providers apart next to the readable ones", async () => {
+    serveOneUnreadableProvider();
+    const provider = createProvider({ id: "a", name: "A" });
+    renderWithQueryClient(
+      <ProviderList
+        {...listProps}
+        providers={{ a: provider }}
+        appId="claude"
+      />,
+    );
+
+    expect(
+      await screen.findByText("「Broken」的数据无法读取"),
+    ).toBeInTheDocument();
+    expect(
+      providerCardRenderSpy.mock.calls.map(([p]) => p.provider.id),
+    ).toEqual(expect.arrayContaining(["a"]));
   });
 
   it("shows string import errors and refreshes providers after failure", async () => {

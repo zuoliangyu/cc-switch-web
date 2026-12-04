@@ -175,28 +175,35 @@ describe("UsageScriptModal 没绑号的官方卡", () => {
     mocks.getCodexOauthQuota.mockReset();
   });
 
-  it("只给官方订阅额度模板，没配置过时默认开（同卡片默认显示）", () => {
+  // 用户 2026-12-03 定下跟上游（C8）：没配置过时默认关，同卡片默认不查
+  it("只给官方订阅额度模板，没配置过时默认关（同卡片默认不查）", () => {
     const { onSave } = renderModal(undefined, claudeOfficial, "claude");
 
+    const toggle = screen.getByRole("switch", {
+      name: "usageScript.enableUsageQuery",
+    });
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(
+      screen.getByRole("button", { name: "usageScript.saveConfig" }),
+    );
+    expect(onSave).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        enabled: false,
+        templateType: "official_subscription",
+        autoQueryInterval: 5,
+      }),
+    );
+
+    fireEvent.click(toggle);
     expect(
       screen.getByText("usageScript.officialSubscriptionHint"),
     ).toBeInTheDocument();
     expect(
       screen.queryByText("usageScript.templateGeneral"),
     ).not.toBeInTheDocument();
-    fireEvent.click(
-      screen.getByRole("button", { name: "usageScript.saveConfig" }),
-    );
-    expect(onSave).toHaveBeenCalledWith(
-      expect.objectContaining({
-        enabled: true,
-        templateType: "official_subscription",
-        autoQueryInterval: 5,
-      }),
-    );
   });
 
-  it("沿用保存过的官方订阅开关与间隔；存的是别的模板时改回官方订阅", () => {
+  it("沿用保存过的官方订阅开关与间隔；存的是别的模板时改回官方订阅且关着", () => {
     const first = renderModal(
       undefined,
       {
@@ -231,7 +238,7 @@ describe("UsageScriptModal 没绑号的官方卡", () => {
         ...claudeOfficial,
         meta: {
           usage_script: {
-            enabled: false,
+            enabled: true,
             language: "javascript",
             code: "return {}",
             templateType: "general",
@@ -245,7 +252,7 @@ describe("UsageScriptModal 没绑号的官方卡", () => {
     );
     expect(second.onSave).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        enabled: true,
+        enabled: false,
         templateType: "official_subscription",
         code: "",
       }),
@@ -271,6 +278,14 @@ describe("UsageScriptModal 没绑号的官方卡", () => {
         name: "Google Official",
         category: "official",
         settingsConfig: { env: {} },
+        meta: {
+          usage_script: {
+            enabled: true,
+            language: "javascript",
+            code: "",
+            templateType: "official_subscription",
+          },
+        },
       },
       "gemini",
     );

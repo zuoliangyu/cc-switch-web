@@ -912,6 +912,16 @@ async fn get_mcp_servers(
     Ok(Json(servers))
 }
 
+/// 库里读不出来的 MCP 服务器：不在 `GET /api/mcp/servers` 里，界面单独列出、只能删除（上游 fca6b1bb）。
+async fn get_unreadable_mcp_servers(
+    State(state): State<WebApiState>,
+) -> Result<Json<Vec<crate::database::UnreadableEntry>>, ApiError> {
+    let entries = crate::commands::get_unreadable_mcp_servers_internal(state.app_state.as_ref())
+        .await
+        .map_err(|e| ApiError::internal(format!("failed to load unreadable mcp servers: {e}")))?;
+    Ok(Json(entries))
+}
+
 async fn upsert_mcp_server(
     State(state): State<WebApiState>,
     Json(server): Json<McpServer>,
@@ -4198,6 +4208,16 @@ async fn get_providers(
     }))
 }
 
+/// 库里读不出来的供应商：不在 `GET /api/providers/:app` 里，界面单独列出、只能删除（上游 fca6b1bb）。
+async fn get_unreadable_providers(
+    State(state): State<WebApiState>,
+    Path(app): Path<String>,
+) -> Result<Json<Vec<crate::database::UnreadableEntry>>, ApiError> {
+    let entries = crate::commands::get_unreadable_providers_internal(state.app_state.as_ref(), app)
+        .map_err(|e| ApiError::internal(format!("failed to load unreadable providers: {e}")))?;
+    Ok(Json(entries))
+}
+
 async fn get_current_provider(
     State(state): State<WebApiState>,
     Path(app): Path<String>,
@@ -5877,6 +5897,10 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
         )
         .route("/api/providers/:app/current", get(get_current_provider))
         .route(
+            "/api/providers/:app/unreadable",
+            get(get_unreadable_providers),
+        )
+        .route(
             "/api/providers/:app/import-default",
             post(import_default_provider_config),
         )
@@ -6157,6 +6181,10 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
             get(get_mcp_servers).post(upsert_mcp_server),
         )
         .route("/api/mcp/servers/import", post(import_mcp_from_apps))
+        .route(
+            "/api/mcp/servers/unreadable",
+            get(get_unreadable_mcp_servers),
+        )
         .route(
             "/api/mcp/servers/:id",
             axum::routing::delete(delete_mcp_server),

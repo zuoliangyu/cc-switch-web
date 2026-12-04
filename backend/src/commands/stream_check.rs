@@ -19,9 +19,9 @@ pub async fn stream_check_provider_internal(
 ) -> Result<StreamCheckResult, AppError> {
     let config = state.db.get_stream_check_config()?;
 
-    let providers = state.db.get_all_providers(&app_type)?;
+    let providers = state.db.get_provider_rows(&app_type)?;
     let provider = providers
-        .get(provider_id)
+        .get(provider_id)?
         .ok_or_else(|| AppError::Message(format!("供应商 {provider_id} 不存在")))?;
 
     let auth_override = resolve_copilot_auth_override(provider, copilot_state).await?;
@@ -58,7 +58,11 @@ pub async fn stream_check_all_providers_internal(
     proxy_targets_only: bool,
 ) -> Result<Vec<(String, StreamCheckResult)>, AppError> {
     let config = state.db.get_stream_check_config()?;
-    let providers = state.db.get_all_providers(&app_type)?;
+    // 只检查、不写库：读不出来的那家跳过（记一条警告），其余照常检查（上游 fca6b1bb 的只读列表规则）。
+    let providers = state
+        .db
+        .get_provider_rows(&app_type)?
+        .into_readable("批量流式检查");
 
     let mut results = Vec::new();
     let allowed_ids: Option<HashSet<String>> = if proxy_targets_only {

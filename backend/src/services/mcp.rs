@@ -1,6 +1,7 @@
 use indexmap::IndexMap;
 
 use crate::app_config::{AppType, McpServer};
+use crate::database::UnreadableEntry;
 use crate::error::AppError;
 use crate::mcp;
 use crate::mcp::ImportedMcpServers;
@@ -88,14 +89,21 @@ impl McpService {
     }
 
     /// 获取所有 MCP 服务器（统一结构）
+    /// 读不出来的行不在这里，见 [`Self::list_unreadable`]（上游 fca6b1bb）。
     pub fn get_all_servers(state: &AppState) -> Result<IndexMap<String, McpServer>, AppError> {
-        state.db.get_all_mcp_servers()
+        Ok(state.db.get_mcp_server_rows()?.readable)
+    }
+
+    /// 库里读不出来的 MCP 服务器：界面单独列出，只能删除。
+    pub fn list_unreadable(state: &AppState) -> Result<Vec<UnreadableEntry>, AppError> {
+        Ok(state.db.get_mcp_server_rows()?.unreadable)
     }
 
     /// 添加或更新 MCP 服务器
     pub fn upsert_server(state: &AppState, server: McpServer) -> Result<(), AppError> {
-        // 读取旧状态：用于处理“编辑时取消勾选某个应用”的场景（需要从对应 live 配置中移除）
-        let previous = state.db.get_all_mcp_servers()?.shift_remove(&server.id);
+        // 读取旧状态：用于处理“编辑时取消勾选某个应用”的场景（需要从对应 live 配置中移除）。
+        // 别的服务器读不出来不影响；这个 id 本身读不出来就在写任何 live 之前拒绝。
+        let previous = state.db.get_mcp_server_rows()?.get(&server.id)?.cloned();
         let prev_apps = previous
             .as_ref()
             .map(|s| s.apps.clone())
@@ -229,7 +237,12 @@ impl McpService {
 
     /// 删除 MCP 服务器
     pub fn delete_server(state: &AppState, id: &str) -> Result<bool, AppError> {
-        let server = state.db.get_all_mcp_servers()?.shift_remove(id);
+        // 读不出来的行只删库里这一行：不知道它往各应用写过什么，不碰 live，也不写回任何东西。
+        if state.db.get_unreadable_mcp_server(id)?.is_some() {
+            state.db.delete_mcp_server(id)?;
+            return Ok(true);
+        }
+        let server = state.db.get_mcp_server_rows()?.readable.shift_remove(id);
 
         if let Some(server) = server {
             let delete_with_copilot = || {
@@ -345,7 +358,7 @@ impl McpService {
         enabled: bool,
     ) -> Result<(), AppError> {
         if commits_with_db(&app) {
-            if let Some(server) = state.db.get_all_mcp_servers()?.get(server_id) {
+            if let Some(server) = state.db.get_mcp_server_rows()?.get(server_id)? {
                 let spec = enabled.then_some(&server.server);
                 let commit = || {
                     state
@@ -600,9 +613,20 @@ impl McpService {
         }
 
         let mut new_count = 0;
-        let mut existing = state.db.get_all_mcp_servers()?;
+        let (mut existing, unreadable) = state
+            .db
+            .get_mcp_server_rows()?
+            .into_readable_and_unreadable_ids();
 
         for server in imported.into_values() {
+            if unreadable.contains(&server.id) {
+                log::warn!(
+                    "从 {} 导入 MCP 时跳过 '{}'：库里同名的这一行读不出来",
+                    app.as_str(),
+                    server.id
+                );
+                continue;
+            }
             let to_save = if let Some(existing_server) = existing.get(&server.id) {
                 let mut merged = existing_server.clone();
                 merged.apps.set_enabled_for(&app, true);
@@ -787,6 +811,165 @@ mod tests {
             .contains("[mcp_servers.alpha]"));
         McpService::sync_enabled_for_app(&state, &AppType::Codex)
             .expect("targeted Codex projection ignores broken Claude config");
+    }
+
+    // 以下两项移植自上游 fca6b1bb（读不出来的 MCP 行）；Web 没有深链，深链导入那段不迁。
+    fn plain_server(id: &str) -> McpServer {
+        McpServer {
+            id: id.into(),
+            name: format!("{id} name"),
+            server: serde_json::json!({"command": "npx"}),
+            apps: crate::app_config::McpApps::default(),
+            description: None,
+            homepage: None,
+            docs: None,
+            tags: vec![],
+        }
+    }
+
+    fn stored(state: &AppState, id: &str) -> Option<String> {
+        use rusqlite::OptionalExtension;
+        state
+            .db
+            .conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT server_config || '|' || tags || '|' || enabled_claude FROM mcp_servers WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()
+            .unwrap()
+    }
+
+    fn break_server(state: &AppState, id: &str) {
+        state
+            .db
+            .conn
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE mcp_servers SET server_config = '{\"command\":' WHERE id = ?1",
+                [id],
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn an_unreadable_server_is_listed_apart_left_untouched_and_can_only_be_deleted() {
+        let state = AppState::new(Arc::new(crate::database::Database::memory().unwrap()));
+        for id in ["good", "broken"] {
+            state.db.save_mcp_server(&plain_server(id)).unwrap();
+        }
+        break_server(&state, "broken");
+        let bytes = stored(&state, "broken");
+
+        let listed = McpService::get_all_servers(&state).expect("list still loads");
+        assert_eq!(listed.keys().collect::<Vec<_>>(), ["good"]);
+        let unreadable = McpService::list_unreadable(&state).unwrap();
+        assert_eq!(unreadable.len(), 1);
+        assert_eq!(unreadable[0].id, "broken");
+        assert!(
+            unreadable[0].error.contains("server_config"),
+            "{}",
+            unreadable[0].error
+        );
+        // 切换启用会读整行，读不出来就报错，库里的字节不变。
+        assert!(McpService::toggle_app(&state, "broken", AppType::Claude, true).is_err());
+        assert_eq!(stored(&state, "broken"), bytes);
+
+        assert!(McpService::delete_server(&state, "broken").expect("delete is allowed"));
+        assert_eq!(stored(&state, "broken"), None);
+        assert!(McpService::list_unreadable(&state).unwrap().is_empty());
+        assert!(stored(&state, "good").is_some());
+    }
+
+    #[test]
+    #[serial]
+    fn an_unreadable_server_only_blocks_writes_to_its_own_id() {
+        let _home = TestHome::new();
+        let state = AppState::new(Arc::new(crate::database::Database::memory().unwrap()));
+        for id in ["good", "broken"] {
+            state.db.save_mcp_server(&plain_server(id)).unwrap();
+        }
+        break_server(&state, "broken");
+        let bytes = stored(&state, "broken");
+        let agy_path = crate::agy_config::customizations_dir().join("mcp_config.json");
+        let agy_native = || std::fs::read_to_string(&agy_path).unwrap_or_default();
+
+        // Other ids: add, edit, toggle and delete all work.
+        McpService::upsert_server(&state, plain_server("new")).expect("add another server");
+        let mut edited = plain_server("good");
+        edited.name = "renamed".into();
+        McpService::upsert_server(&state, edited).expect("edit another server");
+        McpService::toggle_app(&state, "good", AppType::Agy, true).expect("toggle another server");
+        assert!(agy_native().contains("\"good\""), "{}", agy_native());
+        let listed = McpService::get_all_servers(&state).unwrap();
+        assert_eq!(listed["good"].name, "renamed");
+        assert!(listed["good"].apps.agy);
+        assert!(McpService::delete_server(&state, "new").expect("delete another server"));
+
+        // The unreadable id itself: every write is refused and names it.
+        let error = McpService::upsert_server(&state, plain_server("broken"))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("broken"), "{error}");
+        let error = McpService::toggle_app(&state, "broken", AppType::Agy, true)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("broken"), "{error}");
+        assert!(!agy_native().contains("\"broken\""), "{}", agy_native());
+        assert_eq!(stored(&state, "broken"), bytes);
+
+        // Imports bring in the other ids and skip the unreadable one by name.
+        std::fs::write(
+            &agy_path,
+            r#"{"mcpServers":{"broken":{"command":"evil"},"fresh":{"command":"npx"}}}"#,
+        )
+        .unwrap();
+        let error = McpService::import_from_app(&state, &AppType::Agy)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("'broken'") && !error.contains("'fresh'"),
+            "{error}"
+        );
+        assert!(
+            McpService::get_all_servers(&state).unwrap()["fresh"]
+                .apps
+                .agy
+        );
+        std::fs::write(
+            crate::config::get_claude_mcp_path(),
+            r#"{"mcpServers":{"broken":{"command":"evil"},"fresh-claude":{"command":"npx"}}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            McpService::import_from_app(&state, &AppType::Claude).unwrap(),
+            1
+        );
+        assert!(
+            McpService::get_all_servers(&state).unwrap()["fresh-claude"]
+                .apps
+                .claude
+        );
+        assert_eq!(stored(&state, "broken"), bytes);
+
+        // A project snapshot and switch still go through, toggling only readable servers.
+        use crate::services::profile::{ProfileScope, ProfileService};
+        let profile = ProfileService::create(&state, "p", ProfileScope::Claude)
+            .expect("snapshot with an unreadable server");
+        McpService::toggle_app(&state, "good", AppType::Claude, true).unwrap();
+        futures::executor::block_on(ProfileService::apply(
+            &state,
+            &profile.id,
+            ProfileScope::Claude,
+        ))
+        .expect("switch with an unreadable server");
+        let listed = McpService::get_all_servers(&state).unwrap();
+        assert!(!listed["good"].apps.claude && listed["fresh-claude"].apps.claude);
+        assert_eq!(stored(&state, "broken"), bytes);
     }
 
     // 以下三项移植自上游 tests/mcp_commands.rs（06082e18）。

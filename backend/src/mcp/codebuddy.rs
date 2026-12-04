@@ -196,8 +196,10 @@ pub fn import(state: &AppState) -> Result<usize, AppError> {
         .flatten()
         .filter_map(Value::as_str)
         .collect();
-    // Web 还没有上游 fca6b1bb 的「可读 / 不可读行」区分，读到的都是可读行
-    let mut existing = state.db.get_all_mcp_servers()?;
+    let (mut existing, unreadable) = state
+        .db
+        .get_mcp_server_rows()?
+        .into_readable_and_unreadable_ids();
     let mut count = 0;
     let mut skipped = Vec::new();
     for (id, native) in document
@@ -206,6 +208,10 @@ pub fn import(state: &AppState) -> Result<usize, AppError> {
         .into_iter()
         .flatten()
     {
+        if unreadable.contains(id) {
+            skipped.push(format!("'{id}': stored server is unreadable"));
+            continue;
+        }
         let spec = unified_spec(native);
         if super::validation::validate_server_spec(&spec).is_err() {
             skipped.push(format!("'{id}': invalid transport configuration"));
@@ -422,8 +428,7 @@ mod tests {
     }
 
     /// 导入：新服务器收录并打开 CodeBuddy 开关（原生禁用列表里的关着），已有同传输的服务器
-    /// 只打开开关，传输不同的跳过并报出来。上游这条用例测「读不出的行跳过」，Web 还没有
-    /// fca6b1bb 的可读 / 不可读行区分，改写成这样。
+    /// 只打开开关，传输不同的跳过并报出来（Web 补充用例；上游「读不出的行跳过」见下一条）。
     #[test]
     #[serial_test::serial]
     fn import_adopts_new_servers_and_skips_conflicting_ones() {
@@ -468,5 +473,62 @@ mod tests {
         assert!(saved["fresh"].apps.codebuddy);
         assert!(!saved["off"].apps.codebuddy);
         assert_eq!(saved["off"].server["type"], "http");
+    }
+
+    /// A stored server that can't be read (corrupt, or from a newer version) is skipped and
+    /// left as is; the others are still imported（上游用例，C8 随 fca6b1bb 收回）.
+    #[test]
+    #[serial_test::serial]
+    fn import_skips_a_stored_server_it_cannot_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let _env = crate::test_support::EnvVars::new()
+            .set("CC_SWITCH_TEST_HOME", dir.path())
+            .set("CODEBUDDY_CONFIG_DIR", dir.path());
+        let path = config_path();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            "{\"mcpServers\":{\"shared\":{\"command\":\"node\"},\"fresh\":{\"command\":\"node\"}}}",
+        )
+        .unwrap();
+        let state = AppState::new(std::sync::Arc::new(
+            crate::database::Database::memory().unwrap(),
+        ));
+        state
+            .db
+            .save_mcp_server(&McpServer {
+                id: "shared".into(),
+                name: "shared".into(),
+                server: json!({"type": "stdio", "command": "node"}),
+                apps: McpApps::default(),
+                description: None,
+                homepage: None,
+                docs: None,
+                tags: vec![],
+            })
+            .unwrap();
+        state
+            .db
+            .conn
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE mcp_servers SET server_config = '{\"command\":' WHERE id = 'shared'",
+                [],
+            )
+            .unwrap();
+
+        let error = import(&state).unwrap_err().to_string();
+        assert!(
+            error.contains("'shared': stored server is unreadable"),
+            "{error}"
+        );
+        let (readable, unreadable) = state
+            .db
+            .get_mcp_server_rows()
+            .unwrap()
+            .into_readable_and_unreadable_ids();
+        assert_eq!(unreadable, vec!["shared".to_string()]);
+        assert!(readable["fresh"].apps.codebuddy);
     }
 }

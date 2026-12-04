@@ -3,6 +3,7 @@ import type {
   Provider,
   UniversalProvider,
   UniversalProvidersMap,
+  UnreadableEntry,
 } from "@/types";
 import type { AppId } from "./types";
 import type { RouteSwitchResult } from "@/types/proxy";
@@ -171,6 +172,11 @@ export const providersApi = {
 
   async delete(id: string, appId: AppId): Promise<boolean> {
     return await invoke("delete_provider", { id, app: appId });
+  },
+
+  /** 库里读不出来的供应商：不在 getAll 里，只能删除 */
+  async getUnreadable(appId: AppId): Promise<UnreadableEntry[]> {
+    return await invoke("get_unreadable_providers", { app: appId });
   },
 
   /** Kimi「添加」：把卡片写进 config.toml，但不改默认模型（「切换」才改） */

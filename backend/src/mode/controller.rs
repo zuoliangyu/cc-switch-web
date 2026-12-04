@@ -1438,7 +1438,7 @@ fn adopt_legacy_desktop_card(
 fn ensure_desktop_official_row(state: &AppState) -> Result<(), AppError> {
     let id = crate::database::CLAUDE_DESKTOP_OFFICIAL_PROVIDER_ID;
     let app = &AppType::ClaudeDesktop;
-    if state.db.get_provider_by_id(id, app)?.is_some() {
+    if state.db.provider_exists(id, app)? {
         return Ok(());
     }
     let mut official = Provider::with_id(
@@ -1485,7 +1485,7 @@ pub async fn record_failover(
     {
         return Ok(Some(false));
     }
-    if db.get_provider_by_id(id, app)?.is_none() {
+    if !db.provider_exists(id, app)? {
         return Err(AppError::Message(format!("供应商 {id} 不存在")));
     }
     mode.proxy_route = Some(id.to_string());
@@ -1675,9 +1675,11 @@ pub async fn view(state: &AppState, app: &AppType) -> Result<ModeView, AppError>
         direct_provider_id: current::provider_for(&state.db, app, current::Purpose::Direct)?,
         route_provider_id: mode.proxy_route,
         aggregation,
+        // 只读展示：读不出来的行跳过（上游 fca6b1bb 的只读列表规则）
         eligible_provider_ids: state
             .db
-            .get_all_providers(app)?
+            .get_provider_rows(app)?
+            .into_readable("模式可选供应商")
             .values()
             .filter(|row| reject_official(app, row).is_ok())
             .map(|row| row.id.clone())

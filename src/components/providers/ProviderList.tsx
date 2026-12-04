@@ -27,6 +27,7 @@ import {
 import { useStreamCheck } from "@/hooks/useStreamCheck";
 import { ProviderCard } from "@/components/providers/ProviderCard";
 import { ProviderEmptyState } from "@/components/providers/ProviderEmptyState";
+import { UnreadableEntriesNotice } from "@/components/common/UnreadableEntriesNotice";
 import { Notice } from "@/components/ui/notice";
 import {
   DshAccountCard,
@@ -572,6 +573,16 @@ export function ProviderList({
     </Notice>
   ) : null;
 
+  // 库里读不出来的供应商不在 providers 里（不能编辑、切换），单独列出、只能删除（上游 fca6b1bb）
+  const unreadableNotice = (
+    <UnreadableEntriesNotice
+      queryKey={["providers", appId, "unreadable"]}
+      load={() => providersApi.getUnreadable(appId)}
+      remove={(id) => providersApi.delete(id, appId)}
+      invalidate={[["providers", appId]]}
+    />
+  );
+
   if (isLoading || (membershipPending && sortedProviders.length > 0)) {
     return (
       <div className="space-y-2">
@@ -601,14 +612,14 @@ export function ProviderList({
         }
       />
     );
-    return dshAccountCard || liveConfigErrorNotice ? (
+    // 读不出来的条目没有时 UnreadableEntriesNotice 不渲染任何东西
+    return (
       <div className="space-y-4">
         {liveConfigErrorNotice}
+        {unreadableNotice}
         {dshAccountCard && <DshAccountCard status={dshAccountCard} />}
         {emptyState}
       </div>
-    ) : (
-      emptyState
     );
   }
 
@@ -735,6 +746,7 @@ export function ProviderList({
   return (
     <div className="space-y-4">
       {liveConfigErrorNotice}
+      {unreadableNotice}
       {claudeDesktopStatusMessages.length > 0 && (
         <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-900 dark:text-amber-200">
           <div className="flex items-center gap-2 font-medium">

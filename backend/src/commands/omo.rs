@@ -18,18 +18,10 @@ pub(crate) async fn get_current_omo_provider_id_internal(
 }
 
 pub(crate) async fn disable_current_omo_internal(state: &AppState) -> Result<(), String> {
-    let providers = state
+    state
         .db
-        .get_all_providers(&AppType::OpenCode)
+        .clear_omo_category_current(&AppType::OpenCode, "omo")
         .map_err(|e| e.to_string())?;
-    for (id, p) in &providers {
-        if p.category.as_deref() == Some("omo") {
-            state
-                .db
-                .clear_omo_provider_current(&AppType::OpenCode, id, "omo")
-                .map_err(|e| e.to_string())?;
-        }
-    }
     OmoService::delete_config_file(&STANDARD).map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -51,18 +43,10 @@ pub(crate) async fn get_current_omo_slim_provider_id_internal(
 }
 
 pub(crate) async fn disable_current_omo_slim_internal(state: &AppState) -> Result<(), String> {
-    let providers = state
+    state
         .db
-        .get_all_providers(&AppType::OpenCode)
+        .clear_omo_category_current(&AppType::OpenCode, "omo-slim")
         .map_err(|e| e.to_string())?;
-    for (id, p) in &providers {
-        if p.category.as_deref() == Some("omo-slim") {
-            state
-                .db
-                .clear_omo_provider_current(&AppType::OpenCode, id, "omo-slim")
-                .map_err(|e| e.to_string())?;
-        }
-    }
     OmoService::delete_config_file(&SLIM).map_err(|e| e.to_string())?;
     Ok(())
 }

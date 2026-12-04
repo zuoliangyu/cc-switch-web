@@ -15,8 +15,8 @@ pub fn get_custom_endpoints(
     app_type: AppType,
     provider_id: &str,
 ) -> Result<Vec<CustomEndpoint>, AppError> {
-    let providers = state.db.get_all_providers(&app_type)?;
-    let Some(provider) = providers.get(provider_id) else {
+    let providers = state.db.get_provider_rows(&app_type)?;
+    let Some(provider) = providers.get(provider_id)? else {
         return Ok(vec![]);
     };
     let Some(meta) = provider.meta.as_ref() else {
@@ -76,13 +76,13 @@ pub fn update_endpoint_last_used(
 ) -> Result<(), AppError> {
     let normalized = url.trim().trim_end_matches('/').to_string();
 
-    // Get provider, update last_used, save back
-    let mut providers = state.db.get_all_providers(&app_type)?;
-    if let Some(provider) = providers.get_mut(provider_id) {
+    // Get provider, update last_used, save back. 只读这一行：别的行读不出来不影响，
+    // 这一行读不出来就报错、不写回（上游 fca6b1bb）。
+    if let Some(mut provider) = state.db.get_provider_by_id(provider_id, &app_type)? {
         if let Some(meta) = provider.meta.as_mut() {
             if let Some(endpoint) = meta.custom_endpoints.get_mut(&normalized) {
                 endpoint.last_used = Some(now_millis());
-                state.db.save_provider(&app_type, provider)?;
+                state.db.save_provider(&app_type, &provider)?;
             }
         }
     }

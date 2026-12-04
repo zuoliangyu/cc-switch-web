@@ -50,10 +50,7 @@ fn sync_sessions_with_cursors(
     cursors: &crate::services::session_usage::SyncCursors,
 ) -> Result<SessionSyncResult, AppError> {
     let mut result = SessionSyncResult::default();
-    let provider_ids: HashSet<String> = db
-        .get_all_providers(&AppType::Copilot)?
-        .into_keys()
-        .collect();
+    let provider_ids: HashSet<String> = db.get_provider_ids(&AppType::Copilot)?;
     let Ok(sessions) = fs::read_dir(root) else {
         return Ok(result);
     };

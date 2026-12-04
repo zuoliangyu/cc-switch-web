@@ -1502,12 +1502,16 @@ impl ProxyService {
             return Ok(false);
         };
 
+        // 只读当前这一家：别的行读不出来不拦恢复；当前这家读不出来就点名报错（上游 fca6b1bb）。
         let providers = self
             .db
-            .get_all_providers(app_type)
+            .get_provider_rows(app_type)
             .map_err(|e| format!("读取 {app_type:?} 供应商列表失败: {e}"))?;
 
-        let Some(provider) = providers.get(&current_id) else {
+        let Some(provider) = providers
+            .get(&current_id)
+            .map_err(|e| format!("读取 {app_type:?} 当前供应商失败: {e}"))?
+        else {
             return Ok(false);
         };
 

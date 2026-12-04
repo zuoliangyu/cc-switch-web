@@ -16,7 +16,7 @@ import type {
   UniversalProvidersMap,
   UsageResult,
 } from "@/types";
-import type { McpServer, McpServersMap } from "@/types";
+import type { McpServer, McpServersMap, UnreadableEntry } from "@/types";
 import type { RemoteSnapshotInfo, WebDavSyncSettings } from "@/types";
 import type {
   HermesHealthWarning,
@@ -1865,6 +1865,18 @@ export async function getWebMcpServers(): Promise<McpServersMap> {
     );
     return {};
   }
+}
+
+/** 库里读不出来的 MCP 服务器：不在 getWebMcpServers 里，只能删除（上游 fca6b1bb） */
+export async function getWebUnreadableMcpServers(): Promise<UnreadableEntry[]> {
+  return requestJson<UnreadableEntry[]>("/api/mcp/servers/unreadable");
+}
+
+/** 库里读不出来的供应商：不在 getWebProviders 里，只能删除（上游 fca6b1bb） */
+export async function getWebUnreadableProviders(
+  appId: AppId,
+): Promise<UnreadableEntry[]> {
+  return requestJson<UnreadableEntry[]>(`/api/providers/${appId}/unreadable`);
 }
 
 export async function upsertWebMcpServer(server: McpServer): Promise<void> {

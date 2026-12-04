@@ -7,9 +7,11 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { http, HttpResponse } from "msw";
 import UnifiedMcpPanel from "@/components/mcp/UnifiedMcpPanel";
 import { settingsApi } from "@/lib/api";
 import type { McpApps, McpServer, McpServerSpec } from "@/types";
+import { server } from "../msw/server";
 import { waitForOverlayTransition } from "../utils/overlayTransition";
 
 const mocks = vi.hoisted(() => ({
@@ -206,6 +208,26 @@ describe("UnifiedMcpPanel", () => {
     await userEvent.clear(search);
     await userEvent.type(search, "hidden-value");
     expect(screen.getByText("mcpPage.noMatch")).toBeInTheDocument();
+  });
+
+  // 上游 fca6b1bb：库里读不出来的服务器单独列出
+  it("lists unreadable servers apart from the table", async () => {
+    server.use(
+      http.post("http://runtime.local/get_unreadable_mcp_servers", () =>
+        HttpResponse.json([
+          {
+            id: "broken",
+            name: "Broken",
+            error: "MCP 服务器 broken 的 server_config 无法解析",
+          },
+        ]),
+      ),
+    );
+    renderPanel();
+    expect(
+      await screen.findByText("「Broken」的数据无法读取"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("mcpPage.emptyTitle")).toBeInTheDocument();
   });
 
   it("shows the empty state, not a search miss, when there are no servers", () => {

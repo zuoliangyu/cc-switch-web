@@ -16,6 +16,13 @@ pub(crate) async fn get_mcp_servers_internal(
     McpService::get_all_servers(state).map_err(|e| e.to_string())
 }
 
+/// 库里读不出来的 MCP 服务器（只给界面展示、删除；上游 fca6b1bb 的 `get_unreadable_mcp_servers`）。
+pub(crate) async fn get_unreadable_mcp_servers_internal(
+    state: &AppState,
+) -> Result<Vec<crate::database::UnreadableEntry>, String> {
+    McpService::list_unreadable(state).map_err(|e| e.to_string())
+}
+
 /// 添加或更新 MCP 服务器
 pub(crate) async fn upsert_mcp_server_internal(
     state: &AppState,

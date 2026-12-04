@@ -158,7 +158,10 @@ pub(crate) struct ProfileService;
 impl ProfileService {
     fn snapshot_current(state: &AppState, scope: ProfileScope) -> Result<ProfilePayload, AppError> {
         let mut payload = ProfilePayload::default();
-        let mcp_servers = state.db.get_all_mcp_servers()?;
+        let mcp_servers = state
+            .db
+            .get_mcp_server_rows()?
+            .into_readable("抓取配置快照");
         let skills = state.db.get_all_installed_skills()?;
 
         for app in scope.apps() {
@@ -313,8 +316,7 @@ impl ProfileService {
             }
 
             if let Some(Some(target_id)) = payload.providers.get(app) {
-                let providers = state.db.get_all_providers(app)?;
-                if !providers.contains_key(target_id) {
+                if !state.db.provider_exists(target_id, app)? {
                     warnings.push(format!(
                         "[{app_str}] provider '{target_id}' no longer exists, skipped"
                     ));
@@ -346,7 +348,8 @@ impl ProfileService {
             if let Some(Some(target_ids)) = payload.mcp.get(app) {
                 let current = state
                     .db
-                    .get_all_mcp_servers()?
+                    .get_mcp_server_rows()?
+                    .into_readable("切换配置")
                     .values()
                     .map(|server| (server.id.clone(), server.apps.is_enabled_for(app)))
                     .collect::<Vec<_>>();

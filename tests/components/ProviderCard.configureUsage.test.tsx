@@ -220,12 +220,10 @@ describe("ProviderCard 官方卡的配置用量查询入口", () => {
     ).toBeInTheDocument();
   });
 
-  it("没配置过的官方卡照旧显示官方额度（Web 默认开），关掉才隐藏，间隔按配置", () => {
+  // 用户 2026-12-03 定下跟上游（C8）：没绑号的官方卡没配置过时默认不查官方额度
+  it("没配置过的官方卡默认不查官方额度，开了才显示，间隔按配置", () => {
     const { unmount } = renderCard(official("claude", { env: {} }), "claude");
-    expect(screen.getByTestId("claude-quota")).toBeInTheDocument();
-    expect(subscriptionFooterProps).toHaveBeenLastCalledWith(
-      expect.objectContaining({ autoQueryInterval: undefined }),
-    );
+    expect(screen.queryByTestId("claude-quota")).not.toBeInTheDocument();
     unmount();
 
     const off = renderCard(
@@ -245,14 +243,14 @@ describe("ProviderCard 官方卡的配置用量查询入口", () => {
     );
   });
 
-  it("官方卡存的是别的模板时不当作关闭", () => {
+  it("官方卡存的是别的模板时不查官方额度（即使开着）", () => {
     renderCard(
       official(
         "claude",
         { env: {} },
         {
           usage_script: {
-            enabled: false,
+            enabled: true,
             language: "javascript",
             code: "return {}",
             templateType: "general",
@@ -261,6 +259,6 @@ describe("ProviderCard 官方卡的配置用量查询入口", () => {
       ),
       "claude",
     );
-    expect(screen.getByTestId("claude-quota")).toBeInTheDocument();
+    expect(screen.queryByTestId("claude-quota")).not.toBeInTheDocument();
   });
 });

@@ -23,6 +23,15 @@ pub(crate) fn get_providers_internal(
     ProviderService::list(state, app_type).map_err(|e| e.to_string())
 }
 
+/// 库里读不出来的供应商（只给界面展示、删除；上游 fca6b1bb 的 `get_unreadable_providers`）。
+pub(crate) fn get_unreadable_providers_internal(
+    state: &AppState,
+    app: String,
+) -> Result<Vec<crate::database::UnreadableEntry>, String> {
+    let app_type = AppType::from_str(&app).map_err(|e| e.to_string())?;
+    ProviderService::list_unreadable(state, app_type).map_err(|e| e.to_string())
+}
+
 pub(crate) fn get_current_provider_internal(
     state: &AppState,
     app: String,
@@ -208,9 +217,9 @@ pub(crate) async fn query_provider_usage_internal(
         settings_config,
         usage_credentials,
     ) = {
-        let providers = state.db.get_all_providers(&app_type)?;
-
-        let provider = providers.get(provider_id);
+        // 只读这一家：别的行读不出来不影响；这一行本身读不出来就点名报错（上游 fca6b1bb）。
+        let providers = state.db.get_provider_rows(&app_type)?;
+        let provider = providers.get(provider_id)?;
         let is_copilot = provider
             .and_then(|p| p.meta.as_ref())
             .and_then(|m| m.usage_script.as_ref())

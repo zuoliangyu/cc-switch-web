@@ -298,16 +298,15 @@ export function ProviderCard({
       Boolean(claudeBoundAccountId) ||
       Boolean(grokBoundAccountId));
   // 带官方订阅额度能力的官方卡（Claude / Codex / Gemini / Grok Build）可在「配置用量查询」里
-  // 开关额度、设自动查询间隔（上游 473f2197 / D5 起的统一入口）。与上游不同：上游没配置过时
-  // 默认不查；Web 没配置过（或存的是别的模板）时照旧默认显示，只有存了官方订阅模板且关掉才隐藏。
+  // 开关额度、设自动查询间隔（上游 473f2197 / D5 起的统一入口）。没绑号的卡同上游：只有存了
+  // 官方订阅模板且开着才查官方额度，没配置过或存的是别的模板都不查（用户 2026-12-03 定下，C8）。
   const supportsOfficialSubscription =
     isOfficial && appHas(appId, "officialSubscription");
   const isOfficialSubscriptionUsage =
     provider.meta?.usage_script?.templateType ===
     TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION;
   const officialSubscriptionEnabled =
-    supportsOfficialSubscription &&
-    (!isOfficialSubscriptionUsage || usageEnabled);
+    supportsOfficialSubscription && usageEnabled && isOfficialSubscriptionUsage;
   const officialSubscriptionInterval = isOfficialSubscriptionUsage
     ? provider.meta?.usage_script?.autoQueryInterval
     : undefined;

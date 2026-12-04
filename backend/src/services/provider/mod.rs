@@ -44,6 +44,8 @@ mod omp;
 #[cfg(test)]
 mod opencode_tests;
 mod pi;
+#[cfg(test)]
+mod unreadable_tests;
 mod usage;
 #[cfg(test)]
 mod workbuddy_tests;
@@ -53,6 +55,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::app_config::AppType;
+use crate::database::UnreadableEntry;
 use crate::error::AppError;
 use crate::provider::{Provider, UsageResult};
 use crate::services::mcp::McpService;
@@ -1932,7 +1935,14 @@ impl ProviderService {
                 AppType::Codebuddy => crate::codebuddy_config::get_providers()?,
                 _ => crate::mcode_config::get_providers()?,
             };
-            let mut saved = state.db.get_all_providers(&app_type)?;
+            let mut saved = match state.db.get_all_providers(&app_type) {
+                Ok(saved) => saved,
+                // 有读不出来的行时不合并：按「库里没有」补存原生条目会盖掉那一行（上游 fca6b1bb）。
+                Err(error) => {
+                    log::warn!("Not merging native {app_type:?} providers: {error}");
+                    return Ok(state.db.get_provider_rows(&app_type)?.readable);
+                }
+            };
             let nicknames = if app_type == AppType::Kimi {
                 crate::services::kimi_oauth::account_nicknames()
             } else {
@@ -1965,7 +1975,15 @@ impl ProviderService {
             }
             return Ok(saved);
         }
-        state.db.get_all_providers(&app_type)
+        Ok(state.db.get_provider_rows(&app_type)?.readable)
+    }
+
+    /// 库里读不出来的供应商：界面单独列出，只能删除（上游 fca6b1bb）。
+    pub fn list_unreadable(
+        state: &AppState,
+        app_type: AppType,
+    ) -> Result<Vec<UnreadableEntry>, AppError> {
+        Ok(state.db.get_provider_rows(&app_type)?.unreadable)
     }
 
     /// GitHub Copilot CLI 的列表：自带模型卡和 `providers.json` 合并（文件里有、库里没有的
@@ -1975,7 +1993,14 @@ impl ProviderService {
         let app = AppType::Copilot;
         let _guard =
             futures::executor::block_on(state.proxy_service.lock_switch_for_app(app.as_str()));
-        let mut saved = state.db.get_all_providers(&app)?;
+        let mut saved = match state.db.get_all_providers(&app) {
+            Ok(saved) => saved,
+            // 同上：有读不出来的行时不合并 providers.json，免得补存时盖掉那一行。
+            Err(error) => {
+                log::warn!("Not merging Copilot providers.json: {error}");
+                return Ok(state.db.get_provider_rows(&app)?.readable);
+            }
+        };
         let native = match crate::copilot_config::get_providers() {
             Ok(native) => native,
             Err(error) => {
@@ -3023,6 +3048,9 @@ impl ProviderService {
     /// 直连指针或代理路由指着的供应商不能删（见 `mode::current::is_referenced`）。
     /// 对于累加模式应用（OpenCode, OpenClaw），可以随时删除任意供应商，同时从 live 配置中移除。
     pub fn delete(state: &AppState, app_type: AppType, id: &str) -> Result<(), AppError> {
+        if state.db.get_unreadable_provider(&app_type, id)?.is_some() {
+            return Self::delete_unreadable(state, &app_type, id);
+        }
         if app_type == AppType::Pi {
             return pi::delete(state, id);
         }
@@ -3140,6 +3168,22 @@ impl ProviderService {
         }
 
         state.db.delete_provider(&app_type, id)
+    }
+
+    /// 读不出来的行只删库里这一行：不知道它往 live 写过什么，所以不碰 live，也不写回任何东西。
+    /// 正被使用的照样不能删（上游 fca6b1bb；「正在使用」与 Web 普通删除同一套判断）。
+    fn delete_unreadable(state: &AppState, app_type: &AppType, id: &str) -> Result<(), AppError> {
+        if !app_type.spec().additive
+            && !matches!(app_type, AppType::Agy)
+            && (crate::settings::get_current_provider(app_type).as_deref() == Some(id)
+                || state.db.get_current_provider(app_type)?.as_deref() == Some(id)
+                || crate::mode::current::is_referenced(&state.db, app_type, id)?)
+        {
+            return Err(AppError::Message(
+                "无法删除当前正在使用的供应商".to_string(),
+            ));
+        }
+        state.db.delete_provider(app_type, id)
     }
 
     /// Kimi「添加」：把卡片写进 config.toml，但不改 default_model（「切换」才改）。
@@ -3370,11 +3414,13 @@ impl ProviderService {
         ) {
             crate::mode::operation::settle(state.db.as_ref(), app_type.as_str())?;
         }
-        // Check if provider exists
-        let providers = state.db.get_all_providers(&app_type)?;
-        let _provider = providers
-            .get(id)
+        // Check if provider exists. 别的行读不出来不拦这次切换（它们在下面只用来找上一家；
+        // 上一家读不出来就和它不在库里一样处理）；要切到的这一行读不出来则报错（上游 fca6b1bb）。
+        let rows = state.db.get_provider_rows(&app_type)?;
+        let _provider = rows
+            .get(id)?
             .ok_or_else(|| AppError::Message(format!("供应商 {id} 不存在")))?;
+        let providers = &rows.readable;
         // WorkBuddy 官方登录卡不写 models.json，卡片的「添加」走账号切换（还原绑定账号的登录文件）
         if app_type == AppType::WorkBuddy
             && crate::workbuddy_config::is_official_provider(_provider)
@@ -3447,14 +3493,14 @@ impl ProviderService {
 
         // OMO providers are switched through their own exclusive path.
         if matches!(app_type, AppType::OpenCode) && _provider.category.as_deref() == Some("omo") {
-            return Self::switch_normal(state, app_type, id, &providers);
+            return Self::switch_normal(state, app_type, id, providers);
         }
 
         // OMO Slim providers are switched through their own exclusive path.
         if matches!(app_type, AppType::OpenCode)
             && _provider.category.as_deref() == Some("omo-slim")
         {
-            return Self::switch_normal(state, app_type, id, &providers);
+            return Self::switch_normal(state, app_type, id, providers);
         }
 
         let _switch_guard = if matches!(
@@ -3539,7 +3585,7 @@ impl ProviderService {
         }
 
         // Normal mode: full switch with Live config write
-        Self::switch_normal(state, app_type, id, &providers)
+        Self::switch_normal(state, app_type, id, providers)
     }
 
     /// 启用 OMO / OMO Slim 后删另一个变体的配置（二者互斥）。删不掉时两个都还生效，
@@ -3600,13 +3646,20 @@ impl ProviderService {
             gemini_direct::switch_to(&state.db, provider)?;
             return Ok(SwitchResult::default());
         }
+        // 上一家从可读列表里取：它读不出来就和不在库里一样处理，不拦从它切走（上游 fca6b1bb）。
+        let readable_current = || -> Result<Option<Provider>, AppError> {
+            Ok(
+                crate::settings::get_effective_current_provider(&state.db, &app_type)?
+                    .and_then(|current| providers.get(&current).cloned()),
+            )
+        };
         if app_type == AppType::GrokBuild {
-            let previous = grok_direct::current_provider(&state.db)?;
+            let previous = readable_current()?;
             grok_direct::switch_to(state, previous.as_ref(), provider)?;
             return Ok(SwitchResult::default());
         }
         if app_type == AppType::Codex {
-            let previous = codex_direct::current_provider(&state.db)?;
+            let previous = readable_current()?;
             codex_direct::write_direct(state, previous.as_ref(), provider, true, None)?;
             return Ok(SwitchResult::default());
         }
@@ -3868,8 +3921,8 @@ impl ProviderService {
                 None => return Ok(()),
             };
 
-        let providers = state.db.get_all_providers(&app_type)?;
-        let Some(provider) = providers.get(&current_id) else {
+        let providers = state.db.get_provider_rows(&app_type)?;
+        let Some(provider) = providers.get(&current_id)? else {
             return Ok(());
         };
 
@@ -4156,9 +4209,9 @@ impl ProviderService {
             return Err(AppError::Message("No current provider".to_string()));
         }
 
-        let providers = state.db.get_all_providers(&app_type)?;
+        let providers = state.db.get_provider_rows(&app_type)?;
         let provider = providers
-            .get(&current_id)
+            .get(&current_id)?
             .ok_or_else(|| AppError::Message(format!("Provider {current_id} not found")))?;
 
         match app_type {

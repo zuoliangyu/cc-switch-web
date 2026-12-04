@@ -99,6 +99,8 @@ import {
   getWebPricingModelSource,
   getWebProfiles,
   getWebMcpServers,
+  getWebUnreadableMcpServers,
+  getWebUnreadableProviders,
   getWebProviderHealth,
   getWebProviderUsage,
   fetchWebProviderModels,
@@ -518,6 +520,8 @@ export async function invoke<T>(
       const result = await getWebProviders(appId);
       return result.providers as T;
     }
+    case "get_unreadable_providers":
+      return (await getWebUnreadableProviders(args?.app as AppId)) as T;
     case "get_current_provider": {
       const appId = args?.app as AppId | undefined;
       if (!appId) {
@@ -879,6 +883,8 @@ export async function invoke<T>(
       return (await restoreWebEnvBackup(args?.backupPath as string)) as T;
     case "get_mcp_servers":
       return (await getWebMcpServers()) as T;
+    case "get_unreadable_mcp_servers":
+      return (await getWebUnreadableMcpServers()) as T;
     case "list_profiles":
       return (await getWebProfiles()) as T;
     case "create_profile":

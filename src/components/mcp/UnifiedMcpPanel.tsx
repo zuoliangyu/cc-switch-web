@@ -36,7 +36,8 @@ import {
   useToggleMcpApp,
 } from "@/hooks/useMcp";
 import type { McpServer } from "@/types";
-import type { McpAppSyncOutcome } from "@/lib/api/mcp";
+import { mcpApi, type McpAppSyncOutcome } from "@/lib/api/mcp";
+import { UnreadableEntriesNotice } from "@/components/common/UnreadableEntriesNotice";
 import { mcpPresets } from "@/config/mcpPresets";
 import { settingsApi } from "@/lib/api";
 import { copyText } from "@/lib/clipboard";
@@ -757,6 +758,16 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
             </Notice>
           ))}
         </NoticeSlot>
+
+        {/* 库里读不出来的服务器不在列表里，单独列出、只能删除（上游 fca6b1bb） */}
+        <div className="flex flex-col gap-2 px-6 pb-3 empty:hidden">
+          <UnreadableEntriesNotice
+            queryKey={["mcp", "unreadable"]}
+            load={mcpApi.getUnreadableServers}
+            remove={mcpApi.deleteUnifiedServer}
+            invalidate={[["mcp", "all"]]}
+          />
+        </div>
 
         <div className="flex min-h-0 flex-1 flex-col px-6 pb-5">
           {isLoading ? (

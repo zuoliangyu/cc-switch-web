@@ -24,7 +24,7 @@ pub(super) fn list(state: &AppState) -> Result<IndexMap<String, Provider>, AppEr
         }
         Err(error) => log::warn!("读取 Pi 原生供应商失败，保留数据库目录: {error}"),
     }
-    state.db.get_all_providers(PI_APP)
+    Ok(state.db.get_provider_rows(PI_APP)?.readable)
 }
 
 pub(super) fn import_from_live(state: &AppState) -> Result<usize, AppError> {

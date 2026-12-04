@@ -1144,8 +1144,9 @@ pub(crate) fn sync_current_provider_for_app_to_live(
             None => return Ok(()),
         };
 
-        let providers = state.db.get_all_providers(app_type)?;
-        if let Some(provider) = providers.get(&current_id) {
+        // 只读当前这一行：别的行读不出来不拦它，它自己读不出来才报错点名（上游 fca6b1bb）
+        let providers = state.db.get_provider_rows(app_type)?;
+        if let Some(provider) = providers.get(&current_id)? {
             super::sync_live_for_provider_respecting_takeover(state, app_type, provider)?;
         }
     }
@@ -1164,10 +1165,31 @@ pub(crate) fn sync_current_provider_for_app_to_live(
 /// For additive mode apps (OpenCode), all providers are synced instead of just the current one.
 /// Populate newly encountered DSH profiles with managed providers and enabled MCP servers.
 /// The native writer records completion locally so later native deletions remain intentional.
+///
+/// An unreadable MCP row of another application is ignored. An unreadable DSH provider, or an
+/// unreadable MCP row enabled for DSH, defers seeding without writing the receipt: seeding is
+/// one-time, so skipping the row would leave it out of the new profile for good, and dropping its
+/// id would hide a managed node the profile may already carry. It only fails while some profile
+/// is actually waiting, so it can't break every later sync（上游 52497306）.
 pub(crate) fn initialize_dsh_profiles(state: &AppState) -> Result<(), AppError> {
-    let providers = state
-        .db
-        .get_all_providers(&AppType::Dsh)?
+    let provider_rows = state.db.get_provider_rows(&AppType::Dsh)?;
+    let server_rows = state.db.get_mcp_server_rows()?;
+    let dsh_server_ids = state.db.mcp_server_ids_enabled_for(&AppType::Dsh)?;
+    let blocking = provider_rows.unreadable.iter().chain(
+        server_rows
+            .unreadable
+            .iter()
+            .filter(|entry| dsh_server_ids.contains(&entry.id)),
+    );
+    if let Some(entry) = blocking.into_iter().next() {
+        if crate::dsh_config::has_uninitialized_profiles()? {
+            return Err(AppError::Database(entry.error.clone()));
+        }
+        return Ok(());
+    }
+
+    let providers = provider_rows
+        .readable
         .into_iter()
         .filter(|(_, provider)| {
             provider
@@ -1178,9 +1200,8 @@ pub(crate) fn initialize_dsh_profiles(state: &AppState) -> Result<(), AppError> 
         })
         .map(|(id, provider)| (id, provider.settings_config))
         .collect();
-    let servers = state
-        .db
-        .get_all_mcp_servers()?
+    let servers = server_rows
+        .readable
         .into_iter()
         .filter(|(_, server)| server.apps.dsh)
         .map(|(id, server)| (id, server.server))
@@ -1225,8 +1246,8 @@ pub fn sync_current_to_live(state: &AppState) -> Result<(), AppError> {
                     None => continue,
                 };
 
-            let providers = state.db.get_all_providers(&app_type)?;
-            if let Some(provider) = providers.get(&current_id) {
+            let providers = state.db.get_provider_rows(&app_type)?;
+            if let Some(provider) = providers.get(&current_id)? {
                 super::sync_live_for_provider_respecting_takeover(state, &app_type, provider)?;
             }
             // Note: get_effective_current_provider already validates existence,
@@ -1579,11 +1600,12 @@ pub fn import_opencode_providers_from_live(state: &AppState) -> Result<usize, Ap
     }
 
     let mut imported = 0;
-    let existing = state.db.get_all_providers(&AppType::OpenCode)?;
+    // 只看 id、不解析 JSON：读不出来的行也算「已有」，导入不会按同一个 id 盖掉它（上游 get_provider_ids）。
+    let existing = state.db.get_provider_ids(&AppType::OpenCode)?;
 
     for (id, (settings_config, format)) in providers {
         // Skip if already exists in database
-        if existing.contains_key(&id) {
+        if existing.contains(&id) {
             log::debug!("OpenCode provider '{id}' already exists in database, skipping");
             continue;
         }
@@ -1647,7 +1669,7 @@ pub fn import_openclaw_providers_from_live(state: &AppState) -> Result<usize, Ap
     }
 
     let mut imported = 0;
-    let existing = state.db.get_all_providers(&AppType::OpenClaw)?;
+    let existing = state.db.get_provider_ids(&AppType::OpenClaw)?;
 
     for (id, config) in providers {
         // Validate: skip entries with empty id or no models
@@ -1661,7 +1683,7 @@ pub fn import_openclaw_providers_from_live(state: &AppState) -> Result<usize, Ap
         }
 
         // Skip if already exists in database
-        if existing.contains_key(&id) {
+        if existing.contains(&id) {
             log::debug!("OpenClaw provider '{id}' already exists in database, skipping");
             continue;
         }
@@ -1704,10 +1726,10 @@ pub fn import_hermes_providers_from_live(state: &AppState) -> Result<usize, AppE
         return Ok(0);
     }
 
-    let existing = state.db.get_all_providers(&AppType::Hermes)?;
+    let existing = state.db.get_provider_ids(&AppType::Hermes)?;
     let mut imported = 0;
     for (id, settings_config) in providers {
-        if existing.contains_key(&id) {
+        if existing.contains(&id) {
             continue;
         }
         let mut provider = Provider::with_id(id.clone(), id.clone(), settings_config, None);

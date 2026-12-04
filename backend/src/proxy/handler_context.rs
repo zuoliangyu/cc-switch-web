@@ -102,18 +102,41 @@ impl RequestContext {
             .await
             .map_err(|e| ProxyError::DatabaseError(e.to_string()))?;
 
-        // 从数据库读取整流器配置
-        let rectifier_config = state.db.get_rectifier_config().unwrap_or_default();
-        let optimizer_config = state.db.get_optimizer_config().unwrap_or_default();
-        let privacy_filter_config = state.db.get_privacy_filter_config().unwrap_or_default();
-
-        let current_provider_id = crate::mode::current::provider_for(
-            &state.db,
-            &app_type,
-            crate::mode::current::Purpose::InUse,
-        )
-        .map_err(|e| ProxyError::DatabaseError(e.to_string()))?
-        .unwrap_or_default();
+        // 整流器 / 优化器 / 隐私过滤配置、当前供应商与 Stack 模式下发往的那家在一次阻塞读里取齐，
+        // 不在异步工作线程上等 SQLite 锁（配置读经代理热路径读缓存，命中时不碰锁）。
+        let app = app_type.clone();
+        let check_stack = stack.is_none();
+        let (
+            rectifier_config,
+            optimizer_config,
+            privacy_filter_config,
+            current_provider_id,
+            stack_provider,
+        ) = state
+            .db
+            .run_blocking(move |db| {
+                let current_provider_id = crate::mode::current::provider_for(
+                    db,
+                    &app,
+                    crate::mode::current::Purpose::InUse,
+                )?
+                .unwrap_or_default();
+                // Stack 模式不做故障转移：只发往默认那家
+                let stack_provider = if check_stack && crate::mode::stack::stack_mode_now(&app) {
+                    Some(crate::mode::current::provider_in_use(db, &app)?)
+                } else {
+                    None
+                };
+                Ok((
+                    db.get_rectifier_config().unwrap_or_default(),
+                    db.get_optimizer_config().unwrap_or_default(),
+                    db.get_privacy_filter_config().unwrap_or_default(),
+                    current_provider_id,
+                    stack_provider,
+                ))
+            })
+            .await
+            .map_err(|e| ProxyError::DatabaseError(e.to_string()))?;
 
         // 从请求体提取模型名称
         let request_model = body
@@ -145,11 +168,9 @@ impl RequestContext {
                 target.original_model,
             )
         } else {
-            let providers = if crate::mode::stack::stack_mode_now(&app_type) {
+            let providers = if let Some(stack_provider) = stack_provider {
                 app_config.auto_failover_enabled = false;
-                vec![crate::mode::current::provider_in_use(&state.db, &app_type)
-                    .map_err(|e| ProxyError::DatabaseError(e.to_string()))?
-                    .ok_or(ProxyError::NoProvidersConfigured)?]
+                vec![stack_provider.ok_or(ProxyError::NoProvidersConfigured)?]
             } else {
                 state
                     .provider_router

@@ -2297,10 +2297,9 @@ async fn log_usage(
     let app_type = app_type.to_string();
     let model = model.to_string();
     let request_model = request_model.to_string();
-    let runtime = tokio::runtime::Handle::current();
     let write = tokio::task::spawn_blocking(move || {
         let logger = UsageLogger::new(&db);
-        let pricing_model_source = runtime.block_on(logger.resolve_pricing_config(&app_type));
+        let pricing_model_source = logger.resolve_pricing_config(&app_type);
         let pricing_model = if pricing_model_source == "request" {
             request_model.clone()
         } else {

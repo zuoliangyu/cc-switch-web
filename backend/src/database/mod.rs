@@ -28,6 +28,7 @@ mod cc_switch_migration;
 mod dao;
 #[cfg(test)]
 mod migration;
+mod read_cache;
 mod schema;
 
 #[cfg(test)]
@@ -43,7 +44,7 @@ use crate::error::AppError;
 use rusqlite::{hooks::Action, Connection};
 use serde::Serialize;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 // DAO 方法通过 impl Database 提供，无需额外导出
 
@@ -124,12 +125,16 @@ impl RecoverPoisoned for Option<crate::services::usage_stats::LogCountCache> {
 ///
 /// 使用 Mutex 包装 Connection 以支持在多线程环境中共享。
 /// rusqlite::Connection 本身不是 Sync 的，因此需要这层包装。
+/// 各字段都是 `Arc`，克隆出来的是同一个库（[`Database::run_blocking`] 靠它把读写挪到阻塞线程）。
+#[derive(Clone)]
 pub struct Database {
-    pub(crate) conn: Mutex<Connection>,
-    pub(crate) log_count_cache: Mutex<Option<crate::services::usage_stats::LogCountCache>>,
+    pub(crate) conn: Arc<Mutex<Connection>>,
+    /// 代理热路径读缓存，见 `read_cache` 模块；表变更由连接钩子按表失效
+    pub(crate) read_cache: Arc<read_cache::ProxyReadCache>,
+    pub(crate) log_count_cache: Arc<Mutex<Option<crate::services::usage_stats::LogCountCache>>>,
     /// 每个应用的路由版本号：路由、模式、Stack、故障转移开关变更时加一，见
     /// [`Database::route_revision`]。只在进程内有效，不落库。
-    pub(crate) route_revisions: [AtomicU64; AppType::ALL.len()],
+    pub(crate) route_revisions: Arc<[AtomicU64; AppType::ALL.len()]>,
 }
 
 fn route_revision_slot(app: &AppType) -> usize {
@@ -139,10 +144,44 @@ fn route_revision_slot(app: &AppType) -> usize {
         .expect("AppType::ALL lists every app")
 }
 
-fn register_db_change_hook(conn: &Connection) {
+fn register_db_change_hook(conn: &Connection, cache: Arc<read_cache::ProxyReadCache>) {
+    // DELETE without WHERE normally skips row hooks. Disable only that optimization
+    // for cached tables, including when a prepared DELETE statement is reused.
+    let ddl_cache = cache.clone();
+    let mut dropping_table = None;
+    conn.authorizer(Some(
+        move |context: rusqlite::hooks::AuthContext<'_>| match context.action {
+            rusqlite::hooks::AuthAction::DropTable { table_name }
+            | rusqlite::hooks::AuthAction::DropTempTable { table_name } => {
+                ddl_cache.invalidate_table(table_name);
+                dropping_table = Some(table_name.to_owned());
+                rusqlite::hooks::Authorization::Allow
+            }
+            // SQLite also authorizes DELETE as part of DROP TABLE. IGNORE there
+            // would silently skip the DROP and break table-rebuilding migrations.
+            rusqlite::hooks::AuthAction::Delete { table_name }
+                if dropping_table.as_deref() == Some(table_name) =>
+            {
+                dropping_table = None;
+                rusqlite::hooks::Authorization::Allow
+            }
+            rusqlite::hooks::AuthAction::Delete {
+                table_name:
+                    "settings"
+                    | "proxy_config"
+                    | "model_pricing"
+                    | "providers"
+                    | "provider_endpoints",
+            } => rusqlite::hooks::Authorization::Ignore,
+            _ => rusqlite::hooks::Authorization::Allow,
+        },
+    ));
+    let rollback_cache = cache.clone();
+    conn.rollback_hook(Some(move || rollback_cache.invalidate_all()));
     conn.update_hook(Some(
-        |action: Action, _database: &str, table: &str, _row_id: i64| match action {
+        move |action: Action, _database: &str, table: &str, _row_id: i64| match action {
             Action::SQLITE_INSERT | Action::SQLITE_UPDATE | Action::SQLITE_DELETE => {
+                cache.invalidate_table(table);
                 crate::services::webdav_auto_sync::notify_db_changed(table);
             }
             _ => {}
@@ -158,6 +197,57 @@ impl Database {
 
     pub(crate) fn advance_route_revision(&self, app: &AppType) {
         self.route_revisions[route_revision_slot(app)].fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// 主库连接的 PRAGMA：WAL、`synchronous = NORMAL`、5 秒忙等待。整库替换（导入 /
+    /// 恢复）之后重新设一次。
+    fn configure_connection(conn: &Connection) -> Result<(), AppError> {
+        conn.execute_batch(
+            "PRAGMA busy_timeout = 5000;
+            PRAGMA journal_mode = WAL;
+            PRAGMA synchronous = NORMAL;
+            PRAGMA temp_store = MEMORY;
+            PRAGMA cache_size = -16000;",
+        )
+        .map_err(|e| AppError::Database(format!("Configure SQLite connection: {e}")))
+    }
+
+    fn from_connection(conn: Connection) -> Self {
+        let read_cache = Arc::new(read_cache::ProxyReadCache::default());
+        register_db_change_hook(&conn, read_cache.clone());
+        Self {
+            conn: Arc::new(Mutex::new(conn)),
+            read_cache,
+            log_count_cache: Arc::new(Mutex::new(None)),
+            route_revisions: Arc::default(),
+        }
+    }
+
+    /// Run synchronous SQLite/file work away from async executor workers.
+    ///
+    /// 没有 Tokio 运行时（启动早期经 `futures::executor::block_on` 调用 async DAO）时就地执行。
+    pub(crate) async fn run_blocking<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Database) -> Result<T, AppError> + Send + 'static,
+    ) -> Result<T, AppError> {
+        let db = self.clone();
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime) => runtime
+                .spawn_blocking(move || work(&db))
+                .await
+                .map_err(|e| AppError::Database(format!("Database worker failed: {e}")))?,
+            Err(_) => work(&db),
+        }
+    }
+
+    /// 停止代理写入之后、进程退出之前调用：把 WAL 写回主库并截断 `-wal`。
+    pub fn checkpoint_wal(&self) -> Result<(), AppError> {
+        let conn = lock_conn!(self.conn);
+        let busy: i64 = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
+        if busy != 0 {
+            return Err(AppError::Database("WAL checkpoint is busy".into()));
+        }
+        Ok(())
     }
 
     /// 初始化数据库连接并创建表
@@ -198,13 +288,9 @@ impl Database {
             conn.execute("PRAGMA auto_vacuum = INCREMENTAL;", [])
                 .map_err(|e| AppError::Database(e.to_string()))?;
         }
-        register_db_change_hook(&conn);
+        Self::configure_connection(&conn)?;
 
-        let db = Self {
-            conn: Mutex::new(conn),
-            log_count_cache: Mutex::new(None),
-            route_revisions: Default::default(),
-        };
+        let db = Self::from_connection(conn);
         db.create_tables()?;
 
         // Pre-migration backup: only when upgrading from an existing database
@@ -248,13 +334,9 @@ impl Database {
             .map_err(|e| AppError::Database(e.to_string()))?;
         conn.execute("PRAGMA auto_vacuum = INCREMENTAL;", [])
             .map_err(|e| AppError::Database(e.to_string()))?;
-        register_db_change_hook(&conn);
+        Self::configure_connection(&conn)?;
 
-        let db = Self {
-            conn: Mutex::new(conn),
-            log_count_cache: Mutex::new(None),
-            route_revisions: Default::default(),
-        };
+        let db = Self::from_connection(conn);
         db.create_tables()?;
         db.ensure_model_pricing_seeded()?;
 
@@ -363,7 +445,7 @@ mod permission_tests {
     #[serial]
     fn database_init_restricts_db_file_to_0600_on_unix() {
         let _home = TempUserHome::new();
-        let _db = Database::init().expect("Database::init");
+        let db = Database::init().expect("Database::init");
         let db_path = crate::config::get_app_config_dir().join("cc-switch.db");
         let mode = std::fs::metadata(&db_path)
             .expect("db metadata")
@@ -374,5 +456,16 @@ mod permission_tests {
             mode, 0o600,
             "cc-switch.db contains credentials and must be 0600 on Unix, got {mode:o}"
         );
+        // WAL 侧车文件里同样是库内容，SQLite 按主库文件的权限创建
+        db.set_setting("permission_probe", "1").expect("write");
+        for sidecar in ["cc-switch.db-wal", "cc-switch.db-shm"] {
+            let path = db_path.with_file_name(sidecar);
+            let mode = std::fs::metadata(&path)
+                .unwrap_or_else(|e| panic!("{sidecar} metadata: {e}"))
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600, "{sidecar} must be 0600 on Unix, got {mode:o}");
+        }
     }
 }

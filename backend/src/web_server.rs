@@ -6428,6 +6428,11 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
                     crate::services::provider::claude_direct::finish_tombstones_before_exit,
                 )
                 .await;
+                // 代理已停、客户端已撤回：把 WAL 写回主库并截断 `-wal`，退出后数据目录里
+                // 只剩 `cc-switch.db` 一个完整的文件（复制数据卷 / 目录时不会漏掉未检查点的数据）。
+                if let Err(error) = app_state.db.run_blocking(|db| db.checkpoint_wal()).await {
+                    log::warn!("退出时 WAL checkpoint 失败: {error}");
+                }
                 return result.map_err(|e| format!("server error: {e}"));
             }
             Err(error) => {

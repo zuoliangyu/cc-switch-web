@@ -6,7 +6,7 @@ use crate::app_config::AppType;
 use crate::database::Database;
 use crate::error::AppError;
 use crate::services::sql_helpers::{INPUT_TOKEN_SEMANTICS_FRESH, INPUT_TOKEN_SEMANTICS_TOTAL};
-use crate::services::usage_stats::{find_model_pricing_row, is_placeholder_pricing_model};
+use crate::services::usage_stats::is_placeholder_pricing_model;
 use rusqlite::OptionalExtension;
 use rust_decimal::Decimal;
 use sha2::{Digest, Sha256};
@@ -316,22 +316,15 @@ impl<'a> UsageLogger<'a> {
         self.log_request(&log)
     }
 
-    /// 获取模型定价
+    /// 获取模型定价（经代理热路径读缓存，见 `Database::cached_model_pricing`）
     pub fn get_model_pricing(&self, model_id: &str) -> Result<Option<ModelPricing>, AppError> {
-        let conn = crate::database::lock_conn!(self.db.conn);
-        let row = find_model_pricing_row(&conn, model_id)?;
-        match row {
-            Some((input, output, cache_read, cache_creation)) => {
-                ModelPricing::from_strings(&input, &output, &cache_read, &cache_creation)
-                    .map(Some)
-                    .map_err(|e| AppError::Database(format!("解析定价数据失败: {e}")))
-            }
-            None => Ok(None),
-        }
+        self.db.cached_model_pricing(model_id)
     }
 
     /// 只读取应用级计费模型来源；旧供应商倍率和来源字段仅保留兼容。
-    pub async fn resolve_pricing_config(&self, app_type: &str) -> String {
+    ///
+    /// 同步读（带缓存）：用量写入本来就在阻塞线程上，不再嵌套一层阻塞任务。
+    pub fn resolve_pricing_config(&self, app_type: &str) -> String {
         // Claude Desktop 网关没有独立的全局计费配置（proxy_config 不含
         // claude-desktop 行），继承 claude 的设置。
         let app_type = match app_type.parse::<AppType>() {
@@ -340,7 +333,7 @@ impl<'a> UsageLogger<'a> {
             // 不认识的应用没有 proxy_config 行，和查不到行一样按返回模型计费。
             Err(_) => return "response".to_string(),
         };
-        match self.db.get_pricing_model_source(&app_type).await {
+        match self.db.get_pricing_model_source_sync(&app_type) {
             Ok(source) if matches!(source.as_str(), "request" | "response") => source,
             _ => "response".to_string(),
         }

@@ -63,7 +63,11 @@ impl ProviderRouter {
         if auto_failover_enabled {
             // 故障转移开启：仅按队列顺序依次尝试（P1 → P2 → ...）
             // 使用 DAO 返回的排序结果，确保和前端展示一致；只加载队列内的供应商
-            let queued = self.db.get_failover_providers(app_type)?;
+            let app = app_type.clone();
+            let queued = self
+                .db
+                .run_blocking(move |db| db.get_failover_providers(&app))
+                .await?;
 
             total_providers = queued.len();
 
@@ -80,20 +84,28 @@ impl ProviderRouter {
             }
         } else {
             // 故障转移关闭：仅使用当前供应商，跳过熔断器检查
-            let current_id = crate::mode::current::provider_for(
-                &self.db,
-                app_type,
-                crate::mode::current::Purpose::InUse,
-            )
-            .ok()
-            .flatten()
-            .or_else(|| self.db.get_current_provider(app_type).ok().flatten());
+            let app = app_type.clone();
+            let current = self
+                .db
+                .run_blocking(move |db| {
+                    let current_id = crate::mode::current::provider_for(
+                        db,
+                        &app,
+                        crate::mode::current::Purpose::InUse,
+                    )
+                    .ok()
+                    .flatten()
+                    .or_else(|| db.get_current_provider(&app).ok().flatten());
+                    match current_id {
+                        Some(current_id) => db.get_provider_by_id(&current_id, &app),
+                        None => Ok(None),
+                    }
+                })
+                .await?;
 
-            if let Some(current_id) = current_id {
-                if let Some(current) = self.db.get_provider_by_id(&current_id, app_type)? {
-                    total_providers = 1;
-                    result.push(current);
-                }
+            if let Some(current) = current {
+                total_providers = 1;
+                result.push(current);
             }
         }
 

@@ -601,4 +601,44 @@ mod tests {
             source_modified
         );
     }
+
+    /// 桌面端主库（上游 4e10bd85 起）是 WAL，页大小也可能和 Web 主库不同：手动迁移经暂存库
+    /// 替换进 WAL 的 Web 主库，先前缓存的「没有这家」随之失效，主库仍是 WAL、页大小不变。
+    #[test]
+    #[serial]
+    fn manual_migration_from_a_wal_desktop_database_with_another_page_size() {
+        use crate::app_config::AppType;
+        let home = tempdir().unwrap();
+        let _home = TestHome::set(home.path());
+        let source_db = create_source_database(home.path(), SCHEMA_VERSION, "source");
+        Connection::open(&source_db)
+            .unwrap()
+            .execute_batch("PRAGMA page_size = 8192; VACUUM; PRAGMA journal_mode = WAL;")
+            .unwrap();
+        fs::create_dir_all(home.path().join(".cc-switch-web")).unwrap();
+        let db = Database::init().unwrap();
+        assert!(db
+            .get_provider_by_id("source-provider", &AppType::Claude)
+            .unwrap()
+            .is_none());
+
+        db.migrate_from_cc_switch().unwrap();
+
+        assert_eq!(
+            db.get_provider_by_id("source-provider", &AppType::Claude)
+                .unwrap()
+                .unwrap()
+                .name,
+            "source"
+        );
+        let conn = db.conn.lock().unwrap();
+        let mode: String = conn
+            .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(mode, "wal");
+        let page_size: i64 = conn
+            .query_row("PRAGMA page_size", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(page_size, 4096);
+    }
 }

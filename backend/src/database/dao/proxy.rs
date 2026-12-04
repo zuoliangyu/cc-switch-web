@@ -53,7 +53,8 @@ impl Database {
     ///
     /// 从 claude 行读取（三行镜像一致）
     pub async fn get_global_proxy_config(&self) -> Result<GlobalProxyConfig, AppError> {
-        self.get_global_proxy_config_sync()
+        self.run_blocking(move |db| db.get_global_proxy_config_sync())
+            .await
     }
 
     pub(crate) fn get_global_proxy_config_sync(&self) -> Result<GlobalProxyConfig, AppError> {
@@ -97,6 +98,11 @@ impl Database {
         &self,
         config: GlobalProxyConfig,
     ) -> Result<(), AppError> {
+        self.run_blocking(move |db| db.update_global_proxy_config_sync(config))
+            .await
+    }
+
+    fn update_global_proxy_config_sync(&self, config: GlobalProxyConfig) -> Result<(), AppError> {
         let conn = lock_conn!(self.conn);
 
         conn.execute(
@@ -130,6 +136,27 @@ impl Database {
 
     /// 获取计费模式来源
     pub async fn get_pricing_model_source(&self, app_type: &AppType) -> Result<String, AppError> {
+        if let Some(value) = self.read_cache.pricing_source.get(app_type.as_str()) {
+            return Ok(value);
+        }
+        let app_type = app_type.clone();
+        self.run_blocking(move |db| db.get_pricing_model_source_sync(&app_type))
+            .await
+    }
+
+    /// Already-blocking usage workers use this directly, avoiding nested worker waits.
+    pub(crate) fn get_pricing_model_source_sync(
+        &self,
+        app_type: &AppType,
+    ) -> Result<String, AppError> {
+        self.read_cache
+            .pricing_source
+            .get_or_load(app_type.as_str(), || {
+                self.load_pricing_model_source(app_type)
+            })
+    }
+
+    fn load_pricing_model_source(&self, app_type: &AppType) -> Result<String, AppError> {
         let result = {
             let conn = lock_conn!(self.conn);
             conn.query_row(
@@ -151,6 +178,17 @@ impl Database {
 
     /// 设置计费模式来源
     pub async fn set_pricing_model_source(
+        &self,
+        app_type: &AppType,
+        value: &str,
+    ) -> Result<(), AppError> {
+        let app_type = app_type.clone();
+        let value = value.to_owned();
+        self.run_blocking(move |db| db.set_pricing_model_source_sync(&app_type, &value))
+            .await
+    }
+
+    fn set_pricing_model_source_sync(
         &self,
         app_type: &AppType,
         value: &str,
@@ -182,6 +220,22 @@ impl Database {
 
     /// 获取应用级代理配置
     pub async fn get_proxy_config_for_app(
+        &self,
+        app_type: &AppType,
+    ) -> Result<AppProxyConfig, AppError> {
+        if let Some(value) = self.read_cache.proxy.get(app_type.as_str()) {
+            return Ok(value);
+        }
+        let app_type = app_type.clone();
+        self.run_blocking(move |db| {
+            db.read_cache.proxy.get_or_load(app_type.as_str(), || {
+                db.get_proxy_config_for_app_sync(&app_type)
+            })
+        })
+        .await
+    }
+
+    fn get_proxy_config_for_app_sync(
         &self,
         app_type: &AppType,
     ) -> Result<AppProxyConfig, AppError> {
@@ -243,6 +297,11 @@ impl Database {
         &self,
         config: AppProxyConfig,
     ) -> Result<(), AppError> {
+        self.run_blocking(move |db| db.update_proxy_config_for_app_sync(config))
+            .await
+    }
+
+    fn update_proxy_config_for_app_sync(&self, config: AppProxyConfig) -> Result<(), AppError> {
         let conn = lock_conn!(self.conn);
         let previous_failover = conn
             .query_row(
@@ -401,6 +460,17 @@ impl Database {
         provider_id: &str,
         app_type: &AppType,
     ) -> Result<ProviderHealth, AppError> {
+        let provider_id = provider_id.to_owned();
+        let app_type = app_type.clone();
+        self.run_blocking(move |db| db.get_provider_health_sync(&provider_id, &app_type))
+            .await
+    }
+
+    fn get_provider_health_sync(
+        &self,
+        provider_id: &str,
+        app_type: &AppType,
+    ) -> Result<ProviderHealth, AppError> {
         let result = {
             let conn = lock_conn!(self.conn);
 
@@ -469,6 +539,28 @@ impl Database {
         error_msg: Option<String>,
         failure_threshold: u32,
     ) -> Result<(), AppError> {
+        let provider_id = provider_id.to_owned();
+        let app_type = app_type.clone();
+        self.run_blocking(move |db| {
+            db.update_provider_health_with_threshold_sync(
+                &provider_id,
+                &app_type,
+                success,
+                error_msg,
+                failure_threshold,
+            )
+        })
+        .await
+    }
+
+    fn update_provider_health_with_threshold_sync(
+        &self,
+        provider_id: &str,
+        app_type: &AppType,
+        success: bool,
+        error_msg: Option<String>,
+        failure_threshold: u32,
+    ) -> Result<(), AppError> {
         let conn = lock_conn!(self.conn);
 
         let now = chrono::Utc::now().to_rfc3339();
@@ -527,6 +619,12 @@ impl Database {
 
     /// 清空指定应用的健康状态（关闭单个代理时使用）
     pub async fn clear_provider_health_for_app(&self, app_type: &AppType) -> Result<(), AppError> {
+        let app_type = app_type.clone();
+        self.run_blocking(move |db| db.clear_provider_health_for_app_sync(&app_type))
+            .await
+    }
+
+    fn clear_provider_health_for_app_sync(&self, app_type: &AppType) -> Result<(), AppError> {
         let conn = lock_conn!(self.conn);
 
         conn.execute(
@@ -559,6 +657,13 @@ impl Database {
         app_type: &AppType,
         config_json: &str,
     ) -> Result<(), AppError> {
+        let app_type = app_type.clone();
+        let config_json = config_json.to_owned();
+        self.run_blocking(move |db| db.save_live_backup_sync(&app_type, &config_json))
+            .await
+    }
+
+    fn save_live_backup_sync(&self, app_type: &AppType, config_json: &str) -> Result<(), AppError> {
         let conn = lock_conn!(self.conn);
         let now = chrono::Utc::now().to_rfc3339();
 
@@ -578,6 +683,12 @@ impl Database {
         &self,
         app_type: &AppType,
     ) -> Result<Option<LiveBackup>, AppError> {
+        let app_type = app_type.clone();
+        self.run_blocking(move |db| db.get_live_backup_sync(&app_type))
+            .await
+    }
+
+    fn get_live_backup_sync(&self, app_type: &AppType) -> Result<Option<LiveBackup>, AppError> {
         let conn = lock_conn!(self.conn);
 
         let result = conn.query_row(
@@ -601,6 +712,12 @@ impl Database {
 
     /// 删除 Live 配置备份
     pub async fn delete_live_backup(&self, app_type: &AppType) -> Result<(), AppError> {
+        let app_type = app_type.clone();
+        self.run_blocking(move |db| db.delete_live_backup_sync(&app_type))
+            .await
+    }
+
+    fn delete_live_backup_sync(&self, app_type: &AppType) -> Result<(), AppError> {
         let conn = lock_conn!(self.conn);
 
         conn.execute(

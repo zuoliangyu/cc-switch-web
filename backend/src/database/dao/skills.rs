@@ -313,8 +313,9 @@ mod tests {
         Database::apply_schema_migrations_on_conn(&conn).expect("apply migrations");
 
         let db = Database {
-            log_count_cache: std::sync::Mutex::new(None),
-            conn: Mutex::new(conn),
+            log_count_cache: std::sync::Arc::new(Mutex::new(None)),
+            conn: std::sync::Arc::new(Mutex::new(conn)),
+            read_cache: Default::default(),
             route_revisions: Default::default(),
         };
 

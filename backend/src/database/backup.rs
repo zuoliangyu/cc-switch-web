@@ -174,6 +174,30 @@ pub struct BackupEntry {
 }
 
 impl Database {
+    fn replace_from_staging(
+        &self,
+        source: &Connection,
+        destination: &mut Connection,
+        context: &str,
+    ) -> Result<(), AppError> {
+        let page_size: i64 = destination.query_row("PRAGMA page_size", [], |row| row.get(0))?;
+        let source_page_size: i64 = source.query_row("PRAGMA page_size", [], |row| row.get(0))?;
+        if source_page_size != page_size {
+            // Rebuild the disposable staging DB, never disable WAL on the live DB.
+            source.execute_batch(&format!(
+                "PRAGMA journal_mode = DELETE; PRAGMA page_size = {page_size}; VACUUM;"
+            ))?;
+        }
+        let result = {
+            let backup =
+                Backup::new(source, destination).map_err(|e| AppError::Database(e.to_string()))?;
+            Self::complete_backup(&backup, context)
+        };
+        self.read_cache.invalidate_all();
+        result?;
+        Self::configure_connection(destination)
+    }
+
     /// 导出为 SQLite 兼容的 SQL 文本（内存字符串，完整导出）
     pub fn export_sql_string(&self) -> Result<String, AppError> {
         let snapshot = self.snapshot_to_memory()?;
@@ -227,9 +251,8 @@ impl Database {
             let mut main_conn = lock_conn!(self.conn);
             let backup_path =
                 Self::backup_database_file_from_conn(&backup_file_guard, &main_conn, &[])?;
-            let backup = Backup::new(snapshot, &mut main_conn)
-                .map_err(|e| AppError::Database(e.to_string()))?;
-            Self::complete_backup(&backup, "替换主数据库")?;
+            // 与导入 / 恢复一样经暂存库替换：页大小对齐、清读缓存、重设连接 PRAGMA
+            self.replace_from_staging(snapshot, &mut main_conn, "替换主数据库")?;
             backup_path
         };
 
@@ -368,9 +391,7 @@ impl Database {
             if !preserve_tables.is_empty() {
                 Self::restore_tables(&main_conn, &temp_conn, preserve_tables)?;
             }
-            let backup = Backup::new(&temp_conn, &mut main_conn)
-                .map_err(|e| AppError::Database(e.to_string()))?;
-            Self::complete_backup(&backup, "替换主数据库")?;
+            self.replace_from_staging(&temp_conn, &mut main_conn, "替换主数据库")?;
             backup_path
         };
 
@@ -678,6 +699,13 @@ impl Database {
             .map_err(|e| AppError::Database(e.to_string()))?;
         Self::complete_backup(&backup, "创建数据库安全备份")?;
         drop(backup);
+        // 主库是 WAL，Backup 会把文件头的 WAL 标记一并复制过来。备份文件改回 rollback
+        // journal：单个 `.db` 就是完整的库，只读打开、改名、下载都不会在旁边留下 `-wal` / `-shm`。
+        dest_conn
+            .query_row("PRAGMA journal_mode = DELETE", [], |row| {
+                row.get::<_, String>(0)
+            })
+            .map_err(|e| AppError::Database(format!("设置数据库安全备份日志模式失败: {e}")))?;
         Self::validate_sqlite_integrity(&dest_conn)?;
         dest_conn
             .close()
@@ -1331,9 +1359,7 @@ impl Database {
                 &[backup_path.as_path()],
             )?;
             before_replace(safety_backup.as_deref())?;
-            let backup = Backup::new(&staging_conn, &mut main_conn)
-                .map_err(|e| AppError::Database(e.to_string()))?;
-            Self::complete_backup(&backup, "恢复主数据库")?;
+            self.replace_from_staging(&staging_conn, &mut main_conn, "恢复主数据库")?;
             safety_backup
         };
         let safety_id = safety_backup

@@ -11,6 +11,10 @@ import { cn } from "@/lib/utils";
 import type { ManagedAuthStatus } from "@/lib/api/auth";
 import { DSH_ACCOUNT_STATUS_KEY } from "@/components/providers/DshAccount";
 import {
+  WORKBUDDY_QUOTA_KEY,
+  markWorkBuddyQuotaForceRefresh,
+} from "@/components/providers/workbuddyQuota";
+import {
   agyAuthStatusQuery,
   markCodebuddyQuotaForceRefresh,
 } from "@/lib/query/subscription";
@@ -29,6 +33,7 @@ const QUOTA_SERVICES = new Set([
 function isAccountQuotaQuery({ queryKey }: Query): boolean {
   const [service, kind] = queryKey;
   if (service === DSH_ACCOUNT_STATUS_KEY[0]) return true;
+  if (service === WORKBUDDY_QUOTA_KEY[0]) return true;
   return (
     typeof service === "string" &&
     QUOTA_SERVICES.has(service) &&
@@ -82,8 +87,9 @@ export function RefreshAllQuotaButton() {
       disabled={fetching}
       className="hover:bg-black/5 dark:hover:bg-white/5"
       onClick={() => {
-        // CodeBuddy 额度后端缓存 5 分钟：全部刷新时让下一次查询跳过缓存
+        // CodeBuddy / WorkBuddy 额度后端缓存 5 分钟：全部刷新时让下一次查询跳过缓存
         markCodebuddyQuotaForceRefresh();
+        markWorkBuddyQuotaForceRefresh();
         void Promise.all(
           queryClient
             .getQueryCache()

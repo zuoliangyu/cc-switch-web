@@ -188,7 +188,7 @@ describe("useProviderActions", () => {
   });
 
   // 上游 ce30437e：按共存式能力判断「已添加到配置」，Hermes、Kimi 设默认仍算切换
-  it.each(["opencode", "mcode", "dsh", "copilot"] as const)(
+  it.each(["opencode", "mcode", "dsh", "copilot", "codebuddy"] as const)(
     "says added to config when adding a %s provider",
     async (app) => {
       switchProviderMutateAsync.mockResolvedValueOnce(undefined);

@@ -206,9 +206,7 @@ fn write_entry(
     entry: Option<Value>,
     create_only: bool,
 ) -> Result<(), AppError> {
-    let _guard = MODELS_LOCK
-        .lock()
-        .map_err(|_| AppError::Message("CodeBuddy models.json lock poisoned".into()))?;
+    let _guard = crate::sync_utils::lock_file_operation(&MODELS_LOCK);
     let mut document = read_document(path)?;
     let mut desired = document.value().clone();
     let mut models = models_of(&desired)?;

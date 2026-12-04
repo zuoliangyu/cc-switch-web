@@ -74,6 +74,7 @@ export const MCP_LINK_APPS: readonly AppId[] = [
   "copilot",
   "workbuddy",
   "zcode",
+  "codebuddy",
 ];
 
 /**

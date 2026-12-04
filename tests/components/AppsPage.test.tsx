@@ -44,7 +44,10 @@ const mocks = vi.hoisted(() => ({
   success: vi.fn(),
   warning: vi.fn(),
   error: vi.fn(),
-  settings: {} as { visibleApps?: undefined; appOrder?: string[] },
+  settings: {} as {
+    visibleApps?: Record<string, boolean>;
+    appOrder?: string[];
+  },
   updateSettings: vi.fn(),
   autoSaveSettings: vi.fn(async () => null),
   dragEndHandlers: [] as ((event: DragEndEvent) => void)[],
@@ -56,6 +59,10 @@ const mocks = vi.hoisted(() => ({
     exists: true,
     path: "/home/me/.zcode",
   })),
+  getCodebuddyConfigStatus: vi.fn(async () => ({
+    exists: false,
+    path: "/home/me/.codebuddy",
+  })),
 }));
 
 vi.mock("@/lib/api", () => ({ settingsApi: mocks }));
@@ -63,6 +70,7 @@ vi.mock("@/lib/api/providers", () => ({
   providersApi: {
     getWorkBuddyConfigStatus: mocks.getWorkBuddyConfigStatus,
     getZCodeConfigStatus: mocks.getZCodeConfigStatus,
+    getCodebuddyConfigStatus: mocks.getCodebuddyConfigStatus,
   },
 }));
 vi.mock("@/lib/api/claudeDesktop", () => ({
@@ -2018,6 +2026,46 @@ describe("AppsPage concurrent CLI upgrades", () => {
       expect.anything(),
     );
   });
+  // 上游 e6fd4acc（「下一行是 ZCode」那句按 Web 改：不断言 CodeBuddy 后面是什么）
+  it("lists CodeBuddy after WorkBuddy, like the sidebar, and upgrades it on its own", async () => {
+    outdated.add("codebuddy");
+    const view = await renderApps();
+    const names = Array.from(
+      view.container.querySelectorAll("[data-tool-row]"),
+      (row) => row.textContent ?? "",
+    );
+    const codebuddy = names.findIndex((name) => name.includes("CodeBuddy"));
+    expect(names[codebuddy - 1]).toContain("WorkBuddy");
+    expect(card("CodeBuddy").getByText("1.0.0")).toBeInTheDocument();
+
+    fireEvent.click(updateButton("CodeBuddy"));
+    await waitFor(() => expect(isReady("CodeBuddy")).toBe(true));
+    expect(mocks.probeToolInstallations).toHaveBeenCalledWith(["codebuddy"]);
+    expect(
+      mocks.runToolLifecycleAction.mock.calls.map(([tools]) => tools),
+    ).toEqual([["codebuddy"]]);
+  });
+
+  it("offers to install CodeBuddy when it is missing", async () => {
+    missing.add("codebuddy");
+    await renderApps();
+    expect(
+      card("CodeBuddy").queryByRole("button", {
+        name: "appsPage.rowMoreActions",
+      }),
+    ).toBeNull();
+    fireEvent.click(
+      card("CodeBuddy").getByRole("button", {
+        name: "settings.toolInstall",
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        mocks.runToolLifecycleAction.mock.calls.map(([tools]) => tools),
+      ).toEqual([["codebuddy"]]),
+    );
+  });
+
   it("withholds the upgrade when the new version needs a newer Node and leaves it out of update all", async () => {
     const defaultVersions =
       mocks.getManagedToolVersions.getMockImplementation()!;
@@ -2434,5 +2482,59 @@ describe("AppsPage visibility column", () => {
             button.getAttribute("aria-label") !== "appsPage.dragHandle",
         ),
     ).toEqual([within(row).getByRole("button", { name: "ZCode" })]);
+  });
+
+  // 用户 2026-12-03 定下：CodeBuddy 行（命令行工具）另写一句接入状态，看服务端上的配置文件
+  it("shows whether CodeBuddy is connected under its tool row", async () => {
+    vi.resetModules();
+    await renderApps();
+    expect(
+      await card("CodeBuddy").findByText("appsPage.configStatus"),
+    ).toBeInTheDocument();
+    expect(mocks.getCodebuddyConfigStatus).toHaveBeenCalled();
+    expect(
+      card("CodeBuddy").getByRole("button", { name: "CodeBuddy" }),
+    ).toBeInTheDocument();
+  });
+
+  // 上游 e6fd4acc
+  it("hides CodeBuddy from the sidebar with its own switch", async () => {
+    vi.resetModules();
+    mocks.updateSettings.mockReset();
+    mocks.autoSaveSettings.mockReset().mockResolvedValue(null);
+    await renderApps();
+    const toggle = card("CodeBuddy").getByRole("switch", {
+      name: /appsPage\.showInSidebar/,
+    });
+    expect(toggle).toBeChecked();
+    fireEvent.click(toggle);
+    expect(mocks.updateSettings).toHaveBeenCalledWith({
+      visibleApps: expect.objectContaining({ codebuddy: false, kimi: true }),
+    });
+    expect(mocks.autoSaveSettings).toHaveBeenCalledWith({
+      visibleApps: expect.objectContaining({ codebuddy: false }),
+    });
+  });
+
+  it("keeps CodeBuddy on when it is the last visible app", async () => {
+    vi.resetModules();
+    mocks.updateSettings.mockReset();
+    mocks.settings = {
+      visibleApps: Object.fromEntries(
+        APP_IDS.filter((app) => app !== "codebuddy").map((app) => [app, false]),
+      ),
+    };
+    try {
+      await renderApps();
+      const toggle = card("CodeBuddy").getByRole("switch", {
+        name: /appsPage\.showInSidebar/,
+      });
+      expect(toggle).toBeChecked();
+      expect(toggle).toBeDisabled();
+      fireEvent.click(toggle);
+      expect(mocks.updateSettings).not.toHaveBeenCalled();
+    } finally {
+      mocks.settings = {};
+    }
   });
 });

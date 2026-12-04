@@ -315,6 +315,11 @@ export const providersApi = {
   async getZCodeConfigStatus(): Promise<{ exists: boolean; path: string }> {
     return await invoke("get_zcode_config_status");
   },
+
+  /** 「应用」页 CodeBuddy 行的接入状态：服务端这台机器上有没有 CodeBuddy 的 models.json / settings.json。 */
+  async getCodebuddyConfigStatus(): Promise<{ exists: boolean; path: string }> {
+    return await invoke("get_codebuddy_config_status");
+  },
 };
 
 /** WorkBuddy models.json 里的一个模型 id 及归属（CC Switch 供应商 id；null 是用户自己加的）。 */

@@ -425,7 +425,6 @@ describe("UsageDashboard", () => {
     ).not.toBeInTheDocument();
   });
 
-  // Web 没有 WorkBuddy / CodeBuddy（随 K 批），上游用例里它们的位置换成 Copilot CLI
   const onlyVisibleApps = (...shown: AppId[]): VisibleApps =>
     Object.fromEntries(
       APP_IDS.map((id) => [id, shown.includes(id)]),
@@ -448,7 +447,8 @@ describe("UsageDashboard", () => {
         "opencode",
         "agy",
         "omp",
-        "copilot",
+        "workbuddy",
+        "codebuddy",
       ),
     });
     renderDashboard();
@@ -466,13 +466,14 @@ describe("UsageDashboard", () => {
         "OpenCode",
         "Antigravity",
         "Oh My Pi",
-        "Copilot CLI",
+        "WorkBuddy",
+        "CodeBuddy",
       ]),
     );
   });
 
   it("follows the app order dragged on the Apps page", async () => {
-    const moved = new Set(["agy", "copilot", "claude"]);
+    const moved = new Set(["agy", "workbuddy", "codebuddy", "claude"]);
     setSettings({
       visibleApps: onlyVisibleApps(
         "claude",
@@ -481,12 +482,14 @@ describe("UsageDashboard", () => {
         "opencode",
         "agy",
         "omp",
-        "copilot",
+        "workbuddy",
+        "codebuddy",
       ),
       appOrder: [
         "future-app",
         "agy",
-        "copilot",
+        "workbuddy",
+        "codebuddy",
         ...APP_IDS.filter((app) => !moved.has(app)),
         "claude",
       ],
@@ -497,7 +500,8 @@ describe("UsageDashboard", () => {
     await waitFor(() =>
       expect(appFilterNames()).toEqual([
         "Antigravity",
-        "Copilot CLI",
+        "WorkBuddy",
+        "CodeBuddy",
         "Codex",
         "Grok Build",
         "OpenCode",

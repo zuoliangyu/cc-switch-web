@@ -583,6 +583,12 @@ export const parseDeepLinkUrl = (urlString: string): DeepLinkImportRequest => {
   switch (request.resource) {
     case "provider": {
       if (!appRaw) throw new Error("provider deeplink 缺少 app 参数");
+      // 上游 e6fd4acc：CodeBuddy 的模型只在 CodeBuddy 页面添加，供应商链接不收
+      if (appRaw === "codebuddy") {
+        throw new Error(
+          "CodeBuddy 的模型请在 CodeBuddy 页面添加，不能从链接导入",
+        );
+      }
       request.app = ensureLinkApp(appRaw, PROVIDER_LINK_APPS, "app");
       if (!request.name) throw new Error("provider deeplink 缺少 name 参数");
       // 远程配置没有实现。在解析阶段就拒绝，用户当场看到原因，而不是确认导入之后才失败

@@ -223,6 +223,12 @@ export function AppsPage({ onOpenAppConfig }: AppsPageProps = {}) {
     queryFn: () => providersApi.getZCodeConfigStatus(),
     staleTime: 30_000,
   });
+  // CodeBuddy 是命令行工具（照常探版本、安装、升级），另在行下写一句是否已接入（看服务端上的配置文件）
+  const { data: codebuddyStatus } = useQuery({
+    queryKey: ["config-status", "codebuddy"],
+    queryFn: () => providersApi.getCodebuddyConfigStatus(),
+    staleTime: 30_000,
+  });
 
   // 按「已安装 / 未安装」分两组。Claude Desktop 探不到是否安装，按有没有接入 CC Switch 分。
   // 首次探测还没出结果时不分组，免得各行探完一个跳一个；之后重新检查时沿用上次结果，位置不动。
@@ -459,6 +465,20 @@ export function AppsPage({ onOpenAppConfig }: AppsPageProps = {}) {
           }))
         }
         visibility={visibilitySwitch(TOOL_APP_IDS[row.tool])}
+        status={
+          TOOL_APP_IDS[row.tool] === "codebuddy" && codebuddyStatus ? (
+            <p className="flex items-center gap-1 text-xs text-muted-foreground">
+              {t("appsPage.configStatus", {
+                status: codebuddyStatus.exists
+                  ? t("appsPage.desktopConnected")
+                  : t("appsPage.desktopNotConnected"),
+              })}
+              <HelpTip title={APP_DISPLAY_NAME.codebuddy} align="start">
+                {t("appsPage.codebuddyHelp")}
+              </HelpTip>
+            </p>
+          ) : undefined
+        }
       />
     );
 
@@ -815,6 +835,7 @@ function ToolRow({
   expanded,
   onToggleExpanded,
   visibility,
+  status,
 }: {
   tool: ToolName;
   tools: ReturnType<typeof useToolManagement>;
@@ -823,6 +844,8 @@ function ToolRow({
   expanded: boolean;
   onToggleExpanded: () => void;
   visibility: React.ReactNode;
+  /** 行下的接入状态（目前只有 CodeBuddy：看服务端上的配置文件） */
+  status?: React.ReactNode;
 }) {
   const { t } = useTranslation();
   const info = tools.toolVersionByName.get(tool);
@@ -1048,8 +1071,14 @@ function ToolRow({
     ) : null;
 
   const footer =
-    wslControls || errorLine || nodeLine || desktopLine || conflictList ? (
+    status ||
+    wslControls ||
+    errorLine ||
+    nodeLine ||
+    desktopLine ||
+    conflictList ? (
       <div className="space-y-2">
+        {status}
         {errorLine}
         {nodeLine}
         {desktopLine}

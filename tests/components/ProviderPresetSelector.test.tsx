@@ -21,6 +21,7 @@ import {
   DSH_ACCOUNT_PRESET_ID,
 } from "@/config/dshProviderPresets";
 import { workbuddyOfficialPreset } from "@/config/workbuddyProviderPresets";
+import { codebuddyProviderPresets } from "@/config/codebuddyProviderPresets";
 import zh from "@/i18n/locales/zh.json";
 import en from "@/i18n/locales/en.json";
 import ja from "@/i18n/locales/ja.json";
@@ -321,6 +322,34 @@ describe("ProviderPresetSelector", () => {
       expect(
         (locale.providerPreset.loginWith as Record<string, string>).workbuddy,
       ).toContain("WorkBuddy");
+    }
+  });
+
+  // 上游 e6fd4acc
+  it("shows the CodeBuddy account subtitle for the CodeBuddy official preset", async () => {
+    const codebuddyOfficialPreset = codebuddyProviderPresets.find(
+      (preset) => preset.category === "official",
+    )!;
+    render(
+      <TwoSteps
+        appId="codebuddy"
+        onPresetChange={vi.fn()}
+        presetEntries={[
+          { id: "codebuddy-official", preset: codebuddyOfficialPreset },
+        ]}
+      />,
+    );
+    const host = await screen.findByTestId("host");
+    expect(
+      within(host).getByText("providerPreset.loginWith.codebuddy"),
+    ).toBeInTheDocument();
+    expect(
+      within(host).queryByText("providerPreset.loginWith.claude"),
+    ).not.toBeInTheDocument();
+    for (const locale of [zh, en, ja]) {
+      expect(
+        (locale.providerPreset.loginWith as Record<string, string>).codebuddy,
+      ).toContain("CodeBuddy");
     }
   });
 

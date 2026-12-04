@@ -445,11 +445,12 @@ export function markCodebuddyQuotaForceRefresh() {
 /**
  * CodeBuddy 账号的套餐与积分（按授权中心账号 ID，用该账号副本里的令牌只读查询）。
  * 后端 5 分钟内走缓存；`refresh()` 与授权中心「全部刷新」会跳过缓存重查。
- * Web 还没有「自动查询额度」开关（上游 9d464634），打开就查；开关合入后在这里接门控。
+ * 关掉「自动查询额度」时不自己发请求，只在点 ↻ /「全部刷新」时查（上游 9d464634）。
  */
 export function useCodebuddyAccountQuota(accountId: string, lang: string) {
   const force = useRef(false);
   const seenForceEpoch = useRef(codebuddyForceRefreshEpoch);
+  const policy = useQuotaPolicy();
   const query = useQuery({
     queryKey: ["codebuddy_oauth", "quota", accountId, lang],
     queryFn: () => {
@@ -459,6 +460,7 @@ export function useCodebuddyAccountQuota(accountId: string, lang: string) {
       seenForceEpoch.current = codebuddyForceRefreshEpoch;
       return authApi.codebuddyAccountQuota(accountId, lang, skipCache);
     },
+    enabled: policy.autoAllowed,
     staleTime: REFETCH_INTERVAL,
     refetchOnWindowFocus: false,
     retry: 1,
@@ -467,7 +469,7 @@ export function useCodebuddyAccountQuota(accountId: string, lang: string) {
     force.current = true;
     return query.refetch();
   };
-  return { ...query, refresh };
+  return { ...query, refresh, manualIdle: isManualIdle(policy, query) };
 }
 
 /**

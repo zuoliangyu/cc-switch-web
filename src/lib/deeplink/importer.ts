@@ -799,6 +799,7 @@ const mergeMcpApps = (apps: string | undefined) => {
     copilot: targets.includes("copilot"),
     workbuddy: targets.includes("workbuddy"),
     zcode: targets.includes("zcode"),
+    codebuddy: targets.includes("codebuddy"),
   };
 };
 

@@ -1131,6 +1131,36 @@ describe("ZCode 的链接", () => {
     }
   });
 });
+
+// 上游 e6fd4acc：供应商链接不收 CodeBuddy（模型在 CodeBuddy 页面添加），MCP 链接的 apps 收
+describe("CodeBuddy 的链接", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("供应商链接当场拒绝", () => {
+    expect(() => parseDeepLinkUrl(providerLink("codebuddy"))).toThrow(
+      "CodeBuddy",
+    );
+  });
+
+  it("MCP 链接的 apps 接受 codebuddy", async () => {
+    const config = encodeBase64Utf8('{"mcpServers":{"a":{"command":"x"}}}');
+    await importFromDeepLink(
+      parseDeepLinkUrl(
+        `ccswitch://v1/import?resource=mcp&apps=codebuddy,workbuddy&config=${config}`,
+      ),
+    );
+    const saved = mcpApiMock.upsertUnifiedServer.mock.calls.at(-1)?.[0] as {
+      apps: Record<string, boolean>;
+    };
+    expect(saved.apps).toMatchObject({
+      codebuddy: true,
+      workbuddy: true,
+      claude: false,
+    });
+  });
+});
 describe("GitHub Copilot CLI 的供应商链接", () => {
   beforeEach(() => {
     vi.clearAllMocks();

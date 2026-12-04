@@ -11,17 +11,22 @@ import type { ReactNode } from "react";
 import { createInstance } from "i18next";
 import { I18nextProvider, initReactI18next } from "react-i18next";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { useClaudeAccountQuota } from "@/lib/query/subscription";
+import {
+  useClaudeAccountQuota,
+  useCodebuddyAccountQuota,
+} from "@/lib/query/subscription";
+import { useWorkBuddyAccountQuota } from "@/components/providers/workbuddyQuota";
 import { SubscriptionQuotaView } from "@/components/SubscriptionQuotaFooter";
 import { AutoQuotaToggle } from "@/components/settings/auth/AutoQuotaToggle";
 import { RefreshAllQuotaButton } from "@/components/settings/auth/RefreshAllQuotaButton";
 import zh from "@/i18n/locales/zh.json";
 
-// 上游 9d464634 的 tests/lib/quotaManualOnly.test.tsx。WorkBuddy / CodeBuddy 两个应用
-// Web 还没有（随 I / J 批次），那三条不收。
+// 上游 9d464634 的 tests/lib/quotaManualOnly.test.tsx（WorkBuddy / CodeBuddy 三条 J2 补回）
 
 const mocks = vi.hoisted(() => ({
   getClaudeAccountQuota: vi.fn(),
+  workbuddyAccountQuota: vi.fn(),
+  codebuddyAccountQuota: vi.fn(),
   getSettings: vi.fn(),
   saveSettings: vi.fn(),
 }));
@@ -34,6 +39,10 @@ vi.mock("@/lib/api/settings", async (importOriginal) => ({
 }));
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
+  authApi: {
+    workbuddyAccountQuota: mocks.workbuddyAccountQuota,
+    codebuddyAccountQuota: mocks.codebuddyAccountQuota,
+  },
   settingsApi: { get: mocks.getSettings, save: mocks.saveSettings },
 }));
 
@@ -71,6 +80,14 @@ const newClient = () =>
 describe("manual-only official quota", () => {
   beforeEach(() => {
     mocks.getClaudeAccountQuota.mockReset().mockResolvedValue(quota);
+    mocks.workbuddyAccountQuota.mockReset().mockResolvedValue({
+      snapshot: null,
+      current: false,
+      unavailable: "not_running",
+    });
+    mocks.codebuddyAccountQuota.mockReset().mockResolvedValue({
+      queriedAt: 1,
+    });
     mocks.getSettings.mockReset();
     mocks.saveSettings.mockReset().mockResolvedValue(true);
   });
@@ -196,6 +213,74 @@ describe("manual-only official quota", () => {
     expect(button).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByTestId("quota-refresh-icon")).toHaveClass(
       "motion-safe:animate-spin",
+    );
+  });
+
+  it("gates WorkBuddy account quota queries behind the manual-only policy", async () => {
+    mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+    const { result } = renderHook(
+      () => useWorkBuddyAccountQuota("wb-1", { autoRefresh: true }),
+      { wrapper: wrapperFor(newClient()) },
+    );
+    await waitFor(() => expect(result.current.manualIdle).toBe(true));
+    expect(mocks.workbuddyAccountQuota).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await result.current.refresh();
+    });
+    expect(mocks.workbuddyAccountQuota).toHaveBeenCalledWith("wb-1", true);
+    await waitFor(() => expect(result.current.manualIdle).toBe(false));
+  });
+
+  it("gates CodeBuddy account quota queries behind the manual-only policy", async () => {
+    mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+    const { result } = renderHook(
+      () => useCodebuddyAccountQuota("cb-1", "zh"),
+      { wrapper: wrapperFor(newClient()) },
+    );
+    await waitFor(() => expect(result.current.manualIdle).toBe(true));
+    expect(mocks.codebuddyAccountQuota).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await result.current.refresh();
+    });
+    expect(mocks.codebuddyAccountQuota).toHaveBeenCalledWith(
+      "cb-1",
+      "zh",
+      true,
+    );
+    await waitFor(() => expect(result.current.manualIdle).toBe(false));
+  });
+
+  it("makes Refresh all skip the WorkBuddy and CodeBuddy backend caches", async () => {
+    mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+    function Rows() {
+      const workbuddy = useWorkBuddyAccountQuota("wb-1");
+      const codebuddy = useCodebuddyAccountQuota("cb-1", "zh");
+      return (
+        <span>
+          {workbuddy.manualIdle || codebuddy.manualIdle ? "idle" : "loaded"}
+        </span>
+      );
+    }
+    render(
+      <>
+        <Rows />
+        <RefreshAllQuotaButton />
+      </>,
+      { wrapper: wrapperFor(newClient()) },
+    );
+    await screen.findByText("idle");
+
+    fireEvent.click(
+      screen.getByRole("button", { name: zh.authCenter.quota.refreshAll }),
+    );
+    await screen.findByText("loaded");
+    expect(mocks.workbuddyAccountQuota).toHaveBeenCalledWith("wb-1", true);
+    expect(mocks.codebuddyAccountQuota).toHaveBeenCalledWith(
+      "cb-1",
+      "zh",
+      true,
     );
   });
 

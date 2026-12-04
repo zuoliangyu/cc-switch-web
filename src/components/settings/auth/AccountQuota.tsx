@@ -750,6 +750,7 @@ export function CodebuddyAccountQuota({
     isError,
     error,
     refresh,
+    manualIdle,
   } = useCodebuddyAccountQuota(accountId, lang);
   const state: AccountQuotaState =
     !quota && isError
@@ -767,6 +768,7 @@ export function CodebuddyAccountQuota({
       queriedAt={quota?.queriedAt ?? null}
       loading={loading}
       onRefresh={() => void refresh()}
+      idle={manualIdle}
     />
   );
 }
@@ -790,6 +792,7 @@ export function WorkBuddyAccountQuota({
     isError,
     error,
     refresh,
+    manualIdle,
   } = useWorkBuddyAccountQuota(accountId);
   const state: AccountQuotaState =
     !quota && isError
@@ -813,6 +816,7 @@ export function WorkBuddyAccountQuota({
       queriedAt={quota?.snapshot?.queriedAt ?? null}
       loading={loading}
       onRefresh={() => void refresh()}
+      idle={manualIdle}
     />
   );
 }

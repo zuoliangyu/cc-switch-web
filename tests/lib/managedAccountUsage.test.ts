@@ -150,3 +150,67 @@ describe("findManagedAccountUsers", () => {
     ]);
   });
 });
+
+// 上游 d0da1349 / e6fd4acc：WorkBuddy、CodeBuddy 的官方登录卡只按绑定的账号算
+describe("findManagedAccountUsers — WorkBuddy", () => {
+  it("counts official sign-in cards bound to the account, never via default", () => {
+    const card = (id: string, accountId: string) =>
+      provider(id, {
+        category: "official",
+        meta: {
+          authBinding: {
+            source: "managed_account",
+            authProvider: "workbuddy_account",
+            accountId,
+          },
+        },
+      });
+    const workbuddy = byId(
+      card("wb-a", "u-1"),
+      card("wb-b", "u-2"),
+      provider("custom"),
+    );
+    const users = findManagedAccountUsers("workbuddy_account", ["u-1"], "u-1", {
+      workbuddy,
+    });
+    expect(users.map((u) => [u.appId, u.providerId, u.viaDefault])).toEqual([
+      ["workbuddy", "wb-a", false],
+    ]);
+    expect(groupUsersByApp(users)).toEqual([
+      { appId: "workbuddy", names: ["wb-a"] },
+    ]);
+  });
+});
+
+describe("findManagedAccountUsers — CodeBuddy", () => {
+  it("counts official sign-in cards bound to the account, never via default", () => {
+    const card = (id: string, accountId: string) =>
+      provider(id, {
+        category: "official",
+        meta: {
+          authBinding: {
+            source: "managed_account",
+            authProvider: "codebuddy_oauth",
+            accountId,
+          },
+        },
+      });
+    const codebuddy = byId(
+      card("cb-a", "100@www.codebuddy.cn"),
+      card("cb-b", "200@www.codebuddy.ai"),
+      provider("custom"),
+    );
+    const users = findManagedAccountUsers(
+      "codebuddy_oauth",
+      ["100@www.codebuddy.cn"],
+      "100@www.codebuddy.cn",
+      { codebuddy },
+    );
+    expect(users.map((u) => [u.appId, u.providerId, u.viaDefault])).toEqual([
+      ["codebuddy", "cb-a", false],
+    ]);
+    expect(groupUsersByApp(users)).toEqual([
+      { appId: "codebuddy", names: ["cb-a"] },
+    ]);
+  });
+});

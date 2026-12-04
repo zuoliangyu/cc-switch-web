@@ -12,6 +12,7 @@ import i18n from "i18next";
 import en from "@/i18n/locales/en.json";
 
 import UnifiedSkillsPanel from "@/components/skills/UnifiedSkillsPanel";
+import { waitForOverlayTransition } from "../utils/overlayTransition";
 import { settingsApi, skillsApi } from "@/lib/api";
 import type {
   InstalledSkill,
@@ -174,6 +175,9 @@ const columns = () =>
 async function openMenu(trigger: string, item: string) {
   await userEvent.click(screen.getByRole("button", { name: trigger }));
   await userEvent.click(await screen.findByRole("menuitem", { name: item }));
+  // 下拉菜单开关后触发器锁 200ms（overlay-animation-guard，防连点闪烁），期间再点会被吞掉。
+  // 选完等锁过去，后面紧接着再开同一个菜单（如「筛选 → 勾选 → 取消 → 再筛选」）才打得开
+  await waitForOverlayTransition();
 }
 
 describe("UnifiedSkillsPanel", () => {

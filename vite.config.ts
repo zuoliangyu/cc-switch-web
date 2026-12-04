@@ -62,6 +62,8 @@ const VENDOR_CHUNKS: Array<[string, string[]]> = [
   ["vendor-dnd", ["@dnd-kit"]],
   ["vendor-i18n", ["i18next", "react-i18next"]],
   ["vendor-query", ["@tanstack"]],
+  // 只在供应商表单里用（Hermes 的 YAML 配置）；单独成块，表单分块不至于超过 500 kB 提醒线
+  ["vendor-yaml", ["yaml"]],
   [
     "vendor-misc",
     ["sonner", "tailwind-merge", "clsx", "class-variance-authority"],

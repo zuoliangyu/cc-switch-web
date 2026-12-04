@@ -196,7 +196,7 @@ fn resume_command(id: &str) -> Option<String> {
             #[cfg(not(windows))]
             prefix.push_str(&format!(
                 "env CODEBUDDY_CONFIG_DIR={} ",
-                crate::session_manager::terminal::shell_escape(&value)
+                super::utils::shell_escape(&value)
             ));
         }
     }

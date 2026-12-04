@@ -6368,6 +6368,14 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
     crate::services::provider::codex_official_models::start_background_checks(
         app_state.as_ref().clone(),
     );
+    // 启动时把 ZCode 原生规则同步进数据库（上游 d26be6ec，导入按 id 幂等，每次启动跑都安全；
+    // 没有 ZCode 配置文件时走 Ok(0)）。其余累加式应用仍按 Web 原来的做法：Pi / Oh My Pi 读列表时同步，
+    // OpenCode / OpenClaw / Hermes 用列表上的导入按钮。
+    match crate::services::provider::import_zcode_providers_from_live(app_state.as_ref()) {
+        Ok(count) if count > 0 => log::info!("✓ Synced {count} ZCode provider(s) from live config"),
+        Ok(_) => log::debug!("○ No ZCode provider changes from live config"),
+        Err(e) => log::warn!("✗ Failed to import ZCode providers: {e}"),
+    }
     let mut listener = listener;
     loop {
         let result = axum::serve(listener, app.clone())

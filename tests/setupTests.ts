@@ -11,8 +11,15 @@ import "./msw/runtimeMocks";
 // 页面首屏常要更久，按 1 秒会随机超时；Windows 本机感觉不到。放宽到 5 秒，通过的用例不受影响。
 configure({ asyncUtilTimeout: 5000 });
 
+// 没有 MSW handler 的请求让发出它的用例失败：只打警告的话，组件会悄悄走进报错分支，用例照样通过。
+const unhandledRequests: string[] = [];
+
 beforeAll(async () => {
-  server.listen({ onUnhandledRequest: "warn" });
+  server.listen({
+    onUnhandledRequest: (request) => {
+      unhandledRequests.push(`${request.method} ${request.url}`);
+    },
+  });
   // 用空语言包初始化，用例里的 t() 稳定返回键名。应用的 i18n 模块（`@/i18n`）按需加载
   // 语言包：这里显式关掉 partialBundledLanguages（init 会沿用上一次的选项），切换语言时
   // 就不会经 backend 把真实语言包加载回来；`ensureLocaleLoaded` 见到已有的空资源包也不加载。
@@ -42,6 +49,13 @@ afterEach(() => {
       key.startsWith("cc-switch.usage.")
     )
       localStorage.removeItem(key);
+  }
+  const unhandled = unhandledRequests.splice(0);
+  if (unhandled.length > 0) {
+    throw new Error(
+      `Requests without an MSW handler (add one to tests/msw/handlers.ts or server.use it in the test)` +
+        `（请在 tests/msw/handlers.ts 补默认 handler，或在用例里 server.use）:\n${unhandled.join("\n")}`,
+    );
   }
 });
 

@@ -502,4 +502,131 @@ export const handlers = [
     deleteCustomIcon(id);
     return success(null);
   }),
+
+  // 设置页、供应商表单与卡片、授权中心、用量与会话页挂载时会读的接口。取值是全新安装、
+  // 什么都没登录 / 配置时 Web 服务端的返回（见各条注释）；要测别的状态或报错就在用例里 server.use 覆盖。
+  // 托管账号（auth::ManagedAuthStatus）：没有任何账号
+  http.post(`${RUNTIME_ENDPOINT}/auth_get_status`, async ({ request }) => {
+    const { authProvider } = await withJson<{ authProvider: string }>(request);
+    return success({
+      provider: authProvider,
+      authenticated: false,
+      default_account_id: null,
+      migration_error: null,
+      accounts: [],
+    });
+  }),
+  // 用量汇总（usage_stats::UsageSummary）：没有请求记录时各项为 0，花费按 6 位小数格式化
+  ...["get_usage_summary", "get_session_usage_summary"].map((command) =>
+    http.post(`${RUNTIME_ENDPOINT}/${command}`, () =>
+      success({
+        totalRequests: 0,
+        totalCost: "0.000000",
+        totalInputTokens: 0,
+        totalOutputTokens: 0,
+        totalCacheCreationTokens: 0,
+        totalCacheReadTokens: 0,
+        successRate: 0,
+        realTotalTokens: 0,
+        cacheHitRate: 0,
+      }),
+    ),
+  ),
+  // proxy_config 列默认 auto_failover_enabled = 0
+  http.post(`${RUNTIME_ENDPOINT}/get_auto_failover_enabled`, () =>
+    success(false),
+  ),
+  http.post(
+    `${RUNTIME_ENDPOINT}/get_proxy_config_for_app`,
+    async ({ request }) => {
+      const { appType } = await withJson<{ appType: string }>(request);
+      // 初始化时 Claude 一行单独写值，其余应用用 proxy_config 列默认
+      // （database/schema.rs、dao/proxy.rs 的 init_proxy_config_rows）
+      const claude = appType === "claude";
+      return success({
+        appType,
+        enabled: false,
+        autoFailoverEnabled: false,
+        maxRetries: claude ? 6 : 3,
+        streamingFirstByteTimeout: claude ? 90 : 60,
+        streamingIdleTimeout: claude ? 180 : 120,
+        nonStreamingTimeout: 600,
+        circuitFailureThreshold: claude ? 8 : 4,
+        circuitSuccessThreshold: claude ? 3 : 2,
+        circuitTimeoutSeconds: claude ? 90 : 60,
+        circuitErrorRateThreshold: claude ? 0.7 : 0.6,
+        circuitMinRequests: claude ? 15 : 10,
+      });
+    },
+  ),
+  // 客户端地址没设时服务端返回空串
+  http.post(`${RUNTIME_ENDPOINT}/get_proxy_client_host`, () => success("")),
+  // 全局出站代理没配置：null（直连）
+  http.post(`${RUNTIME_ENDPOINT}/get_global_proxy_url`, () => success(null)),
+  // 整流器 / 优化器（proxy/types.rs 的 Default）
+  http.post(`${RUNTIME_ENDPOINT}/get_rectifier_config`, () =>
+    success({
+      enabled: true,
+      requestThinkingSignature: true,
+      requestThinkingBudget: true,
+      requestMediaFallback: true,
+      requestMediaHeuristic: true,
+    }),
+  ),
+  http.post(`${RUNTIME_ENDPOINT}/get_optimizer_config`, () =>
+    success({
+      enabled: false,
+      thinkingOptimizer: true,
+      cacheInjection: true,
+      cacheTtl: "1h",
+    }),
+  ),
+  // 写 / 清 ~/.claude.json 的跳过引导标记：成功
+  http.post(`${RUNTIME_ENDPOINT}/apply_claude_onboarding_skip`, () =>
+    success(true),
+  ),
+  http.post(`${RUNTIME_ENDPOINT}/clear_claude_onboarding_skip`, () =>
+    success(true),
+  ),
+  // Hermes config.yaml 里没有 model 段：null
+  http.post(`${RUNTIME_ENDPOINT}/get_hermes_model_config`, () => success(null)),
+  // Antigravity 官方账号要服务端有系统钥匙串；Docker / 没有 D-Bus 的 Linux 上是 false
+  http.post(`${RUNTIME_ENDPOINT}/agy_account_supported`, () => success(false)),
+  // 服务端这台机器上的 WorkBuddy 没运行、没登录
+  http.post(`${RUNTIME_ENDPOINT}/workbuddy_account_live_state`, () =>
+    success({
+      running: false,
+      signedIn: false,
+      recognized: false,
+      imported: false,
+    }),
+  ),
+  // 账号不是 WorkBuddy 当前登着的号，也没有缓存（Web 后端先判断是否当前号，再判断是否在运行）
+  http.post(`${RUNTIME_ENDPOINT}/workbuddy_account_quota`, () =>
+    success({
+      snapshot: null,
+      current: false,
+      unavailable: "not_current",
+      error: null,
+    }),
+  ),
+  // Linux 服务端（claude_desktop_config::get_status）：支持，但没装、没接入
+  http.post(`${RUNTIME_ENDPOINT}/get_claude_desktop_status`, () =>
+    success({
+      supported: true,
+      installed: false,
+      configured: false,
+      appliedId: null,
+      profilePath:
+        "/home/mock/.config/Claude-3p/configLibrary/00000000-0000-4000-8000-000000157210.json",
+      configLibraryPath: "/home/mock/.config/Claude-3p/configLibrary",
+      mode: null,
+      expectedBaseUrl: null,
+      actualBaseUrl: null,
+      proxyRunning: false,
+      staleRawModels: false,
+      missingRouteMappings: false,
+      gatewayTokenConfigured: false,
+    }),
+  ),
 ];

@@ -9,6 +9,7 @@ import {
   copilotGetModels,
   copilotGetModelsForAccount,
   type CopilotModel,
+  type CopilotModelOptions,
 } from "@/lib/api/copilot";
 import type { FetchedModel } from "@/lib/api/model-fetch";
 
@@ -49,16 +50,25 @@ vi.mock("@/components/providers/forms/shared", async (importOriginal) => {
 type Props = ComponentProps<typeof CodexFormFields>;
 type ProviderKind = "copilot" | "xai" | "config";
 
+function modelOptions(
+  models: CopilotModel[],
+  autoRoutingSupported = false,
+): CopilotModelOptions {
+  return { models, autoRoutingSupported };
+}
+
 function pendingModels() {
-  let resolve!: (models: Array<CopilotModel & FetchedModel>) => void;
+  let resolve!: (options: CopilotModelOptions) => void;
   let reject!: (reason: Error) => void;
-  const promise = new Promise<Array<CopilotModel & FetchedModel>>(
-    (res, rej) => {
-      resolve = res;
-      reject = rej;
-    },
-  );
-  return { promise, resolve, reject };
+  const promise = new Promise<CopilotModelOptions>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return {
+    promise,
+    resolve: (models: CopilotModel[]) => resolve(modelOptions(models)),
+    reject,
+  };
 }
 
 function advertisedModel(id = "model-1"): CopilotModel & FetchedModel {
@@ -144,10 +154,9 @@ describe("Codex model-fetch lifecycle", () => {
       ...advertisedModel("chat-model"),
       supported_endpoints: ["/chat/completions"],
     };
-    vi.mocked(copilotGetModelsForAccount).mockResolvedValue([
-      responsesModel,
-      chatModel,
-    ]);
+    vi.mocked(copilotGetModelsForAccount).mockResolvedValue(
+      modelOptions([responsesModel, chatModel]),
+    );
     const props = {
       ...makeProps("copilot"),
       copilotApiFormat: "openai_chat" as const,
@@ -177,10 +186,12 @@ describe("Codex model-fetch lifecycle", () => {
   it.each(["gpt-6-astra", "claude-model"])(
     "prefers an available GPT model without replacing a valid selection (%s)",
     async (currentModel) => {
-      vi.mocked(copilotGetModelsForAccount).mockResolvedValue([
-        advertisedModel("claude-model"),
-        advertisedModel("gpt-available"),
-      ]);
+      vi.mocked(copilotGetModelsForAccount).mockResolvedValue(
+        modelOptions([
+          advertisedModel("claude-model"),
+          advertisedModel("gpt-available"),
+        ]),
+      );
       const props = { ...makeProps("copilot"), modelName: currentModel };
       render(<Harness {...props} />);
       fireEvent.click(fetchButton());
@@ -194,13 +205,15 @@ describe("Codex model-fetch lifecycle", () => {
   );
 
   it("keeps Copilot filtering, applies reported prompt limits and selects a default model", async () => {
-    vi.mocked(copilotGetModels).mockResolvedValue([
-      advertisedModel(),
-      {
-        ...advertisedModel("messages-only"),
-        supported_endpoints: ["/v1/messages"],
-      },
-    ]);
+    vi.mocked(copilotGetModels).mockResolvedValue(
+      modelOptions([
+        advertisedModel(),
+        {
+          ...advertisedModel("messages-only"),
+          supported_endpoints: ["/v1/messages"],
+        },
+      ]),
+    );
     const props = {
       ...makeProps("copilot"),
       selectedGitHubAccountId: null,
@@ -220,16 +233,52 @@ describe("Codex model-fetch lifecycle", () => {
     ]);
   });
 
+  it("publishes Auto from account capability metadata without attaching it to a concrete model", async () => {
+    vi.mocked(copilotGetModelsForAccount).mockResolvedValue(
+      modelOptions([advertisedModel("gpt-auto-pool")], true),
+    );
+    const props = makeProps("copilot");
+    render(<Harness {...props} />);
+    fireEvent.click(fetchButton());
+    await waitFor(() =>
+      expect(props.onCatalogModelsChange).toHaveBeenCalledWith(
+        expect.arrayContaining([
+          expect.objectContaining({ model: "copilot-fusion-auto" }),
+          expect.objectContaining({ model: "gpt-auto-pool" }),
+        ]),
+      ),
+    );
+    expect(screen.getByTestId("model-options")).toHaveTextContent(
+      "copilot-fusion-auto",
+    );
+  });
+
+  it("does not replace a pinned Auto default model when refreshing", async () => {
+    vi.mocked(copilotGetModelsForAccount).mockResolvedValue(
+      modelOptions([advertisedModel("gpt-available")], true),
+    );
+    const props = {
+      ...makeProps("copilot"),
+      modelName: "copilot-fusion-auto[1M]",
+    };
+    render(<Harness {...props} />);
+    fireEvent.click(fetchButton());
+    await waitFor(() => expect(props.onCatalogModelsChange).toHaveBeenCalled());
+    expect(props.onModelNameChange).not.toHaveBeenCalled();
+  });
+
   it("overrides stale managed metadata with live Copilot capabilities", async () => {
-    vi.mocked(copilotGetModelsForAccount).mockResolvedValue([
-      {
-        ...advertisedModel(),
-        context_window: 922_000,
-        supports_parallel_tool_calls: true,
-        supports_vision: true,
-        reasoning_effort: ["none", "low", "medium", "high", "xhigh"],
-      },
-    ]);
+    vi.mocked(copilotGetModelsForAccount).mockResolvedValue(
+      modelOptions([
+        {
+          ...advertisedModel(),
+          context_window: 922_000,
+          supports_parallel_tool_calls: true,
+          supports_vision: true,
+          reasoning_effort: ["none", "low", "medium", "high", "xhigh"],
+        },
+      ]),
+    );
     const props = {
       ...makeProps("copilot"),
       catalogModels: [
@@ -261,12 +310,14 @@ describe("Codex model-fetch lifecycle", () => {
   });
 
   it("preserves existing managed metadata when Copilot omits it", async () => {
-    vi.mocked(copilotGetModelsForAccount).mockResolvedValue([
-      {
-        ...advertisedModel(),
-        context_window: undefined,
-      },
-    ]);
+    vi.mocked(copilotGetModelsForAccount).mockResolvedValue(
+      modelOptions([
+        {
+          ...advertisedModel(),
+          context_window: undefined,
+        },
+      ]),
+    );
     const props = {
       ...makeProps("copilot"),
       catalogModels: [
@@ -316,9 +367,9 @@ describe("Codex model-fetch lifecycle", () => {
   ])(
     "maps Copilot vision=$vision with previous modalities=$previous",
     async ({ vision, previous, expected }) => {
-      vi.mocked(copilotGetModelsForAccount).mockResolvedValue([
-        { ...advertisedModel(), supports_vision: vision },
-      ]);
+      vi.mocked(copilotGetModelsForAccount).mockResolvedValue(
+        modelOptions([{ ...advertisedModel(), supports_vision: vision }]),
+      );
       const props = {
         ...makeProps("copilot"),
         catalogModels: previous
@@ -341,12 +392,14 @@ describe("Codex model-fetch lifecycle", () => {
   );
 
   it("clears stale reasoning levels when Copilot explicitly reports none", async () => {
-    vi.mocked(copilotGetModelsForAccount).mockResolvedValue([
-      {
-        ...advertisedModel(),
-        reasoning_effort: [],
-      },
-    ]);
+    vi.mocked(copilotGetModelsForAccount).mockResolvedValue(
+      modelOptions([
+        {
+          ...advertisedModel(),
+          reasoning_effort: [],
+        },
+      ]),
+    );
     const props = {
       ...makeProps("copilot"),
       catalogModels: [
@@ -370,7 +423,7 @@ describe("Codex model-fetch lifecycle", () => {
   });
   // 上游 aab0ea57 / 17e20a59：空列表按原因提示，Codex 不提示手填 gpt-4.1 / gpt-4o
   it("explains an account without picker-enabled Copilot models", async () => {
-    vi.mocked(copilotGetModelsForAccount).mockResolvedValue([]);
+    vi.mocked(copilotGetModelsForAccount).mockResolvedValue(modelOptions([]));
     render(<Harness {...makeProps("copilot")} />);
     fireEvent.click(fetchButton());
 
@@ -380,10 +433,65 @@ describe("Codex model-fetch lifecycle", () => {
     expect(toast.success).not.toHaveBeenCalled();
   });
 
+  // 上游 6da092fa：隐藏模型也能让账号支持 Auto，这时只提供虚拟 Auto 项、不提示「无可选模型」。
+  it("offers only Auto when hidden account models provide zero-discount capability", async () => {
+    vi.mocked(copilotGetModelsForAccount).mockResolvedValue(
+      modelOptions([], true),
+    );
+    const props = makeProps("copilot");
+    render(<Harness {...props} />);
+    fireEvent.click(fetchButton());
+
+    await waitFor(() =>
+      expect(props.onCatalogModelsChange).toHaveBeenCalledWith([
+        expect.objectContaining({ model: "copilot-fusion-auto" }),
+      ]),
+    );
+    expect(screen.getByTestId("model-options")).toHaveTextContent(
+      "copilot-fusion-auto",
+    );
+    expect(toast.info).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("keeps editable Auto catalog metadata when refreshing the model list", async () => {
+    vi.mocked(copilotGetModelsForAccount).mockResolvedValue(
+      modelOptions([], true),
+    );
+    const props = {
+      ...makeProps("copilot"),
+      catalogModels: [
+        {
+          model: "copilot-fusion-auto[1M]",
+          displayName: "My Auto route",
+          contextWindow: 1_000_000,
+          baseInstructions: "Custom Auto instructions",
+          reasoningLevels: ["low", "high"],
+          inputModalities: ["text", "image"],
+        },
+      ],
+    };
+    render(<Harness {...props} />);
+    fireEvent.click(fetchButton());
+
+    await waitFor(() =>
+      expect(props.onCatalogModelsChange).toHaveBeenCalledWith([
+        expect.objectContaining({
+          model: "copilot-fusion-auto",
+          displayName: "My Auto route",
+          contextWindow: 1_000_000,
+          baseInstructions: "Custom Auto instructions",
+          reasoningLevels: ["low", "high"],
+          inputModalities: ["text", "image"],
+        }),
+      ]),
+    );
+  });
+
   it("explains Copilot models that do not support the selected format", async () => {
-    vi.mocked(copilotGetModelsForAccount).mockResolvedValue([
-      advertisedModel("responses-model"),
-    ]);
+    vi.mocked(copilotGetModelsForAccount).mockResolvedValue(
+      modelOptions([advertisedModel("responses-model")]),
+    );
     render(
       <Harness
         {...makeProps("copilot")}

@@ -10,6 +10,7 @@ mod classifier_guard;
 mod codex_models_passthrough;
 pub(crate) mod codex_quota_protection;
 pub(crate) mod content_encoding;
+pub(crate) mod copilot_auto_session;
 // Web 只在 Codex → Copilot 路径用请求分类与 interaction ID（Claude 路径没有接优化器）
 #[allow(dead_code)]
 pub(crate) mod copilot_optimizer;

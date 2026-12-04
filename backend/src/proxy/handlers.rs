@@ -23,17 +23,15 @@ use super::{
         },
         streaming_codex_chat::create_responses_sse_stream_from_chat_with_context,
         streaming_gemini::create_anthropic_sse_stream_from_gemini,
-        streaming_responses::{
-            create_anthropic_sse_stream_from_responses,
-            create_anthropic_sse_stream_from_responses_with_web_search_options,
-        },
+        streaming_responses::create_anthropic_sse_stream_from_responses_with_web_search_options,
         transform, transform_codex_anthropic, transform_codex_chat,
         transform_codex_responses_namespace, transform_codex_responses_xai_sanitize,
         transform_gemini, transform_responses,
     },
     response_processor::{
-        create_logged_passthrough_stream, create_usage_collector, process_response,
-        read_decoded_body, strip_entity_headers_for_rebuilt_body, SseUsageCollector,
+        create_logged_passthrough_stream_with_terminal_hook, create_usage_collector,
+        process_response, read_decoded_body, strip_entity_headers_for_rebuilt_body,
+        terminal_value_response_succeeded, SseUsageCollector,
     },
     server::ProxyState,
     types::*,
@@ -405,6 +403,7 @@ async fn handle_claude_transform(
     api_format: &str,
     connection_guard: Option<ActiveConnectionGuard>,
 ) -> Result<axum::response::Response, ProxyError> {
+    let (response, mut terminal_hook) = response.take_success_terminal_hook();
     let status = response.status();
     let is_codex_oauth = ProviderKind::declared(&ctx.provider) == Some(ProviderKind::CodexOAuth);
     // Claude 的模型验证要求非流式 JSON，并直接读取 usage.input_tokens。
@@ -423,20 +422,43 @@ async fn handle_claude_transform(
     if use_streaming {
         // 根据 api_format 选择流式转换器
         let stream = response.bytes_stream();
+        // Copilot Auto 压缩回合：先在上游原协议的流上判断语义成功（转换器会把未知 / 未完的
+        // 结局一律补成 end_turn），转换后的流走完时才触发钩子。
+        let stream = if let Some(hook) = terminal_hook.take() {
+            let succeeded = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let flag = succeeded.clone();
+            terminal_hook = Some(Box::new(move || {
+                Box::pin(async move {
+                    if succeeded.load(std::sync::atomic::Ordering::Relaxed) {
+                        hook().await;
+                    }
+                })
+            }));
+            Box::pin(create_logged_passthrough_stream_with_terminal_hook(
+                stream,
+                ctx.tag,
+                None,
+                ctx.streaming_timeout_config(),
+                None,
+                Some(Box::new(move || {
+                    Box::pin(async move {
+                        flag.store(true, std::sync::atomic::Ordering::Relaxed);
+                    })
+                })),
+            ))
+        } else {
+            stream
+        };
         let sse_stream: Box<
             dyn futures::Stream<Item = Result<Bytes, std::io::Error>> + Send + Unpin,
         > = if api_format == "openai_responses" {
-            if hosted_web_search_name.is_none() && hosted_web_search_max_uses.is_none() {
-                Box::new(Box::pin(create_anthropic_sse_stream_from_responses(stream)))
-            } else {
-                Box::new(Box::pin(
-                    create_anthropic_sse_stream_from_responses_with_web_search_options(
-                        stream,
-                        hosted_web_search_name.clone(),
-                        hosted_web_search_max_uses,
-                    ),
-                ))
-            }
+            Box::new(Box::pin(
+                create_anthropic_sse_stream_from_responses_with_web_search_options(
+                    stream,
+                    hosted_web_search_name.clone(),
+                    hosted_web_search_max_uses,
+                ),
+            ))
         } else if api_format == "gemini_native" {
             Box::new(Box::pin(create_anthropic_sse_stream_from_gemini(
                 stream,
@@ -501,12 +523,13 @@ async fn handle_claude_transform(
         // 获取流式超时配置
         let timeout_config = ctx.streaming_timeout_config();
 
-        let logged_stream = create_logged_passthrough_stream(
+        let logged_stream = create_logged_passthrough_stream_with_terminal_hook(
             sse_stream,
             "Claude/OpenRouter",
             Some(usage_collector),
             timeout_config,
             connection_guard,
+            terminal_hook,
         );
 
         let mut headers = axum::http::HeaderMap::new();
@@ -570,6 +593,13 @@ async fn handle_claude_transform(
         }
     };
 
+    // Keep the original protocol's success signal before conversion. The generic
+    // Anthropic mapper intentionally treats unknown/incomplete upstream endings as
+    // `end_turn` for ordinary proxy compatibility, so that field cannot authorize
+    // clearing an Auto-compaction retry token by itself.
+    let successful_terminal =
+        terminal_hook.is_some() && terminal_value_response_succeeded(&upstream_response);
+
     // 根据 api_format 选择非流式转换器
     let anthropic_response = if api_format == "openai_responses" {
         transform_responses::responses_to_anthropic_with_web_search_options(
@@ -592,6 +622,16 @@ async fn handle_claude_transform(
         log::error!("[Claude] 转换响应失败: {e}");
         e
     })?;
+    if anthropic_response
+        .get("stop_reason")
+        .and_then(Value::as_str)
+        == Some("end_turn")
+        && successful_terminal
+    {
+        if let Some(hook) = terminal_hook.take() {
+            hook().await;
+        }
+    }
 
     // 记录使用量
     if let Some(usage) = TokenUsage::from_claude_response(&anthropic_response) {
@@ -1613,16 +1653,18 @@ async fn handle_codex_native_compaction_response(
     }
     let builder = builder.header(axum::http::header::CONTENT_TYPE, "text/event-stream");
 
+    let (response, terminal_hook) = response.take_success_terminal_hook();
     let compaction_stream = super::providers::codex_compaction::create_native_compaction_sse_stream(
         codex_native_responses_stream(response, ctx),
     );
     let usage_collector = create_usage_collector(ctx, state, status.as_u16(), &CODEX_PARSER_CONFIG);
-    let logged_stream = create_logged_passthrough_stream(
+    let logged_stream = create_logged_passthrough_stream_with_terminal_hook(
         compaction_stream,
         ctx.tag,
         Some(usage_collector),
         ctx.streaming_timeout_config(),
         connection_guard,
+        terminal_hook,
     );
 
     builder
@@ -1660,16 +1702,18 @@ async fn handle_codex_late_arguments_repair(
     for (key, value) in &headers {
         builder = builder.header(key, value);
     }
+    let (response, terminal_hook) = response.take_success_terminal_hook();
     let stream = super::providers::responses_late_arguments::create_late_arguments_repair_stream(
         codex_native_responses_stream(response, ctx),
     );
     let usage_collector = create_usage_collector(ctx, state, status.as_u16(), &CODEX_PARSER_CONFIG);
-    let logged_stream = create_logged_passthrough_stream(
+    let logged_stream = create_logged_passthrough_stream_with_terminal_hook(
         stream,
         ctx.tag,
         Some(usage_collector),
         ctx.streaming_timeout_config(),
         connection_guard,
+        terminal_hook,
     );
     builder
         .body(axum::body::Body::from_stream(logged_stream))
@@ -1701,6 +1745,8 @@ async fn handle_codex_xai_native_responses_rewrite(
         .await;
     }
 
+    let (response, mut terminal_hook) = response.take_success_terminal_hook();
+
     if response.is_sse() {
         // 改写后的流长度会变：去掉 content-length 等实体头再转发。
         let mut headers = response.headers().clone();
@@ -1730,12 +1776,13 @@ async fn handle_codex_xai_native_responses_rewrite(
         );
         let usage_collector =
             create_usage_collector(ctx, state, status.as_u16(), &CODEX_PARSER_CONFIG);
-        let stream = create_logged_passthrough_stream(
+        let stream = create_logged_passthrough_stream_with_terminal_hook(
             stream,
             ctx.tag,
             Some(usage_collector),
             ctx.streaming_timeout_config(),
             connection_guard,
+            terminal_hook,
         );
         return builder
             .body(axum::body::Body::from_stream(stream))
@@ -1749,6 +1796,11 @@ async fn handle_codex_xai_native_responses_rewrite(
             std::time::Duration::ZERO
         };
     let (mut headers, status, body) = read_decoded_body(response, ctx.tag, body_timeout).await?;
+    if crate::proxy::response_processor::terminal_json_response_succeeded(&body) {
+        if let Some(hook) = terminal_hook.take() {
+            hook().await;
+        }
+    }
     let body = match serde_json::from_slice::<Value>(&body) {
         Ok(mut value) => {
             transform_codex_responses_namespace::restore_response_namespaces(
@@ -1865,6 +1917,7 @@ async fn handle_codex_chat_to_responses_transform(
         )
         .await;
     }
+    let (response, mut terminal_hook) = response.take_success_terminal_hook();
 
     if is_stream || response.is_sse() {
         let stream = response.bytes_stream();
@@ -1878,12 +1931,13 @@ async fn handle_codex_chat_to_responses_transform(
             &CODEX_PARSER_CONFIG,
         ));
 
-        let logged_stream = create_logged_passthrough_stream(
+        let logged_stream = create_logged_passthrough_stream_with_terminal_hook(
             sse_stream,
             ctx.tag,
             usage_collector,
             ctx.streaming_timeout_config(),
             connection_guard,
+            terminal_hook,
         );
 
         let mut headers = axum::http::HeaderMap::new();
@@ -1915,6 +1969,8 @@ async fn handle_codex_chat_to_responses_transform(
         log::error!("[Codex] 解析 Chat 上游响应失败: {e}, body: {body_str}");
         ProxyError::TransformError(format!("Failed to parse upstream chat response: {e}"))
     })?;
+    let successful_terminal =
+        terminal_hook.is_some() && terminal_value_response_succeeded(&chat_response);
     let responses_response = transform_codex_chat::chat_completion_to_response_with_context(
         chat_response,
         &codex_tool_context,
@@ -1923,6 +1979,11 @@ async fn handle_codex_chat_to_responses_transform(
         log::error!("[Codex] Chat → Responses 响应转换失败: {e}");
         e
     })?;
+    if successful_terminal {
+        if let Some(hook) = terminal_hook.take() {
+            hook().await;
+        }
+    }
 
     strip_entity_headers_for_rebuilt_body(&mut response_headers);
 
@@ -1965,12 +2026,13 @@ async fn handle_codex_anthropic_to_responses_transform(
         )
         .await;
     }
+    let (response, mut terminal_hook) = response.take_success_terminal_hook();
 
     if response.is_sse() || (is_stream && !response.is_json()) {
         let stream = response.bytes_stream();
         let sse_stream =
             create_responses_sse_stream_from_anthropic_with_context(stream, codex_tool_context);
-        let logged_stream = create_logged_passthrough_stream(
+        let logged_stream = create_logged_passthrough_stream_with_terminal_hook(
             sse_stream,
             ctx.tag,
             Some(create_usage_collector(
@@ -1981,6 +2043,7 @@ async fn handle_codex_anthropic_to_responses_transform(
             )),
             ctx.streaming_timeout_config(),
             connection_guard,
+            terminal_hook,
         );
         let mut headers = axum::http::HeaderMap::new();
         headers.insert(
@@ -2027,7 +2090,7 @@ async fn handle_codex_anthropic_to_responses_transform(
         let events =
             responses_sse_events_from_anthropic_message(&anthropic_response, codex_tool_context);
         let sse_stream = futures::stream::iter(events.into_iter().map(Ok::<Bytes, std::io::Error>));
-        let logged_stream = create_logged_passthrough_stream(
+        let logged_stream = create_logged_passthrough_stream_with_terminal_hook(
             sse_stream,
             ctx.tag,
             Some(create_usage_collector(
@@ -2038,6 +2101,7 @@ async fn handle_codex_anthropic_to_responses_transform(
             )),
             ctx.streaming_timeout_config(),
             connection_guard,
+            terminal_hook,
         );
         let mut headers = axum::http::HeaderMap::new();
         headers.insert(
@@ -2053,11 +2117,18 @@ async fn handle_codex_anthropic_to_responses_transform(
 
     // 非流式：guard 持有到转换完成。
     let _connection_guard = connection_guard;
+    let successful_terminal =
+        terminal_hook.is_some() && terminal_value_response_succeeded(&anthropic_response);
     let responses_response =
         transform_codex_anthropic::anthropic_response_to_responses_with_context(
             anthropic_response,
             &codex_tool_context,
         )?;
+    if successful_terminal {
+        if let Some(hook) = terminal_hook.take() {
+            hook().await;
+        }
+    }
     strip_entity_headers_for_rebuilt_body(&mut response_headers);
 
     let mut builder = axum::response::Response::builder().status(status);
@@ -3624,6 +3695,87 @@ mod copilot_native_responses_tests {
         let (body, _) = body_and_events(response).await;
 
         assert_eq!(body.as_ref(), input.as_bytes());
+    }
+
+    #[tokio::test]
+    async fn copilot_auto_compaction_hook_requires_a_successful_summary_after_repair_or_conversion()
+    {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let (state, ctx) = context(true).await;
+        for (chat, success) in [(true, true), (true, false), (false, true), (false, false)] {
+            let fired = Arc::new(AtomicBool::new(false));
+            let hook = fired.clone();
+            let wire = if chat {
+                let finish = if success { "stop" } else { "length" };
+                let event = json!({"id":"chat", "choices":[{"index":0,
+                    "delta":{"content":"A summary"}, "finish_reason":finish}]});
+                format!("data: {event}\n\ndata: [DONE]\n\n")
+            } else {
+                let status = if success { "completed" } else { "incomplete" };
+                let event = json!({"type":"response.completed", "response": {
+                    "id":"compact", "status":status, "output":[{"type":"compaction",
+                    "id":"cmp_1","encrypted_content":"opaque-summary"}]
+                }});
+                format!("data: {event}\n\n")
+            };
+            let upstream = upstream(&wire).with_success_terminal_hook(Box::new(move || {
+                Box::pin(async move { hook.store(true, Ordering::Relaxed) })
+            }));
+            let response = if chat {
+                let tools = transform_codex_chat::build_codex_tool_context_from_request(
+                    &json!({"input":[{"type":"compaction_trigger"}]}),
+                );
+                handle_codex_chat_to_responses_transform(upstream, &ctx, &state, true, tools, None)
+                    .await
+            } else {
+                handle_codex_late_arguments_repair(upstream, &ctx, &state, true, None).await
+            }
+            .unwrap();
+            let (_, events) = body_and_events(response).await;
+            assert!(!events.is_empty());
+            assert_eq!(
+                fired.load(Ordering::Relaxed),
+                success,
+                "chat={chat}, success={success}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn claude_chat_auto_compaction_requires_an_unfiltered_summary() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let (state, ctx) = context(true).await;
+        for (finish, done) in [
+            ("stop", "data: [DONE]\n\n"),
+            ("content_filter", "data: [DONE]\n\n"),
+            ("stop", ""),
+        ] {
+            let fired = Arc::new(AtomicBool::new(false));
+            let flag = fired.clone();
+            let chunk = json!({"id":"chat", "model":"chat-model", "choices":[{"index":0,
+                "delta":{"role":"assistant", "content":"Partial summary"}, "finish_reason":finish}]});
+            let stream = upstream(&format!("data: {chunk}\n\n{done}")).with_success_terminal_hook(
+                Box::new(move || {
+                    Box::pin(async move {
+                        flag.store(true, Ordering::Relaxed);
+                    })
+                }),
+            );
+            let response = handle_claude_transform(
+                stream,
+                &ctx,
+                &state,
+                ClaudeResponseContext::from_request(&json!({})),
+                true,
+                "openai_chat",
+                None,
+            )
+            .await
+            .unwrap();
+            let (_, events) = body_and_events(response).await;
+            assert!(events.iter().any(|e| e["type"] == "message_stop"));
+            assert_eq!(fired.load(Ordering::Relaxed), finish == "stop");
+        }
     }
 
     #[tokio::test]

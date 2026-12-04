@@ -99,6 +99,12 @@ import {
   type CopilotModel,
 } from "@/lib/api/copilot";
 import {
+  copilotAutoCatalogModel,
+  copilotFetchedModels,
+  COPILOT_AUTO_MODEL_ID,
+} from "@/lib/copilot-model-options";
+import { stripClaudeOneMMarker } from "./hooks/useModelState";
+import {
   fetchModelsForConfig,
   fetchXaiOauthModels,
   modelFetchRequestHeaders,
@@ -781,9 +787,20 @@ export function CodexFormFields({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [modelName, firstRowIsDefault]);
 
+  // 默认模型下拉建议 = 模型列表 ∪ 拉取到的 /models 列表；Copilot 卡再补上代理发布的
+  // 虚拟 Auto 项（上游目录不含它），让用户随时能选回。
   const modelSuggestions = useMemo<FetchedModel[]>(() => {
     const seen = new Set<string>();
     const suggestions: FetchedModel[] = [];
+    if (isCopilotPreset && fetchedModels.some((model) => model.isCopilotAuto)) {
+      suggestions.push({
+        id: COPILOT_AUTO_MODEL_ID,
+        ownedBy: t("copilot.autoModelName", {
+          defaultValue: "GitHub Copilot Auto",
+        }),
+      });
+      seen.add(COPILOT_AUTO_MODEL_ID);
+    }
     for (const row of catalogRows) {
       const id = row.model.trim();
       if (!id || seen.has(id)) continue;
@@ -796,10 +813,12 @@ export function CodexFormFields({
       suggestions.push(model);
     }
     return suggestions;
-  }, [catalogRows, fetchedModels, t]);
+  }, [catalogRows, fetchedModels, isCopilotPreset, t]);
 
   const trimmedModelName = modelName.trim();
+  // 虚拟 Auto 模型不提示「不在模型列表」：拉取到 Auto 时目录会带上虚拟项。
   const isModelOutsideCatalog =
+    stripClaudeOneMMarker(trimmedModelName) !== COPILOT_AUTO_MODEL_ID &&
     catalogRows.length > 0 &&
     !!trimmedModelName &&
     !catalogRows.some((row) => row.model.trim() === trimmedModelName);
@@ -1127,23 +1146,51 @@ export function CodexFormFields({
         ? copilotGetModelsForAccount(selectedGitHubAccountId)
         : copilotGetModels()
       )
-        .then((models) => {
+        .then((options) => {
           if (seq !== fetchModelsSeqRef.current) return;
-          const usableModels = models.filter((model) =>
+          const usableModels = options.models.filter((model) =>
             isCopilotModelSupportedByCodex(model, copilotApiFormat),
           );
+          const hasAuto = options.autoRoutingSupported;
+          const autoName = t("copilot.autoModelName", {
+            defaultValue: "GitHub Copilot Auto",
+          });
+          const autoCatalogModel = copilotAutoCatalogModel(autoName);
+          const existingAuto = catalogModels.find(
+            (model) =>
+              model.model === autoCatalogModel.model ||
+              stripClaudeOneMMarker(model.model) ===
+                stripClaudeOneMMarker(autoCatalogModel.model),
+          );
+          const mergedAutoCatalogModel = {
+            ...(existingAuto ?? {}),
+            ...autoCatalogModel,
+            displayName: existingAuto?.displayName?.trim()
+              ? existingAuto.displayName
+              : autoName,
+            contextWindow:
+              existingAuto?.contextWindow ?? autoCatalogModel.contextWindow,
+            baseInstructions:
+              existingAuto?.baseInstructions ??
+              autoCatalogModel.baseInstructions,
+            reasoningLevels:
+              existingAuto?.reasoningLevels ?? autoCatalogModel.reasoningLevels,
+            inputModalities:
+              existingAuto?.inputModalities ?? autoCatalogModel.inputModalities,
+          };
           setFetchedModels(
-            usableModels.map((model) => ({
-              id: model.id,
-              ownedBy: model.vendor || null,
-            })),
+            copilotFetchedModels(
+              { models: usableModels, autoRoutingSupported: hasAuto },
+              autoName,
+            ),
           );
           if (onCatalogModelsChange) {
             const existing = new Map(
               catalogModels.map((model) => [model.model, model]),
             );
-            onCatalogModelsChange(
-              usableModels.map((model) => ({
+            onCatalogModelsChange([
+              ...(hasAuto ? [mergedAutoCatalogModel] : []),
+              ...usableModels.map((model) => ({
                 ...(existing.get(model.id) ?? {}),
                 model: model.id,
                 displayName: model.name || model.id,
@@ -1166,11 +1213,17 @@ export function CodexFormFields({
                   ? { reasoningLevels: model.reasoning_effort }
                   : {}),
               })),
-            );
+            ]);
           }
+          // 默认模型是用户的显式选择（虚拟模型本就不在上游列表里）：刷新列表
+          // 不能自动改写默认模型，那会静默换掉用户选中的项。[1M] 标记的写法
+          // 与干净 id 算同一个虚拟模型。
+          const defaultPinned =
+            stripClaudeOneMMarker(modelName) === COPILOT_AUTO_MODEL_ID;
           if (
             usableModels.length > 0 &&
             onModelNameChange &&
+            !defaultPinned &&
             !usableModels.some((model) => model.id === modelName)
           ) {
             const defaultModel =
@@ -1179,11 +1232,12 @@ export function CodexFormFields({
               ) ?? usableModels[0];
             onModelNameChange(defaultModel.id);
           }
-          if (usableModels.length === 0) {
-            // 后端返回 0 个＝账号本身无可选模型（Copilot Free 通常如此）；
+          const fetchedCount = usableModels.length + Number(hasAuto);
+          if (fetchedCount === 0) {
+            // 后端返回 0 个且账号不支持 Auto＝账号本身无可选模型（Copilot Free 通常如此）；
             // 否则是有模型但都不支持当前上游格式
             toast.info(
-              models.length === 0
+              options.models.length === 0 && !hasAuto
                 ? t("copilot.noPickerModels")
                 : t("copilot.noModelsForApiFormat"),
             );
@@ -1191,7 +1245,7 @@ export function CodexFormFields({
             // 有模型列表时拉取成功会直接打开选择弹窗，不再提示成功。
             toast.success(
               t("providerForm.fetchModelsSuccess", {
-                count: usableModels.length,
+                count: fetchedCount,
               }),
             );
           }
@@ -1662,10 +1716,14 @@ export function CodexFormFields({
       )}
 
       {/* 默认模型 —— config.toml 顶层 model。有模型列表时第一行就是它，不显示这个框
-          （Grok Build 没有列表，一直显示）；列表为空时显示。 */}
+          （Grok Build 没有列表，一直显示）；列表为空时显示。默认模型是 Copilot 虚拟
+          Auto 项时也显示，否则用户没有把默认模型切回具体模型的入口。 */}
       {shouldShowModelField &&
         onModelNameChange &&
-        (!firstRowIsDefault || catalogRows.length === 0) && (
+        (!firstRowIsDefault ||
+          catalogRows.length === 0 ||
+          stripClaudeOneMMarker(trimmedModelName) ===
+            COPILOT_AUTO_MODEL_ID) && (
           <div className="space-y-1.5">
             {labelWithHelp(
               t("codexConfig.defaultModelLabel"),

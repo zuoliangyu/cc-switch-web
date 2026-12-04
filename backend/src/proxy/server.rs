@@ -9,7 +9,8 @@
 //! a direct (non-proxied) CLI request.
 
 use super::{
-    browser_guard, failover_switch::FailoverSwitchManager, handlers, log_codes::srv as log_srv,
+    browser_guard, copilot_auto_session::AutoSessionManager,
+    failover_switch::FailoverSwitchManager, handlers, log_codes::srv as log_srv,
     provider_router::ProviderRouter, providers::gemini_shadow::GeminiShadowStore, types::*,
     ProxyError,
 };
@@ -48,6 +49,8 @@ pub struct ProxyState {
     pub xai_oauth_state: Arc<RwLock<XaiOAuthManager>>,
     /// Gemini Native shadow state，用于 thoughtSignature / tool call 回放
     pub gemini_shadow: Arc<GeminiShadowStore>,
+    /// Copilot Auto 会话管理器，跨请求复用 /auto 选模结果与 token
+    pub copilot_auto_sessions: Arc<AutoSessionManager>,
     /// 故障转移切换管理器
     pub failover_manager: Arc<FailoverSwitchManager>,
 }
@@ -85,6 +88,7 @@ impl ProxyServer {
             codex_oauth_state,
             xai_oauth_state,
             gemini_shadow: Arc::new(GeminiShadowStore::default()),
+            copilot_auto_sessions: Arc::new(AutoSessionManager::default()),
             failover_manager,
         };
 

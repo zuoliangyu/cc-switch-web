@@ -54,6 +54,7 @@ impl RequestForwarder {
         body_bytes: Vec<u8>,
         request_is_streaming: bool,
         preserve_exact_header_case: bool,
+        deadline: Option<tokio::time::Instant>,
     ) -> Result<ProxyResponse, ProxyError> {
         // 流式请求只约束「等响应头」这一段，用首包超时；body 交给 response_processor
         // 的静默期超时。两条传输路径必须用同一个值，否则 Claude（hyper）会按非流式
@@ -63,6 +64,26 @@ impl RequestForwarder {
             self.streaming_first_byte_timeout,
             request_is_streaming,
         );
+        let started = tokio::time::Instant::now();
+        if deadline.is_some_and(|at| at <= started) {
+            return Err(ProxyError::Timeout(
+                "Copilot Auto request deadline elapsed".into(),
+            ));
+        }
+        // 两条传输路径都使用首包超时等待响应头，并受 Copilot Auto 总截止时间约束。
+        let effective_deadline = if request_is_streaming {
+            let header_deadline = started + header_timeout;
+            Some(
+                deadline
+                    .map(|at| at.min(header_deadline))
+                    .unwrap_or(header_deadline),
+            )
+        } else {
+            deadline
+        };
+        let send_timeout = effective_deadline
+            .map(|at| at.saturating_duration_since(started))
+            .unwrap_or(header_timeout);
 
         // 解析上游代理 URL（供应商单独代理 > 全局代理 > 无）。全局代理的 URL 与客户端从
         // 同一份快照取出，避免切换代理时拿到「新 URL + 旧客户端」；上游是本机地址时直连。
@@ -99,21 +120,26 @@ impl RequestForwarder {
             if request_is_streaming {
                 // reqwest 的 timeout 是整请求超时；流式请求交给 response_processor
                 // 的首包/静默期超时控制，避免长流被总时长误杀。
+                // Only bound waiting for response headers here. Once headers arrive the
+                // stream owns its first-chunk and idle windows; a short total reqwest
+                // timeout would truncate otherwise healthy long completions.
                 request = request.timeout(std::time::Duration::from_secs(24 * 60 * 60));
-            } else if !self.non_streaming_timeout.is_zero() {
-                request = request.timeout(self.non_streaming_timeout);
+            } else if deadline.is_some() || !self.non_streaming_timeout.is_zero() {
+                request = request.timeout(send_timeout);
             }
             for (key, value) in &headers {
                 request = request.header(key, value);
             }
             let send = request.body(body_bytes).send();
             let send_result = if request_is_streaming {
-                tokio::time::timeout(header_timeout, send)
+                let header_deadline =
+                    effective_deadline.expect("streaming requests have a header deadline");
+                tokio::time::timeout_at(header_deadline, send)
                     .await
                     .map_err(|_| {
                         ProxyError::Timeout(format!(
                             "流式响应首包超时: {}s（上游未返回响应头）",
-                            header_timeout.as_secs()
+                            send_timeout.as_secs()
                         ))
                     })?
             } else {
@@ -124,16 +150,24 @@ impl RequestForwarder {
         } else {
             // HTTP 代理或直连：走 hyper raw write（保持 header 大小写）
             // 如果有 HTTP 代理，hyper_client 会用 CONNECT 隧道穿过代理
-            crate::proxy::hyper_client::send_request(
+            let send = crate::proxy::hyper_client::send_request(
                 uri,
                 http::Method::POST,
                 headers,
                 extensions.clone(),
                 body_bytes,
-                header_timeout,
+                send_timeout,
                 upstream_proxy_url.as_deref(),
-            )
-            .await?
+            );
+            if let Some(deadline) = effective_deadline {
+                tokio::time::timeout_at(deadline, send)
+                    .await
+                    .map_err(|_| {
+                        ProxyError::Timeout("Upstream response header deadline elapsed".into())
+                    })??
+            } else {
+                send.await?
+            }
         })
     }
 }

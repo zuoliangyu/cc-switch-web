@@ -207,6 +207,7 @@ pub(super) fn is_protected_local_proxy_override_header(name: &http::HeaderName) 
             | "x-goog-api-key"
             | "chatgpt-account-id"
             | "session_id"
+            | "copilot-session-token"
             | "x-client-request-id"
             | "x-codex-window-id"
             | "x-forwarded-host"
@@ -369,6 +370,8 @@ pub(super) struct OutboundHeaderPlan<'a> {
     /// 原生 Anthropic 路由：透传客户端的 `anthropic-version`、缺失时补默认值（见
     /// [`anthropic_beta_value`]）。
     pub(super) should_send_anthropic_headers: bool,
+    /// A session token resolved for this managed Copilot Auto request.
+    pub(super) copilot_auto_session_token: Option<http::HeaderValue>,
 }
 
 impl OutboundHeaderPlan<'_> {
@@ -385,6 +388,10 @@ impl OutboundHeaderPlan<'_> {
 
         for (key, value) in headers {
             let key_str = key.as_str();
+
+            if self.is_copilot && key_str == "copilot-session-token" {
+                continue;
+            }
 
             // --- host — 原位替换为上游 host（保持客户端原始位置） ---
             if key_str.eq_ignore_ascii_case("host") {
@@ -554,6 +561,10 @@ impl OutboundHeaderPlan<'_> {
 
             // --- 默认：透传 ---
             ordered_headers.append(key.clone(), value.clone());
+        }
+
+        if let Some(token) = self.copilot_auto_session_token {
+            ordered_headers.insert("copilot-session-token", token);
         }
 
         // 如果原始请求中没有认证头，在末尾追加

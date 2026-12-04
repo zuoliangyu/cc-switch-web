@@ -203,25 +203,34 @@ impl RequestForwarder {
     /// - 非流式：先把完整 body 读到内存，读超时/连接中断会回到 retry loop 尝试下一家。
     /// - 流式：至少等首个 chunk 到达，避免上游返回 200 后一直不吐 SSE 时被误记成功。
     ///
-    /// 上游这里还有 Copilot Auto 的整体截止时间（`deadline`），Web 未迁 Copilot Auto，没有这个参数。
+    /// Copilot Auto 请求另带一个整体截止时间（`deadline`）：读 body / 等首包都不超过它。
     pub(super) async fn prepare_success_response_for_failover(
         &self,
         response: ProxyResponse,
         request_is_streaming: bool,
+        deadline: Option<tokio::time::Instant>,
     ) -> Result<ProxyResponse, ProxyError> {
         if request_is_streaming {
-            return self.prime_streaming_response(response).await;
+            return self.prime_streaming_response(response, deadline).await;
         }
 
-        if self.non_streaming_timeout.is_zero() {
+        if self.non_streaming_timeout.is_zero() && deadline.is_none() {
             return Ok(response);
         }
 
         let status = response.status();
         let headers = response.headers().clone();
-        let body_timeout = self.non_streaming_timeout;
-        let body = tokio::time::timeout(
-            body_timeout,
+        let body_timeout = deadline
+            .map(|at| at.saturating_duration_since(tokio::time::Instant::now()))
+            .unwrap_or(self.non_streaming_timeout);
+        if body_timeout.is_zero() {
+            return Err(ProxyError::Timeout(
+                "Copilot Auto response body deadline elapsed".into(),
+            ));
+        }
+        let body_deadline = deadline.unwrap_or_else(|| tokio::time::Instant::now() + body_timeout);
+        let body = tokio::time::timeout_at(
+            body_deadline,
             response.bytes_with_limit(crate::proxy::hyper_client::MAX_RESPONSE_BODY_BYTES),
         )
         .await
@@ -238,17 +247,35 @@ impl RequestForwarder {
     pub(super) async fn prime_streaming_response(
         &self,
         response: ProxyResponse,
+        deadline: Option<tokio::time::Instant>,
     ) -> Result<ProxyResponse, ProxyError> {
-        if self.streaming_first_byte_timeout.is_zero() {
+        if self.streaming_first_byte_timeout.is_zero() && deadline.is_none() {
             return Ok(response);
         }
 
         let status = response.status();
         let headers = response.headers().clone();
-        let timeout = self.streaming_first_byte_timeout;
+        let timeout = deadline
+            .map(|at| at.saturating_duration_since(tokio::time::Instant::now()))
+            .map(|remaining| {
+                if self.streaming_first_byte_timeout.is_zero() {
+                    remaining
+                } else {
+                    remaining.min(self.streaming_first_byte_timeout)
+                }
+            })
+            .unwrap_or(self.streaming_first_byte_timeout);
+        if timeout.is_zero() {
+            return Err(ProxyError::Timeout(
+                "Copilot Auto first chunk deadline elapsed".into(),
+            ));
+        }
         let mut stream = Box::pin(response.bytes_stream());
 
-        let first = tokio::time::timeout(timeout, stream.next())
+        let first_deadline = deadline
+            .map(|at| at.min(tokio::time::Instant::now() + timeout))
+            .unwrap_or_else(|| tokio::time::Instant::now() + timeout);
+        let first = tokio::time::timeout_at(first_deadline, stream.next())
             .await
             .map_err(|_| {
                 ProxyError::Timeout(format!(
@@ -489,9 +516,10 @@ impl RequestForwarder {
         codex_responses_to_anthropic: bool,
         resolved_claude_api_format: Option<&str>,
         opaque_state_request: Option<&Value>,
+        deadline: Option<tokio::time::Instant>,
     ) -> Result<ProxyResponse, ProxyError> {
         let response = self
-            .prepare_success_response_for_failover(response, request_is_streaming)
+            .prepare_success_response_for_failover(response, request_is_streaming, deadline)
             .await?;
         // 流式请求通常回 SSE；兼容网关明确回 JSON 时也在重试循环里缓冲检查，2xx 的失败
         // 信封仍能换下一家。类型不明的不缓冲：有的网关不带 SSE 头。

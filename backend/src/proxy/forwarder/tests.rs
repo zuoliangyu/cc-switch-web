@@ -1806,6 +1806,7 @@ fn codex_copilot_metadata_selects_advertised_transport_at_forwarding_seam() {
             supports_parallel_tool_calls: None,
             supports_vision: None,
             reasoning_effort: None,
+            billing: None,
         }];
         let mut body = json!({"model": "GPT-5.6", "input": "Hello"});
         let resolved = resolve_model_with_format("GPT-5.6", &models, api_format);
@@ -2027,6 +2028,7 @@ fn outbound_header_plan_rewrites_headers_in_client_order() {
         opencode_fallback_user_agent: None,
         anthropic_beta_value: anthropic_beta_value(&headers, true, false, false),
         should_send_anthropic_headers: true,
+        copilot_auto_session_token: None,
     }
     .build(&headers);
 
@@ -2081,6 +2083,7 @@ fn outbound_header_plan_drops_client_copilot_fingerprint_headers() {
         opencode_fallback_user_agent: None,
         anthropic_beta_value: None,
         should_send_anthropic_headers: false,
+        copilot_auto_session_token: None,
     }
     .build(&headers);
 
@@ -2120,6 +2123,7 @@ fn outbound_header_plan_drops_anthropic_headers_for_non_anthropic_formats() {
         opencode_fallback_user_agent: None,
         anthropic_beta_value: anthropic_beta_value(&headers, send_anthropic, false, false),
         should_send_anthropic_headers: send_anthropic,
+        copilot_auto_session_token: None,
     };
 
     let openai = plan(false).build(&headers);
@@ -2247,7 +2251,7 @@ async fn non_streaming_success_is_buffered_before_marking_provider_successful() 
     );
 
     let prepared = forwarder
-        .prepare_success_response_for_failover(response, false)
+        .prepare_success_response_for_failover(response, false, None)
         .await
         .expect("response should be buffered");
 
@@ -2270,7 +2274,7 @@ async fn non_streaming_body_read_error_is_retryable_before_success_record() {
     );
 
     let err = match forwarder
-        .prepare_success_response_for_failover(response, false)
+        .prepare_success_response_for_failover(response, false, None)
         .await
     {
         Ok(_) => panic!("body read errors should fail the attempt"),
@@ -2293,7 +2297,7 @@ async fn streaming_success_primes_first_chunk_and_replays_it() {
     );
 
     let prepared = forwarder
-        .prepare_success_response_for_failover(response, true)
+        .prepare_success_response_for_failover(response, true, None)
         .await
         .expect("stream should be primed");
 
@@ -2315,7 +2319,7 @@ async fn streaming_first_chunk_error_is_retryable_before_success_record() {
     );
 
     let err = match forwarder
-        .prepare_success_response_for_failover(response, true)
+        .prepare_success_response_for_failover(response, true, None)
         .await
     {
         Ok(_) => panic!("first chunk errors should fail the attempt"),
@@ -2471,6 +2475,20 @@ async fn active_connection_guard_follows_the_response_and_failures_replay_only_f
             healthy_hits.load(std::sync::atomic::Ordering::Relaxed),
             usize::from(failover)
         );
+        // 用户 2026-12-03 定下跟上游（f2ae9823c / c26e6ec3）：总数与失败数按客户端请求计。
+        // 换到第二家才成功也只算一个请求、一次成功；只有一家且失败时算一次失败。
+        {
+            let status = state.status.read().await;
+            assert_eq!(status.total_requests, 1, "failover={failover}");
+            assert_eq!(status.success_requests, u64::from(failover));
+            assert_eq!(status.failed_requests, u64::from(!failover));
+            assert_eq!(
+                status.success_rate,
+                if failover { 100.0 } else { 0.0 },
+                "failover={failover}"
+            );
+            assert!(status.last_request_at.is_some());
+        }
         if let Ok(result) = result {
             assert!(result.connection_guard.is_some());
             assert_eq!(state.status.read().await.active_connections, 1);
@@ -2538,22 +2556,297 @@ async fn passthrough_stream_holds_the_connection_guard_until_dropped() {
     let status = Arc::new(RwLock::new(ProxyStatus::default()));
     let guard = ActiveConnectionGuard::acquire(status.clone()).await;
     assert_eq!(status.read().await.active_connections, 1);
-    let stream = crate::proxy::response_processor::create_logged_passthrough_stream(
-        futures::stream::iter(vec![Ok::<Bytes, std::io::Error>(Bytes::from_static(
-            b"data: {}\n\n",
-        ))]),
-        "test",
-        None,
-        crate::proxy::handler_context::StreamingTimeoutConfig {
-            first_byte_timeout: 0,
-            idle_timeout: 0,
-        },
-        Some(guard),
-    );
+    let stream =
+        crate::proxy::response_processor::create_logged_passthrough_stream_with_terminal_hook(
+            futures::stream::iter(vec![Ok::<Bytes, std::io::Error>(Bytes::from_static(
+                b"data: {}\n\n",
+            ))]),
+            "test",
+            None,
+            crate::proxy::handler_context::StreamingTimeoutConfig {
+                first_byte_timeout: 0,
+                idle_timeout: 0,
+            },
+            Some(guard),
+            None,
+        );
     futures::pin_mut!(stream);
     assert!(stream.next().await.is_some());
     assert_eq!(status.read().await.active_connections, 1);
     assert!(stream.next().await.is_none());
     drop(stream);
     assert_eq!(status.read().await.active_connections, 0);
+}
+
+/// 上游 6da092fa 的 `copilot_auto_forwarding_pairs_model_and_session_and_recovers_from_401s`。
+/// Web 的 Claude 侧转发器没有接 Copilot 优化器，上游第一轮 warmup 降级（不走 Auto）这一步
+/// 不适用，其余轮次与断言照上游：选模与 session token 成对发出、会话粘连、`/models` 与
+/// `/auto` 与上游 401 后换令牌重来、压缩回合成功后作废会话、选到没有可用端点的模型时报错。
+#[tokio::test]
+async fn copilot_auto_forwarding_pairs_model_and_session_and_recovers_from_401s() {
+    use crate::proxy::response_processor::create_logged_passthrough_stream_with_terminal_hook;
+    use axum::{body::to_bytes, extract::Request, response::IntoResponse, Json};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let _ = rustls::crypto::ring::default_provider().install_default();
+
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let requests = Arc::new(tokio::sync::Mutex::new(Vec::new()));
+    let tokens = Arc::new(AtomicUsize::new(0));
+    let server = tokio::spawn({
+        let requests = requests.clone();
+        let tokens = tokens.clone();
+        async move {
+            let app = axum::Router::new().fallback(move |request: Request| {
+                let requests = requests.clone();
+                let tokens = tokens.clone();
+                async move {
+                    let (parts, body) = request.into_parts();
+                    let path = parts.uri.path();
+                    let body: Value = serde_json::from_slice(&to_bytes(body, 64 * 1024).await.unwrap())
+                        .unwrap_or(Value::Null);
+                    let bearer = parts.headers.get("authorization").and_then(|v| v.to_str().ok()).unwrap_or("");
+                    let session = parts.headers.get("copilot-session-token").and_then(|v| v.to_str().ok());
+                    let expires_at = chrono::Utc::now().timestamp() + 3600;
+                    requests.lock().await.push((path.to_owned(), parts.headers.clone(), body.clone()));
+                    match path {
+                        "/copilot_internal/v2/token" => {
+                            let n = tokens.fetch_add(1, Ordering::Relaxed) + 1;
+                            Json(json!({"token": format!("bearer-{n}"), "expires_at": expires_at})).into_response()
+                        }
+                        "/models" if bearer == "Bearer bearer-1" && parts.headers["x-github-api-version"] == "2026-08-01" =>
+                            http::StatusCode::UNAUTHORIZED.into_response(),
+                        "/models" => {
+                            let auto_contract = parts.headers["x-github-api-version"] == "2026-08-01";
+                            let mut models = vec![json!({
+                                "id": "claude-haiku-4.5", "name": "Haiku", "vendor": "Anthropic",
+                                "supported_endpoints": ["/v1/messages"], "model_picker_enabled": true,
+                                "capabilities": { "limits": { "max_context_window_tokens": 200000 } }
+                            })];
+                            if auto_contract {
+                                models.push(json!({"id":"kimi-k3", "name":"Kimi K3", "vendor":"Moonshot", "supported_endpoints":["/v1/messages"]}));
+                                models.push(json!({"id":"embed", "name":"Embeddings", "vendor":"Example", "supported_endpoints":["/embeddings"]}));
+                                models.push(json!({
+                                    "id": "claude-haiku-4.6", "name": "Hidden", "vendor": "Anthropic",
+                                    "supported_endpoints": ["/v1/messages"], "model_picker_enabled": false,
+                                    "billing": { "auto_discount": 0 }
+                                }));
+                            }
+                            Json(json!({"data": models})).into_response()
+                        }
+                        "/auto" if bearer == "Bearer bearer-2" && body["prompt"] != "unsupported" => http::StatusCode::UNAUTHORIZED.into_response(),
+                        "/auto" => {
+                            let count = requests.lock().await.iter().filter(|(path, _, _)| path == "/auto").count();
+                            let selected = match body["prompt"].as_str() {
+                                Some("unsupported") => "embed",
+                                Some("after") => "kimi-k3",
+                                _ => "claude-haiku-4.6",
+                            };
+                            Json(json!({"selected_model": selected, "session_token": format!("session-{count}"), "expires_at": expires_at})).into_response()
+                        }
+                        "/v1/messages" if session == Some("session-3") && body["messages"][0]["content"] == "retry" =>
+                            http::StatusCode::UNAUTHORIZED.into_response(),
+                        "/v1/messages" if body["stream"] == true => {
+                            let text = body["messages"][0]["content"].as_str().filter(|text| *text != "empty").unwrap_or("");
+                            let events = [
+                                json!({"type": "message_start", "message": {"model": body["model"]}}),
+                                json!({"type": "content_block_delta", "delta": {"type": "text_delta", "text": text}}),
+                                json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"}}),
+                                json!({"type": "message_stop"})
+                            ].map(|event| format!("data: {event}\n\n")).concat();
+                            ([("content-type", "text/event-stream")], events).into_response()
+                        }
+                        "/v1/messages" => Json(json!({"type": "message", "content": []})).into_response(),
+                        _ => http::StatusCode::NOT_FOUND.into_response(),
+                    }
+                }
+            });
+            axum::serve(listener, app).await.unwrap();
+        }
+    });
+
+    let tmp = tempfile::tempdir().unwrap();
+    let auth = CopilotAuthManager::with_mock_server(tmp.path().to_path_buf(), &base).await;
+    let state = crate::proxy::server::ProxyState::for_test(Arc::new(
+        crate::database::Database::memory().expect("memory db"),
+    ));
+    let mut provider = test_provider_with_type(Some("github_copilot"));
+    provider.settings_config = json!({"env": {
+        "ANTHROPIC_BASE_URL": base,
+        "ANTHROPIC_MODEL": "copilot-fusion-auto"
+    }});
+    let forwarder = RequestForwarder::new(
+        state.provider_router.clone(),
+        5,
+        state.status.clone(),
+        state.current_providers.clone(),
+        state.gemini_shadow.clone(),
+        state.failover_manager.clone(),
+        Arc::new(RwLock::new(auth)),
+        state.codex_oauth_state.clone(),
+        state.xai_oauth_state.clone(),
+        provider.id.clone(),
+        "client-session".to_string(),
+        true,
+        5,
+        0,
+        RectifierConfig::default(),
+        OptimizerConfig::default(),
+    );
+
+    for (text, stream, expected_model) in [
+        ("unsupported", false, "embed"),
+        ("ordinary", false, "claude-haiku-4.6"),
+        ("retry", false, "claude-haiku-4.6"),
+        ("empty", true, "claude-haiku-4.6"),
+        ("summary", true, "claude-haiku-4.6"),
+        ("after", false, "kimi-k3"),
+    ] {
+        let mut headers = HeaderMap::new();
+        headers.insert("session-token", HeaderValue::from_static("client-alias"));
+        headers.insert(
+            "copilot-session-token",
+            HeaderValue::from_static("client-canonical"),
+        );
+        let mut body = json!({"model": "claude-haiku-4-5", "max_tokens": 128, "stream": stream,
+            "messages": [{"role": "user", "content": text}]});
+        if stream {
+            body["system"] =
+                json!("You are a helpful AI assistant tasked with summarizing conversations");
+        }
+        let body = ForwardBody::from_value(body);
+        let replay_count = body.replay_count.clone();
+        let result = forwarder
+            .forward_with_retry(
+                &AppType::Claude,
+                "/v1/messages",
+                body,
+                headers,
+                Extensions::new(),
+                vec![provider.clone()],
+            )
+            .await;
+        if text == "unsupported" {
+            assert!(
+                matches!(result, Err(ref failure) if matches!(failure.error, ProxyError::ConfigError(ref msg) if msg.contains("embed")))
+            );
+            continue;
+        }
+        let result = result.unwrap_or_else(|failure| panic!("{text}: {}", failure.error));
+        assert_eq!(
+            replay_count.load(Ordering::Relaxed),
+            usize::from(matches!(text, "ordinary" | "retry")),
+            "{text}"
+        );
+        assert_eq!(
+            result.outbound_model.as_deref(),
+            Some(expected_model),
+            "{text}"
+        );
+        if stream {
+            let (response, hook) = result.response.take_success_terminal_hook();
+            assert!(hook.is_some());
+            let chunks: Vec<_> = create_logged_passthrough_stream_with_terminal_hook(
+                response.bytes_stream(),
+                "test",
+                None,
+                crate::proxy::handler_context::StreamingTimeoutConfig {
+                    first_byte_timeout: 5,
+                    idle_timeout: 5,
+                },
+                None,
+                hook,
+            )
+            .collect()
+            .await;
+            assert!(chunks.into_iter().all(|chunk| chunk.is_ok()));
+        }
+    }
+
+    let mut plain = provider.clone();
+    plain.meta = None;
+    plain.settings_config["env"]["ANTHROPIC_MODEL"] = json!("plain-model");
+    let mut headers = HeaderMap::new();
+    headers.insert("session-token", HeaderValue::from_static("hyphen"));
+    headers.insert("session_token", HeaderValue::from_static("underscore"));
+    forwarder
+        .forward_with_retry(
+            &AppType::Claude,
+            "/v1/messages",
+            ForwardBody::from_value(
+                json!({"model":"plain-model", "messages":[{"role":"user","content":"plain"}]}),
+            ),
+            headers,
+            Extensions::new(),
+            vec![plain],
+        )
+        .await
+        .unwrap_or_else(|failure| panic!("plain provider: {}", failure.error));
+
+    let requests = requests.lock().await;
+    let sent: Vec<_> = requests
+        .iter()
+        .filter(|(p, _, _)| p == "/v1/messages")
+        .map(|(_, headers, _)| {
+            headers
+                .get("copilot-session-token")
+                .map(|v| v.to_str().unwrap())
+        })
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            Some("session-3"),
+            Some("session-3"),
+            Some("session-4"),
+            Some("session-4"),
+            Some("session-4"),
+            Some("session-5"),
+            None,
+        ]
+    );
+    let (_, headers, _) = requests.last().unwrap();
+    assert_eq!(headers["session-token"], "hyphen");
+    assert_eq!(headers["session_token"], "underscore");
+    assert_eq!(tokens.load(Ordering::Relaxed), 4);
+    let paths: Vec<_> = requests.iter().map(|(path, _, _)| path.as_str()).collect();
+    assert_eq!(
+        &paths[..3],
+        ["/copilot_internal/v2/token", "/models", "/models"]
+    );
+    assert_eq!(paths.iter().filter(|&&path| path == "/auto").count(), 5);
+    assert!(!is_copilot_auto_messages_endpoint(
+        "/v1/messages/count_tokens"
+    ));
+    server.abort();
+}
+
+#[test]
+fn copilot_auto_prefers_responses_for_non_anthropic_models() {
+    use crate::proxy::providers::copilot_model_map::CopilotProtocol;
+    let protocol = |vendor: &str, endpoints: &[&str]| {
+        let endpoints: Vec<String> = endpoints.iter().map(|e| e.to_string()).collect();
+        copilot_auto_claude_transport(vendor, &endpoints).map(|t| t.protocol)
+    };
+    // Free 账号的 Auto 会话只在 /responses 上有效，两个都支持时不能选 chat。
+    assert_eq!(
+        protocol("Microsoft", &["/chat/completions", "/responses"]),
+        Some(CopilotProtocol::Responses)
+    );
+    assert_eq!(
+        protocol("OpenAI", &["/responses", "ws:/responses"]),
+        Some(CopilotProtocol::Responses)
+    );
+    assert_eq!(
+        protocol("Moonshot", &["/chat/completions"]),
+        Some(CopilotProtocol::Chat)
+    );
+    assert_eq!(
+        protocol("Anthropic", &["/chat/completions", "/v1/messages"]),
+        Some(CopilotProtocol::Messages)
+    );
+    assert_eq!(protocol("Example", &["/embeddings"]), None);
 }

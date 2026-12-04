@@ -50,6 +50,10 @@ import {
 } from "@/lib/api/copilot";
 import type { CopilotModel } from "@/lib/api/copilot";
 import {
+  COPILOT_AUTO_MODEL_ID,
+  copilotFetchedModels as buildCopilotFetchedModels,
+} from "@/lib/copilot-model-options";
+import {
   fetchModelsForConfig,
   fetchCodexOauthModels,
   fetchXaiOauthModels,
@@ -313,6 +317,8 @@ export function ClaudeFormFields({
 
   // Copilot 可用模型列表
   const [copilotModels, setCopilotModels] = useState<CopilotModel[]>([]);
+  const [copilotAutoRoutingSupported, setCopilotAutoRoutingSupported] =
+    useState(false);
   const [modelsLoading, setModelsLoading] = useState(false);
   const [fetchedModels, setFetchedModels] = useState<FetchedModel[]>([]);
   const [isFetchingModels, setIsFetchingModels] = useState(false);
@@ -410,6 +416,7 @@ export function ClaudeFormFields({
     if (!isCopilotPreset || !isCopilotAuthenticated) {
       // 已经是空列表时保留原数组：挂载时新建的 [] 会让表单白白多渲染一轮
       setCopilotModels(keepEmpty);
+      setCopilotAutoRoutingSupported(false);
       setModelsLoading(false);
       return;
     }
@@ -421,11 +428,14 @@ export function ClaudeFormFields({
       : copilotGetModels();
 
     fetchModels
-      .then((models) => {
+      .then((options) => {
         if (cancelled) return;
-        setCopilotModels(models);
-        // Copilot Free 账号的模型都不允许在模型选择器中使用，会被后端过滤成空
-        if (models.length === 0) toast.info(t("copilot.noPickerModelsClaude"));
+        setCopilotModels(options.models);
+        setCopilotAutoRoutingSupported(options.autoRoutingSupported);
+        // Copilot Free 账号的模型都不允许在模型选择器中使用，会被后端过滤成空；
+        // 账号支持 Auto 时仍有虚拟模型可选，不提示
+        if (options.models.length === 0 && !options.autoRoutingSupported)
+          toast.info(t("copilot.noPickerModelsClaude"));
       })
       .catch((err) => {
         console.warn("[Copilot] Failed to fetch models:", err);
@@ -447,6 +457,17 @@ export function ClaudeFormFields({
 
   const fallbackUsesOneM = hasClaudeOneMMarker(claudeModel);
 
+  // The response carries account-wide Auto separately from picker-visible model metadata.
+  const copilotFetchedModels: FetchedModel[] = isCopilotPreset
+    ? buildCopilotFetchedModels(
+        {
+          models: copilotModels,
+          autoRoutingSupported: copilotAutoRoutingSupported,
+        },
+        t("copilot.autoModelName", { defaultValue: "GitHub Copilot Auto" }),
+      )
+    : [];
+
   // 模型输入框：支持手动输入 + 下拉选择
   const renderModelInput = (
     id: string,
@@ -458,12 +479,7 @@ export function ClaudeFormFields({
     const updateValue =
       onValueChange ?? ((next: string) => onModelChange(field, next));
 
-    if (isCopilotPreset && copilotModels.length > 0) {
-      const selectableModels: FetchedModel[] = copilotModels.map((model) => ({
-        id: model.id,
-        ownedBy: model.vendor || null,
-      }));
-
+    if (isCopilotPreset && copilotFetchedModels.length > 0) {
       return (
         <div className="flex gap-1">
           <Input
@@ -475,7 +491,7 @@ export function ClaudeFormFields({
             autoComplete="off"
             className="flex-1"
           />
-          <ModelDropdown models={selectableModels} onSelect={updateValue} />
+          <ModelDropdown models={copilotFetchedModels} onSelect={updateValue} />
         </div>
       );
     }
@@ -584,9 +600,15 @@ export function ClaudeFormFields({
     handleRoleModelChange(row, setClaudeOneMMarker(row.model, enabled));
   };
 
+  const isCopilotAuto = (model: string) =>
+    isCopilotPreset &&
+    stripClaudeOneMMarker(model).trim() === COPILOT_AUTO_MODEL_ID;
   // Copilot 取到模型列表后才知道哪些模型有 1M 版本；没有的不让勾，已勾的提示取消。
+  // 虚拟 Auto 模型没有 1M 版本。
   const copilotLacksOneM = (model: string) =>
-    isCopilotPreset && copilotOneMAvailable(model, copilotModels) === false;
+    isCopilotPreset &&
+    (isCopilotAuto(model) ||
+      copilotOneMAvailable(model, copilotModels) === false);
   // 兜底模型常和某一档相同，去重后再列。
   const copilotOneMMismatches = [
     ...new Set(
@@ -908,7 +930,7 @@ export function ClaudeFormFields({
 
   // 批量勾选模型用当前预设对应的那份上游列表（Copilot 的列表随登录账号自动加载）。
   const stackFetchedModels = isCopilotPreset
-    ? copilotModels.map((model) => ({ id: model.id, ownedBy: null }))
+    ? copilotFetchedModels
     : fetchedModels;
   const aggregationModelsField = onStackModelRowsChange && (
     <ClaudeStackModelsField
@@ -1154,7 +1176,10 @@ export function ClaudeFormFields({
                       (value) =>
                         handleRoleModelChange(
                           row,
-                          setClaudeOneMMarker(value, usesOneM),
+                          setClaudeOneMMarker(
+                            value,
+                            usesOneM && !isCopilotAuto(value),
+                          ),
                         ),
                     )}
                     <label
@@ -1209,7 +1234,10 @@ export function ClaudeFormFields({
                   (value) =>
                     onModelChange(
                       "ANTHROPIC_MODEL",
-                      setClaudeOneMMarker(value, fallbackUsesOneM),
+                      setClaudeOneMMarker(
+                        value,
+                        fallbackUsesOneM && !isCopilotAuto(value),
+                      ),
                     ),
                 )}
                 <label

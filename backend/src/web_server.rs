@@ -3959,24 +3959,26 @@ async fn get_copilot_token_for_account(
     Ok(Json(token))
 }
 
+/// 当前默认账号可供用户选择的 Copilot 模型，加上账号是否支持 Auto 路由。
 async fn get_copilot_models(
     State(state): State<WebApiState>,
-) -> Result<Json<Vec<crate::proxy::providers::copilot_auth::CopilotModel>>, ApiError> {
+) -> Result<Json<crate::proxy::providers::copilot_auth::CopilotModelOptions>, ApiError> {
     let auth_manager = state.copilot_auth_state.read().await;
     let models = auth_manager
-        .fetch_models()
+        .fetch_model_options()
         .await
         .map_err(|e| ApiError::internal(format!("failed to load copilot models: {e}")))?;
     Ok(Json(models))
 }
 
+/// 指定账号可供用户选择的 Copilot 模型，加上账号是否支持 Auto 路由。
 async fn get_copilot_models_for_account(
     State(state): State<WebApiState>,
     Path(account_id): Path<String>,
-) -> Result<Json<Vec<crate::proxy::providers::copilot_auth::CopilotModel>>, ApiError> {
+) -> Result<Json<crate::proxy::providers::copilot_auth::CopilotModelOptions>, ApiError> {
     let auth_manager = state.copilot_auth_state.read().await;
     let models = auth_manager
-        .fetch_models_for_account(&account_id)
+        .fetch_model_options_for_account(&account_id)
         .await
         .map_err(|e| {
             ApiError::internal(format!(

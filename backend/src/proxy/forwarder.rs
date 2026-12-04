@@ -104,18 +104,22 @@ pub struct ForwardError {
 /// 异步任务，从而支持把 guard move 进流式 body future（stream 自然结束时 guard 与
 /// future 一起 drop）。
 ///
-/// 上游的 `acquire` 还在这里按客户端请求记 `total_requests` / `last_request_at`
-/// （上游 `f2ae9823c`，配合 `c26e6ec3` 的失败按请求计）；Web 的成功 / 失败数仍按每次
-/// 尝试记，总数也留在重试循环里按尝试记，guard 只管活动连接数。
+/// 构造时还按客户端请求记一次 `total_requests` / `last_request_at`（上游 `f2ae9823c`，
+/// 终态取上游 `5eeac32c`）：一个客户端请求不论试了几家都只计一次；配合
+/// [`RequestForwarder::record_failed_request`]（上游 `c26e6ec3`），失败数也只在这个请求
+/// 最终失败时加一，成功率 = 成功请求数 / 客户端请求数。
 pub(crate) struct ActiveConnectionGuard {
     status: Arc<RwLock<ProxyStatus>>,
 }
 
 impl ActiveConnectionGuard {
     pub(crate) async fn acquire(status: Arc<RwLock<ProxyStatus>>) -> Self {
+        let last_request_at = chrono::Utc::now().to_rfc3339();
         {
             let mut s = status.write().await;
             s.active_connections = s.active_connections.saturating_add(1);
+            s.total_requests = s.total_requests.saturating_add(1);
+            s.last_request_at = Some(last_request_at);
         }
         Self { status }
     }
@@ -195,9 +199,34 @@ pub struct RequestForwarder {
     last_outbound_model: std::sync::Mutex<Option<String>>,
     /// 隐私过滤配置。在 [`Self::forward`] 里对定稿的上游请求体执行，每次尝试都会执行。
     privacy_filter: PrivacyFilterConfig,
+    /// Copilot Auto 会话（`/auto` 选模结果与 session token），跨请求复用；由 handler 从
+    /// `ProxyState` 注入，测试用转发器各自一份。
+    pub(crate) copilot_auto_sessions: Arc<super::copilot_auto_session::AutoSessionManager>,
 }
 
 impl RequestForwarder {
+    pub fn copilot_auto_sessions(
+        mut self,
+        sessions: Arc<super::copilot_auto_session::AutoSessionManager>,
+    ) -> Self {
+        self.copilot_auto_sessions = sessions;
+        self
+    }
+
+    /// Copilot Auto 一次尝试（含 /auto 选模、401 后重来一次）的总时限。
+    fn copilot_auto_timeout_budget(&self, streaming: bool) -> std::time::Duration {
+        let configured = if streaming && !self.streaming_first_byte_timeout.is_zero() {
+            self.streaming_first_byte_timeout
+        } else {
+            self.non_streaming_timeout
+        };
+        if configured.is_zero() {
+            std::time::Duration::from_secs(600)
+        } else {
+            configured
+        }
+    }
+
     fn last_codex_upstream_format(&self) -> Option<CodexUpstreamFormat> {
         *self.last_codex_upstream_format.lock_recover()
     }
@@ -407,6 +436,9 @@ impl RequestForwarder {
             last_codex_upstream_format: std::sync::Mutex::new(None),
             last_outbound_model: std::sync::Mutex::new(None),
             privacy_filter: PrivacyFilterConfig::default(),
+            copilot_auto_sessions: Arc::new(
+                super::copilot_auto_session::AutoSessionManager::default(),
+            ),
         }
     }
 
@@ -494,23 +526,27 @@ impl RequestForwarder {
         self.apply_media_prevention(body, provider);
     }
 
-    /// 客户端兼容性导致的失败：不计入熔断，失败数加一后直接返回。
+    /// 客户端兼容性导致的失败：不计入熔断，这个请求记为失败后直接返回。
     /// 占用的 HalfOpen 名额随这次尝试的 guard 归还。
     async fn finish_neutral_failure(&self, error: ProxyError, provider: &Provider) -> ForwardError {
-        if self.routing_state_enabled() {
-            let mut status = self.status.write().await;
-            status.failed_requests += 1;
-            status.last_error = Some(error.to_string());
-            if status.total_requests > 0 {
-                status.success_rate =
-                    (status.success_requests as f32 / status.total_requests as f32) * 100.0;
-            }
-        }
+        self.record_failed_request(error.to_string()).await;
         ForwardError {
             error,
             provider: Some(provider.clone()),
             outbound_model: self.last_outbound_model(),
         }
+    }
+
+    /// 这个客户端请求最终失败：失败数加一，记下错误，重算成功率（上游 `c26e6ec3`）。
+    /// 换下一家之前的单次尝试失败只更新最近错误，不在这里计数。
+    async fn record_failed_request(&self, last_error: String) {
+        if !self.routing_state_enabled() {
+            return;
+        }
+        let mut status = self.status.write().await;
+        status.failed_requests += 1;
+        status.last_error = Some(last_error);
+        refresh_success_rate(&mut status);
     }
 
     /// 转发请求（带故障转移）
@@ -567,10 +603,12 @@ impl RequestForwarder {
         if matches!(app_type, AppType::Claude | AppType::ClaudeDesktop)
             && super::classifier_guard::classifier_retry_loop(body.initial())
         {
+            let error = ProxyError::InvalidRequest(
+                super::classifier_guard::CLASSIFIER_LOOP_MESSAGE.to_string(),
+            );
+            self.record_failed_request(error.to_string()).await;
             return Err(ForwardError {
-                error: ProxyError::InvalidRequest(
-                    super::classifier_guard::CLASSIFIER_LOOP_MESSAGE.to_string(),
-                ),
+                error,
                 provider: providers.first().cloned(),
                 outbound_model: None,
             });
@@ -640,13 +678,13 @@ impl RequestForwarder {
 
             attempted_providers += 1;
 
-            // 更新状态中的当前Provider信息
+            // 更新状态中的当前 Provider 信息（只是「正在尝试哪家」的展示字段）。
+            // total_requests / last_request_at 已由 `ActiveConnectionGuard::acquire` 按客户端
+            // 请求记过一次。
             if self.routing_state_enabled() {
                 let mut status = self.status.write().await;
                 status.current_provider = Some(provider.name.clone());
                 status.current_provider_id = Some(provider.id.clone());
-                status.total_requests += 1;
-                status.last_request_at = Some(chrono::Utc::now().to_rfc3339());
             }
 
             let attempt = Attempt {
@@ -661,7 +699,9 @@ impl RequestForwarder {
             // 转发请求（每个 Provider 只尝试一次，重试由客户端控制）。首次发送交出准备好的正文；
             // 出错后只在某个整流器按错误预判命中时才重建一份（见 `RetryBody`），普通失败直接
             // 换下一家。
-            let mut forwarded = self.forward(&attempt, provider_body).await;
+            let mut forwarded = self
+                .forward_with_original(&attempt, provider_body, Some(&body))
+                .await;
             let mut provider_body = RetryBody::new(self, &body, provider);
             let replay_error = |error| ForwardError {
                 error,
@@ -825,11 +865,7 @@ impl RequestForwarder {
                             self.spawn_failover_writeback(app_type_str, provider);
                         }
                         // 重新计算成功率
-                        if status.total_requests > 0 {
-                            status.success_rate = (status.success_requests as f32
-                                / status.total_requests as f32)
-                                * 100.0;
-                        }
+                        refresh_success_rate(&mut status);
                     }
 
                     return Ok(ForwardResult {
@@ -881,11 +917,7 @@ impl RequestForwarder {
                                     let mut status = self.status.write().await;
                                     status.success_requests += 1;
                                     status.last_error = None;
-                                    if status.total_requests > 0 {
-                                        status.success_rate = (status.success_requests as f32
-                                            / status.total_requests as f32)
-                                            * 100.0;
-                                    }
+                                    refresh_success_rate(&mut status);
                                 }
                                 return Ok(ForwardResult {
                                     response,
@@ -919,17 +951,7 @@ impl RequestForwarder {
                             if rectifier_retried {
                                 log::warn!("[{app_type_str}] [RECT-005] 整流器已触发过，不再重试");
                                 // 不记录熔断器，这是客户端兼容性问题（HalfOpen 名额随 guard 归还）
-                                if self.routing_state_enabled() {}
-                                if self.routing_state_enabled() {
-                                    let mut status = self.status.write().await;
-                                    status.failed_requests += 1;
-                                    status.last_error = Some(e.to_string());
-                                    if status.total_requests > 0 {
-                                        status.success_rate = (status.success_requests as f32
-                                            / status.total_requests as f32)
-                                            * 100.0;
-                                    }
-                                }
+                                self.record_failed_request(e.to_string()).await;
                                 return Err(ForwardError {
                                     error: e,
                                     provider: Some(provider.clone()),
@@ -1005,12 +1027,7 @@ impl RequestForwarder {
                                                     provider,
                                                 );
                                             }
-                                            if status.total_requests > 0 {
-                                                status.success_rate = (status.success_requests
-                                                    as f32
-                                                    / status.total_requests as f32)
-                                                    * 100.0;
-                                            }
+                                            refresh_success_rate(&mut status);
                                         }
 
                                         return Ok(ForwardResult {
@@ -1058,17 +1075,7 @@ impl RequestForwarder {
                                             if self.routing_state_enabled() {}
                                         }
 
-                                        if self.routing_state_enabled() {
-                                            let mut status = self.status.write().await;
-                                            status.failed_requests += 1;
-                                            status.last_error = Some(retry_err.to_string());
-                                            if status.total_requests > 0 {
-                                                status.success_rate = (status.success_requests
-                                                    as f32
-                                                    / status.total_requests as f32)
-                                                    * 100.0;
-                                            }
-                                        }
+                                        self.record_failed_request(retry_err.to_string()).await;
                                         return Err(ForwardError {
                                             error: retry_err,
                                             provider: Some(provider.clone()),
@@ -1099,17 +1106,7 @@ impl RequestForwarder {
                                 log::warn!(
                                     "[{app_type_str}] [RECT-013] budget 整流器已触发过，不再重试"
                                 );
-                                if self.routing_state_enabled() {}
-                                if self.routing_state_enabled() {
-                                    let mut status = self.status.write().await;
-                                    status.failed_requests += 1;
-                                    status.last_error = Some(e.to_string());
-                                    if status.total_requests > 0 {
-                                        status.success_rate = (status.success_requests as f32
-                                            / status.total_requests as f32)
-                                            * 100.0;
-                                    }
-                                }
+                                self.record_failed_request(e.to_string()).await;
                                 return Err(ForwardError {
                                     error: e,
                                     provider: Some(provider.clone()),
@@ -1128,17 +1125,7 @@ impl RequestForwarder {
                                 log::warn!(
                                     "[{app_type_str}] [RECT-014] budget 整流器触发但无可整流内容，不做无意义重试"
                                 );
-                                if self.routing_state_enabled() {}
-                                if self.routing_state_enabled() {
-                                    let mut status = self.status.write().await;
-                                    status.failed_requests += 1;
-                                    status.last_error = Some(e.to_string());
-                                    if status.total_requests > 0 {
-                                        status.success_rate = (status.success_requests as f32
-                                            / status.total_requests as f32)
-                                            * 100.0;
-                                    }
-                                }
+                                self.record_failed_request(e.to_string()).await;
                                 return Err(ForwardError {
                                     error: e,
                                     provider: Some(provider.clone()),
@@ -1193,11 +1180,7 @@ impl RequestForwarder {
                                             status.failover_count += 1;
                                             self.spawn_failover_writeback(app_type_str, provider);
                                         }
-                                        if status.total_requests > 0 {
-                                            status.success_rate = (status.success_requests as f32
-                                                / status.total_requests as f32)
-                                                * 100.0;
-                                        }
+                                        refresh_success_rate(&mut status);
                                     }
 
                                     return Ok(ForwardResult {
@@ -1239,16 +1222,7 @@ impl RequestForwarder {
                                         if self.routing_state_enabled() {}
                                     }
 
-                                    if self.routing_state_enabled() {
-                                        let mut status = self.status.write().await;
-                                        status.failed_requests += 1;
-                                        status.last_error = Some(retry_err.to_string());
-                                        if status.total_requests > 0 {
-                                            status.success_rate = (status.success_requests as f32
-                                                / status.total_requests as f32)
-                                                * 100.0;
-                                        }
-                                    }
+                                    self.record_failed_request(retry_err.to_string()).await;
                                     return Err(ForwardError {
                                         error: retry_err,
                                         provider: Some(provider.clone()),
@@ -1260,17 +1234,7 @@ impl RequestForwarder {
                     }
 
                     if signature_rectifier_non_retryable_client_error {
-                        if self.routing_state_enabled() {}
-                        if self.routing_state_enabled() {
-                            let mut status = self.status.write().await;
-                            status.failed_requests += 1;
-                            status.last_error = Some(e.to_string());
-                            if status.total_requests > 0 {
-                                status.success_rate = (status.success_requests as f32
-                                    / status.total_requests as f32)
-                                    * 100.0;
-                            }
-                        }
+                        self.record_failed_request(e.to_string()).await;
                         return Err(ForwardError {
                             error: e,
                             provider: Some(provider.clone()),
@@ -1319,16 +1283,7 @@ impl RequestForwarder {
                         }
                         ErrorCategory::NonRetryable => {
                             // 不可重试：直接返回错误
-                            if self.routing_state_enabled() {
-                                let mut status = self.status.write().await;
-                                status.failed_requests += 1;
-                                status.last_error = Some(e.to_string());
-                                if status.total_requests > 0 {
-                                    status.success_rate = (status.success_requests as f32
-                                        / status.total_requests as f32)
-                                        * 100.0;
-                                }
-                            }
+                            self.record_failed_request(e.to_string()).await;
                             return Err(ForwardError {
                                 error: e,
                                 provider: Some(provider.clone()),
@@ -1342,15 +1297,8 @@ impl RequestForwarder {
 
         if attempted_providers == 0 {
             // providers 列表非空，但全部被熔断器拒绝（典型：HalfOpen 探测名额被占用）
-            if self.routing_state_enabled() {
-                let mut status = self.status.write().await;
-                status.failed_requests += 1;
-                status.last_error = Some("所有供应商暂时不可用（熔断器限制）".to_string());
-                if status.total_requests > 0 {
-                    status.success_rate =
-                        (status.success_requests as f32 / status.total_requests as f32) * 100.0;
-                }
-            }
+            self.record_failed_request("所有供应商暂时不可用（熔断器限制）".to_string())
+                .await;
             return Err(ForwardError {
                 error: ProxyError::NoAvailableProvider,
                 provider: None,
@@ -1359,15 +1307,8 @@ impl RequestForwarder {
         }
 
         // 所有供应商都失败了
-        if self.routing_state_enabled() {
-            let mut status = self.status.write().await;
-            status.failed_requests += 1;
-            status.last_error = Some("所有供应商都失败".to_string());
-            if status.total_requests > 0 {
-                status.success_rate =
-                    (status.success_requests as f32 / status.total_requests as f32) * 100.0;
-            }
-        }
+        self.record_failed_request("所有供应商都失败".to_string())
+            .await;
 
         if let Some((log_code, log_message)) =
             build_terminal_failure_log(attempted_providers, providers.len(), last_error.as_ref())
@@ -1382,10 +1323,62 @@ impl RequestForwarder {
         })
     }
 
+    /// 整流后的重试正文走这里（没有可从原始字节重建的正文）。
     async fn forward(
         &self,
         attempt: &Attempt<'_>,
         body: Value,
+    ) -> Result<(ProxyResponse, Option<String>), ProxyError> {
+        self.forward_with_original(attempt, body, None).await
+    }
+
+    /// 发一次请求。Copilot Auto 的选模或上游报 401 时，换一份新的路由（重新取令牌、重新
+    /// 选模）再发一次；重发的正文从 `original_body` 的原始字节重建，没有时（整流后的正文）
+    /// 只在 Copilot 路径上留一份副本。
+    async fn forward_with_original(
+        &self,
+        attempt: &Attempt<'_>,
+        body: Value,
+        original_body: Option<&ForwardBody>,
+    ) -> Result<(ProxyResponse, Option<String>), ProxyError> {
+        let started = tokio::time::Instant::now();
+        // A rectified body cannot be recovered from the original wire bytes.
+        // Keep it only on Copilot paths, which can retry after a 401.
+        let rectified_replay = (original_body.is_none()
+            && attempt
+                .adapter
+                .extract_base_url(attempt.provider)
+                .is_ok_and(|url| {
+                    is_managed_copilot_request(attempt.app_type, attempt.provider, &url)
+                }))
+        .then(|| body.clone());
+        let mut retry_auto = false;
+        let result = self
+            .forward_once(attempt, body, started, &mut retry_auto)
+            .await;
+        if retry_auto {
+            let body = if let Some(original) = original_body {
+                let mut replay = original.replay()?;
+                self.prepare_provider_body(&mut replay, attempt.provider);
+                replay
+            } else {
+                rectified_replay.ok_or_else(|| {
+                    ProxyError::Internal("Missing rectified Copilot retry body".into())
+                })?
+            };
+            log::info!("[Copilot/Auto] Upstream returned 401, retrying with a fresh route");
+            self.forward_once(attempt, body, started, &mut false).await
+        } else {
+            result
+        }
+    }
+
+    async fn forward_once(
+        &self,
+        attempt: &Attempt<'_>,
+        body: Value,
+        attempt_started: tokio::time::Instant,
+        retry_auto: &mut bool,
     ) -> Result<(ProxyResponse, Option<String>), ProxyError> {
         let Attempt {
             app_type,
@@ -1398,10 +1391,12 @@ impl RequestForwarder {
         self.record_codex_upstream_format(None);
         self.record_outbound_model(None);
         // 使用适配器提取 base_url
-        let base_url = adapter.extract_base_url(provider)?;
+        let mut base_url = adapter.extract_base_url(provider)?;
         // GitHub Copilot API 使用 /chat/completions（无 /v1 前缀）。Codex 只按供应商类型认
         // 托管 Copilot，自建中转（地址里带 githubcopilot.com）保留自己的 Key 和地址。
         let is_copilot = is_managed_copilot_request(app_type, provider, &base_url);
+        let copilot_request_is_streaming =
+            is_copilot && should_force_identity_encoding(endpoint, &body, headers);
         // Codex 上游转换方式：托管 Copilot 下面按模型改写
         let mut codex_responses_to_anthropic =
             matches!(app_type, AppType::Codex | AppType::GrokBuild)
@@ -1488,15 +1483,46 @@ impl RequestForwarder {
             None
         };
 
+        // Copilot 账号级 Auto：模型名是虚拟的 `copilot-fusion-auto` 时，先经 `/auto` 选出
+        // 真实模型与 session token（会话粘连、过期与被拒恢复见 `copilot_auto_session`）。
+        // Web 的 Claude 侧转发器没有接 Copilot 优化器，没有 warmup 降级这一层（上游 warmup
+        // 请求不走 Auto）。
+        let auto_requested = is_copilot
+            && mapped_body
+                .get("model")
+                .and_then(Value::as_str)
+                .map(super::model_mapper::strip_one_m_suffix_for_upstream)
+                == Some(super::providers::copilot_auto::COPILOT_AUTO_VIRTUAL_MODEL_ID);
+        let auto_deadline = (auto_requested
+            && (is_copilot_codex_responses
+                || is_copilot_auto_messages_endpoint(endpoint)
+                || is_copilot_auto_chat_endpoint(endpoint)))
+        .then(|| attempt_started + self.copilot_auto_timeout_budget(copilot_request_is_streaming));
+        let auto_route = if let Some(deadline) = auto_deadline {
+            let route = self
+                .resolve_copilot_auto_route(attempt, &mapped_body, deadline, retry_auto)
+                .await?;
+            base_url.clone_from(&route.key.api_base);
+            mapped_body["model"] = Value::String(route.model_id.clone());
+            Some(route)
+        } else {
+            None
+        };
+
         // Copilot 在格式转换前先做 model ID 归一化与 live /models 解析。
         // 客户端发的 dash 形式（claude-sonnet-4-6）与 [1m] 后缀必须改写成 dot 形式
         // 才能被 Copilot upstream 接受，否则直接 400 model_not_supported。
         // Codex → Copilot 另按账号的 /models 能力解析（见下）。
-        if is_copilot_claude_body {
-            mapped_body =
-                super::providers::copilot_model_map::apply_copilot_model_normalization(mapped_body);
-            self.apply_copilot_live_model_resolution(provider, &mut mapped_body)
-                .await;
+        // Auto 选出的模型原样保留到协议选择（不再归一化 / 解析）。
+        if auto_route.is_none() {
+            if is_copilot_claude_body {
+                mapped_body =
+                    super::providers::copilot_model_map::apply_copilot_model_normalization(
+                        mapped_body,
+                    );
+                self.apply_copilot_live_model_resolution(provider, &mut mapped_body)
+                    .await;
+            }
             // Strip the [1M] context marker after Copilot normalization/resolve.
             // A user's mapped value (e.g. "gpt-5.6-sol[1M]") carries [1M] as a
             // Claude Code context-capability declaration that upstream APIs reject
@@ -1504,15 +1530,16 @@ impl RequestForwarder {
             // rewrites claude-xxx[1M] into the "-1m" dash form Copilot accepts, and
             // the strip helper only touches the "[1m]" bracket form, so "-1m"
             // variants pass through unchanged.
-            mapped_body =
-                super::model_mapper::strip_one_m_suffix_for_upstream_from_body(mapped_body);
-        } else if !is_copilot_codex_responses && !codex_responses_to_anthropic {
             // Skip on the Codex→Anthropic path: stripping [1m] here would break both the
             // model-catalog match (apply_codex_upstream_model) and the transform's own
             // strip+`context-1m` beta detection. The marker is stripped later, on the
-            // final anthropic_body.
-            mapped_body =
-                super::model_mapper::strip_one_m_suffix_for_upstream_from_body(mapped_body);
+            // final anthropic_body. Codex → Copilot keeps it until the transport resolves.
+            if is_copilot_claude_body
+                || (!is_copilot_codex_responses && !codex_responses_to_anthropic)
+            {
+                mapped_body =
+                    super::model_mapper::strip_one_m_suffix_for_upstream_from_body(mapped_body);
+            }
         }
 
         let copilot_request_context =
@@ -1524,10 +1551,14 @@ impl RequestForwarder {
         // on the Codex bridge. Only auto mode may fall back from Responses to Chat.
         if is_copilot_codex_responses {
             let api_format = CodexCopilotApiFormat::from_meta(provider.meta.as_ref());
-            let resolved = self
-                .resolve_codex_copilot_model(provider, &mapped_body, api_format)
-                .await?;
-            let transport = apply_codex_copilot_model(&mut mapped_body, resolved, api_format)?;
+            let transport = if let Some(route) = &auto_route {
+                route.transport.clone()
+            } else {
+                let resolved = self
+                    .resolve_codex_copilot_model(provider, &mapped_body, api_format)
+                    .await?;
+                apply_codex_copilot_model(&mut mapped_body, resolved, api_format)?
+            };
             copilot_endpoint_override = Some(transport.endpoint);
             codex_responses_to_chat = matches!(transport.protocol, CopilotProtocol::Chat);
             codex_responses_to_anthropic = false;
@@ -1548,13 +1579,22 @@ impl RequestForwarder {
         };
         self.record_codex_upstream_format(codex_upstream_format);
 
-        let resolved_claude_api_format = if adapter.name() == "Claude" {
+        let resolved_claude_api_format = if adapter.name() != "Claude" {
+            None
+        } else if let Some(route) = &auto_route {
+            Some(
+                match route.transport.protocol {
+                    CopilotProtocol::Messages => "anthropic",
+                    CopilotProtocol::Responses => "openai_responses",
+                    CopilotProtocol::Chat => "openai_chat",
+                }
+                .to_string(),
+            )
+        } else {
             Some(
                 self.resolve_claude_api_format(provider, &mapped_body, is_copilot)
                     .await,
             )
-        } else {
-            None
         };
         let needs_transform = match resolved_claude_api_format.as_deref() {
             Some(api_format) => super::providers::claude_api_format_needs_transform(api_format),
@@ -2013,7 +2053,10 @@ impl RequestForwarder {
         let mut auth_headers = if let Some(mut auth) = adapter.extract_auth(provider) {
             // GitHub Copilot 特殊处理：从 CopilotAuthManager 获取真实 token
             if auth.strategy == AuthStrategy::GitHubCopilot {
-                let token = self.copilot_access_token(provider).await?;
+                let token = match &auto_route {
+                    Some(route) => route.access_token.clone(),
+                    None => self.copilot_access_token(provider).await?,
+                };
                 auth = AuthInfo::new(token, AuthStrategy::GitHubCopilot);
             }
 
@@ -2130,6 +2173,13 @@ impl RequestForwarder {
             opencode_fallback_user_agent,
             anthropic_beta_value,
             should_send_anthropic_headers,
+            copilot_auto_session_token: auto_route
+                .as_ref()
+                .map(|route| http::HeaderValue::from_str(&route.session_token))
+                .transpose()
+                .map_err(|_| {
+                    ProxyError::ConfigError("Invalid Copilot Auto session token".into())
+                })?,
         }
         .build(headers);
 
@@ -2191,6 +2241,7 @@ impl RequestForwarder {
                 body_bytes,
                 request_is_streaming,
                 !provider.is_xai_oauth(),
+                auto_deadline,
             )
             .await?;
 
@@ -2202,6 +2253,24 @@ impl RequestForwarder {
         // 检查响应状态
         let status = response.status();
 
+        // Copilot Auto：上游 401 说明令牌或 session token 失效，失效对应缓存后换一份新路由重来
+        // 一次；成功则续上会话的空闲期。
+        if let Some(route) = &auto_route {
+            if status == http::StatusCode::UNAUTHORIZED {
+                self.copilot_auth_state
+                    .read()
+                    .await
+                    .invalidate_token_if_matches(&route.key.account_id, &route.access_token)
+                    .await;
+                self.copilot_auto_sessions
+                    .invalidate_if_token_matches(&route.key, &route.session_token)
+                    .await;
+                *retry_auto = true;
+            } else if status.is_success() {
+                self.copilot_auto_sessions.touch(&route.key).await;
+            }
+        }
+
         if status.is_success() {
             // 带着上游签发状态的流式请求（原生 Responses）：判流内拒绝时还要用请求体。
             let opaque_state_request = (matches!(app_type, AppType::Codex | AppType::GrokBuild)
@@ -2211,15 +2280,30 @@ impl RequestForwarder {
                 && self.rectifier_config.enabled
                 && super::opaque_state_rectifier::carries_opaque_state(&filtered_body))
             .then_some(&filtered_body);
-            let response = self
+            let mut response = self
                 .validate_success_response(
                     response,
                     request_is_streaming,
                     codex_responses_to_anthropic,
                     resolved_claude_api_format.as_deref(),
                     opaque_state_request,
+                    auto_deadline,
                 )
                 .await?;
+            // 压缩回合用完 Auto 会话：压缩成功结束（语义上的成功终点）后作废这个 session，
+            // 下一轮重新选模。
+            if let Some(route) = auto_route {
+                if route.compaction {
+                    let sessions = self.copilot_auto_sessions.clone();
+                    response = response.with_success_terminal_hook(Box::new(move || {
+                        Box::pin(async move {
+                            sessions
+                                .invalidate_if_token_matches(&route.key, &route.session_token)
+                                .await;
+                        })
+                    }));
+                }
+            }
             Ok((response, resolved_claude_api_format))
         } else {
             Err(upstream_error(response).await?)
@@ -2304,6 +2388,14 @@ fn maps_codex_failover_model(failover_chain: bool, app_type: &AppType, endpoint:
     failover_chain
         && matches!(app_type, AppType::Codex)
         && CodexStandaloneEndpoint::from_effective_endpoint(endpoint).is_none()
+}
+
+/// 成功率 = 成功的客户端请求 / 客户端请求总数（两者都按客户端请求计，见 `ActiveConnectionGuard`）。
+fn refresh_success_rate(status: &mut ProxyStatus) {
+    if status.total_requests > 0 {
+        status.success_rate =
+            (status.success_requests as f32 / status.total_requests as f32) * 100.0;
+    }
 }
 
 #[cfg(test)]

@@ -2420,7 +2420,7 @@ S1、C2、G1、F1 四批合入 main 后跑 `pnpm verify:docker -- verify`（`rus
 - 验证：
   - 全量 `npx vitest run --exclude '.claude/**'`：324 个文件、3634 条用例全部通过（与 main 的 324 / 3634 相同），日志里没有 "Requests without an MSW handler"。
   - 机制自检：临时新建 `tests/tmpR8Unhandled.test.ts` 调用一个不存在的命令，`npx vitest run` 单跑该文件，用例按预期失败并列出该请求；之后删掉该文件。
-  - `npx tsc --noEmit` 通过；`npx prettier --check tests/msw/handlers.ts tests/setupTests.ts` 通过；三个改动文件没有 `�`。
+  - `npx tsc --noEmit` 通过；`npx prettier --check tests/msw/handlers.ts tests/setupTests.ts` 通过；三个改动文件没有 U+FFFD。
   - `ProviderForm.presetRows.golden.test.tsx.snap` 跑完后只有换行变化（忽略 CR 后 diff 为空），已 `git checkout` 还原。
   - 台账 `ledger_check.py`：`bad rows: 0`。
 - 用过的命令行操作：`npx prettier --write tests/msw/handlers.ts tests/setupTests.ts`（格式化）；`rm tests/tmpR8Unhandled.test.ts`（删除自检用的临时文件）；`git checkout` 还原快照。其余改动都用 Edit / Write。

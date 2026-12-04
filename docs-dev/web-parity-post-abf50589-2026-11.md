@@ -1856,3 +1856,61 @@ S1、C2、G1、F1 四批合入 main 后跑 `pnpm verify:docker -- verify`（`rus
 - C8 + A6 合入后全量复核（`CARGO_JOBS=8`）：`cargo check` lib / tests / bin 无警告，`cargo test --locked --lib` 4750 通过 / 0 失败 / 13 忽略，`pnpm typecheck` 通过，vitest 316 个文件 / 3535 个用例全过。
 - 合 K 时注意：C8 在 `database/dao/mcp.rs` 新增的 `mcp_flag_column` 是按应用穷尽 match，需补 ZCode 的 `enabled_zcode`。
 - 两批执行记录由分身写在 `%TEMP%\ccparity\records\`，原样追加到本节（命令行追加），均无字面替换字符。
+
+### 2026-12-04 批次 K（新应用 ZCode：`d26be6ec`、`0185d0f8`、`cc212734`、`04140e06`、`dc427aff`、`18b2bfae`、`61fcc543`、`0747c615`，8 项）
+
+本批分两个分身完成：第一个分身 12-03 晚做到一半被叫停（未提交、未编译验证；做了后端新文件取上游终态、AppType / app_flags / DAO / Schema 25→26、`live.rs` 读写与导入合并、`services/mcp.rs` 写文件后提交，前端新文件原样取上游未适配）；第二个分身在同一 worktree / 分支（`batch-K`，起点 `1983e153e`）接手，核对已有改动、补齐其余后端接入与全部前端接入、跑快检查并提交。
+
+- worktree：`E:/zuolan_lib/AI_Hub/cc-switch-web/.claude/worktrees/agent-a112d195bdb49fe40`，分支 `batch-K`，起点 `1983e153e`，提交 `20f6bb0ca`。
+
+**处置统计**：已迁移 8（K 批全部）。连带行：`f4aac4c5`（D3 部分迁移 → 已迁移，补 ZCode 分支）、`96113d13`（说明末尾追加「K：」，`refreshAdditiveLiveState` 补 ZCode 分支）。`ce30437e`（「ZCode 随 K 自然覆盖」）不用改：`useProviderActions` 按 `appHas(additive)` 判断，ZCode 自然生效。
+
+**做法**
+
+- 新文件按上游 5eeac32c 终态（含 `dc427aff`、`61fcc543`、`0747c615` 对它们的改动）：后端 `zcode_config.rs`、`mcp/zcode.rs`、`services/session_usage_zcode.rs`、`session_manager/providers/zcode.rs`；前端 `ZCodeFormFields.tsx`、`helpers/zcodeFormUtils.ts`、`hooks/useZcodeFormState.ts`、`config/zcodeProviderPresets.ts`、`hooks/useZcode.ts`、`icons/extracted/zcode.png` 与 `tests/components/ZCodeFormFields.test.tsx`、`tests/hooks/useZcodeFormState.test.tsx`。Web 适配：
+  - `zcode_config.rs` 的进程内互斥改用 `sync_utils::lock_file_operation`（C6 规则），其余与上游一致。
+  - `mcp/zcode.rs`：上游在 `MultiAppConfig` 上合并；Web 改为 `import(state)` 直接读写数据库（同 Web 的 CodeBuddy），因为 Web 通用暂存合并只能把开关置为开，表达不了 ZCode 里 `enabled: false` 的条目；返回新增条数。内联用例改用 `test_support::EnvVars` 并补一段 Web 用例（新条目只开 ZCode、`enabled:false` 记成关、已有条目只改 ZCode 开关）。
+  - 前端：toast 改 `sonner`；`ZCodeFormFields` 去掉 `isPartner` / `partnerPromotionKey` 属性；`ZCodeProviderPreset` 去掉 `isPartner`、`primePartner`（`partnerPromotionKey?` 留作与其他预设接口同形，预设本身不写），预设链接核对过无推广参数。图标走 Web 的 `icons/local.ts`（Web 的 `extracted/index.ts` 只收 SVG），元数据照上游。
+- **Schema**：`SCHEMA_VERSION` 25 → 26。`migrate_v25_to_v26`：`mcp_servers`、`skills` 加 `enabled_zcode BOOLEAN NOT NULL DEFAULT 0`（表存在且缺列才加，可重复执行）；建表语句与「桌面端快照补列」清单同步；DAO（mcp / skills 的 SELECT、INSERT、UPDATE、开关列映射）同步。上游编号 v28 → v29。用例：v22 迁移用例扩到 v26 并断言五个开关列；全新安装断言含 `enabled_zcode`；新增 `migration_v25_to_v26_adds_zcode_flags_independently_of_codebuddy`（对应上游 `zcode_migration_adds_enabled_zcode_to_v28_and_fresh_databases`）。
+- 后端接入：`AppType::ZCode`（`spec()` 累加式、无本地代理 / 路由 / 叠加）、`ALL`（18）、`FromStr`（`zcode` / `z-code` / `z_code`）、`app_flags!` 字段与 `ORDER`；各穷尽 match：`services/proxy.rs` 9 处（不支持代理）、`proxy/providers/mod.rs`（Web 一直给 Codex 适配器）、`commands/config.rs`（配置目录 / 默认目录 `~/.zcode`）、`prompt_files.rs`（`$ZCODE_HOME/AGENTS.md`）、`services/skill.rs`（`$ZCODE_HOME/skills`）、`services/provider/{mod,live}.rs`（读写删 `provider_config.json`、common config 不适用、`import_zcode_providers_from_live` 与 `merge_zcode_settings` 及 2 条用例、`validate_provider`）、`settings.rs`（`zcode_config_dir`、`current_provider_zcode`、`visibleApps.zcode`、`get_zcode_override_dir`）、`provider.rs`（`ZCodeProviderConfig` 等结构、凭据解析）。会话：`session_manager/mod.rs` 扫描表（17 个来源）、`zcode:<id>` 读取、拒绝删除；`content.rs` 源校验与 SQLite 回取表；`search_revision.rs` 修订表（含用例）；`opencode_blocks.rs` 认 `modelId` / `providerId`（上游用例迁入）。用量：同步表注册 `sync_zcode_usage_with_cursors`，`usage_stats` 加 `_zcode_session` → `ZCode (Session)`，`proxy_request_id_exists` 改 `pub(crate)`。MCP：`commits_with_db`、保存 / 删除链（mcode → zcode → pi）、开关写入、`sync_server_to_app` / `remove_server_from_app` / `import_from_app` / 全量导入均加 ZCode（C8 也在改 `services/mcp.rs`，本批只加 ZCode 分支）。
+- 流式检查（`stream_check.rs`）：Web 仍是真实请求，ZCode 走 `check_once_without_adapter` → 新增 `check_zcode_stream`（`options.baseURL` / `apiKey` / `headers`，`kind` 为 anthropic / openai-compatible / openai 分别按 Anthropic Messages / Chat / Responses 请求），测试模型取 `models` 第一个键，没有则用 Claude 默认模型。上游此处已改成只探测 baseURL 可达。
+- 路由：`/api/providers/:app/live-provider-ids` 与 `/api/providers/:app/import-live` 加 ZCode 分支；Web 专有 `GET /api/zcode/config-status`（应用页接入状态，上游走通用 `get_config_status`）。没有加启动时自动导入（上游 Tauri setup 里有；Web 的累加式应用都只在供应商列表里手动导入）。
+- 前端接入：`AppId` / Skills / usage 类型、`McpApps` / `Settings.zcodeConfigDir` / `ZCode*` 类型、`APP_SPECS.zcode`（`plugins`、`managedAccount`、`officialSubscription` 为 false，同上游终态）、`appConfig` chip、`AppGlyph`、`AppSwitcher`、请求日志短名、会话来源与路径、`providerLabel`、MCP 导入来源与 `WRITE_THEN_SAVE_APPS`、提示词路径、端点测速、`directoryApps`（`zcodeConfigDir`，改后同步）、运行时客户端默认 `visibleApps`、`providersApi`（`importZCodeFromLive`、`getZCodeLiveProviderIds`、Web 专有 `getZCodeConfigStatus`）与 `core.ts` / `web.ts`、`mutations`（新增要 `providerKey`、四处刷新 ZCode 缓存）、`additiveLiveState`、`App.tsx`（默认可见、复制时读 live ids）、`ProviderList`（live ids、分区等待、读取失败提示、从 live 导入）、`AddProviderDialog`（不显示统一供应商）、`EditProviderDialog`（`18b2bfae`）、`ProviderForm`（预设、默认配置、标识输入与查重 / 锁定、提交校验、`providerKey`、API Key 链接、ZCodeFormFields、JSON 编辑器；Web 表单没有上游的「问题列表」，API Key / 基础 URL 缺失直接 toast 并停下）、`useApiKeyLink` / `useProviderCategory` / `useSpeedTestEndpoints`、`modelMetadataFill.fillZCodeModel`、`UsageScriptModal` 与 `codingPlanProviders`（`f4aac4c5`）、应用页 ZCode 行（同 WorkBuddy：侧栏开关 + 接入状态 + 说明）、`SkillImportDialog`（`cc212734`）、`SessionReaderHeader`（`0185d0f8`）、深链（`04140e06`，见台账该行）。
+- 三语文案（zh / en / ja，取上游终态值）：顶层 `zcode.*`、`appsPage.zcodeHelp`、`settings.browsePlaceholderZcode`、`sessionManager.zcodeDeleteHint`。
+- 用例：`tests/config/appSpecs.json` 加 zcode；`AppsPage`（mock 加 `getZCodeConfigStatus`，新增 ZCode 行用例）、`SessionManagerPage`（来源 17 → 18 项）、`UsageDashboard` / `msw/state` 夹具、`useDirectorySettings`（zcode 目录）、`sessionUtils`、`UnifiedSkillsPanel`（照上游 `cc212734`；起点上的期望少了 `codebuddy`，main 的 J 合入修正也补了它，合并时可能冲突，取本分支版本即可）、`codingPlanProviders`、`deeplinkImport`（ZCode 4 项）；后端 `services::mcp::tests::zcode_mcp_writes_file_before_db_and_write_failure_keeps_db`（上游 `tests/integration/mcp_commands.rs` 改写）、迁移用例、`opencode_blocks` 用例、`search_revision` 用例。
+
+**命令行机械操作**：rustfmt 格式化 `backend/src/services/mcp.rs`、`backend/src/services/stream_check.rs`（HEAD 上两者 rustfmt 干净）；Prettier `--write` 格式化 `src/App.tsx`、`src/components/providers/forms/ProviderForm.tsx`。语言包键值用只读 Python 脚本（`%TEMP%\ccscripts\k_locale_check.py`，只读 worktree 与 `%TEMP%\ccparity\k\` 下导出的上游 5eeac32c 语言包）比对，插入全部用编辑工具。第一个分身是否用过命令行机械操作无从核对（新文件与上游终态逐字相同，看起来是整文件取上游）。其余改动均用 Edit / Write。`ProviderForm.presetRows` 快照测试后只有换行变化，已 `git checkout` 还原。
+
+**与上游的差异**
+
+- 托盘、README、上游 Tauri 命令 `commands/zcode.rs` 不适用（Web 走通用 live 路由）；没有启动时自动导入。
+- 应用页接入状态用 Web 专有 `/api/zcode/config-status`。
+- MCP 导入直接读写数据库、返回新增条数（上游返回改动条数）。
+- 流式检查仍是真实请求（上游改为可达性探测），按 `kind` 选格式。
+- 表单缺 API Key / 基础 URL 时直接提示（上游汇总进问题列表）。
+- 预设无赞助字段；深链 id 是 `slug-随机后缀`（Web 已有的 slug 规则，上游只用 slug 再去重）。
+
+**留给之后 / 需要协调**
+
+- `services/mcp.rs`（C8 在改）、`services/provider/{mod,live}.rs`（C8）、`services/proxy.rs` 与 `proxy/providers/mod.rs`（A6 在改 `proxy/`）只加了 ZCode 分支，合并时留意冲突；`database/mod.rs` / `schema.rs` 的 26 版本由本批占用，E 批从 27 接。
+- MCP 深链 `apps` 仍不收 `codebuddy`（J 未做，不在本批）。
+
+**验证（快检查）**
+
+- 后端（worktree 的 `backend/target`，`-j 4`，PATH 去掉 `~/.bun/bin` 与 `Programs/OpenAI/Codex/bin`）：`cargo check --locked --lib --tests`、`cargo check --locked --bin cc-switch-web` 0 警告。`cargo test --locked --lib` 逐个过滤：`zcode` 49、`database::` 135 通过 / 4 忽略、`app_config` 16、`session_manager` 313 / 4 忽略、`services::session_usage` 320 / 3 忽略、`services::mcp` 27、`services::skill` 48、`services::provider` 244、`settings::` 30、`stream_check` 31、`web_server` 14、`proxy::providers` 1131、`services::proxy` 37（均 0 失败）。此前一次合并过滤（`zcode database:: app_config session_manager services::session_usage services::mcp services::skill services::provider settings:: stream_check`）1190 通过 / 11 忽略 / 0 失败。改动与新增的 Rust 文件 `rustfmt --check --edition 2021` 干净。
+- 前端：`npx tsc --noEmit` 0 错误；24 个用例文件 `npx vitest run`：`ZCodeFormFields`、`useZcodeFormState`、`AppsPage`（65）、`AuthCenterPanel`、`appSpecs`、`backendConstants`、`deeplinkImport`（78）、`SessionManagerPage`、`sessionUtils`、`useDirectorySettings`、`codingPlanProviders`、`UsageDashboard`、`ProviderList`、`jsxUiText`、`managementListLocales`、`providerFormLocales`、`ProviderForm.hermesBuiltinKey`、`ProviderForm.presetRows.golden`、`ProviderForm.opencodeBuiltin`、`modelMetadataFill`、`integration/App`、`UsageScriptModal`、`providerCapabilities`、`UnifiedSkillsPanel` 全部通过，唯一例外是 `UnifiedSkillsPanel` 的「filters to Skills with updates…」：单独连跑一过一不过（I1 记录过的同一条不稳定用例，与 ZCode 无关），同文件其余 37 项通过。改动 / 新增的 61 个前端文件 `npx prettier --check` 干净；语言包与台账无 U+FFFD。台账 `ledger_check.py`：`bad rows: 0`。
+
+**未做的检查**：全量 `cargo test --lib` / 全量 vitest（按并行规则）；Linux / macOS 分支未编译；没有在浏览器里走 ZCode 表单、列表导入、MCP 开关、会话阅读、应用页；没有真实 ZCode 安装或 `provider_config.json` / `db.sqlite` 冒烟；Docker 未跑。
+
+### 2026-12-04 K 合入与复核（协调者）
+
+- K：`batch-K`（起点 `1983e153e`）的 `20f6bb0ca` → main `9d3373ebf`（Schema 25 → 26，`enabled_zcode`）。台账自动合并（`ledger_check` `bad rows: 0`），`UnifiedSkillsPanel.test.tsx` 自动合并后同时含 `codebuddy` 与 `zcode`。
+- 冲突与合入修正（都在 `9d3373ebf` 里）：
+  - `database/dao/mcp.rs`：`update_mcp_server_app_enabled` 取 C8 的事务写法（读不回来就回滚），K 那边内联的应用列 match 丢弃，改为给 C8 的 `mcp_flag_column` 补 `AppType::ZCode => enabled_zcode`。
+  - zh / en / ja 语言包末尾：C8 的 `unreadableEntry` 与 K 的 `zcode` 两段都留。
+  - `mcp/zcode.rs` 的 `import`：K 用的 `get_all_mcp_servers` 已被 C8 收成仅测试可见，编译失败；照 C8 给 CodeBuddy / WorkBuddy 的写法改用 `get_mcp_server_rows().into_readable_and_unreadable_ids()`，存坏的行跳过、记进失败列表（ZCode 原来「记日志、返回导入数」的语义不变）。
+  - `services/provider/live.rs` 的 `import_zcode_providers_from_live`：K 因起点没有 `get_provider_ids` 用了 `get_all_providers` 的键，改用 C8 迁入的 `get_provider_ids`（读不出来的行也算已有，与上游一致）。
+  - 合入后快检查：`pnpm typecheck` 通过，`cargo check` lib / tests 无警告，`cargo test --lib zcode` 49 通过、`mcp` 149 通过，改动的 3 个 Rust 文件 rustfmt 干净，三份语言包 JSON 合法、无 U+FFFD。
+- K 报的遗留：MCP 深链 `apps` 不收 `codebuddy`（J 没做）已追加给 J2；K 没有照上游做启动时自动导入 ZCode 供应商，用户 12-04 定下跟上游，协调者补上（`089f76ee4`：`run_web_server_with_options` 里 `mode::controller::startup` 之后调 `import_zcode_providers_from_live`，失败只记警告；`cargo check` lib / tests / bin 无警告、rustfmt 干净）。
+- K 合入后全量复核（main `9d3373ebf`，`CARGO_JOBS=8`）：`cargo check` lib / tests / bin 无警告，`cargo test --locked --lib` 4800 通过 / 0 失败 / 13 忽略，`pnpm typecheck` 通过，vitest 318 个文件 / 3549 个用例全过。
+- 执行记录由分身写在 `%TEMP%\ccparity\records\K.md`，原样追加到本节（命令行追加）。

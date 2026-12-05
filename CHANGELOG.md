@@ -33,7 +33,10 @@
 
 ### 验证
 
-- Windows：前端 325 个文件 3636 项通过；Rust 4479 项通过、13 项忽略；TypeScript 与 `cargo check`（lib / tests / bin）通过、零警告。Linux（Docker）严格检查、浏览器验收与真实账号联调尚未进行。
+- Windows：前端 325 个文件 3636 项通过；Rust 4478 项通过、13 项忽略；TypeScript 与 `cargo check`（lib / tests / bin）通过、零警告。
+- Linux（`pnpm verify:docker -- verify`，严格模式）：`pnpm check`、`vite build` 零警告；vitest 325 个文件全过；`cargo check --all-targets`（Linux 与 Windows 交叉）零警告；`cargo test` 4526 项通过、13 项忽略（含 Unix 专属用例）。发布镜像冒烟（`smoke`）通过 `/api/health`。
+- 未做：浏览器验收、真实账号与真实 GitLab / Gitea / 私有仓库联调。
+- 构建与检查：前端 `yaml` 单独成分块（供应商表单分块从 554 kB 降到 457 kB）；Docker 严格检查里 vitest 只开一半核数的 worker（满核并行时个别重用例随机超时）。
 
 ## [3.3.2] - 2026-11-11
 

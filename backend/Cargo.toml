@@ -86,7 +86,7 @@ semver = "1.0"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.52"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Security_Credentials", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_IO", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Security_Credentials", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_IO", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 # 系统托盘：只给 Windows / macOS 发布包里的后端程序做（Linux 包与 Docker 不带，见 docs-dev/web-tray-design-2026-12.md）
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]

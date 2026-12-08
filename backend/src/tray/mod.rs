@@ -13,6 +13,9 @@ use tray_icon::{Icon, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 use crate::WebServerOptions;
 
+#[cfg(windows)]
+mod compat;
+
 enum UserEvent {
     Tray(TrayIconEvent),
     Menu(MenuEvent),
@@ -151,6 +154,8 @@ pub fn run(options: WebServerOptions) -> ! {
         log::warn!("[Tray] 构建托盘菜单失败: {error}");
     }
 
+    #[cfg(windows)]
+    let compat_proxy = event_loop.create_proxy();
     let mut tray: Option<TrayIcon> = None;
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
@@ -161,6 +166,11 @@ pub fn run(options: WebServerOptions) -> ! {
                 match build_tray(&menu, &labels) {
                     Ok(icon) => tray = Some(icon),
                     Err(error) => log::warn!("[Tray] 创建托盘图标失败，服务照常运行: {error}"),
+                }
+                // 第三方托盘宿主（如 MyDockFinder）取不到图标矩形时补发点击、自己弹菜单
+                #[cfg(windows)]
+                if let Some(icon) = &tray {
+                    compat::install(icon, &menu, compat_proxy.clone());
                 }
                 // 建完图标唤醒主线程 RunLoop，菜单栏图标才会显示（tray-icon 的 tao 示例同款）
                 #[cfg(target_os = "macos")]

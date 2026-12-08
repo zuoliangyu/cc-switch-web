@@ -4355,14 +4355,28 @@ async fn get_current_provider(
     Ok(Json(current_provider_id))
 }
 
-async fn get_config_dir(Path(app): Path<String>) -> Result<Json<String>, ApiError> {
-    let dir = crate::commands::get_config_dir_internal(app)
+/// 查配置目录时可选的 Qoder 版本：设置页切了版本还没保存时按页面上的版本查（上游 #10319）。
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ConfigDirQuery {
+    #[serde(default)]
+    qoder_edition: Option<crate::settings::QoderEdition>,
+}
+
+async fn get_config_dir(
+    Path(app): Path<String>,
+    Query(query): Query<ConfigDirQuery>,
+) -> Result<Json<String>, ApiError> {
+    let dir = crate::commands::get_config_dir_internal(app, query.qoder_edition)
         .map_err(|e| ApiError::internal(format!("failed to load config dir: {e}")))?;
     Ok(Json(dir))
 }
 
-async fn get_default_config_dir(Path(app): Path<String>) -> Result<Json<String>, ApiError> {
-    let dir = crate::commands::get_default_config_dir_internal(app)
+async fn get_default_config_dir(
+    Path(app): Path<String>,
+    Query(query): Query<ConfigDirQuery>,
+) -> Result<Json<String>, ApiError> {
+    let dir = crate::commands::get_default_config_dir_internal(app, query.qoder_edition)
         .map_err(|e| ApiError::internal(format!("failed to load default config dir: {e}")))?;
     Ok(Json(dir))
 }

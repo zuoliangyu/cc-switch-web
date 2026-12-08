@@ -82,6 +82,7 @@ describe("useDirectorySettings", () => {
     expect(result.current.resolvedDirs).toEqual({
       appConfig: "/override/app",
       claude: "/remote/claude",
+      "claude-desktop": "/remote/opencode",
       codex: "/remote/codex",
       gemini: "/remote/gemini",
       grokbuild: "/remote/grokbuild",
@@ -89,14 +90,21 @@ describe("useDirectorySettings", () => {
       openclaw: "/remote/opencode",
       hermes: "/remote/opencode",
       pi: "/remote/opencode",
+      mcode: "/remote/opencode",
+      kimi: "/remote/opencode",
       omp: "/remote/opencode",
       dsh: "/remote/dsh",
+      copilot: "/remote/opencode",
+      workbuddy: "/remote/opencode",
+      codebuddy: "/remote/opencode",
       zcode: "/remote/zcode",
+      qoder: "/remote/opencode",
     });
   });
 
   it.each([
     ["claude", "claudeConfigDir"],
+    ["claude-desktop", "claudeDesktopConfigDir"],
     ["codex", "codexConfigDir"],
     ["gemini", "geminiConfigDir"],
     ["grokbuild", "grokConfigDir"],
@@ -104,8 +112,16 @@ describe("useDirectorySettings", () => {
     ["openclaw", "openclawConfigDir"],
     ["hermes", "hermesConfigDir"],
     ["pi", "piConfigDir"],
+    ["mcode", "mcodeConfigDir"],
+    ["kimi", "kimiConfigDir"],
     ["omp", "ompConfigDir"],
     ["dsh", "dshConfigDir"],
+    ["copilot", "copilotConfigDir"],
+    ["workbuddy", "workbuddyConfigDir"],
+    ["codebuddy", "codebuddyConfigDir"],
+    ["zcode", "zcodeConfigDir"],
+    // 中文界面没选版本：Qoder 是国内版，目录字段是 qoderCnConfigDir
+    ["qoder", "qoderCnConfigDir"],
   ] as const)(
     "syncs the %s display when form drafts are discarded",
     async (app, field) => {
@@ -249,6 +265,7 @@ describe("useDirectorySettings", () => {
 
   it.each([
     ["claude", "claudeConfigDir"],
+    ["claude-desktop", "claudeDesktopConfigDir"],
     ["codex", "codexConfigDir"],
     ["gemini", "geminiConfigDir"],
     ["grokbuild", "grokConfigDir"],
@@ -256,8 +273,15 @@ describe("useDirectorySettings", () => {
     ["openclaw", "openclawConfigDir"],
     ["hermes", "hermesConfigDir"],
     ["pi", "piConfigDir"],
+    ["mcode", "mcodeConfigDir"],
+    ["kimi", "kimiConfigDir"],
     ["omp", "ompConfigDir"],
     ["dsh", "dshConfigDir"],
+    ["copilot", "copilotConfigDir"],
+    ["workbuddy", "workbuddyConfigDir"],
+    ["codebuddy", "codebuddyConfigDir"],
+    ["zcode", "zcodeConfigDir"],
+    ["qoder", "qoderCnConfigDir"],
   ] as const)(
     "resets the %s directory to the backend default",
     async (app, field) => {
@@ -358,5 +382,151 @@ describe("useDirectorySettings", () => {
     // 重渲染不重查
     enabled.rerender();
     expect(getAppConfigDirOverrideMock).toHaveBeenCalledTimes(1);
+  });
+
+  // 上游 #10319：Qoder 国际版 / 国内版的目录覆盖彼此独立。Web 的默认目录由后端按版本给出。
+  describe("Qoder editions", () => {
+    const editionDir =
+      (prefix: string) => async (app: string, edition?: "global" | "cn") =>
+        app === "qoder"
+          ? `${prefix}/qoder-${edition ?? "saved"}`
+          : `${prefix}/${app}`;
+
+    beforeEach(() => {
+      getConfigDirMock.mockImplementation(editionDir("/native"));
+      getDefaultConfigDirMock.mockImplementation(editionDir("/default"));
+    });
+
+    it("isolates Qoder overrides per edition across edition switches and resets", async () => {
+      const initialSettings = createSettings({
+        qoderEdition: "global",
+        qoderConfigDir: "/custom/qoder-global",
+        qoderCnConfigDir: undefined,
+      });
+      const { result, rerender } = renderHook(
+        ({ settings }) => useDirectorySettings({ settings, onUpdateSettings }),
+        { initialProps: { settings: initialSettings } },
+      );
+      await waitFor(() => expect(result.current.isLoading).toBe(false));
+      expect(getConfigDirMock).toHaveBeenCalledWith("qoder", "global");
+      expect(result.current.resolvedDirs.qoder).toBe("/native/qoder-global");
+
+      rerender({ settings: { ...initialSettings, qoderEdition: "cn" } });
+      await waitFor(() =>
+        expect(result.current.resolvedDirs.qoder).toBe("/native/qoder-cn"),
+      );
+      expect(getDefaultConfigDirMock).toHaveBeenCalledWith("qoder", "cn");
+
+      act(() => {
+        result.current.updateDirectory("qoder", "/custom/qoder-cn");
+      });
+      expect(onUpdateSettings).toHaveBeenCalledWith({
+        qoderCnConfigDir: "/custom/qoder-cn",
+      });
+
+      rerender({
+        settings: {
+          ...initialSettings,
+          qoderEdition: "global",
+          qoderConfigDir: "/custom/qoder-global",
+          qoderCnConfigDir: "/custom/qoder-cn",
+        },
+      });
+      await waitFor(() =>
+        expect(result.current.resolvedDirs.qoder).toBe("/custom/qoder-global"),
+      );
+
+      await act(async () => {
+        await result.current.resetDirectory("qoder");
+      });
+      expect(onUpdateSettings).toHaveBeenLastCalledWith({
+        qoderConfigDir: undefined,
+      });
+      expect(result.current.resolvedDirs.qoder).toBe("/default/qoder-global");
+    });
+
+    it.each(["edition", "language"] as const)(
+      "resolves the selected Qoder directory before a %s change is saved",
+      async (change) => {
+        // 后端保存的仍是国际版：只有显式带上版本才能查到新版本的目录
+        const initial = createSettings({
+          language: "en",
+          qoderEdition: change === "edition" ? "global" : undefined,
+        });
+        const { result, rerender } = renderHook(
+          ({ settings }) =>
+            useDirectorySettings({ settings, onUpdateSettings }),
+          { initialProps: { settings: initial } },
+        );
+        await waitFor(() => expect(result.current.isLoading).toBe(false));
+        expect(result.current.resolvedDirs.qoder).toBe("/native/qoder-global");
+
+        rerender({
+          settings: {
+            ...initial,
+            ...(change === "edition"
+              ? { qoderEdition: "cn" as const }
+              : { language: "zh" as const }),
+          },
+        });
+        await waitFor(() =>
+          expect(result.current.resolvedDirs.qoder).toBe("/native/qoder-cn"),
+        );
+      },
+    );
+
+    it("edits and resets only the selected Qoder edition and rejects stale directory reads", async () => {
+      const initial = createSettings({
+        qoderEdition: "global",
+        qoderConfigDir: "/custom/global",
+        qoderCnConfigDir: "/custom/cn",
+      });
+      const { result, rerender } = renderHook(
+        ({ settings }) => useDirectorySettings({ settings, onUpdateSettings }),
+        { initialProps: { settings: initial } },
+      );
+      await waitFor(() => expect(result.current.isLoading).toBe(false));
+      rerender({ settings: { ...initial, qoderEdition: "cn" } });
+      await waitFor(() =>
+        expect(result.current.resolvedDirs.qoder).toBe("/custom/cn"),
+      );
+      act(() => result.current.updateDirectory("qoder", "/edited/cn"));
+      expect(onUpdateSettings).toHaveBeenLastCalledWith({
+        qoderCnConfigDir: "/edited/cn",
+      });
+      await act(async () => result.current.resetDirectory("qoder"));
+      expect(onUpdateSettings).toHaveBeenLastCalledWith({
+        qoderCnConfigDir: undefined,
+      });
+      expect(result.current.resolvedDirs.qoder).toBe("/default/qoder-cn");
+      rerender({ settings: initial });
+      await waitFor(() =>
+        expect(result.current.resolvedDirs.qoder).toBe("/custom/global"),
+      );
+
+      let resolveCn!: (path: string) => void;
+      getConfigDirMock.mockImplementationOnce(
+        () =>
+          new Promise<string>((resolve) => {
+            resolveCn = resolve;
+          }),
+      );
+      rerender({
+        settings: {
+          ...initial,
+          qoderEdition: "cn",
+          qoderCnConfigDir: undefined,
+        },
+      });
+      await waitFor(() =>
+        expect(getConfigDirMock).toHaveBeenLastCalledWith("qoder", "cn"),
+      );
+      rerender({ settings: initial });
+      await waitFor(() =>
+        expect(result.current.resolvedDirs.qoder).toBe("/custom/global"),
+      );
+      await act(async () => resolveCn("/env/cn"));
+      expect(result.current.resolvedDirs.qoder).toBe("/custom/global");
+    });
   });
 });

@@ -2466,6 +2466,7 @@ mod tests {
 
     #[cfg(not(target_os = "windows"))]
     #[test]
+    #[serial_test::serial]
     fn copilot_official_launch_uses_the_model_flag_and_bound_account() {
         let card = copilot_card(
             serde_json::json!({"env":{"COPILOT_MODEL":"claude-sonnet-4.6"}}),
@@ -2519,6 +2520,7 @@ mod tests {
 
     #[cfg(target_os = "windows")]
     #[test]
+    #[serial_test::serial]
     fn copilot_official_launch_uses_the_model_flag_and_bound_account() {
         let card = copilot_card(
             serde_json::json!({"env":{"COPILOT_MODEL":"claude-sonnet-4.6"}}),
@@ -2538,6 +2540,71 @@ mod tests {
 
         let unsafe_model = copilot_card(serde_json::json!({"env":{"COPILOT_MODEL":"a%b"}}), true);
         assert!(super::copilot_launch_command(&unsafe_model, None, &[]).is_err());
+    }
+
+    /// 设置里给 Copilot 指定了配置目录：两种卡的终端都经环境变量带上 `COPILOT_HOME`
+    /// （上游 #10319 `copilot_terminal_launch_passes_custom_copilot_home_without_env`）。
+    #[test]
+    #[serial_test::serial]
+    fn copilot_terminal_launch_passes_the_custom_copilot_home() {
+        let dir = tempfile::tempdir().unwrap();
+        let _env = crate::test_support::EnvVars::new()
+            .set("CC_SWITCH_TEST_HOME", dir.path())
+            .remove("COPILOT_HOME")
+            .remove(crate::copilot_config::PROVIDERS_CONFIG_ENV);
+        let custom_dir = dir.path().join("custom-copilot");
+        let prev = crate::settings::get_settings();
+        let mut next = prev.clone();
+        next.copilot_config_dir = Some(custom_dir.to_string_lossy().into_owned());
+        crate::settings::update_settings(next).unwrap();
+
+        let state = crate::store::AppState::new(std::sync::Arc::new(
+            crate::database::Database::memory().unwrap(),
+        ));
+        let byok = copilot_card(
+            serde_json::json!({
+                "provider": {"type":"openai","wireApi":"responses","baseUrl":"https://relay.test/v1","apiKey":"fixture-key"},
+                "models": [{"id":"gpt-5.4"}],
+                "reasoningEffort": "medium"
+            }),
+            false,
+        );
+        crate::services::provider::ProviderService::add(
+            &state,
+            crate::app_config::AppType::Copilot,
+            byok.clone(),
+            false,
+        )
+        .unwrap();
+        crate::services::provider::ProviderService::add_to_live_config(
+            &state,
+            crate::app_config::AppType::Copilot,
+            &byok.id,
+        )
+        .unwrap();
+        assert!(custom_dir.join("providers.json").is_file());
+
+        let official = copilot_card(
+            serde_json::json!({"env":{"COPILOT_MODEL":"claude-sonnet-4.6"}}),
+            true,
+        );
+        let custom = custom_dir.to_string_lossy().into_owned();
+        for card in [&byok, &official] {
+            let command = super::copilot_launch_command(card, None, &[]).unwrap();
+            #[cfg(target_os = "windows")]
+            assert!(
+                command.contains(&format!("set \"COPILOT_HOME={custom}\"")),
+                "{command}"
+            );
+            #[cfg(not(target_os = "windows"))]
+            {
+                let env = take_env_file(&command);
+                assert!(env.contains("export COPILOT_HOME="), "{env}");
+                assert!(env.contains(&custom), "{env}");
+            }
+        }
+
+        crate::settings::update_settings(prev).unwrap();
     }
 
     /// 绑定的账号已不在授权中心：报错，不退回 Copilot CLI 自己的登录。

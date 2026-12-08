@@ -185,20 +185,26 @@ fn resume_command(id: &str) -> Option<String> {
     if !safe {
         return None;
     }
+    let config_dir = crate::settings::get_override_dir(&crate::app_config::AppType::Codebuddy)
+        .map(|dir| dir.to_string_lossy().into_owned())
+        .or_else(|| {
+            std::env::var("CODEBUDDY_CONFIG_DIR")
+                .ok()
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+        });
     let mut prefix = String::new();
-    if let Ok(value) = std::env::var("CODEBUDDY_CONFIG_DIR") {
-        if !value.trim().is_empty() {
-            #[cfg(windows)]
-            prefix.push_str(&format!(
-                "$env:CODEBUDDY_CONFIG_DIR = '{}'; ",
-                value.replace('\'', "''")
-            ));
-            #[cfg(not(windows))]
-            prefix.push_str(&format!(
-                "env CODEBUDDY_CONFIG_DIR={} ",
-                super::utils::shell_escape(&value)
-            ));
-        }
+    if let Some(value) = config_dir {
+        #[cfg(windows)]
+        prefix.push_str(&format!(
+            "$env:CODEBUDDY_CONFIG_DIR = '{}'; ",
+            value.replace('\'', "''")
+        ));
+        #[cfg(not(windows))]
+        prefix.push_str(&format!(
+            "env CODEBUDDY_CONFIG_DIR={} ",
+            super::utils::shell_escape(&value)
+        ));
     }
     Some(format!("{prefix}codebuddy --resume {id}"))
 }
@@ -420,5 +426,27 @@ mod tests {
             .all(|m| !m.content.contains("system-reminder")
                 && m.blocks.iter().all(|b| !matches!(b, SessionBlock::Text { text, .. } if text.contains("system-reminder")))));
         assert_eq!(messages[4].meta.as_ref().unwrap().input_tokens, Some(100));
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn resume_command_prefers_settings_override_over_env_var() {
+        let dir = tempfile::tempdir().unwrap();
+        let env_dir = dir.path().join("from-env");
+        let override_dir = dir.path().join("from-settings");
+        let _env = crate::test_support::EnvVars::new()
+            .set("CC_SWITCH_TEST_HOME", dir.path())
+            .set("CODEBUDDY_CONFIG_DIR", &env_dir);
+
+        let prev = crate::settings::get_settings();
+        let mut next = prev.clone();
+        next.codebuddy_config_dir = Some(override_dir.to_string_lossy().into_owned());
+        crate::settings::update_settings(next).unwrap();
+
+        let cmd = resume_command("0f3c-41aa").unwrap();
+        assert!(cmd.contains("from-settings"), "{cmd}");
+        assert!(!cmd.contains("from-env"), "{cmd}");
+
+        crate::settings::update_settings(prev).unwrap();
     }
 }

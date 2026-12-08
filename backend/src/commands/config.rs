@@ -65,11 +65,16 @@ pub(crate) fn validate_common_config_snippet(app_type: &str, snippet: &str) -> R
     Ok(())
 }
 
-pub(crate) fn get_config_dir_internal(app: String) -> Result<String, String> {
+/// 应用当前生效的配置目录（含设置里的目录覆盖）。
+///
+/// `qoder_edition`：设置页切了 Qoder 版本但还没保存时，按页面上选的版本查（上游 #10319）。
+pub(crate) fn get_config_dir_internal(
+    app: String,
+    qoder_edition: Option<crate::qoder_config::QoderEdition>,
+) -> Result<String, String> {
     let dir = match AppType::from_str(&app).map_err(|e| e.to_string())? {
-        // C-Phase0 脚手架：claude-desktop 配置目录尚未实现
         AppType::ClaudeDesktop => {
-            return Err("claude-desktop 运行时尚未实现（C-Phase0 脚手架）".to_string())
+            crate::claude_desktop_config::get_config_library_path().map_err(|e| e.to_string())?
         }
         AppType::Claude => config::get_claude_config_dir(),
         AppType::Codex => codex_config::get_codex_config_dir(),
@@ -91,7 +96,9 @@ pub(crate) fn get_config_dir_internal(app: String) -> Result<String, String> {
         AppType::WorkBuddy => crate::workbuddy_config::data_dir(),
         AppType::Codebuddy => crate::codebuddy_config::data_dir(),
         AppType::ZCode => crate::zcode_config::get_zcode_dir(),
-        AppType::Qoder => crate::qoder_config::data_dir(crate::qoder_config::current_edition()),
+        AppType::Qoder => crate::qoder_config::data_dir(
+            qoder_edition.unwrap_or_else(crate::qoder_config::current_edition),
+        ),
     };
 
     Ok(dir.to_string_lossy().to_string())
@@ -110,12 +117,15 @@ pub(crate) async fn is_desktop_app_installed_internal(app: String) -> Result<boo
         .map_err(|e| format!("检测 {product_name} 失败: {e}"))
 }
 
-pub(crate) fn get_default_config_dir_internal(app: String) -> Result<String, String> {
+/// 不看设置里目录覆盖时应用自己用的目录（设置页「恢复默认目录」显示它；Web 的默认目录由
+/// 后端给，与平台、环境变量一致）。`qoder_edition` 同 [`get_config_dir_internal`]。
+pub(crate) fn get_default_config_dir_internal(
+    app: String,
+    qoder_edition: Option<crate::qoder_config::QoderEdition>,
+) -> Result<String, String> {
     let dir = match AppType::from_str(&app).map_err(|e| e.to_string())? {
-        // C-Phase0 脚手架：claude-desktop 配置目录尚未实现
-        AppType::ClaudeDesktop => {
-            return Err("claude-desktop 运行时尚未实现（C-Phase0 脚手架）".to_string())
-        }
+        AppType::ClaudeDesktop => crate::claude_desktop_config::get_default_config_library_path()
+            .map_err(|e| e.to_string())?,
         AppType::Claude => config::get_default_claude_config_dir(),
         AppType::Codex => codex_config::get_default_codex_config_dir(),
         AppType::Gemini => crate::gemini_config::get_default_gemini_dir(),
@@ -124,22 +134,24 @@ pub(crate) fn get_default_config_dir_internal(app: String) -> Result<String, Str
         AppType::OpenClaw => crate::openclaw_config::get_default_openclaw_dir(),
         AppType::Hermes => crate::hermes_config::get_default_hermes_dir(),
         AppType::Pi => config::get_home_dir().join(".pi").join("agent"),
-        AppType::Mcode => config::get_home_dir().join(".minimax"),
-        AppType::Kimi => config::get_home_dir().join(".kimi-code"),
+        AppType::Mcode => crate::mcode_config::native_data_dir(),
+        AppType::Kimi => crate::kimi_config::native_data_dir(),
         AppType::Dsh => crate::dsh_config::native_data_dir(),
+        // agy 的目录覆盖随 D4 批次补，这里仍是固定的默认目录。
         AppType::Agy => config::get_home_dir()
             .join(".gemini")
             .join("antigravity-cli"),
         AppType::Omp => crate::omp_config::get_omp_native_agent_dir().map_err(|e| e.to_string())?,
-        // Copilot CLI 没有设备级目录覆盖，默认目录即 `COPILOT_HOME` 或 `~/.copilot`。
-        AppType::Copilot => crate::copilot_config::copilot_dir(),
-        // WorkBuddy 没有设备级目录覆盖，默认目录即 `WORKBUDDY_CONFIG_DIR` 或 `~/.workbuddy`。
-        AppType::WorkBuddy => crate::workbuddy_config::data_dir(),
-        AppType::Codebuddy => crate::codebuddy_config::data_dir(),
+        // 以下应用的默认目录跟随各自的环境变量（`COPILOT_HOME` 等），否则在主目录下。
+        AppType::Copilot => crate::copilot_config::native_copilot_dir(),
+        AppType::WorkBuddy => crate::workbuddy_config::native_data_dir(),
+        AppType::Codebuddy => crate::codebuddy_config::native_data_dir(),
         // ZCode 默认目录 `~/.zcode`（设备级覆盖见 `zcode_config_dir`）
         AppType::ZCode => config::get_home_dir().join(".zcode"),
-        // Qoder 没有设备级目录覆盖（上游 14507cba 才加，G1 批），默认目录按所选版本
-        AppType::Qoder => crate::qoder_config::data_dir(crate::qoder_config::current_edition()),
+        // Qoder 两个版本各有默认目录与目录覆盖（`qoder_config_dir` / `qoder_cn_config_dir`）
+        AppType::Qoder => crate::qoder_config::native_data_dir(
+            qoder_edition.unwrap_or_else(crate::qoder_config::current_edition),
+        ),
     };
 
     Ok(dir.to_string_lossy().to_string())
@@ -246,6 +258,126 @@ mod tests {
             err.contains("TOML") || err.contains("toml") || err.contains("格式"),
             "expected TOML validation error, got {err}"
         );
+    }
+
+    /// 上游 #10319 `qoder_directory_query_can_target_an_unsaved_edition`（Web 版另测默认目录）。
+    #[test]
+    #[serial_test::serial]
+    fn qoder_directory_query_can_target_an_unsaved_edition() {
+        use super::{get_config_dir_internal, get_default_config_dir_internal};
+        use crate::qoder_config::QoderEdition;
+
+        let home = tempfile::tempdir().unwrap();
+        let _env = crate::test_support::EnvVars::new()
+            .set("CC_SWITCH_TEST_HOME", home.path())
+            .remove("QODER_CONFIG_DIR")
+            .remove("QODERCN_CONFIG_DIR");
+        let previous = crate::settings::get_settings();
+        let global = home
+            .path()
+            .join("qoder-global")
+            .to_string_lossy()
+            .into_owned();
+        let cn = home.path().join("qoder-cn").to_string_lossy().into_owned();
+        let mut settings = previous.clone();
+        settings.qoder_edition = Some(QoderEdition::Global);
+        settings.qoder_config_dir = Some(global.clone());
+        settings.qoder_cn_config_dir = Some(cn.clone());
+        crate::settings::update_settings(settings).unwrap();
+
+        for (requested, expected) in [
+            (Some(QoderEdition::Cn), &cn),
+            (Some(QoderEdition::Global), &global),
+            (None, &global),
+        ] {
+            assert_eq!(
+                get_config_dir_internal("qoder".into(), requested).unwrap(),
+                *expected
+            );
+        }
+        assert_eq!(crate::qoder_config::current_edition(), QoderEdition::Global);
+        // 「恢复默认」不看目录覆盖，按页面上选的版本给默认目录。
+        assert_eq!(
+            get_default_config_dir_internal("qoder".into(), Some(QoderEdition::Cn)).unwrap(),
+            home.path().join(".qoder-cn").to_string_lossy()
+        );
+        assert_eq!(
+            get_default_config_dir_internal("qoder".into(), None).unwrap(),
+            home.path().join(".qoder").to_string_lossy()
+        );
+
+        let mut settings = crate::settings::get_settings();
+        settings.qoder_edition = Some(QoderEdition::Cn);
+        crate::settings::update_settings(settings).unwrap();
+        assert_eq!(get_config_dir_internal("qoder".into(), None).unwrap(), cn);
+        assert_eq!(
+            get_config_dir_internal("qoder".into(), Some(QoderEdition::Global)).unwrap(),
+            global
+        );
+        assert_eq!(crate::qoder_config::current_edition(), QoderEdition::Cn);
+
+        crate::settings::update_settings(previous).unwrap();
+    }
+
+    /// 新加目录覆盖的应用：当前目录跟设置走，「恢复默认」仍是应用自己的默认目录。
+    #[test]
+    #[serial_test::serial]
+    fn default_directory_ignores_the_settings_override() {
+        use super::{get_config_dir_internal, get_default_config_dir_internal};
+
+        let home = tempfile::tempdir().unwrap();
+        let _env = crate::test_support::EnvVars::new()
+            .set("CC_SWITCH_TEST_HOME", home.path())
+            .remove("COPILOT_HOME")
+            .remove("WORKBUDDY_CONFIG_DIR")
+            .remove("CODEBUDDY_CONFIG_DIR")
+            .remove("KIMI_CODE_HOME")
+            .remove("MINIMAX_DATA_DIR")
+            .remove("MAVIS_DATA_DIR");
+        let previous = crate::settings::get_settings();
+        let custom = |name: &str| home.path().join("custom").join(name);
+        let mut settings = previous.clone();
+        settings.copilot_config_dir = Some(custom("copilot").to_string_lossy().into_owned());
+        settings.workbuddy_config_dir = Some(custom("workbuddy").to_string_lossy().into_owned());
+        settings.codebuddy_config_dir = Some(custom("codebuddy").to_string_lossy().into_owned());
+        settings.kimi_config_dir = Some(custom("kimi").to_string_lossy().into_owned());
+        settings.mcode_config_dir = Some(custom("mcode").to_string_lossy().into_owned());
+        settings.claude_desktop_config_dir = Some(custom("desktop").to_string_lossy().into_owned());
+        crate::settings::update_settings(settings).unwrap();
+
+        for (app, name, default) in [
+            ("copilot", "copilot", ".copilot"),
+            ("workbuddy", "workbuddy", ".workbuddy"),
+            ("codebuddy", "codebuddy", ".codebuddy"),
+            ("kimi", "kimi", ".kimi-code"),
+            ("mcode", "mcode", ".minimax"),
+        ] {
+            assert_eq!(
+                get_config_dir_internal(app.into(), None).unwrap(),
+                custom(name).to_string_lossy(),
+                "{app}"
+            );
+            assert_eq!(
+                get_default_config_dir_internal(app.into(), None).unwrap(),
+                home.path().join(default).to_string_lossy(),
+                "{app}"
+            );
+        }
+        assert_eq!(
+            get_config_dir_internal("claude-desktop".into(), None).unwrap(),
+            custom("desktop")
+                .join("Claude-3p")
+                .join("configLibrary")
+                .to_string_lossy()
+        );
+        if cfg!(any(target_os = "macos", windows, target_os = "linux")) {
+            assert_ne!(
+                get_default_config_dir_internal("claude-desktop".into(), None).unwrap(),
+                get_config_dir_internal("claude-desktop".into(), None).unwrap()
+            );
+        }
+
+        crate::settings::update_settings(previous).unwrap();
     }
 }
 

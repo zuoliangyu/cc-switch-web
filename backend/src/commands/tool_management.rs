@@ -1130,9 +1130,20 @@ pub async fn list_tool_installations(
 
 #[cfg(target_os = "windows")]
 fn wsl_distro_for_tool(tool: &str) -> Option<String> {
-    // 工具名按应用 ID 解析（`grok` 是 Grok Build 的别名）；目录覆盖按应用统一取（上游 #9619）
-    let app = tool.parse::<crate::app_config::AppType>().ok()?;
-    let override_dir = crate::settings::get_override_dir(&app)?;
+    // 工具名按应用 ID 解析（`grok` 是 Grok Build 的别名）；目录覆盖按应用统一取（上游 #9619）。
+    // Qoder 两个版本的目录覆盖彼此独立，按工具名各取各的（上游 #10319）。
+    let override_dir = match tool {
+        "qoder" => {
+            crate::settings::get_qoder_override_dir(crate::qoder_config::QoderEdition::Global)?
+        }
+        "qodercn" => {
+            crate::settings::get_qoder_override_dir(crate::qoder_config::QoderEdition::Cn)?
+        }
+        _ => {
+            let app = tool.parse::<crate::app_config::AppType>().ok()?;
+            crate::settings::get_override_dir(&app)?
+        }
+    };
 
     wsl_distro_from_path(&override_dir)
 }

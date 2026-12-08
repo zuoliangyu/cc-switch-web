@@ -121,8 +121,8 @@ fn dsh_directory_setting_takes_precedence_over_dsh_home() {
     let state = create_test_state();
 
     let result = ProviderService::add(&state, AppType::Dsh, provider("draft"), true);
-    let default_dir = crate::commands::get_default_config_dir_internal("dsh".into());
-    let resolved_dir = crate::commands::get_config_dir_internal("dsh".into());
+    let default_dir = crate::commands::get_default_config_dir_internal("dsh".into(), None);
+    let resolved_dir = crate::commands::get_config_dir_internal("dsh".into(), None);
     crate::settings::update_settings(previous).unwrap();
     result.unwrap();
 

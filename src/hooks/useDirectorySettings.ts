@@ -3,11 +3,12 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { settingsApi } from "@/lib/api";
 import {
-  DIRECTORY_APP,
   DIRECTORY_APPS,
+  directoryFieldForApp,
   type DirectoryAppId,
   sanitizeDir,
 } from "@/config/directoryApps";
+import { qoderEdition } from "@/config/qoder";
 import type { SettingsFormState } from "./useSettingsForm";
 
 type DirectoryKey = "appConfig" | DirectoryAppId;
@@ -62,7 +63,8 @@ export function useDirectorySettings({
   onUpdateSettings,
   enabled = true,
 }: UseDirectorySettingsProps): UseDirectorySettingsResult {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const language = i18n?.language;
 
   const [appConfigDir, setAppConfigDir] = useState<string | undefined>(
     undefined,
@@ -74,6 +76,11 @@ export function useDirectorySettings({
 
   const defaultsRef = useRef<ResolvedDirectories>(emptyDirectories());
   const initialAppConfigDirRef = useRef<string | undefined>(undefined);
+  // Qoder 两个版本的目录各自独立：页面上切了版本（还没保存）时按页面上的版本取字段与默认目录
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const languageRef = useRef(language);
+  languageRef.current = language;
 
   // 加载目录信息：只在需要目录的页面（`enabled`）加载，加载过一次后不随重挂重查（上游 0663c0da）
   useEffect(() => {
@@ -88,6 +95,11 @@ export function useDirectorySettings({
 
     const load = async () => {
       try {
+        // 设置已读到时 Qoder 按页面上的版本查（与后端已保存的版本一致，除非刚切了没保存）
+        const editionFor = (app: DirectoryAppId) =>
+          app === "qoder" && settingsRef.current
+            ? qoderEdition(settingsRef.current, languageRef.current)
+            : undefined;
         const [
           overrideRaw,
           resolvedAppConfigDir,
@@ -98,12 +110,14 @@ export function useDirectorySettings({
           settingsApi.getAppConfigDirOverride(),
           settingsApi.getAppConfigDir(),
           Promise.all(
-            DIRECTORY_APPS.map(({ app }) => settingsApi.getConfigDir(app)),
+            DIRECTORY_APPS.map(({ app }) =>
+              settingsApi.getConfigDir(app, editionFor(app)),
+            ),
           ),
           settingsApi.getDefaultAppConfigDir(),
           Promise.all(
             DIRECTORY_APPS.map(({ app }) =>
-              settingsApi.getDefaultConfigDir(app),
+              settingsApi.getDefaultConfigDir(app, editionFor(app)),
             ),
           ),
         ]);
@@ -149,6 +163,7 @@ export function useDirectorySettings({
   // 设置被重新读取时（例如别的设置项自动保存后），表单里的目录草稿会回到已保存的值；
   // 显示的目录跟着回去，本地刚改的那次不算（上游 99277921）。
   const previousSettingsRef = useRef(settings);
+  const previousLanguageRef = useRef(language);
   const localDirectoryUpdatesRef = useRef<ResolvedAppDirectoryOverrides>({});
   // 每个目录的显示版本号：较新的编辑 / 重置之后，晚到的后端解析结果不再覆盖
   const directoryRevisionsRef = useRef<Partial<Record<DirectoryAppId, number>>>(
@@ -161,15 +176,33 @@ export function useDirectorySettings({
   };
   useEffect(() => {
     const previousSettings = previousSettingsRef.current;
+    const previousLanguage = previousLanguageRef.current;
     previousSettingsRef.current = settings;
+    previousLanguageRef.current = language;
     if (!previousSettings || !settings) return;
 
-    for (const { app: key, field } of DIRECTORY_APPS) {
-      const value = sanitizeDir(settings[field]);
-      if (value === sanitizeDir(previousSettings[field])) {
+    // 页面上切了 Qoder 版本：显示的目录换成该版本的覆盖或默认目录（上游 #10319）
+    const nextQoderEdition = qoderEdition(settings, language);
+    const qoderEditionChanged =
+      nextQoderEdition !== qoderEdition(previousSettings, previousLanguage);
+
+    for (const { app: key } of DIRECTORY_APPS) {
+      const prevField = directoryFieldForApp(
+        key,
+        previousSettings,
+        previousLanguage,
+      );
+      const nextField = directoryFieldForApp(key, settings, language);
+      const value = sanitizeDir(settings[nextField]);
+      const editionSwitched = key === "qoder" && qoderEditionChanged;
+      if (
+        !editionSwitched &&
+        value === sanitizeDir(previousSettings[prevField])
+      ) {
         continue;
       }
       if (
+        !editionSwitched &&
         key in localDirectoryUpdatesRef.current &&
         localDirectoryUpdatesRef.current[key] === value
       ) {
@@ -182,10 +215,31 @@ export function useDirectorySettings({
         ...prev,
         [key]: value ?? defaultsRef.current[key],
       }));
+
+      const edition = key === "qoder" ? nextQoderEdition : undefined;
+      if (editionSwitched) {
+        // 默认目录随版本变（`~/.qoder` / `~/.qoder-cn`，或各自的环境变量）
+        void settingsApi.getDefaultConfigDir(key, edition).then(
+          (fallback) => {
+            // 期间又切回去了：这个默认目录已不是当前版本的
+            if (
+              qoderEdition(settingsRef.current, languageRef.current) !== edition
+            )
+              return;
+            defaultsRef.current = { ...defaultsRef.current, [key]: fallback };
+          },
+          (error) => {
+            console.error(
+              "[useDirectorySettings] Failed to reload default config dir",
+              error,
+            );
+          },
+        );
+      }
       if (value !== undefined) continue;
 
       // 清掉的覆盖交给后端解析：默认目录可能随平台或环境变量变化
-      void settingsApi.getConfigDir(key).then(
+      void settingsApi.getConfigDir(key, edition).then(
         (resolved) => {
           setResolvedDirs((prev) =>
             directoryRevisionsRef.current[key] === revision
@@ -201,7 +255,7 @@ export function useDirectorySettings({
         },
       );
     }
-  }, [settings]);
+  }, [language, settings]);
 
   useEffect(
     () => () => {
@@ -220,7 +274,13 @@ export function useDirectorySettings({
         // 也不让更早发出的后端解析盖掉它
         bumpRevision(key);
         localDirectoryUpdatesRef.current[key] = sanitized;
-        onUpdateSettings({ [DIRECTORY_APP[key].field]: sanitized });
+        // Qoder 写进页面上所选版本的字段（国内版 `qoderCnConfigDir`）
+        const field = directoryFieldForApp(
+          key,
+          settingsRef.current,
+          languageRef.current,
+        );
+        onUpdateSettings({ [field]: sanitized });
       }
 
       setResolvedDirs((prev) => ({
@@ -266,9 +326,15 @@ export function useDirectorySettings({
 
   const resetDirectory = useCallback(
     async (app: DirectoryAppId) => {
-      if (!defaultsRef.current[app]) {
+      // Qoder 的默认目录随页面上所选版本变，每次重新取
+      if (!defaultsRef.current[app] || app === "qoder") {
         try {
-          const fallback = await settingsApi.getDefaultConfigDir(app);
+          const fallback = await settingsApi.getDefaultConfigDir(
+            app,
+            app === "qoder" && settingsRef.current
+              ? qoderEdition(settingsRef.current, languageRef.current)
+              : undefined,
+          );
           defaultsRef.current = {
             ...defaultsRef.current,
             [app]: fallback,

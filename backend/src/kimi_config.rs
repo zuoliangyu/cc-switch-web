@@ -87,6 +87,15 @@ pub(crate) fn normalize_provider_identity(provider: &mut Provider, nickname: Opt
 }
 
 pub(crate) fn data_dir() -> PathBuf {
+    if let Some(dir) = crate::settings::get_override_dir(&crate::app_config::AppType::Kimi) {
+        return dir;
+    }
+    native_data_dir()
+}
+
+/// 不看设置覆盖时 Kimi Code 自己用的目录（`KIMI_CODE_HOME`，否则 `~/.kimi-code`）；
+/// 设置页「恢复默认」显示它。
+pub(crate) fn native_data_dir() -> PathBuf {
     std::env::var_os("KIMI_CODE_HOME")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
@@ -1157,5 +1166,25 @@ mod tests {
         let bytes = fs::read(&path).unwrap();
         assert!(update(&path, "custom", None, false).is_err());
         assert_eq!(fs::read(&path).unwrap(), bytes);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn settings_override_takes_precedence_over_env_var() {
+        let dir = tempfile::tempdir().unwrap();
+        let env_dir = dir.path().join("from-env");
+        let override_dir = dir.path().join("from-settings");
+        let _env = crate::test_support::EnvVars::new()
+            .set("CC_SWITCH_TEST_HOME", dir.path())
+            .set("KIMI_CODE_HOME", &env_dir);
+
+        let prev = crate::settings::get_settings();
+        let mut next = prev.clone();
+        next.kimi_config_dir = Some(override_dir.to_string_lossy().into_owned());
+        crate::settings::update_settings(next).unwrap();
+
+        assert_eq!(data_dir(), override_dir);
+
+        crate::settings::update_settings(prev).unwrap();
     }
 }

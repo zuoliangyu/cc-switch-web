@@ -305,6 +305,7 @@ describe("useSettings hook", () => {
 
   it.each([
     ["claudeConfigDir", 1],
+    ["claudeDesktopConfigDir", 1],
     ["codexConfigDir", 1],
     ["geminiConfigDir", 1],
     ["grokConfigDir", 1],
@@ -312,8 +313,16 @@ describe("useSettings hook", () => {
     ["openclawConfigDir", 1],
     ["hermesConfigDir", 1],
     ["piConfigDir", 0],
-    ["ompConfigDir", 0],
+    ["mcodeConfigDir", 0],
+    ["kimiConfigDir", 0],
     ["dshConfigDir", 0],
+    ["ompConfigDir", 0],
+    ["copilotConfigDir", 0],
+    ["workbuddyConfigDir", 1],
+    ["codebuddyConfigDir", 0],
+    ["zcodeConfigDir", 1],
+    ["qoderConfigDir", 0],
+    ["qoderCnConfigDir", 0],
   ] as const)(
     "saves a changed %s and projects providers %i time(s)",
     async (field, syncCalls) => {
@@ -332,6 +341,78 @@ describe("useSettings hook", () => {
       expect(syncCurrentProvidersLiveMock).toHaveBeenCalledTimes(syncCalls);
     },
   );
+
+  // 上游 #10319（agy 的目录覆盖随 D4 补，这里不含）
+  it("invalidates app-specific query caches when newly added directories change", async () => {
+    settingsFormMock = createSettingsFormMock({
+      settings: {
+        ...serverSettings,
+        claudeDesktopConfigDir: "/custom/desktop",
+        mcodeConfigDir: "/custom/mcode",
+        kimiConfigDir: "/custom/kimi",
+        copilotConfigDir: "/custom/copilot",
+        workbuddyConfigDir: "/custom/workbuddy",
+        codebuddyConfigDir: "/custom/codebuddy",
+        qoderConfigDir: "/custom/qoder",
+      },
+    });
+    invalidateQueriesMock.mockReset();
+
+    const { result } = renderHook(() => useSettings());
+    await act(async () => {
+      await result.current.saveSettings(undefined, { silent: true });
+    });
+
+    const keys = invalidateQueriesMock.mock.calls.map(
+      ([filters]) => (filters as { queryKey: unknown[] }).queryKey,
+    );
+    expect(keys).toEqual(
+      expect.arrayContaining([
+        ["providers", "claude-desktop"],
+        ["claude-desktop-status"],
+        ["providers", "mcode"],
+        ["plugins", "mcode", "installed"],
+        ["providers", "kimi"],
+        ["providers", "copilot"],
+        ["copilot", "cli-signed-in-account"],
+        ["providers", "workbuddy"],
+        ["config-status", "workbuddy"],
+        ["providers", "codebuddy"],
+        ["config-status", "codebuddy"],
+        ["providers", "qoder"],
+        ["qoder"],
+        ["config-status", "qoder"],
+        ["skills", "installed"],
+        ["sessions"],
+      ]),
+    );
+  });
+
+  it("invalidates Qoder caches when qoderCnConfigDir changes", async () => {
+    settingsFormMock = createSettingsFormMock({
+      settings: { ...serverSettings, qoderCnConfigDir: "/custom/qoder-cn" },
+    });
+    invalidateQueriesMock.mockReset();
+
+    const { result } = renderHook(() => useSettings());
+    await act(async () => {
+      await result.current.saveSettings(undefined, { silent: true });
+    });
+
+    const payload = mutateAsyncMock.mock.calls[0][0] as Settings;
+    expect(payload.qoderCnConfigDir).toBe("/custom/qoder-cn");
+    const keys = invalidateQueriesMock.mock.calls.map(
+      ([filters]) => (filters as { queryKey: unknown[] }).queryKey,
+    );
+    expect(keys).toEqual(
+      expect.arrayContaining([
+        ["providers", "qoder"],
+        ["qoder"],
+        ["skills", "installed"],
+        ["sessions"],
+      ]),
+    );
+  });
 
   it("refreshes Pi data when its directory changes", async () => {
     settingsFormMock = createSettingsFormMock({

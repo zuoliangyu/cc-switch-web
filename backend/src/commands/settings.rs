@@ -73,8 +73,17 @@ pub fn save_settings_internal(
 ) -> Result<bool, String> {
     let existing = crate::settings::get_settings();
     let merged = merge_settings_for_save(settings, &existing);
-    let qoder_edition_changed =
-        crate::qoder_config::edition_for(&merged) != crate::qoder_config::edition_for(&existing);
+    let prev_qoder_edition = crate::qoder_config::edition_for(&existing);
+    let next_qoder_edition = crate::qoder_config::edition_for(&merged);
+    let qoder_edition_changed = next_qoder_edition != prev_qoder_edition;
+    let qoder_dir_changed = match next_qoder_edition {
+        crate::qoder_config::QoderEdition::Global => {
+            merged.qoder_config_dir != existing.qoder_config_dir
+        }
+        crate::qoder_config::QoderEdition::Cn => {
+            merged.qoder_cn_config_dir != existing.qoder_cn_config_dir
+        }
+    };
     let unify_changed = merged.unify_codex_session_history != existing.unify_codex_session_history;
     let unify_enabled = merged.unify_codex_session_history;
     let preserve_login_changed = merged.preserve_codex_official_auth_on_switch
@@ -91,7 +100,8 @@ pub fn save_settings_internal(
         || crate::settings::update_settings(merged),
     )
     .map_err(|e| e.to_string())?;
-    if qoder_edition_changed {
+    // Qoder 只写选中的那个版本：换了版本或目录就把 MCP、Skills、提示词重新写进目标目录。
+    if qoder_edition_changed || qoder_dir_changed {
         reproject_qoder_edition(state);
     }
     // 关掉「搜索消息正文」就删索引文件：网页在保存后还会单独调一次清理，

@@ -1,6 +1,7 @@
 import { invoke } from "@/lib/runtime/client/core";
 import type { Settings, WebDavSyncSettings, RemoteSnapshotInfo } from "@/types";
 import type { AppId } from "./types";
+import type { QoderEdition } from "@/config/qoder";
 
 export interface ConfigTransferResult {
   success: boolean;
@@ -94,12 +95,25 @@ export const settingsApi = {
     return await invoke("restore_codex_unified_history");
   },
 
-  async getConfigDir(appId: AppId): Promise<string> {
-    return await invoke("get_config_dir", { app: appId });
+  /** `qoderEdition`：设置页切了 Qoder 版本还没保存时，按页面上的版本查（上游 #10319） */
+  async getConfigDir(
+    appId: AppId,
+    qoderEdition?: QoderEdition,
+  ): Promise<string> {
+    return await invoke("get_config_dir", {
+      app: appId,
+      ...(qoderEdition === undefined ? {} : { qoderEdition }),
+    });
   },
 
-  async getDefaultConfigDir(appId: AppId): Promise<string> {
-    return await invoke("get_default_config_dir", { app: appId });
+  async getDefaultConfigDir(
+    appId: AppId,
+    qoderEdition?: QoderEdition,
+  ): Promise<string> {
+    return await invoke("get_default_config_dir", {
+      app: appId,
+      ...(qoderEdition === undefined ? {} : { qoderEdition }),
+    });
   },
 
   async getAgyDesktopStatus(): Promise<AgyDesktopStatus> {

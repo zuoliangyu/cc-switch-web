@@ -8,6 +8,7 @@ import {
 import type { AppMode } from "@/types/proxy";
 import { getDefaultAppProxyConfig } from "./defaults";
 import type { AppId } from "@/lib/api/types";
+import type { QoderEdition } from "@/config/qoder";
 import {
   manageWebTools,
   invokeWebPlugins,
@@ -1363,9 +1364,15 @@ export async function invoke<T>(
         (args?.path as string | null | undefined) ?? null,
       )) as T;
     case "get_config_dir":
-      return (await getWebConfigDir(args?.app as AppId)) as T;
+      return (await getWebConfigDir(
+        args?.app as AppId,
+        args?.qoderEdition as QoderEdition | undefined,
+      )) as T;
     case "get_default_config_dir":
-      return (await getWebDefaultConfigDir(args?.app as AppId)) as T;
+      return (await getWebDefaultConfigDir(
+        args?.app as AppId,
+        args?.qoderEdition as QoderEdition | undefined,
+      )) as T;
     case "open_external": {
       const url = typeof args?.url === "string" ? args.url : undefined;
       if (typeof window !== "undefined" && url) {

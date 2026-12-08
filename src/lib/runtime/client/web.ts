@@ -5,6 +5,7 @@ import type {
 } from "@/lib/api/skills";
 import type { AppMode, AppModeView, RouteSwitchResult } from "@/types/proxy";
 import type { FetchedExchangeRates, Settings } from "@/types";
+import type { QoderEdition } from "@/config/qoder";
 import type {
   AddCustomIconResult,
   CustomIconEntry,
@@ -426,12 +427,28 @@ export async function getWebProviders(
   }
 }
 
-export async function getWebConfigDir(appId: AppId): Promise<string> {
-  return requestJson<string>(`/api/settings/config-dir/${appId}`);
+/** `qoderEdition`：设置页切了 Qoder 版本还没保存时，按页面上的版本查（上游 #10319） */
+const configDirQuery = (qoderEdition?: QoderEdition) =>
+  qoderEdition === undefined
+    ? ""
+    : `?qoderEdition=${encodeURIComponent(qoderEdition)}`;
+
+export async function getWebConfigDir(
+  appId: AppId,
+  qoderEdition?: QoderEdition,
+): Promise<string> {
+  return requestJson<string>(
+    `/api/settings/config-dir/${appId}${configDirQuery(qoderEdition)}`,
+  );
 }
 
-export async function getWebDefaultConfigDir(appId: AppId): Promise<string> {
-  return requestJson<string>(`/api/settings/default-config-dir/${appId}`);
+export async function getWebDefaultConfigDir(
+  appId: AppId,
+  qoderEdition?: QoderEdition,
+): Promise<string> {
+  return requestJson<string>(
+    `/api/settings/default-config-dir/${appId}${configDirQuery(qoderEdition)}`,
+  );
 }
 
 export async function getWebCommonConfigSnippet(

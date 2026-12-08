@@ -40,6 +40,15 @@ pub(crate) fn is_official_provider(provider: &crate::provider::Provider) -> bool
 }
 
 pub(crate) fn data_dir() -> PathBuf {
+    if let Some(dir) = crate::settings::get_override_dir(&crate::app_config::AppType::WorkBuddy) {
+        return dir;
+    }
+    native_data_dir()
+}
+
+/// 不看设置覆盖时 WorkBuddy 自己用的目录（`WORKBUDDY_CONFIG_DIR`，否则 `~/.workbuddy`）；
+/// 设置页「恢复默认」显示它。
+pub(crate) fn native_data_dir() -> PathBuf {
     explicit_data_dir(std::env::var("WORKBUDDY_CONFIG_DIR").ok().as_deref())
         .unwrap_or_else(|| get_home_dir().join(".workbuddy"))
 }
@@ -558,5 +567,25 @@ mod tests {
         let providers = providers_at(&path).unwrap();
         assert_eq!(providers.len(), 1);
         assert_eq!(providers["ds"], provider());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn settings_override_takes_precedence_over_env_var() {
+        let dir = tempfile::tempdir().unwrap();
+        let env_dir = dir.path().join("from-env");
+        let override_dir = dir.path().join("from-settings");
+        let _env = crate::test_support::EnvVars::new()
+            .set("CC_SWITCH_TEST_HOME", dir.path())
+            .set("WORKBUDDY_CONFIG_DIR", &env_dir);
+
+        let prev = crate::settings::get_settings();
+        let mut next = prev.clone();
+        next.workbuddy_config_dir = Some(override_dir.to_string_lossy().into_owned());
+        crate::settings::update_settings(next).unwrap();
+
+        assert_eq!(data_dir(), override_dir);
+
+        crate::settings::update_settings(prev).unwrap();
     }
 }

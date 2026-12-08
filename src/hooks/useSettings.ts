@@ -6,9 +6,13 @@ import { settingsApi } from "@/lib/api";
 import { syncCurrentProvidersLiveSafe } from "@/utils/postChangeSync";
 import { invalidatePiDirectoryCaches } from "@/lib/query/pi";
 import { useSettingsQuery, useSaveSettingsMutation } from "@/lib/query";
+import { pluginKeys } from "@/hooks/usePlugins";
+import { qoderKeys } from "@/lib/api/qoder";
 import type { Settings } from "@/types";
 import {
+  ALL_DIRECTORY_FIELDS,
   DIRECTORY_APPS,
+  directoryFieldForApp,
   type DirectoryAppId,
   type DirectoryField,
   sanitizeDir,
@@ -67,7 +71,7 @@ export interface UseSettingsOptions {
  * - 重置设置逻辑
  */
 export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { data } = useSettingsQuery();
   const saveMutation = useSaveSettingsMutation();
   const queryClient = useQueryClient();
@@ -118,15 +122,16 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
     syncLanguage(initialLanguage);
     resetAllDirectories(
       Object.fromEntries(
-        DIRECTORY_APPS.map(({ app, field }) => [
+        DIRECTORY_APPS.map(({ app }) => [
           app,
-          sanitizeDir(data?.[field]),
+          sanitizeDir(data?.[directoryFieldForApp(app, data, i18n?.language)]),
         ]),
       ),
     );
     setRequiresRestart(false);
   }, [
     data,
+    i18n?.language,
     initialLanguage,
     resetForm,
     syncLanguage,
@@ -142,7 +147,7 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
       if (!mergedSettings) return null;
 
       // 目录草稿只由显式「保存」写入，自动保存沿用已确认的值（上游 99277921）
-      for (const { field } of DIRECTORY_APPS) {
+      for (const field of ALL_DIRECTORY_FIELDS) {
         if (!(field in updates)) mergedSettings[field] = data?.[field];
       }
 
@@ -398,6 +403,54 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
               queryKey: ["dsh-account-status"],
             }),
           ]);
+        }
+
+        // 其余应用换了目录：供应商、插件、技能、会话与登录状态都换了来源（上游 #10319）
+        const invalidations: Promise<void>[] = [];
+        const invalidate = (queryKey: readonly unknown[]) => {
+          invalidations.push(queryClient.invalidateQueries({ queryKey }));
+        };
+        let invalidateSkillsAndSessions = false;
+        if (dirChanged("claudeDesktopConfigDir")) {
+          invalidate(["providers", "claude-desktop"]);
+          invalidate(["claude-desktop-status"]);
+        }
+        if (dirChanged("mcodeConfigDir")) {
+          invalidate(["providers", "mcode"]);
+          invalidate(pluginKeys.installed("mcode"));
+          invalidateSkillsAndSessions = true;
+        }
+        if (dirChanged("kimiConfigDir")) {
+          invalidate(["providers", "kimi"]);
+          invalidateSkillsAndSessions = true;
+        }
+        if (dirChanged("copilotConfigDir")) {
+          invalidate(["providers", "copilot"]);
+          invalidate(["copilot", "cli-signed-in-account"]);
+          invalidateSkillsAndSessions = true;
+        }
+        if (dirChanged("workbuddyConfigDir")) {
+          invalidate(["providers", "workbuddy"]);
+          invalidate(["config-status", "workbuddy"]);
+          invalidateSkillsAndSessions = true;
+        }
+        if (dirChanged("codebuddyConfigDir")) {
+          invalidate(["providers", "codebuddy"]);
+          invalidate(["config-status", "codebuddy"]);
+          invalidateSkillsAndSessions = true;
+        }
+        if (dirChanged("qoderConfigDir") || dirChanged("qoderCnConfigDir")) {
+          invalidate(["providers", "qoder"]);
+          invalidate(qoderKeys.all);
+          invalidate(["config-status", "qoder"]);
+          invalidateSkillsAndSessions = true;
+        }
+        if (invalidateSkillsAndSessions) {
+          invalidate(["skills", "installed"]);
+          invalidate(["sessions"]);
+        }
+        if (invalidations.length > 0) {
+          await Promise.all(invalidations);
         }
 
         const appDirChanged = sanitizedAppDir !== (previousAppDir ?? undefined);

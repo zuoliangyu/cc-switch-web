@@ -440,6 +440,58 @@ describe("模式页签与确认框", () => {
     });
     client.clear();
   });
+
+  it("托盘要求时直接弹「需要路由」，弹过后通知清掉请求", async () => {
+    server.use(
+      http.post("http://runtime.local/get_app_mode", () =>
+        HttpResponse.json({
+          mode: "direct",
+          attached: false,
+          directProviderId: "a",
+          routeProviderId: null,
+          eligibleProviderIds: ["z", "a", "o"],
+          aggregation: { active: false, members: [] },
+        }),
+      ),
+    );
+    const converted: Provider = {
+      id: "c",
+      name: "Converted",
+      settingsConfig: {},
+      meta: { apiFormat: "openai_chat" },
+    };
+    const onHandled = vi.fn();
+    const client = createTestQueryClient();
+    function Panel() {
+      const state = useAppMode("claude");
+      return (
+        <SwitchModePanel
+          app="claude"
+          providers={{ ...providers, c: converted }}
+          currentProviderId="a"
+          isLoading={false}
+          state={state}
+          serviceRunning={false}
+          onSwitch={vi.fn()}
+          onEdit={vi.fn()}
+          onDelete={vi.fn()}
+          onDuplicate={vi.fn()}
+          onOpenWebsite={vi.fn()}
+          needsRouteRequest={{ providerId: "c", nonce: 1 }}
+          onNeedsRouteHandled={onHandled}
+        />
+      );
+    }
+    render(
+      <QueryClientProvider client={client}>
+        <Panel />
+      </QueryClientProvider>,
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("mode.dialog.needsRouteTitle");
+    expect(onHandled).toHaveBeenCalled();
+    client.clear();
+  });
 });
 
 describe("运行模式状态徽标", () => {

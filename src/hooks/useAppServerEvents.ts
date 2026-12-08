@@ -3,7 +3,8 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import type { AppId } from "@/lib/api";
-import { invalidatePiProviderCaches } from "@/lib/query/pi";
+import { appHas } from "@/config/appSpecs";
+import { refreshAdditiveLiveState } from "@/lib/query/additiveLiveState";
 import { proxyKeys } from "@/lib/query/proxy";
 import {
   invalidateClaudeOfficialLoginCaches,
@@ -48,8 +49,9 @@ export function useAppServerEvents() {
     await queryClient.invalidateQueries({
       queryKey: ["failoverQueue", event.appType],
     });
-    if (event.appType === "pi" || event.appType === "omp") {
-      await invalidatePiProviderCaches(queryClient, event.appType);
+    if (appHas(event.appType, "additive")) {
+      // 累加式应用的「已添加」现读客户端文件（托盘里添加了一家也走这条事件）
+      await refreshAdditiveLiveState(queryClient, event.appType);
     }
     if (event.appType === "claude") {
       // 应用项目同样可能把默认登录收成新账号：授权中心、默认套餐与额度一起重读

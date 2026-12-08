@@ -35,12 +35,21 @@ pub enum QoderEdition {
     Cn,
 }
 
-/// 主页面显示的应用配置
+/// 主页面显示的应用配置。缺省值与前端 `DEFAULT_VISIBLE_APPS` 一致（全部显示）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VisibleApps {
     #[serde(default = "default_true")]
     pub claude: bool,
+    /// 前端按应用 ID 写 `claude-desktop`（同上游）；以前没有这一项时保存会把它丢掉，
+    /// 侧栏就一直不显示 Claude Desktop
+    #[serde(
+        rename = "claude-desktop",
+        alias = "claudeDesktop",
+        alias = "claude_desktop",
+        default = "default_true"
+    )]
+    pub claude_desktop: bool,
     #[serde(default = "default_true")]
     pub codex: bool,
     #[serde(default = "default_true")]
@@ -81,6 +90,7 @@ impl Default for VisibleApps {
     fn default() -> Self {
         Self {
             claude: true,
+            claude_desktop: true,
             codex: true,
             gemini: true,
             grokbuild: true,
@@ -1883,6 +1893,25 @@ mod tests {
             Some(value) => std::env::set_var("CC_SWITCH_TEST_HOME", value),
             None => std::env::remove_var("CC_SWITCH_TEST_HOME"),
         }
+    }
+
+    #[test]
+    fn claude_desktop_visibility_round_trips_under_its_app_id() {
+        let settings: AppSettings = serde_json::from_value(serde_json::json!({
+            "visibleApps": { "claude-desktop": false, "codex": true }
+        }))
+        .expect("parse settings");
+        let visible = settings.visible_apps.clone().expect("visible apps kept");
+        assert!(!visible.claude_desktop);
+        assert!(visible.claude);
+        let value = serde_json::to_value(&settings).expect("serialize settings");
+        assert_eq!(value["visibleApps"]["claude-desktop"], false);
+        // 没写过这一项（旧文件）时按显示
+        let old: AppSettings = serde_json::from_value(serde_json::json!({
+            "visibleApps": { "codex": false }
+        }))
+        .expect("parse settings");
+        assert!(old.visible_apps.expect("visible apps kept").claude_desktop);
     }
 
     #[test]

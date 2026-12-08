@@ -641,6 +641,13 @@ async fn api_request_logger(request: axum::extract::Request, next: Next) -> Resp
         );
     }
 
+    // 托盘菜单跟着变：设置、供应商增删改、模式、账号等写接口没有单独的推送事件，写成功后
+    // 通知托盘按最新状态重建（菜单没变就不动）。
+    #[cfg(any(windows, target_os = "macos"))]
+    if !method.is_safe() && response.status().is_success() {
+        crate::tray::notify_changed();
+    }
+
     response
 }
 
@@ -730,7 +737,7 @@ where
 /// 项目的写入口互相串行（上游 98777515 的 `PROFILE_LOCK`）：桌面端靠主线程排队，Web 的请求
 /// 本来就并发。`apply` 收尾才写当前项目指针、自动保存会整行回写旧项目，期间的清除 / 重命名 /
 /// 删除会被盖掉；新建的快照会拍到切到一半的状态。
-static PROFILE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(crate) static PROFILE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// 统一供应商的增删与同步是「读-改-写」，同样互相串行（上游 `UNIVERSAL_LOCK`）：
 /// 两个并发的保存会互相覆盖。
@@ -866,7 +873,7 @@ async fn apply_profile(
 
 /// 应用项目后通知前端（同上游 `emit_profile_apply_events`）：项目所属分组内的应用各发一条
 /// `provider-switched`，再发 `profile-applied`，payload 形状与上游一致。
-fn emit_profile_apply_events(state: &AppState, profile_id: &str, scope: ProfileScope) {
+pub(crate) fn emit_profile_apply_events(state: &AppState, profile_id: &str, scope: ProfileScope) {
     for app_type in scope.apps() {
         let app_str = app_type.as_str();
         let (_, auto_failover_enabled) = state.db.get_proxy_flags_sync(&app_type);
@@ -4789,7 +4796,7 @@ async fn switch_provider(
 
 /// 手动切换、故障转移队列增删后通知所有打开的页面；前端按 `provider-switched` 失效该应用的
 /// 供应商列表、模式视图和故障转移队列。别名（如 `copilot-cli`）按规范名发。
-fn emit_provider_changed(app: &str, provider_id: &str, source: &str) {
+pub(crate) fn emit_provider_changed(app: &str, provider_id: &str, source: &str) {
     let app_type = AppType::from_str(app)
         .map(|app| app.as_str().to_string())
         .unwrap_or_else(|_| app.to_string());
@@ -6671,6 +6678,9 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
             Err(e) => log::warn!("✗ Failed to import {label} providers: {e}"),
         }
     }
+    // 启动收尾做完（模式接管、累加式导入）：托盘按当前状态建菜单（没开托盘时什么都不做）
+    #[cfg(any(windows, target_os = "macos"))]
+    crate::tray::server_ready(app_state.as_ref());
     let mut listener = listener;
     loop {
         let result = axum::serve(listener, app.clone())

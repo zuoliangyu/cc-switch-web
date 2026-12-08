@@ -76,6 +76,12 @@ interface SwitchModePanelProps extends ListCallbacks {
   onViewChange?: (app: AppId, view: ModeView) => void;
   /** 路由设置里的「更多路由设置」：去设置页的本地路由分组 */
   onOpenRoutingSettings?: () => void;
+  /**
+   * 托盘里点了直连下需要路由的那家：打开应用页后弹「需要路由」对话框（上游 tray-navigate）。
+   * `nonce` 每次请求都不同，同一家再点一次也会再弹。
+   */
+  needsRouteRequest?: { providerId: string; nonce: number };
+  onNeedsRouteHandled?: () => void;
 }
 
 /** 这几个客户端只在启动时读配置：改写了客户端文件要提示重启（Claude Code 会自己重读）。 */
@@ -106,6 +112,8 @@ export function SwitchModePanel({
   onSwitch,
   onViewChange,
   onOpenRoutingSettings,
+  needsRouteRequest,
+  onNeedsRouteHandled,
   ...listCallbacks
 }: SwitchModePanelProps) {
   const { t } = useTranslation();
@@ -149,6 +157,19 @@ export function SwitchModePanel({
   const failoverOn = active === "route" && failoverEnabled;
 
   const [dialog, setDialog] = useState<ModeDialogState | null>(null);
+  // 托盘要弹「需要路由」：等供应商列表到了再弹，弹过就告诉 App 清掉请求
+  useEffect(() => {
+    if (!needsRouteRequest) return;
+    const provider = providers[needsRouteRequest.providerId];
+    if (!provider) return;
+    setDialog({
+      kind: "needsRoute",
+      providerId: provider.id,
+      reason: getRoutingReason(app, provider, t) ?? "",
+    });
+    onNeedsRouteHandled?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [needsRouteRequest?.nonce, providers]);
   const [routeSettingsOpen, setRouteSettingsOpen] = useState(false);
   const [stackSettingsOpen, setStackSettingsOpen] = useState(false);
   const [confirmFailover, setConfirmFailover] = useState(false);

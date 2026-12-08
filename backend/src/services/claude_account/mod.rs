@@ -95,8 +95,8 @@ fn account_label(id: &str, email: Option<&str>, org_name: Option<&str>) -> Strin
 }
 
 /// 按磁盘上的账号表给出每个账号的显示名（同 [`ClaudeAccount::label`]）：托盘拿不到管理器时用。
-// 只给桌面端托盘菜单用；Web 没有托盘
-#[allow(dead_code)]
+// 只给托盘菜单用（同名官方卡的区分词）；Linux / Docker 构建不带托盘
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 pub fn labels_on_disk(data_dir: &Path) -> HashMap<String, String> {
     load_store(data_dir)
         .accounts

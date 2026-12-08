@@ -57,6 +57,7 @@ import { openclawKeys, useOpenClawHealth } from "@/hooks/useOpenClaw";
 import { refreshAdditiveLiveState as refreshAdditiveLiveStateFor } from "@/lib/query/additiveLiveState";
 import { useProxyStatus } from "@/hooks/useProxyStatus";
 import { useAppServerEvents } from "@/hooks/useAppServerEvents";
+import { useUrlNavigation } from "@/hooks/useUrlNavigation";
 import { useLastValidValue } from "@/hooks/useLastValidValue";
 import {
   extractErrorMessage,
@@ -301,6 +302,12 @@ function App() {
     setFormModeView(view);
     setIsAddOpen(true);
   };
+  // 托盘里点了直连下需要路由的那家：在浏览器里打开应用页后弹「需要路由」对话框
+  const [trayNeedsRoute, setTrayNeedsRoute] = useState<{
+    app: AppId;
+    providerId: string;
+    nonce: number;
+  } | null>(null);
   // 供应商搜索面板：页头按钮和 ⌘F 都能打开；换应用或离开供应商页就收起
   const [providerSearchOpen, setProviderSearchOpen] = useState(false);
   // 页头里给模式连接徽标留的位置（SwitchModePanel 通过 portal 画进来）
@@ -323,6 +330,24 @@ function App() {
     setPendingLeave(() => proceed);
     return true;
   };
+
+  // 托盘在浏览器里打开 `/?app=…&intent=…`：选中应用的供应商页，再按意图开添加 / 弹「需要路由」
+  useUrlNavigation((navigation) => {
+    const navigate = () => {
+      setActiveApp(navigation.app);
+      setCurrentView("providers");
+      // 换了应用、新面板还没报上来：表单按它实际生效的模式
+      if (navigation.intent === "add") openAddProvider(undefined);
+      if (navigation.intent === "needsRoute" && navigation.providerId) {
+        setTrayNeedsRoute({
+          app: navigation.app,
+          providerId: navigation.providerId,
+          nonce: Date.now(),
+        });
+      }
+    };
+    if (!confirmLeaveRef.current(navigate)) navigate();
+  });
 
   useEffect(() => {
     localStorage.setItem(VIEW_STORAGE_KEY, currentView);
@@ -1069,6 +1094,12 @@ function App() {
                             onOpenRoutingSettings={() => {
                               openSettings("routing");
                             }}
+                            needsRouteRequest={
+                              trayNeedsRoute?.app === activeApp
+                                ? trayNeedsRoute
+                                : undefined
+                            }
+                            onNeedsRouteHandled={() => setTrayNeedsRoute(null)}
                             {...listProps}
                           />
                         );

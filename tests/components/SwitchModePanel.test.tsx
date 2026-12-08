@@ -490,6 +490,19 @@ describe("Antigravity 系统级网关提示", () => {
         reads += 1;
         return HttpResponse.json(path);
       }),
+      // agy 规格 officialSubscription 为 true（D4a 跟上游）：面板会查官方额度，这里给个未登录结果
+      http.post("http://runtime.local/get_subscription_quota", () =>
+        HttpResponse.json({
+          tool: "agy",
+          credentialStatus: "not_found",
+          credentialMessage: null,
+          success: false,
+          tiers: [],
+          extraUsage: null,
+          error: null,
+          queriedAt: null,
+        }),
+      ),
     );
     return () => reads;
   };

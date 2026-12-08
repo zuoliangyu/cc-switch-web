@@ -1085,6 +1085,11 @@ export const agyWeb = {
   supported: <T>() => requestJson<T>("/api/auth/agy/supported"),
   /** 服务端这台机器上 Antigravity 桌面端的安装状态（上游 `get_agy_desktop_status`） */
   desktopStatus: <T>() => requestJson<T>("/api/agy/desktop-status"),
+  /**
+   * 服务端这台机器上开着网关、会压过 CC Switch 设置的 Antigravity 系统级配置的路径，
+   * 没有则为 null（上游 06ff9e44 `get_agy_admin_gateway_path`）
+   */
+  adminGatewayPath: <T>() => requestJson<T>("/api/agy/admin-gateway-path"),
   /** 服务端这台机器上有没有装 WorkBuddy / ZCode 桌面应用本体（上游 922faa60 `is_desktop_app_installed`） */
   desktopAppInstalled: <T>(app: string) =>
     requestJson<T>(`/api/desktop-app/installed?app=${encodeURIComponent(app)}`),

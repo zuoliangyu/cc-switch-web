@@ -330,4 +330,27 @@ describe("DeepLinkImportDialog", () => {
     expect(screen.getByText(/暂不支持 configUrl/)).toBeInTheDocument();
     expect(screen.queryByText("deeplink.providerName")).not.toBeInTheDocument();
   });
+
+  it("列出 agy 链接会导入的每个模型和思考档位（上游 0dab2c55）", async () => {
+    renderDialog();
+    const config = encodeURIComponent(
+      encodeBase64Utf8(
+        JSON.stringify({
+          gateway: {
+            models: ["gemini-4-neon", "deepseek-v4"],
+            modelOptions: { "deepseek-v4": { effortVariants: ["high"] } },
+          },
+        }),
+      ),
+    );
+    await openLink(
+      `ccswitch://v1/import?resource=provider&app=agy&name=Agy&endpoint=https%3A%2F%2Frelay.example&apiKey=secret-agy-key&config=${config}`,
+    );
+    const items = await screen.findAllByRole("listitem");
+    expect(items.map((item) => item.textContent)).toEqual([
+      "gemini-4-neonprovider.form.agy.effortVariants: low / medium / high / xhigh",
+      "deepseek-v4provider.form.agy.effortVariants: high",
+    ]);
+    expect(screen.queryByText("secret-agy-key")).not.toBeInTheDocument();
+  });
 });

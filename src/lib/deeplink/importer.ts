@@ -34,6 +34,7 @@ import {
   grokConfigTextOf,
   parseCopilotLinkConfig,
 } from "./parser";
+import { agyModelTable } from "./agyLink";
 import {
   GROK_DEFAULT_API_BACKEND,
   GROK_DEFAULT_CONTEXT_WINDOW,
@@ -477,6 +478,37 @@ const namespaceKimiModels = (settings: Record<string, unknown>, id: string) => {
   );
 };
 
+/**
+ * Antigravity 第三方卡（上游 build_agy_settings，28773ef6 / 0dab2c55）：地址和 Key 沿用 Gemini 的
+ * env 形状，协议和模型写进行的 `gateway` 选项，和表单保存的形状一样（`live/project/agy.rs`）。
+ * 模型不写 `config.model.name`：那是官方登录卡的显示名，网关不投影它。
+ */
+const buildAgySettings = (
+  request: DeepLinkImportRequest,
+  apiFormat: DeepLinkApiFormat | undefined,
+  endpoint: string,
+): Record<string, unknown> => {
+  const gateway: Record<string, unknown> = {};
+  if (apiFormat && nativeProtocol("agy", apiFormat) === "openai") {
+    // Google 的默认地址不是 Chat Completions，OpenAI 协议必须有地址
+    if (!endpoint) {
+      throw new Error(
+        "Antigravity OpenAI-compatible gateways need an 'endpoint'",
+      );
+    }
+    gateway.wireProtocol = "openai";
+  }
+  const link = decodeDeepLinkConfig(request)?.value.gateway;
+  Object.assign(gateway, agyModelTable(link, request.model));
+  return {
+    env: {
+      GEMINI_API_KEY: request.apiKey ?? "",
+      GOOGLE_GEMINI_BASE_URL: endpoint,
+    },
+    ...(Object.keys(gateway).length > 0 ? { gateway } : {}),
+  };
+};
+
 const buildProviderSettings = (
   request: DeepLinkImportRequest,
   apiFormat: DeepLinkApiFormat | undefined,
@@ -513,16 +545,7 @@ const buildProviderSettings = (
         },
       };
     case "agy":
-      // Key 和地址投影成 config.json 的网关；模型名沿用旧行形状（官方卡的显示名）
-      return {
-        env: {
-          GEMINI_API_KEY: request.apiKey ?? "",
-          GOOGLE_GEMINI_BASE_URL: endpoint,
-        },
-        ...(request.model
-          ? { config: { model: { name: request.model } } }
-          : {}),
-      };
+      return buildAgySettings(request, apiFormat, endpoint);
     case "grokbuild":
       return buildGrokbuildSettings(request);
     case "copilot":

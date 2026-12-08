@@ -41,6 +41,7 @@ import {
   usageWillBeEnabled,
 } from "@/lib/deeplink/importer";
 import { isAdditiveLinkApp } from "@/lib/deeplink/linkRules";
+import { agyLinkModels } from "@/lib/deeplink/agyLink";
 import type {
   DeepLinkApiFormat,
   DeepLinkImportRequest,
@@ -370,6 +371,14 @@ export function DeepLinkImportDialog() {
   }, [request]);
   const parsedConfig = configPayload?.value ?? null;
 
+  // Antigravity 的链接可以带多个模型（config 的 gateway 模型表），确认框逐个列出（上游 0dab2c55）
+  const agyModels = useMemo(
+    () =>
+      request?.resource === "provider" && request.app === "agy"
+        ? agyLinkModels(parsedConfig?.gateway, request.model)
+        : [],
+    [parsedConfig, request],
+  );
   const decodedPromptContent = useMemo(() => {
     return decodeDeeplinkPayload(request?.content, decodeBase64Utf8);
   }, [request?.content]);
@@ -647,17 +656,46 @@ export function DeepLinkImportDialog() {
                     }
                     mono
                   />
-                  {request.model && (
-                    <InfoRow
-                      label={t(
-                        request.app === "claude" ||
-                          request.app === "claude-desktop"
-                          ? "deeplink.multiModel"
-                          : "deeplink.model",
-                      )}
-                      value={request.model}
-                      mono
-                    />
+                  {agyModels.length > 0 ? (
+                    // Antigravity 的链接可以带多个模型，第一个是默认模型
+                    <div className="grid gap-1 sm:grid-cols-[120px_1fr] sm:gap-3">
+                      <div className="text-sm font-medium text-muted-foreground">
+                        {t("deeplink.model")}
+                      </div>
+                      <ul className="space-y-2 text-sm">
+                        {agyModels.map((model) => (
+                          <li key={model.id}>
+                            <div className="font-mono break-all">
+                              {model.id}
+                            </div>
+                            {model.displayName && (
+                              <div className="text-xs text-muted-foreground break-all">
+                                {model.displayName}
+                              </div>
+                            )}
+                            {model.levels.length > 0 && (
+                              <div className="text-xs text-muted-foreground">
+                                {t("provider.form.agy.effortVariants")}:{" "}
+                                {model.levels.join(" / ")}
+                              </div>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : (
+                    request.model && (
+                      <InfoRow
+                        label={t(
+                          request.app === "claude" ||
+                            request.app === "claude-desktop"
+                            ? "deeplink.multiModel"
+                            : "deeplink.model",
+                        )}
+                        value={request.model}
+                        mono
+                      />
+                    )
                   )}
                   {request.haikuModel && (
                     <InfoRow

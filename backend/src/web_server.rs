@@ -1410,6 +1410,17 @@ async fn get_agy_desktop_status() -> Result<Json<crate::agy_config::AgyDesktopSt
         .map_err(|e| ApiError::internal(format!("检测 Antigravity 桌面应用失败: {e}")))
 }
 
+/// 服务端这台机器上开着网关、会压过 CC Switch 设置的 Antigravity 系统级配置的路径；没有则为
+/// `null`（上游 `get_agy_admin_gateway_path`）。只返回路径，文件里的地址和 Key 不出后端。
+async fn get_agy_admin_gateway_path() -> Result<Json<Option<String>>, ApiError> {
+    tokio::task::spawn_blocking(|| {
+        crate::agy_config::admin_gateway_path().map(|path| path.to_string_lossy().into_owned())
+    })
+    .await
+    .map(Json)
+    .map_err(|e| ApiError::internal(format!("检测 Antigravity 系统级配置失败: {e}")))
+}
+
 #[derive(Debug, Deserialize)]
 struct DesktopAppQuery {
     app: String,
@@ -5935,6 +5946,10 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
         .route("/api/auth/claude/default-plan", get(claude_default_plan))
         .route("/api/auth/claude/login-switch", get(claude_login_switch))
         .route("/api/agy/desktop-status", get(get_agy_desktop_status))
+        .route(
+            "/api/agy/admin-gateway-path",
+            get(get_agy_admin_gateway_path),
+        )
         .route("/api/desktop-app/installed", get(is_desktop_app_installed))
         .route("/api/auth/agy/supported", get(agy_account_supported))
         .route(

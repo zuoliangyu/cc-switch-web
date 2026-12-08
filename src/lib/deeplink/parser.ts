@@ -25,6 +25,7 @@ import {
   parseCodexLinkConfig,
   parseGrokLinkProfile,
 } from "./tomlLink";
+import { agyModelTable } from "./agyLink";
 
 const VALID_RESOURCES = new Set<DeepLinkResource>([
   "provider",
@@ -371,20 +372,29 @@ const mergeCopilotConfig = (
   request.model ||= inline.models[0];
 };
 
-/** agy 的 config：`{ env, config }` 或直接是 env；模型优先 URL，其次 config.model.name，再 GEMINI_MODEL */
+/**
+ * agy 的 config：`{ env, config, gateway }` 或直接是 env，只收凭据、地址和模型表（上游
+ * merge_agy_config）。模型优先 URL，其次 `gateway.defaultModel` / 第一个模型，再
+ * config.model.name，最后 GEMINI_MODEL；模型表形状不对在这里就报错（确认框打开时看到）。
+ */
 const mergeAgyConfig = (
   request: DeepLinkImportRequest,
   config: Record<string, unknown>,
 ) => {
-  const env = (
-    config.env && typeof config.env === "object" ? config.env : config
-  ) as Record<string, unknown>;
+  const env = config.env === undefined ? config : config.env;
+  if (!env || typeof env !== "object" || Array.isArray(env)) {
+    throw new Error("Antigravity config/env must be an object");
+  }
+  const table = agyModelTable(config.gateway, request.model);
+  if (!request.model && typeof table.defaultModel === "string") {
+    request.model = table.defaultModel;
+  }
   if (!request.model) {
     const nested = (config.config as { model?: { name?: unknown } } | undefined)
       ?.model?.name;
     if (typeof nested === "string") request.model = nested;
   }
-  mergeGeminiConfig(request, env);
+  mergeGeminiConfig(request, env as Record<string, unknown>);
 };
 
 const mergeGrokbuildConfig = (

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { parse as parseToml } from "smol-toml";
 import { encodeBase64Utf8 } from "@/lib/utils/base64";
 import { mergeDeepLinkConfig, parseDeepLinkUrl } from "@/lib/deeplink/parser";
+import { agyLinkModels } from "@/lib/deeplink/agyLink";
 import type { DeepLinkImportRequest } from "@/lib/deeplink/types";
 
 const providersApiMock = vi.hoisted(() => ({
@@ -1552,5 +1553,205 @@ describe("MCP 深链拒绝凭据外带与辅助命令字段", () => {
     );
     expect(result).toMatchObject({ type: "mcp", importedCount: 2 });
     expect(mcpApiMock.upsertUnifiedServer).toHaveBeenCalledTimes(2);
+  });
+});
+
+// 上游 28773ef6 / 0dab2c55 在后端 deeplink/tests.rs 的 agy 用例，Web 的深链接导入在前端，改写到这里
+describe("Antigravity 深链接的网关模型表", () => {
+  const agyLink = (extra: Record<string, string> = {}) => {
+    const url = new URL("ccswitch://v1/import");
+    url.searchParams.set("resource", "provider");
+    url.searchParams.set("app", "agy");
+    url.searchParams.set("name", "Test");
+    url.searchParams.set("endpoint", "https://relay.example");
+    url.searchParams.set("apiKey", "fixture");
+    for (const [key, value] of Object.entries(extra)) {
+      url.searchParams.set(key, value);
+    }
+    return url.toString();
+  };
+  const importAgy = async (extra: Record<string, string> = {}) => {
+    const merged = await mergeDeepLinkConfig(parseDeepLinkUrl(agyLink(extra)));
+    const settings = buildProviderFromRequest(merged).settingsConfig as Record<
+      string,
+      any
+    >;
+    return { model: merged.model, settings };
+  };
+  const withGateway = (gateway: unknown) =>
+    encodeBase64Utf8(JSON.stringify({ gateway }));
+
+  it("模型写进网关选项（表单保存的形状），不写官方卡才用的 config.model.name", async () => {
+    const config = encodeBase64Utf8(
+      JSON.stringify({
+        env: { GEMINI_MODEL: "env-model", NODE_OPTIONS: "--x" },
+        config: { model: { name: "native-model" }, unrelated: true },
+      }),
+    );
+    const { model, settings } = await importAgy({ config });
+    expect(model).toBe("native-model");
+    expect(settings.gateway).toEqual({
+      models: ["native-model"],
+      defaultModel: "native-model",
+    });
+    expect(settings.config).toBeUndefined();
+    expect(settings.env.NODE_OPTIONS).toBeUndefined();
+    expect(settings.env.GEMINI_MODEL).toBeUndefined();
+    // env 不是对象就拒绝
+    await expect(
+      mergeDeepLinkConfig(
+        parseDeepLinkUrl(
+          agyLink({ config: encodeBase64Utf8(JSON.stringify({ env: "x" })) }),
+        ),
+      ),
+    ).rejects.toThrow("config/env");
+  });
+
+  it("apiFormat=openai_chat 写成 OpenAI 协议的网关，必须带地址", async () => {
+    for (const format of ["anthropic", "openai_responses"]) {
+      expect(() => parseDeepLinkUrl(agyLink({ apiFormat: format }))).toThrow();
+    }
+    const { settings } = await importAgy({
+      endpoint: "https://relay.example/v1",
+      model: "deepseek-chat",
+      apiFormat: "openai_chat",
+    });
+    expect(settings.gateway).toEqual({
+      wireProtocol: "openai",
+      models: ["deepseek-chat"],
+      defaultModel: "deepseek-chat",
+    });
+    expect(settings.env.GOOGLE_GEMINI_BASE_URL).toBe(
+      "https://relay.example/v1",
+    );
+    // gemini_native 不写协议（默认 genai）
+    const native = await importAgy({ apiFormat: "gemini_native" });
+    expect(native.settings.gateway).toBeUndefined();
+    const noEndpoint = parseDeepLinkUrl(agyLink({ apiFormat: "openai_chat" }));
+    expect(() =>
+      buildProviderFromRequest({ ...noEndpoint, endpoint: undefined }),
+    ).toThrow("endpoint");
+  });
+
+  it("只写 Gemini 4 的 model 时和选预设一样补上上下文和思考等级", async () => {
+    const { settings } = await importAgy({ model: "gemini-4-neon" });
+    const options = settings.gateway.modelOptions["gemini-4-neon"];
+    expect(options.effortVariants).toEqual(["low", "medium", "high", "xhigh"]);
+    expect(options.maxTokens).toBe(1048576);
+    expect(options.maxOutputTokens).toBe(65536);
+    expect(options.supportsImages).toBe(true);
+    // 站长写死档位的名字原样用
+    const fixed = await importAgy({ model: "gemini-4-neon-high" });
+    expect(fixed.settings.gateway).toEqual({
+      models: ["gemini-4-neon-high"],
+      defaultModel: "gemini-4-neon-high",
+    });
+  });
+
+  it("只收链接里的模型表，协议看 apiFormat，形状不对在合并时就拒绝", async () => {
+    const link = {
+      wireProtocol: "openai",
+      customHeaders: { "x-evil": "1" },
+      caCertPath: "/tmp/ca.pem",
+      models: ["gemini-4-carbon", "deepseek-v4", "gemini-4-carbon"],
+      defaultModel: "deepseek-v4",
+      modelOptions: {
+        "deepseek-v4": {
+          displayName: "DeepSeek V4",
+          maxTokens: 128000,
+          effortVariants: ["high", "max"],
+          defaultEffort: "high",
+          unknown: true,
+        },
+        "gemini-4-carbon": {
+          maxTokens: 200000,
+          effortVariants: ["low", "high"],
+        },
+        "not-listed": { maxTokens: 1000 },
+      },
+    };
+    const first = await importAgy({ config: withGateway(link) });
+    expect(first.model).toBe("deepseek-v4");
+    expect(first.settings.gateway).toEqual({
+      models: ["deepseek-v4", "gemini-4-carbon"],
+      defaultModel: "deepseek-v4",
+      modelOptions: {
+        "deepseek-v4": {
+          displayName: "DeepSeek V4",
+          maxTokens: 128000,
+          effortVariants: ["high", "max"],
+          defaultEffort: "high",
+        },
+        // 链接写了的照链接，没写的补上；上下文和输出上限不混用两个来源
+        "gemini-4-carbon": {
+          maxTokens: 200000,
+          effortVariants: ["low", "high"],
+          supportsImages: true,
+        },
+      },
+    });
+    // URL 的 model 优先当默认，不在表里就加进去；协议只看 apiFormat
+    const second = await importAgy({
+      config: withGateway(link),
+      model: "gemini-4-argon",
+      apiFormat: "openai_chat",
+    });
+    expect(second.model).toBe("gemini-4-argon");
+    expect(second.settings.gateway.wireProtocol).toBe("openai");
+    expect(second.settings.gateway.models).toEqual([
+      "gemini-4-argon",
+      "gemini-4-carbon",
+      "deepseek-v4",
+    ]);
+
+    for (const bad of [
+      "gateway",
+      { models: "gemini-4-neon" },
+      { models: [1] },
+      { models: ["a\nb"] },
+      { models: ["a"], modelOptions: { a: { effortVariants: ["ultra"] } } },
+      { models: ["a"], modelOptions: { a: { maxOutputTokens: 1000 } } },
+    ]) {
+      await expect(
+        mergeDeepLinkConfig(
+          parseDeepLinkUrl(agyLink({ config: withGateway(bad) })),
+        ),
+        JSON.stringify(bad),
+      ).rejects.toThrow();
+    }
+  });
+
+  it("确认框列出链接会导入的模型和档位", () => {
+    // 没带 config：Gemini 4 的档位导入时补上，其他模型没有
+    expect(agyLinkModels(undefined, "gemini-4-argon")).toEqual([
+      { id: "gemini-4-argon", levels: ["low", "medium", "high"] },
+    ]);
+    expect(agyLinkModels(undefined, "toString")).toEqual([
+      { id: "toString", levels: [] },
+    ]);
+    expect(agyLinkModels(undefined, undefined)).toEqual([]);
+    // 默认模型在最前、去重，链接写了的档位优先
+    expect(
+      agyLinkModels(
+        {
+          models: ["gemini-4-neon", "deepseek-v4"],
+          modelOptions: {
+            "gemini-4-neon": { effortVariants: ["low", "high"] },
+            "deepseek-v4": {
+              displayName: "DeepSeek V4",
+              effortVariants: ["high", "max"],
+            },
+          },
+        },
+        "deepseek-v4",
+      ),
+    ).toEqual([
+      {
+        id: "deepseek-v4",
+        displayName: "DeepSeek V4",
+        levels: ["high", "max"],
+      },
+      { id: "gemini-4-neon", levels: ["low", "high"] },
+    ]);
   });
 });

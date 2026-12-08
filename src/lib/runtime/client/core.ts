@@ -657,6 +657,8 @@ export async function invoke<T>(
       return claudeAccountWeb.loginSwitch<T>();
     case "get_agy_desktop_status":
       return agyWeb.desktopStatus<T>();
+    case "get_agy_admin_gateway_path":
+      return agyWeb.adminGatewayPath<T>();
     case "is_desktop_app_installed":
       return agyWeb.desktopAppInstalled<T>(args?.app as string);
     case "agy_account_supported":

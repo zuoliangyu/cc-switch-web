@@ -35,7 +35,7 @@ function ModePanel({
   onSwitch = vi.fn(),
   onDelete = vi.fn(),
 }: {
-  app?: "claude" | "codex" | "claude-desktop";
+  app?: "claude" | "codex" | "claude-desktop" | "agy" | "gemini";
   onSwitch?: (provider: Provider) => unknown;
   onDelete?: (provider: Provider) => void;
 }) {
@@ -468,5 +468,57 @@ describe("运行模式状态徽标", () => {
   it("路由还没接上客户端时显示灰点", async () => {
     const dot = await renderWith({ mode: "routing", attached: false });
     expect(dot.className).not.toContain("bg-emerald-500");
+  });
+});
+
+// 上游 06ff9e44：服务端这台机器上的 Antigravity 系统级配置开着网关时提示
+describe("Antigravity 系统级网关提示", () => {
+  const mockAdminGateway = (path: string | null) => {
+    let reads = 0;
+    server.use(
+      http.post("http://runtime.local/get_app_mode", () =>
+        HttpResponse.json({
+          mode: "direct",
+          attached: false,
+          directProviderId: "a",
+          routeProviderId: null,
+          eligibleProviderIds: ["a"],
+          aggregation: { active: false, members: [] },
+        }),
+      ),
+      http.post("http://runtime.local/get_agy_admin_gateway_path", () => {
+        reads += 1;
+        return HttpResponse.json(path);
+      }),
+    );
+    return () => reads;
+  };
+
+  it("系统级文件开着网关时提示它压过 CC Switch", async () => {
+    mockAdminGateway("/etc/antigravity/admin_settings.json");
+    renderPanel({ app: "agy" });
+    expect(
+      await screen.findByText("mode.notice.agyAdminGateway"),
+    ).toBeInTheDocument();
+  });
+
+  it("没有时不提示", async () => {
+    const reads = mockAdminGateway(null);
+    renderPanel({ app: "agy" });
+    await waitFor(() => expect(reads()).toBeGreaterThan(0));
+    await screen.findByTestId("app-mode-status-dot");
+    expect(
+      screen.queryByText("mode.notice.agyAdminGateway"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("别的应用不查", async () => {
+    const reads = mockAdminGateway("/etc/antigravity/admin_settings.json");
+    renderPanel({ app: "gemini" });
+    await screen.findByTestId("app-mode-status-dot");
+    expect(reads()).toBe(0);
+    expect(
+      screen.queryByText("mode.notice.agyAdminGateway"),
+    ).not.toBeInTheDocument();
   });
 });

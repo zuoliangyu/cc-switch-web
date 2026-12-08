@@ -633,6 +633,10 @@ export const handlers = [
       dataDirExists: false,
     }),
   ),
+  // 服务端这台机器上没有开着网关的 Antigravity 系统级配置
+  http.post(`${RUNTIME_ENDPOINT}/get_agy_admin_gateway_path`, () =>
+    success(null),
+  ),
   // 服务端这台机器上的 WorkBuddy 没运行、没登录
   http.post(`${RUNTIME_ENDPOINT}/workbuddy_account_live_state`, () =>
     success({

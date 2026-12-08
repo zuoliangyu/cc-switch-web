@@ -129,7 +129,8 @@ const NATIVE_VALUES: Partial<
     openai_responses: "openai_responses",
   },
   gemini: { gemini_native: "gemini_native" },
-  agy: { gemini_native: "gemini_native" },
+  // Antigravity 写进行 `gateway.wireProtocol`（live/project/agy.rs 的 genai / openai，上游 28773ef6）
+  agy: { gemini_native: "genai", openai_chat: "openai" },
   // Copilot CLI：Anthropic 只写 provider.type；OpenAI 两种接口另写 provider.wireApi
   copilot: {
     anthropic: "anthropic",

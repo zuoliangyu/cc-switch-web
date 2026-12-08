@@ -120,6 +120,14 @@ export const settingsApi = {
     return await invoke("get_agy_desktop_status");
   },
 
+  /**
+   * 服务端这台机器上开着网关、会压过 CC Switch 设置的 Antigravity 系统级配置
+   * （`admin_settings.json`）的路径；没有则为 null
+   */
+  async getAgyAdminGatewayPath(): Promise<string | null> {
+    return await invoke("get_agy_admin_gateway_path");
+  },
+
   /** 服务端这台机器上有没有装这个桌面应用（只查应用本体，不看配置文件；Linux 上恒为 false） */
   async isDesktopAppInstalled(appId: "workbuddy" | "zcode"): Promise<boolean> {
     return await invoke("is_desktop_app_installed", { app: appId });

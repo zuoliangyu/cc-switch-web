@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -112,6 +112,12 @@ export function SwitchModePanel({
   const queryClient = useQueryClient();
   const { data: settings } = useSettingsQuery();
   const pauseOfficialLogin = useCodexPauseOfficialLogin();
+  const { data: agyAdminGatewayPath } = useQuery({
+    queryKey: ["agyAdminGatewayPath"],
+    queryFn: () => settingsApi.getAgyAdminGatewayPath(),
+    refetchInterval: 5000,
+    enabled: app === "agy",
+  });
   const appName = APP_DISPLAY_NAME[app];
   const modes = modesFor(app);
   const modeView = state.data;
@@ -461,6 +467,21 @@ export function SwitchModePanel({
         }
       >
         {t("mode.notice.officialLoginPausedBody")}
+      </Notice>,
+    );
+  }
+  // 管理员下发的系统级配置优先于 CC Switch 写的文件，直连、路由、聚合和 Google 登录都受影响
+  // （检测的是服务端这台机器，上游 06ff9e44）
+  if (app === "agy" && agyAdminGatewayPath) {
+    notices.push(
+      <Notice
+        key="agyAdminGateway"
+        tone="warning"
+        title={t("mode.notice.agyAdminGateway")}
+      >
+        <span className="block break-words">
+          {t("mode.notice.agyAdminGatewayBody", { path: agyAdminGatewayPath })}
+        </span>
       </Notice>,
     );
   }

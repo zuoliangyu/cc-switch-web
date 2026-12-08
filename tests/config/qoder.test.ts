@@ -25,6 +25,18 @@ describe("Qoder edition selection", () => {
     expect(qoderEdition({ qoderEdition: "cn", language: "en" })).toBe("cn");
   });
 
+  it("uses the backend's effective edition over the browser language", () => {
+    // 后端没存界面语言时按服务进程区域回落，前端只跟它走
+    expect(qoderEdition({ effectiveQoderEdition: "global" }, "zh")).toBe(
+      "global",
+    );
+    expect(qoderEdition({ effectiveQoderEdition: "cn" }, "en")).toBe("cn");
+    // 手动选的仍然优先（保存前的乐观更新）
+    expect(
+      qoderEdition({ qoderEdition: "cn", effectiveQoderEdition: "global" }),
+    ).toBe("cn");
+  });
+
   it("maps each edition to its CLI tool", () => {
     expect(qoderToolId("global")).toBe("qoder");
     expect(qoderToolId("cn")).toBe("qodercn");

@@ -433,6 +433,7 @@ export async function invoke<T>(
         args?.customUserAgent as string | undefined,
         args?.apiFormat as string | undefined,
         args?.requestHeaders as Record<string, string> | undefined,
+        args?.includeNonChatModels as boolean | undefined,
       )) as T;
     case "get_opencode_models":
       return (await getWebOpenCodeModels()) as T;

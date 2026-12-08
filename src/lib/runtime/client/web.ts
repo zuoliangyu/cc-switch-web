@@ -866,6 +866,7 @@ export async function fetchWebProviderModels(
   customUserAgent?: string,
   apiFormat?: string,
   requestHeaders?: Record<string, string>,
+  includeNonChatModels?: boolean,
 ): Promise<import("@/lib/api/model-fetch").FetchedModel[]> {
   return requestWithBody<import("@/lib/api/model-fetch").FetchedModel[]>(
     "/api/providers/models/fetch",
@@ -878,6 +879,7 @@ export async function fetchWebProviderModels(
       customUserAgent,
       apiFormat,
       requestHeaders,
+      includeNonChatModels,
     },
   );
 }

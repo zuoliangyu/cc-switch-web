@@ -369,7 +369,7 @@ export function ClaudeFormFields({
             modelsUrl,
             customUserAgent,
             {
-              apiFormat: claudeModelFetchApiFormat(apiFormat),
+              apiFormat: claudeModelFetchApiFormat(apiFormat, apiKeyField),
               requestHeaders: modelFetchRequestHeaders(
                 localProxyHeadersOverride,
               ),
@@ -399,6 +399,7 @@ export function ClaudeFormFields({
   }, [
     apiKey,
     apiFormat,
+    apiKeyField,
     baseUrl,
     customUserAgent,
     isFullUrl,

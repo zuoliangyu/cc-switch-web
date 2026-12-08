@@ -184,6 +184,9 @@ struct FetchModelsRequest {
     custom_user_agent: Option<String>,
     api_format: Option<String>,
     request_headers: Option<std::collections::BTreeMap<String, String>>,
+    /// 保留中转标成图片 / 视频 / 向量的模型（只有 WorkBuddy 表单传 true，#10129）
+    #[serde(default)]
+    include_non_chat_models: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1914,6 +1917,7 @@ async fn fetch_provider_models(
         payload.custom_user_agent,
         payload.api_format,
         payload.request_headers,
+        payload.include_non_chat_models,
     )
     .await
     .map_err(ApiError::bad_request)?;
@@ -3344,8 +3348,50 @@ async fn verify_web_access_key(
     }
 }
 
-async fn get_settings() -> Json<crate::settings::AppSettings> {
-    Json(crate::commands::get_settings_internal())
+/// `GET /api/settings` 的响应：设置本身再加后端实际生效的 Qoder 版本。
+///
+/// Web 专有：没选版本、也没存界面语言时，后端按服务进程的区域回落，浏览器语言后端看不到；
+/// 前端只用这里给的版本，两边就不会一个读国内版、一个读国际版。只读，保存设置时忽略。
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SettingsResponse {
+    #[serde(flatten)]
+    settings: crate::settings::AppSettings,
+    effective_qoder_edition: crate::settings::QoderEdition,
+}
+
+fn settings_response(settings: crate::settings::AppSettings) -> SettingsResponse {
+    let effective_qoder_edition = crate::qoder_config::edition_for(&settings);
+    SettingsResponse {
+        settings,
+        effective_qoder_edition,
+    }
+}
+
+async fn get_settings() -> Json<SettingsResponse> {
+    Json(settings_response(crate::commands::get_settings_internal()))
+}
+
+#[cfg(test)]
+mod settings_response_tests {
+    use super::settings_response;
+    use crate::settings::{AppSettings, QoderEdition};
+
+    #[test]
+    fn settings_response_reports_effective_qoder_edition() {
+        let mut settings = AppSettings::default();
+        settings.language = Some("zh-CN".into());
+        let json = serde_json::to_value(settings_response(settings.clone())).unwrap();
+        // 没选版本：按存下的界面语言回落，和后端读写用的版本一致
+        assert_eq!(json["effectiveQoderEdition"], "cn");
+        assert!(json.get("qoderEdition").is_none());
+        assert_eq!(json["language"], "zh-CN");
+
+        settings.qoder_edition = Some(QoderEdition::Global);
+        let json = serde_json::to_value(settings_response(settings)).unwrap();
+        assert_eq!(json["effectiveQoderEdition"], "global");
+        assert_eq!(json["qoderEdition"], "global");
+    }
 }
 
 async fn export_config_download(

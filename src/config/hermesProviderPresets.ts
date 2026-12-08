@@ -164,7 +164,7 @@ const packyCodeModels = (): HermesModel[] => [
 ];
 
 const apiNebulaModels = (): HermesModel[] => [
-  { id: "gpt-6.1-sol", name: "GPT-6.1 Sol" },
+  { id: "gpt-6.2-sol", name: "GPT-6.2 Sol" },
   { id: "gpt-6-astra", name: "GPT-6 Astra", context_length: 272000 },
 ];
 
@@ -218,7 +218,7 @@ const aiCodingModels = (): HermesModel[] => [
 ];
 
 const subRouterModels = (): HermesModel[] => [
-  { id: "gpt-6.1-sol", name: "GPT-6.1 Sol", context_length: 272000 },
+  { id: "gpt-6.2-sol", name: "GPT-6.2 Sol", context_length: 272000 },
   { id: "gpt-6-astra", name: "GPT-6 Astra", context_length: 272000 },
 ];
 
@@ -230,7 +230,7 @@ const volcengineAgentPlanModels = (): HermesModel[] => [
 ];
 
 const sudoCodeUsModels = (): HermesModel[] => [
-  { id: "gpt-6.1-sol", name: "GPT-6.1 Sol" },
+  { id: "gpt-6.2-sol", name: "GPT-6.2 Sol" },
   { id: "gpt-6-sol", name: "GPT-6 Sol", context_length: 272000 },
   { id: "gpt-6-astra", name: "GPT-6 Astra", context_length: 272000 },
 ];
@@ -246,12 +246,12 @@ const qwenAiPlatformModels = (): HermesModel[] => [
 ];
 
 const miniMaxModels = (): HermesModel[] => [
+  { id: "MiniMax-M4", name: "MiniMax M4", supports_vision: true },
   {
     id: "MiniMax-M3.1-Flash",
     name: "MiniMax M3.1 Flash",
     supports_vision: true,
   },
-  { id: "MiniMax-M3", name: "MiniMax M3" },
 ];
 
 export const hermesProviderPresets: HermesProviderPreset[] = [
@@ -393,7 +393,7 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     category: "third_party",
     icon: "apinebula",
     suggestedDefaults: {
-      model: { default: "gpt-6.1-sol", provider: "apinebula" },
+      model: { default: "gpt-6.2-sol", provider: "apinebula" },
     },
   },
   {
@@ -461,14 +461,14 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       api_key: "",
       api_mode: "chat_completions",
       models: [
+        { id: "gpt-6.2-sol", name: "GPT-6.2 Sol" },
         { id: "gpt-6-astra", name: "GPT-6 Astra" },
-        { id: "gpt-6.1-sol", name: "GPT-6.1 Sol" },
       ],
     },
     category: "aggregator",
     icon: "stringai",
     suggestedDefaults: {
-      model: { default: "gpt-6-astra", provider: "stringai" },
+      model: { default: "gpt-6.2-sol", provider: "stringai" },
     },
   },
   {
@@ -479,12 +479,12 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       base_url: "https://api.fenno.ai/v1",
       api_key: "",
       api_mode: "chat_completions",
-      models: [{ id: "gpt-6.1-sol", name: "GPT-6.1 Sol" }],
+      models: [{ id: "gpt-6.2-sol", name: "GPT-6.2 Sol" }],
     },
     category: "aggregator",
     icon: "fenno",
     suggestedDefaults: {
-      model: { default: "gpt-6.1-sol", provider: "fenno" },
+      model: { default: "gpt-6.2-sol", provider: "fenno" },
     },
   },
   {
@@ -656,7 +656,7 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       api_key: "",
       api_mode: "chat_completions",
       models: [
-        { id: "gpt-6-astra", name: "GPT-6 Astra", context_length: 272000 },
+        { id: "gpt-6.2-sol", name: "GPT-6.2 Sol", context_length: 272000 },
         { id: "moonshotai/kimi-k3", name: "Kimi K3", context_length: 1048576 },
         { id: "z-ai/glm-5.3", name: "GLM-5.3", context_length: 1048576 },
         {
@@ -669,7 +669,7 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     category: "aggregator",
     icon: "qiniu",
     suggestedDefaults: {
-      model: { default: "gpt-6-astra", provider: "qiniu" },
+      model: { default: "gpt-6.2-sol", provider: "qiniu" },
     },
   },
   {
@@ -702,7 +702,7 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     category: "aggregator",
     icon: "subrouter",
     suggestedDefaults: {
-      model: { default: "gpt-6.1-sol", provider: "subrouter" },
+      model: { default: "gpt-6.2-sol", provider: "subrouter" },
     },
   },
   {
@@ -733,7 +733,7 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       api_key: "",
       api_mode: "chat_completions",
       models: [
-        { id: "openai/gpt-6.1-sol", name: "GPT-6.1 Sol" },
+        { id: "openai/gpt-6.2-sol", name: "GPT-6.2 Sol" },
         {
           id: "openai/gpt-6-astra",
           name: "GPT-6 Astra",
@@ -745,15 +745,15 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     category: "aggregator",
     icon: "shengsuanyun",
     suggestedDefaults: {
-      model: { default: "openai/gpt-6.1-sol", provider: "shengsuanyun" },
+      model: { default: "openai/gpt-6.2-sol", provider: "shengsuanyun" },
     },
   },
   {
     name: "88API",
-    websiteUrl: "https://88api.ai",
+    websiteUrl: "https://88api.net",
     settingsConfig: {
       name: "88api",
-      base_url: "https://api.88api.ai",
+      base_url: "https://api.88api.net",
       api_key: "",
       api_mode: "anthropic_messages",
       models: packyCodeModels(),
@@ -809,7 +809,7 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     category: "aggregator",
     icon: "code0",
     suggestedDefaults: {
-      model: { default: "gpt-6.1-sol", provider: "code0" },
+      model: { default: "gpt-6.2-sol", provider: "code0" },
     },
   },
   {
@@ -822,7 +822,7 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       api_key: "",
       api_mode: "chat_completions",
       models: [
-        { id: "gpt-6.1-sol", name: "GPT-6.1 Sol" },
+        { id: "gpt-6.2-sol", name: "GPT-6.2 Sol" },
         { id: "gpt-6-astra", name: "GPT-6 Astra", context_length: 272000 },
         { id: "gpt-5.6-sol", name: "GPT-5.6 Sol" },
       ],
@@ -830,7 +830,7 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     category: "aggregator",
     icon: "teamorouter",
     suggestedDefaults: {
-      model: { default: "gpt-6.1-sol", provider: "teamorouter" },
+      model: { default: "gpt-6.2-sol", provider: "teamorouter" },
     },
   },
   {
@@ -1083,7 +1083,7 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     category: "aggregator",
     icon: "a6api",
     suggestedDefaults: {
-      model: { default: "gpt-6.1-sol", provider: "a6api" },
+      model: { default: "gpt-6.2-sol", provider: "a6api" },
     },
   },
   {
@@ -1099,7 +1099,7 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       api_key: "",
       api_mode: "chat_completions",
       models: [
-        { id: "gpt-6-astra", name: "GPT-6 Astra", context_length: 272000 },
+        { id: "gpt-6.2-sol", name: "GPT-6.2 Sol", context_length: 272000 },
         { id: "kimi-k3", name: "Kimi K3", context_length: 1048576 },
         { id: "glm-5.3", name: "GLM-5.3", context_length: 1000000 },
         {
@@ -1115,7 +1115,7 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     icon: "ucloud",
     iconColor: "#000000",
     suggestedDefaults: {
-      model: { default: "gpt-6-astra", provider: "compshare" },
+      model: { default: "gpt-6.2-sol", provider: "compshare" },
     },
   },
   {
@@ -1130,13 +1130,13 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       base_url: "https://cp.compshare.cn/v1",
       api_key: "",
       api_mode: "chat_completions",
-      models: [{ id: "gpt-5.6-sol", name: "GPT-5.6 Sol" }],
+      models: [{ id: "gpt-6.2-sol", name: "GPT-6.2 Sol" }],
     },
     category: "aggregator",
     icon: "ucloud",
     iconColor: "#000000",
     suggestedDefaults: {
-      model: { default: "gpt-5.6-sol", provider: "compshare_coding" },
+      model: { default: "gpt-6.2-sol", provider: "compshare_coding" },
     },
   },
   {
@@ -1148,13 +1148,13 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       api_key: "",
       api_mode: "chat_completions",
       models: [
-        { id: "gpt-6.1-sol", name: "GPT-6.1 Sol", context_length: 272000 },
+        { id: "gpt-6.2-sol", name: "GPT-6.2 Sol", context_length: 272000 },
       ],
     },
     category: "aggregator",
     icon: "ccsub",
     suggestedDefaults: {
-      model: { default: "gpt-6.1-sol", provider: "ccsub" },
+      model: { default: "gpt-6.2-sol", provider: "ccsub" },
     },
   },
   {
@@ -1267,11 +1267,11 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       base_url: "https://www.dmxapi.cn/v1",
       api_key: "",
       api_mode: "chat_completions",
-      models: [{ id: "gpt-6.1-sol", name: "GPT-6.1 Sol" }],
+      models: [{ id: "gpt-6.2-sol", name: "GPT-6.2 Sol" }],
     },
     category: "aggregator",
     suggestedDefaults: {
-      model: { default: "gpt-6.1-sol", provider: "dmxapi" },
+      model: { default: "gpt-6.2-sol", provider: "dmxapi" },
     },
     icon: "dmxapi",
   },
@@ -1285,7 +1285,7 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       api_key: "",
       api_mode: "codex_responses",
       models: [
-        { id: "gpt-6.1-sol", name: "GPT-6.1 Sol" },
+        { id: "gpt-6.2-sol", name: "GPT-6.2 Sol" },
         { id: "gpt-6-sol", name: "GPT-6 Sol", context_length: 272000 },
         { id: "gpt-6-luna", name: "GPT-6 Luna", context_length: 272000 },
         { id: "gpt-6-astra", name: "GPT-6 Astra", context_length: 272000 },
@@ -1294,7 +1294,7 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     category: "third_party",
     icon: "sudocode",
     suggestedDefaults: {
-      model: { default: "gpt-6.1-sol", provider: "sudocode" },
+      model: { default: "gpt-6.2-sol", provider: "sudocode" },
     },
   },
   {
@@ -1312,7 +1312,7 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     category: "third_party",
     icon: "sudocode-us",
     suggestedDefaults: {
-      model: { default: "gpt-6.1-sol", provider: "sudocode_us" },
+      model: { default: "gpt-6.2-sol", provider: "sudocode_us" },
     },
   },
   {
@@ -1328,7 +1328,7 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     category: "aggregator",
     icon: "xycai",
     suggestedDefaults: {
-      model: { default: "gpt-6.1-sol", provider: "xycai" },
+      model: { default: "gpt-6.2-sol", provider: "xycai" },
     },
   },
   {
@@ -1345,7 +1345,7 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     },
     category: "aggregator",
     suggestedDefaults: {
-      model: { default: "gpt-6.1-sol", provider: "modelflare" },
+      model: { default: "gpt-6.2-sol", provider: "modelflare" },
     },
     icon: "modelflare",
   },
@@ -1360,14 +1360,14 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       api_key: "",
       api_mode: "codex_responses",
       models: [
-        { id: "gpt-6.1-sol", name: "GPT-6.1 Sol", context_length: 272000 },
+        { id: "gpt-6.2-sol", name: "GPT-6.2 Sol", context_length: 272000 },
         { id: "gpt-6-astra", name: "GPT-6 Astra", context_length: 272000 },
         { id: "gpt-6-luna", name: "GPT-6 Luna", context_length: 272000 },
       ],
     },
     category: "aggregator",
     suggestedDefaults: {
-      model: { default: "gpt-6.1-sol", provider: "alltokens" },
+      model: { default: "gpt-6.2-sol", provider: "alltokens" },
     },
     icon: "alltokens",
   },
@@ -1385,7 +1385,7 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     },
     category: "aggregator",
     suggestedDefaults: {
-      model: { default: "gpt-6.1-sol", provider: "alltokens_si" },
+      model: { default: "gpt-6.2-sol", provider: "alltokens_si" },
     },
     icon: "alltokens-si",
   },
@@ -1414,15 +1414,15 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     settingsConfig: {
       name: "fastaitoken",
       // Sub2API 网关：Key 绑定分组，GPT 要用 OpenAI 分组的 Key（docs.fastaitoken.com/docs/api-manual）；
-      // 模型列表要登录才能看，模型 ID 取自官方文档示例 gpt-6.1-sol，未用真 Key 验证
+      // gpt-6.2-sol 见模型广场接口 /api/v1/model-plaza（2026-12-07），未用真 Key 验证
       base_url: "https://www.fastaitoken.com/v1",
       api_key: "",
       api_mode: "codex_responses",
-      models: [{ id: "gpt-6.1-sol", name: "GPT-6.1 Sol" }],
+      models: [{ id: "gpt-6.2-sol", name: "GPT-6.2 Sol" }],
     },
     category: "aggregator",
     suggestedDefaults: {
-      model: { default: "gpt-6.1-sol", provider: "fastaitoken" },
+      model: { default: "gpt-6.2-sol", provider: "fastaitoken" },
     },
     icon: "fastaitoken",
   },
@@ -1459,7 +1459,7 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     category: "aggregator",
     icon: "amux",
     suggestedDefaults: {
-      model: { default: "gpt-6.1-sol", provider: "amux" },
+      model: { default: "gpt-6.2-sol", provider: "amux" },
     },
   },
   {
@@ -1534,8 +1534,8 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
           context_length: 1000000,
         },
         {
-          id: "openai/gpt-6.1-sol",
-          name: "GPT-6.1 Sol",
+          id: "openai/gpt-6.2-sol",
+          name: "GPT-6.2 Sol",
           context_length: 1050000,
         },
         {
@@ -2205,12 +2205,12 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     },
   },
   {
-    name: "TeleAI",
+    name: "XingChenAGI",
     websiteUrl: "https://www.teleai.com.cn",
     apiKeyUrl:
       "https://console.teleai.com.cn/model-service-web/system-management/api-key",
     settingsConfig: {
-      name: "teleai",
+      name: "xingchenagi",
       base_url: "https://api-maas.teleai.com.cn/v1",
       api_key: "",
       api_mode: "chat_completions",
@@ -2223,9 +2223,9 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       ],
     },
     category: "cn_official",
-    icon: "teleai",
+    icon: "xingchenagi",
     suggestedDefaults: {
-      model: { default: "Xing4.1-Preview", provider: "teleai" },
+      model: { default: "Xing4.1-Preview", provider: "xingchenagi" },
     },
   },
   {
@@ -2242,15 +2242,15 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       api_key: "",
       api_mode: "chat_completions",
       models: miniMaxModels(),
-      // M3.1 can't disable thinking; Hermes' title request sends reasoning_effort:none
-      title_generation_model: "MiniMax-M3",
+      // Title generation uses the small model
+      title_generation_model: "MiniMax-M3.1-Flash",
     },
     category: "cn_official",
     theme: { backgroundColor: "#f64551", textColor: "#FFFFFF" },
     icon: "minimax",
     iconColor: "#FF6B6B",
     suggestedDefaults: {
-      model: { default: "MiniMax-M3.1-Flash", provider: "cc-switch-minimax" },
+      model: { default: "MiniMax-M4", provider: "cc-switch-minimax" },
     },
   },
   {
@@ -2266,8 +2266,8 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       api_key: "",
       api_mode: "chat_completions",
       models: miniMaxModels(),
-      // M3.1 can't disable thinking; Hermes' title request sends reasoning_effort:none
-      title_generation_model: "MiniMax-M3",
+      // Title generation uses the small model
+      title_generation_model: "MiniMax-M3.1-Flash",
     },
     category: "cn_official",
     theme: { backgroundColor: "#f64551", textColor: "#FFFFFF" },
@@ -2275,7 +2275,7 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     iconColor: "#FF6B6B",
     suggestedDefaults: {
       model: {
-        default: "MiniMax-M3.1-Flash",
+        default: "MiniMax-M4",
         provider: "cc-switch-minimax-en",
       },
     },
@@ -2312,7 +2312,7 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     icon: "aihubmix",
     iconColor: "#006FFB",
     suggestedDefaults: {
-      model: { default: "gpt-6.1-sol", provider: "aihubmix" },
+      model: { default: "gpt-6.2-sol", provider: "aihubmix" },
     },
   },
   {
@@ -2376,14 +2376,14 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       api_key: "",
       api_mode: "chat_completions",
       models: [
-        { id: "openai/gpt-6.1-sol", name: "GPT-6.1 Sol" },
+        { id: "openai/gpt-6.2-sol", name: "GPT-6.2 Sol" },
         { id: "openai/gpt-6-luna", name: "GPT-6 Luna" },
       ],
     },
     category: "aggregator",
     suggestedDefaults: {
       model: {
-        default: "openai/gpt-6.1-sol",
+        default: "openai/gpt-6.2-sol",
         provider: "therouter",
       },
     },
@@ -2775,8 +2775,8 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
           context_length: 1050000,
         },
         {
-          id: "openai/gpt-6.1-sol",
-          name: "GPT-6.1 Sol",
+          id: "openai/gpt-6.2-sol",
+          name: "GPT-6.2 Sol",
           context_length: 1050000,
         },
         {
@@ -3325,7 +3325,7 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     icon: "aicodewith",
     iconColor: "#3A3B40",
     suggestedDefaults: {
-      model: { default: "gpt-6.1-sol", provider: "aicodewith" },
+      model: { default: "gpt-6.2-sol", provider: "aicodewith" },
     },
   },
   {

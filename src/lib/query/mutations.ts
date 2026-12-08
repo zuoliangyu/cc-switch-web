@@ -532,9 +532,13 @@ export const useSaveSettingsMutation = () => {
       // 保存前的版本要在保存前从缓存里取：没选版本时改界面语言也会换版本
       const previous = queryClient.getQueryData<Settings>(["settings"]);
       await settingsApi.save(settings);
+      // 保存后的版本以后端给的为准（effectiveQoderEdition）：没选版本时后端的回落
+      // 前端猜不准；顺手把新设置放进缓存
+      const saved = await settingsApi.get();
+      queryClient.setQueryData(["settings"], saved);
       return (
         qoderEdition(previous, i18n.language) !==
-        qoderEdition(settings, i18n.language)
+        qoderEdition(saved, i18n.language)
       );
     },
     onSuccess: async (qoderEditionChanged) => {

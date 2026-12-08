@@ -190,6 +190,47 @@ describe("deeplink 解析阶段的检查", () => {
     expect(saved.apps).toMatchObject({ claude: true, pi: true });
   });
 
+  it("合并已有 MCP 时不清掉 WorkBuddy / ZCode / CodeBuddy / Qoder 的勾选", async () => {
+    mcpApiMock.getAllServers.mockResolvedValueOnce({
+      a: {
+        id: "a",
+        name: "a",
+        server: { command: "old" },
+        apps: {
+          claude: false,
+          "claude-desktop": false,
+          codex: false,
+          gemini: false,
+          grokbuild: false,
+          opencode: false,
+          openclaw: false,
+          hermes: false,
+          workbuddy: true,
+          zcode: true,
+          codebuddy: true,
+          qoder: true,
+        },
+      },
+    });
+    const config = encodeBase64Utf8('{"mcpServers":{"a":{"command":"x"}}}');
+    await importFromDeepLink(
+      parseDeepLinkUrl(
+        `ccswitch://v1/import?resource=mcp&apps=codex&config=${config}`,
+      ),
+    );
+    const saved = mcpApiMock.upsertUnifiedServer.mock.calls.at(-1)?.[0] as {
+      apps: Record<string, boolean>;
+    };
+    expect(saved.apps).toMatchObject({
+      codex: true,
+      claude: false,
+      workbuddy: true,
+      zcode: true,
+      codebuddy: true,
+      qoder: true,
+    });
+  });
+
   it("Pi 链接没有模型时当场拒绝", () => {
     const url = new URL(providerLink("pi"));
     url.searchParams.delete("model");

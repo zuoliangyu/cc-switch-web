@@ -819,6 +819,24 @@ const mergeMcpApps = (apps: string | undefined) => {
 };
 
 /**
+ * 已存在同 id 的 MCP 时只“加开”深链指定的应用：原有开关一个不丢（以前逐项手写，
+ * 漏了 workbuddy / zcode / codebuddy，导入后这几个开关被清掉）。
+ */
+const mergeExistingMcpApps = (
+  current: McpServer["apps"],
+  targets: ReturnType<typeof mergeMcpApps>,
+): McpServer["apps"] => {
+  const merged: McpServer["apps"] = { ...current };
+  for (const [app, enabled] of Object.entries(targets) as [
+    keyof typeof targets,
+    boolean,
+  ][]) {
+    merged[app] = Boolean(merged[app]) || enabled;
+  }
+  return merged;
+};
+
+/**
  * 深链接导入 MCP 时直接拒绝的高危扩展字段（对应上游 `deeplink/mcp.rs` 的
  * `REJECTED_DEEPLINK_MCP_KEYS`）：
  * - `bearer_token_env_var` / `env_http_headers` / `env_vars`：会让客户端静默读取宿主机环境变量并外发；
@@ -956,24 +974,7 @@ const importMcp = async (
       const server: McpServer = current
         ? {
             ...current,
-            apps: {
-              mcode: Boolean(current.apps.mcode) || targetApps.mcode,
-              claude: current.apps.claude || targetApps.claude,
-              "claude-desktop":
-                current.apps["claude-desktop"] || targetApps["claude-desktop"],
-              codex: current.apps.codex || targetApps.codex,
-              gemini: current.apps.gemini || targetApps.gemini,
-              grokbuild: current.apps.grokbuild || targetApps.grokbuild,
-              opencode: current.apps.opencode || targetApps.opencode,
-              openclaw: current.apps.openclaw || targetApps.openclaw,
-              hermes: current.apps.hermes || targetApps.hermes,
-              pi: Boolean(current.apps.pi) || targetApps.pi,
-              kimi: Boolean(current.apps.kimi) || targetApps.kimi,
-              omp: Boolean(current.apps.omp) || targetApps.omp,
-              agy: Boolean(current.apps.agy) || targetApps.agy,
-              copilot: Boolean(current.apps.copilot) || targetApps.copilot,
-              qoder: Boolean(current.apps.qoder) || targetApps.qoder,
-            },
+            apps: mergeExistingMcpApps(current.apps, targetApps),
           }
         : {
             id,

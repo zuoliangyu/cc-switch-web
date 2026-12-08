@@ -126,8 +126,6 @@ fn opencode_builtin_partial_model_override_can_omit_display_name() {
     );
 }
 
-/// Web 写 live 时对缺 `npm` / `options` 的配置只记日志、不报错（上游会报错），这里改用
-/// 坏掉的 opencode.json 让写入失败，验证同一条回滚语义。
 #[test]
 #[serial]
 fn opencode_failed_update_keeps_previous_provider() {
@@ -135,14 +133,15 @@ fn opencode_failed_update_keeps_previous_provider() {
     fs::write(&fixture.config_path, KEY_ONLY_CONFIG).unwrap();
     import_opencode_providers_from_live(&fixture.state).unwrap();
     let before = fixture.imported();
-    fs::write(&fixture.config_path, "{broken").unwrap();
     let live_before = fs::read(&fixture.config_path).unwrap();
 
     let mut edited = before.clone();
     edited.name = "Failed edit".into();
-    edited.settings_config["options"]["apiKey"] = json!("edited-key");
-    ProviderService::update(&fixture.state, AppType::OpenCode, None, edited).unwrap_err();
+    edited.settings_config = json!({"models": []});
+    let error =
+        ProviderService::update(&fixture.state, AppType::OpenCode, None, edited).unwrap_err();
 
+    assert!(error.to_string().contains("invalid config structure"));
     assert_eq!(fs::read(&fixture.config_path).unwrap(), live_before);
     let restored = fixture.imported();
     assert_eq!(restored.name, before.name);

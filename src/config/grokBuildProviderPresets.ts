@@ -250,10 +250,10 @@ export const grokBuildProviderPresets: GrokBuildProviderPreset[] = [
   },
   {
     name: "88API",
-    websiteUrl: "https://88api.ai",
+    websiteUrl: "https://88api.net",
     auth: grokAuth(),
-    config: grokPresetConfig("88API", "https://api.88api.ai/v1"),
-    endpointCandidates: ["https://api.88api.ai/v1", "https://88api.ai/v1"],
+    config: grokPresetConfig("88API", "https://api.88api.net/v1"),
+    endpointCandidates: ["https://api.88api.net/v1", "https://88api.net/v1"],
     apiFormat: "openai_responses",
     category: "aggregator",
     icon: "88api",

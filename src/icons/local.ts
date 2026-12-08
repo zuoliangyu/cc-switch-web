@@ -49,7 +49,7 @@ import icon_sudocode_us from "@/icons/extracted/sudocode-us.png";
 import icon_teamorouter from "@/icons/extracted/TeamoRouter-icon-dark.png";
 import icon_tokenflux from "@/icons/extracted/tokenflux.jpg";
 import icon_stringai from "@/icons/extracted/stringai.png";
-import icon_teleai from "@/icons/extracted/teleai.png";
+import icon_xingchenagi from "@/icons/extracted/xingchenagi.png";
 import icon_fastaitoken from "@/icons/extracted/fastaitoken.png";
 import icon_apione from "@/icons/extracted/apione.png";
 import icon_zcode from "@/icons/extracted/zcode.png";
@@ -106,7 +106,7 @@ const localIcons: Record<string, string> = {
   tokenflux: icon_tokenflux,
   tokenplus: icon_tokenplus,
   stringai: icon_stringai,
-  teleai: icon_teleai,
+  xingchenagi: icon_xingchenagi,
   fastaitoken: icon_fastaitoken,
   apione: icon_apione,
   zcode: icon_zcode,

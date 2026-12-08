@@ -1,6 +1,6 @@
 # Web 跟进 cc-switch v4.0.45–v4.0.50 差异清单
 
-> 状态：进行中（2026-12-08 建立台账；200 项：待迁移 152、已有 2、不适用 46）。
+> 状态：完成（2026-12-08 建立台账并全部合完；200 项：已迁移 146、部分迁移 6（托盘部分或 Web 有意差异）、已有 2、不适用 46、待迁移 0。建账时：待迁移 152、已有 2、不适用 46）。
 > 上游：`upstream` = `git@github.com:farion1231/cc-switch.git`，只读（push URL 为 `DISABLED_READ_ONLY`），`remote.upstream.tagOpt = --no-tags`，取上游一律 `git fetch upstream --no-tags`。
 > 起点：`5eeac32c`（上一轮冻结目标）；目标：`upstream/main` = `b0950d3d`（v4.0.50 发行说明，2026-12-07）。
 > 范围：200 个提交（无合并提交），612 个文件变化（+61135/−6754）。Web 起点为 `5994b4c7f`（3.4.0）。
@@ -35,6 +35,24 @@
 | 不适用 | 托盘、窗口、WebKitGTK / VMware 渲染、AppImage / deb 依赖、上游 README / 手册 / 发行说明 / 版本号 / CI、agy 设计记录文档、跟踪短链、预设排序权重、全局禁止选中与右键菜单、复制卡片排在原卡之后（依赖已删除的排序写接口） | — |
 
 ## 3. 批次与处置统计
+
+最终处置（2026-12-08，按第 5 节逐行统计）：
+
+| 批次列 | 提交数 | 已迁移 | 部分迁移 | 已有 | 不适用 |
+| --- | --- | --- | --- | --- | --- |
+| A | 17 | 17 | 0 | 0 | 0 |
+| B | 8 | 8 | 0 | 0 | 0 |
+| C | 33 | 31 | 1（`31654e79`） | 0 | 1 |
+| D | 58 | 52 | 4（`402d8ec3`、`64f98719`、`5bef86ac`、`620a5488`，均为托盘部分不适用） | 2 | 0 |
+| E | 9 | 9 | 0 | 0 | 0 |
+| F | 4 | 4 | 0 | 0 | 0 |
+| G | 20 | 17 | 1（`a3cad14c`，更新摘要不适用） | 0 | 2 |
+| H | 1 | 1 | 0 | 0 | 0 |
+| I | 4 | 4 | 0 | 0 | 0 |
+| J | 1 | 1 | 0 | 0 | 0 |
+| R | 2 | 2 | 0 | 0 | 0 |
+| — | 43 | 0 | 0 | 0 | 43 |
+| 合计 | 200 | 146 | 6 | 2 | 46 |
 
 建账时（按第 5 节「批次」列，`—` 为不适用）：
 
@@ -960,3 +978,10 @@
 - 台账 `ledger_check.py`：`bad rows: 0`；含中文的改动文件无 U+FFFD；`git diff --check` 干净。
 
 **未做的检查**：全量 `cargo test --lib` / 全量 vitest；Unix 专属用例（`agy_directory_is_one_literal_argument_for_native_and_wsl_commands`、插件用例的 Unix 段）在 Windows 上编译不到；WSL 路径的 agy 插件调用没有实机验证；没有在浏览器里走设置页；Docker 未跑。
+
+### 2026-12-08 收尾复核（协调者）
+
+- 每波合完后在 main 上跑 `verify.sh --frontend`，各次合入修正：A1 / C1 交叉（Stack web_search 用例模型照上游 `f1e7762d` 换 `deepseek-v4-pro`，`b9a6f129b`）；C2 换 `gpt-6.2-sol` 后 Pi 的 StringAI 与 AllTokens SI 模型列表重复（照上游提成 `stringAiModels`，`5c69c708f`）；C3 与 D3、D4a 与 C3 两处用例文件冲突两边都保留；D4a 把 agy `officialSubscription` 改 true 后 D4b 的系统网关提示用例补额度 mock（`4a177cc8a`）；`prompt_files` 主目录回落用例并发读 `CC_SWITCH_TEST_HOME`，改为串行（`82d5b384c`）。
+- Docker 严格检查（`pnpm verify:docker -- verify`）：构建缓存被清空，首次全冷编译。依次修了：主入口分块 532 kB 超过 500 kB 提醒（本轮新增各应用预设与几份预设数据单独成 `presets-apps` 分块、引导教程按需加载，降到 485 kB，`a622c3bb7`）；三处 `cfg(unix)` 代码编译不过（agy_config 集成用例的 `ProviderService` 路径、forwarder 系统代理退出用例改用 Web 的 `timeout_test_forwarder`，`1b0a031c7`）；Linux `cargo test` 11 项失败（`AgyLogin` 包装没把 `available()` 转交里层钥匙串，没有 D-Bus 时连测试替身也被拦；ACP 用例把容器里没人回收的僵尸子进程当成活着；Skills 全局锁用例与并行用例抢锁，`21e90aa4e`）；agy 登录 shell 探测用例在满核并行时偶发（重试 3 次，`8932d7a77`）。为加快迭代，中间用 `docker run rust:1.96.1-bookworm` 挂整仓与卷 `ccsw-cargo-registry` / `ccsw-linux-target` 单跑 Linux `cargo check --all-targets` / `cargo test`。
+- 最终结果：Windows `verify.sh --frontend` 通过——Rust 4823 项通过、13 项忽略，前端 344 个文件 3987 项通过，TypeScript 与 `cargo check`（lib / tests / bin）零警告；Linux（`pnpm verify:docker -- verify`，严格模式）全部通过——`pnpm check`、`vite build` 零警告，vitest 344 个文件 3987 项，`cargo check --all-targets`（Linux 与 Windows 交叉）零警告，`cargo test` 4899 项通过、13 项忽略。发布镜像冒烟（`pnpm verify:docker -- smoke`，从零编译 release 镜像）通过 `/api/health`。
+- 未做：浏览器验收；真实 agy CLI / 桌面版（网关、路由 / 聚合、ACP 登录）、真实 Qoder CLI、真实 WebDAV 加密往返的联调。

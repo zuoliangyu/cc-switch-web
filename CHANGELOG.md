@@ -2,6 +2,41 @@
 
 本仓库从 Web 分支独立维护开始，重新以 `0.1.0` 作为初始版本。
 
+## [未发布]
+
+跟进上游 `5eeac32c..b0950d3d`（v4.0.45–v4.0.50）：200 项提交中 146 项已迁移、6 项部分迁移（托盘部分或 Web 有意保留的差异）、2 项 Web 已有、46 项不适用（托盘、窗口、WebKitGTK、AppImage / deb 依赖、上游 README / 手册 / 发行说明 / CI、跟踪短链、预设排序权重、全局禁止选中与右键菜单等），详见 [迁移台账](docs-dev/web-parity-post-5eeac32c-2026-12.md)。
+
+### 升级注意
+
+- 数据库 schema 从 v27 升到 v29：v28 给 MCP / Skills 加 Qoder 开关列，v29 重建 `proxy_config` 让它收 Antigravity。启动时自动迁移，可重复执行。
+- **Antigravity（agy）改为切换式应用**：切换供应商改写 `~/.gemini/config/config.json` 顶层的 Enterprise Gateway 配置，Antigravity 桌面版要重启才生效；`config.json` 里已经开着的网关会导入成一张默认卡；当前卡不能删除。agy 官方卡改为默认查询额度、可在「配置用量查询」里关掉，自动查询间隔缺省为 0（原来绑号卡每 5 分钟自动刷新）。
+- agy 添加账号：服务端装的 agy 支持 `acp --login` 时，授权链接在浏览器里打开、把授权码粘贴回页面即可，浏览器不必和服务端在同一台机器上；旧版 agy 仍在服务端那台机器上开终端登录。
+- OpenCode：供应商配置缺 `npm` 或 `options` 时写入 live 配置改为报错（跟上游），不再只记日志照常写。
+- Skills：Pi、MCode、agy、Kimi、DSH、Oh My Pi、Copilot、WorkBuddy、CodeBuddy 的 Skills 目录里，用户自己放的同名条目不再被启用 / 关闭操作覆盖或删除，改为报错；Pi / Oh My Pi 更新时跳过不归 CC Switch 管的条目。
+- WebDAV 同步可选客户端加密：口令只存在服务端本机设置里，不进同步内容、不回显到页面（只显示「已设置」，可「移除密钥」）。开启后远端是密文，其他设备要升级并设置同一口令才能下载；自动同步不会用明文覆盖已加密的远端。
+- 全局出站代理现在也带给终端、CLI 安装与升级、MCP 连通性检查、会话恢复与登录命令；供应商自己配了代理的照旧不加。
+- 接口变化：删去 `/api/auth/agy/running`；`/api/dsh/account` 与 `/api/auth/kimi/status` 新增可选的 `remote` / `identify` 参数（缺省为 true，旧调用不受影响）。
+- `.node-version` 跟上游升到 22.23.4；Docker 与 CI 构建仍用 Node 20。
+
+### 新增与改进
+
+- 新应用 **Qoder CLI**（国际版 / 国内版）：供应商写入 `settings.json`、累加式卡片与「设为默认」、授权中心收录 Qoder 账号、MCP / Skills / `AGENTS.md`、会话与用量导入、工具安装与升级；版本没选时由后端给出生效的版本。
+- **agy**：Enterprise Gateway 切换与表单（直接编辑网关模型列表、逐模型选项与请求头、查看切换后的 `config.json`）；**路由模式**（经本地代理，带故障转移与用量去重）与**聚合模式**；思考档位变体与 `/effort` 切档；**Gemini 4** 模型与思考档位、34 个预设带模型表；深链导入 OpenAI 兼容网关与模型表；系统级 Antigravity 网关压过 CC Switch 时提示；桌面版凭据同步与多账号重登；可自定义配置根目录。
+- **新手引导教程**：逐步介绍选应用、添加供应商、模式、应用页、用量、授权中心，每个用户自动弹一次，关于页可重看；首次提示文案改成 v4 的说法。
+- **Skills 页**：「已安装 / 仓库 / skills.sh」三个平铺页签，页头刷新随页签切换，筛选可逐个清除；Windows 不能建符号链接时退回目录联接；开关失败只回滚出错的那一格。
+- 设置：其余 8 个应用（Claude Desktop、MCode、Kimi、Copilot、WorkBuddy、CodeBuddy、Qoder、agy）可自定义配置目录，「恢复默认」由后端给出。
+- 代理：Claude 响应的 model 改回客户端请求的模型名；Gemini 在 OpenAI 路由上的中途 system 消息降级；Responses 被拒可选参数时去掉重试；系统代理退出后重建客户端重试一次；纯文本附件经格式转换转发；GPT-6.2 前缀缓存；Grok Build annotations；hyper 上游信任系统根证书；故障转移队列在数据库提交后刷新，开着故障转移时当前是 Codex 官方账号只走这一家。
+- 供应商与预设：Codex 逐模型 Fast / Lite 与思考开关字段；WorkBuddy 新增 73 家 Chat Completions 预设；中转预设的 GPT 模型换成 `gpt-6.2-sol`；88API 换新域名、TeleAI 改名 XingChenAGI、MiniMax-M4、Codex Gemini 预设；取模型列表的几处修正；OMO / OpenCode 写入失败回滚；切换应用后不再残留上一个应用的表单与额度状态。
+- 用量与会话：THB 显示货币；热力图明细抽屉与区间选择；CodeBuddy IDE 插件用量；DeepSeek Harness 压缩请求计数；Claude 长附件计时与首字时间；Codex 历史按归档筛选；新模型价格。
+- 应用页与终端：Linux 新增 Ptyxis、GNOME Console、Terminator、WezTerm、foot；WSL 安装走登录 shell；工具探测失败可重试；ZCode / WorkBuddy 首次启动前就能检测到。
+- 依赖与构建：rustls / quinn 安全升级、`process-wrap` 升到 10；本轮新增的各应用预设单独成 `presets-apps` 分块、引导教程按需加载，主入口分块从 532 kB 降到 485 kB。
+
+### 验证
+
+- Windows：前端 344 个文件 3987 项通过；Rust 4823 项通过、13 项忽略；TypeScript 与 `cargo check`（lib / tests / bin）通过、零警告。
+- Linux（`pnpm verify:docker -- verify`，严格模式）：`pnpm check`、`vite build` 零警告；vitest 344 个文件 3987 项通过；`cargo check --all-targets`（Linux 与 Windows 交叉）零警告；`cargo test` 4899 项通过、13 项忽略（含 Unix 专属用例）。发布镜像冒烟（`smoke`）通过 `/api/health`。
+- 未做：浏览器验收；真实 agy CLI / 桌面版（网关、路由 / 聚合、ACP 登录）、真实 Qoder CLI、WebDAV 加密往返的联调。
+
 ## [3.4.0] - 2026-12-05
 
 跟进上游 `abf50589..5eeac32c`（v4.0.30–v4.0.44 及其后未发布部分）：468 项提交中 353 项已迁移、4 项部分迁移（均为有意保留的 Web 差异或 Web 没有对应功能）、11 项 Web 已有、100 项不适用（托盘、窗口、桌面更新器、德语与 ko/tr/ru/zh-TW 文案、上游 README / 手册 / CI、S3 同步等），详见 [迁移台账](docs-dev/web-parity-post-abf50589-2026-11.md)。本次将 Web 版本从 `3.3.2` 提升到 `3.4.0`。

@@ -73,7 +73,8 @@
 | E1 | Skills / MCP / 同步加密 / 依赖安全 | 9 | `27b0a387` `52ef598b` `103ed399` `5637b12e` `f7e1274d` `021eaa54` `f52aeb1b` `07309687` `07b166d9` | 3 | 已合入（`febf4ea06`）：已迁移 8，`5637b12e`（Skills 页统一布局）推迟转 O |
 | D4 | agy ACP 登录 / 额度修正 / Gemini 4 / 深链（执行时拆成 D4a / D4b，见上） | 18 | `137f5f7c` `80113bfd` `8213acfd` `d1ccdfc4` `38e762af` `fb94dedd` `f5cf2112` `a09b5418` `12f4b6aa` `62c1fce7` `28773ef6` `e002265c` `0c5b3514` `759ceebe` `2bd5e0be` `9c4e1751` `0dab2c55` `06ff9e44` | 4 | 拆分 |
 | G1 | 应用页 / 终端 / WSL / 设置目录 / 插件 | 15 | `67070d27` `7c3d3f81` `54d0faae` `0663c0da` `60a302b6` `7b1c88c2` `ec997c4c` `14507cba` `750a85ab` `d1ef3bf6` `9ec7219d` `2c2249fc` `6e02dfff` `922faa60` `7ada0cc6` | 4 | 已合入（`2a42fc239`）：已迁移 14，`14507cba` 推迟转 G2；`826dcec1` 随 `0663c0da` 改判已迁移 |
-| G2 | G1 推迟的其余 8 个应用自定义配置目录（45 个文件约 2000 行，含 Qoder `data_dir`；agy 部分等 D3 合入后随 D4） | 1 | `14507cba` | 4 之后 | 待做 |
+| G2 | G1 推迟的其余 8 个应用自定义配置目录（45 个文件约 2000 行，含 Qoder `data_dir`；agy 部分等 D3 合入后随 D4） | 1 | `14507cba` | 4 之后 | 已合入（`bebe06388`）：agy 以外 7 个应用已迁，处置部分迁移，agy 转 G2b |
+| G2b | `14507cba` 的 agy 部分（`agy_config_dir` 设置、`--gemini_dir` 等，见 G2 记录「agy 部分」），等 D4a / D4b 合入后做 | 1 | `14507cba` | 最后 | 待做 |
 | O | 引导教程，另带 E1 推迟的 `5637b12e`（Skills 页统一布局，先做，引导锚点再加在新布局上） | 3 + 1 | `64482a7d` `83068859` `a3cad14c`（+ `5637b12e`） | 4 | 已合入（`417427e55`）：已迁移 3（含 `5637b12e`）、部分迁移 1（`a3cad14c`，更新摘要不适用） |
 | 合计 | | 152 | | | |
 
@@ -801,3 +802,54 @@
 **未做的检查**
 
 - 全量 `vitest run`（按约定由协调者在 main 上跑）。
+
+### 2026-12-08 批次 G2（G1 推迟的其余应用自定义配置目录：`14507cba`，1 项）
+
+- worktree：`E:/zuolan_lib/AI_Hub/cc-switch-web/.claude/worktrees/agent-ab36a3fec03239147`，分支 `worktree-agent-ab36a3fec03239147`。分支建在 `5994b4c7f`，开工时 `git merge --ff-only main` 快进到 `904f525aa`（只移动本分支指针，没动 main）。
+
+**处置统计**：部分迁移 1（`14507cba`：除 agy 外的 7 个应用已迁，agy 部分随 D4）。
+
+**做法**
+
+- 后端
+  - `settings.rs`：加 `claude_desktop_config_dir`、`mcode_config_dir`、`kimi_config_dir`、`copilot_config_dir`、`workbuddy_config_dir`、`codebuddy_config_dir`、`qoder_config_dir`、`qoder_cn_config_dir`（默认值、`normalize_paths` 去空白）；`get_override_dir` 每个应用显式映射（Qoder 按当前版本取两者之一，agy 暂返回 `None`），新增 `get_qoder_override_dir`；两个设置用例（毒化恢复、去空白）补齐新字段。
+  - 各应用目录解析：`claude_desktop_config`（`paths_from_override` 按 `configLibrary` / `-3p` / `Claude*` / 上级目录四种写法推导）、`codebuddy_config`、`kimi_config`、`workbuddy_config`、`copilot_config`（`copilot_dir`、`prepare_launch` 给终端带 `COPILOT_HOME`、`resume_command`）、`mcp/codebuddy`、`qoder_config::data_dir` 用 `git apply` 带入；`mcode_config` 用例段冲突（Web 没有 `capability_tests` 模块），手工加 `data_dir` 一段与用例；`session_manager/providers/codebuddy.rs` 会话恢复命令先认设置目录（Web 用 `super::utils::shell_escape`）；`copilot_config::resume_command` 的转义函数改用 Web 的 `session_manager::providers::utils::shell_escape`。
+  - 保存设置（`commands/settings.rs`）：Qoder 当前版本的目录变了也重写 MCP / Skills / 提示词（上游的托盘重建不适用）。
+  - Windows WSL 发行版判断（Web 在 `commands/tool_management.rs::wsl_distro_for_tool`）：`qoder` / `qodercn` 各取各版本的目录覆盖。
+  - Web 专有：设置页「恢复默认目录」由后端给，原来 Copilot / WorkBuddy / CodeBuddy / Qoder 的默认目录直接调 `*_dir()`，接上覆盖后会变成覆盖目录，故新增不看覆盖的 `copilot_config::native_copilot_dir`、`codebuddy_config` / `workbuddy_config` / `kimi_config` / `mcode_config::native_data_dir`、`qoder_config::native_data_dir(edition)`（同 `dsh_config::native_data_dir` 的写法）与 `claude_desktop_config::get_default_config_library_path`；`get_config_dir_internal` / `get_default_config_dir_internal` 加 `qoder_edition` 参数，HTTP `/api/settings/config-dir/:app`、`/api/settings/default-config-dir/:app` 加可选 `?qoderEdition=`；claude-desktop 的这两个接口原来是 C-Phase0 脚手架报错，改为返回（默认）configLibrary 目录。
+  - 用例：上游的 `settings_override_takes_precedence_*`（CodeBuddy / Kimi / MCode / WorkBuddy / Copilot）、`paths_from_override_*`、`get_config_library_path_honors_override_dir`、`config_path_honors_settings_override_dir_for_base_dir`、`settings_overrides_stay_isolated_per_edition_across_switches`、`resume_command_prefers_settings_override_over_env_var`、`added_byok_card_passes_custom_copilot_home_on_terminal_launch`（另给两个 Copilot 用例加 `#[serial]`）、`qoder_directory_query_can_target_an_unsaved_edition`（改为同步调用 `*_internal`，并测默认目录）；Web 新增 `default_directory_ignores_the_settings_override`（`commands/config.rs`）与 `copilot_terminal_launch_passes_the_custom_copilot_home`（`commands/misc.rs`，代替上游 `terminal_launch.rs` 的同名用例；两个 `copilot_official_launch_*` 用例加 `#[serial]`）。
+- 前端
+  - `src/config/directoryApps.ts`：按 `AppId` 顺序补 claude-desktop、mcode、kimi、copilot、workbuddy、codebuddy、qoder 七行；`DirectoryField` 含 `qoderCnConfigDir`、新增 `ALL_DIRECTORY_FIELDS` / `directoryFieldForApp`；编译期断言除 agy 外每个 `AppId` 都有一行。Web 表里仍不写 `defaultFolder`（默认目录由后端给）。
+  - `useDirectorySettings`：Qoder 按页面上所选版本取字段（编辑 / 恢复默认写进 `qoderCnConfigDir` 或 `qoderConfigDir`）；切版本（或没选版本时切界面语言）时显示换成该版本的覆盖，没有覆盖就带 `qoderEdition` 向后端重查目录与默认目录；恢复默认对 Qoder 每次重取默认目录；初次加载在设置已读到时给 Qoder 带上版本。
+  - `useSettings`：自动保存保留全部目录字段（含国内版）；重置按版本取 Qoder 字段；保存后按上游失效缓存（`claude-desktop-status`、MCode 已装插件、Copilot CLI 登录、WorkBuddy / CodeBuddy / Qoder 的 `config-status`、`qoderKeys.all`、技能与会话），agy 的那几项随 D4。
+  - 设置页：`AppConfigSection` 按版本显示 Qoder 目录、国内版占位文案改 `.qoder-cn`；Copilot 的 VS Code 开关并入 Copilot 一节（`CopilotVscodeSettings` 只剩开关行）。
+  - API：`settingsApi.getConfigDir` / `getDefaultConfigDir` 加可选 `qoderEdition`，运行时客户端（`core.ts` / `web.ts`）拼查询参数。没有新命令，MSW 处理器不用改。
+  - 三语文案（zh / en / ja）：`browsePlaceholderClaudeDesktop` / `Mcode` / `Kimi` / `Copilot` / `Workbuddy` / `Codebuddy` / `Qoder`（`Agy` 随 D4）。
+  - 用例：`useDirectorySettings`（新应用的初始化 / 草稿丢弃 / 恢复默认，Qoder 三组：按版本隔离、未保存的版本 / 语言切换、过期读取丢弃）、`useSettings`（新字段保存与 live 投影次数、两组缓存失效）、`SettingsDialog`（组件：每个应用一节、顺序同 `APP_IDS` 去掉 agy、Copilot 节含开关与目录；集成：新应用的后端默认目录还原）。
+
+**命令行机械操作**
+
+- `git merge --ff-only main`（起点快进）；`cmd //c "mklink /J node_modules …"`（联接，未提交）。
+- `git format-patch -1 14507cba -o %TEMP%/ccparity5/g2/`；`git apply -p2 --directory=backend --include=…` 干净套上 `claude_desktop_config.rs`、`codebuddy_config.rs`、`kimi_config.rs`、`workbuddy_config.rs`、`copilot_config.rs`、`mcp/codebuddy.rs`、`qoder_config.rs`（`mcode_config.rs`、`copilot_direct.rs`、`session_manager/providers/codebuddy.rs` 等冲突的改为手工迁）。
+- `npx prettier --write`：`src/hooks/useDirectorySettings.ts`、`tests/hooks/useDirectorySettings.test.tsx`。
+- 其余全部用 Edit / Write。
+
+**与上游的差异**
+
+- agy 部分全部随 D4：`get_override_dir` 的 agy 映射与 `agyConfigDir` 字段、`agy_config::override_root_dir` / `agy_root_dir`、插件 CLI 的 `CC_SWITCH_AGY_CONFIG_DIR` 与 `tool_process` 的 `--gemini_dir` 拼接（含两个 agy 进程用例）、`agy_terminal_launch` 重写与 `agy_direct::terminal_launch` 的 `key_mode` 判断、`model_fetch` / `subscription_agy` 的 `--gemini_dir`、`skill.rs` 的 agy 默认路径、`session_manager/providers/agy.rs`、前端 agy 一行 / 文案 / 缓存失效。
+- 默认目录：上游前端按主目录拼 `defaultFolder`（Claude Desktop 按平台猜），Web 由后端给（跟环境变量与平台），故新增 `native_*` 函数与 `qoderEdition` 查询参数。
+- 上游 `App.tsx` 的 Qoder「配置目录」菜单改跳设置页：Web 的应用页早已统一跳设置页（`isDirectoryApp`，现在七个新应用也有这个入口），无对应改动。
+- Web 没有文件夹选择器：上游 Qoder 用例里 `browseDirectory` 的断言不迁。
+- 托盘重建不适用。
+
+**验证（快检查）**
+
+- 后端（`-j 4`，PATH 去掉 `~/.bun/bin` 与 `Programs/OpenAI/Codex/bin`）：`cargo check --locked --lib --tests`、`cargo check --locked --bin cc-switch-web` 0 警告；`cargo test --locked --lib -- settings:: claude_desktop_config codebuddy_config copilot_config kimi_config mcode_config qoder_config workbuddy_config mcp::codebuddy commands::config commands::misc::tests::copilot services::provider::copilot_direct services::provider::dsh_tests session_manager::providers::codebuddy commands::tool_management`：255 通过 / 0 失败 / 1 忽略（原有忽略项）；另按新用例名与 `web_server` 过滤再跑一次：31 通过 / 0 失败。改动的 17 个 Rust 文件 `rustfmt --check --edition 2021` 干净。
+- 前端：`pnpm typecheck` 通过；`npx vitest run`：`useDirectorySettings`、`useSettings`、`SettingsDialog`（组件 / 集成）4 个文件 124 条全过；直接相关的 `CopilotVscodeSettings`、`useCopilotVscodeSyncStatus`、`useSettingsForm`、`AppsPage`（连同 `useDirectorySettings` 复跑）5 个文件 152 条全过。改动的 16 个前端文件 `prettier --check` 通过。
+- 台账 `ledger_check.py`：`bad rows: 0`；含中文的改动文件无 U+FFFD；`git diff --check` 干净。
+
+**未做的检查**：全量 `cargo test --lib` / 全量 vitest；Linux / macOS 专属分支（`claude_desktop_config` 的 Linux / macOS 默认路径、Copilot / CodeBuddy 会话恢复的 Unix 拼法、`commands/misc.rs` Copilot 新用例的 Unix 分支）在 Windows 上编译不到；Windows 的 `wsl_distro_for_tool` Qoder 分支无用例；没有在浏览器里走设置页；Docker 未跑。
+
+**留给之后 / 需协调**
+
+- D4 补 agy：`settings.rs` 加 `agy_config_dir` 并把 `get_override_dir` 的 `AppType::Agy => return None` 换成映射；`directoryApps.ts` 去掉编译期断言里的 `"agy"` 排除、补 agy 一行与 `browsePlaceholderAgy` 三语文案；`useSettings` 补 agy 的缓存失效；`commands/config.rs` 的 agy 默认目录改为不看覆盖的根目录；其余见上「与上游的差异」第一条。

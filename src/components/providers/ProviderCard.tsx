@@ -577,7 +577,7 @@ export function ProviderCard({
               </CardChip>
             ))}
 
-            {canShowAgyAccount && (
+            {canShowAgyAccount && !presentation.status && (
               <AgyInUseChip
                 boundAccountId={agyBoundAccountId}
                 renderChip={(chip) => (

@@ -44,7 +44,7 @@ import {
   Trash2,
   FolderCog,
 } from "lucide-react";
-import type { AppId } from "@/lib/api";
+import { settingsApi, type AppId } from "@/lib/api";
 import { isDirectoryApp } from "@/config/directoryApps";
 import { claudeDesktopApi } from "@/lib/api/claudeDesktop";
 import { providersApi } from "@/lib/api/providers";
@@ -79,7 +79,11 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
-import { APP_DISPLAY_NAME, AppGlyph } from "@/components/shell/AppGlyph";
+import {
+  APP_DISPLAY_NAME,
+  AppGlyph,
+  type AppGlyphBadge,
+} from "@/components/shell/AppGlyph";
 import { ToolUpgradeConfirmDialog } from "@/components/settings/ToolUpgradeConfirmDialog";
 import { ToolInstallRow } from "@/components/settings/ToolInstallRow";
 import { ToolErrorMessage } from "@/components/settings/ToolErrorMessage";
@@ -128,7 +132,11 @@ const ROW_BY_APP = Object.fromEntries([
   ...TOOL_NAMES.map((tool) => [TOOL_APP_IDS[tool], { kind: "tool", tool }]),
 ]) as Record<AppId, Row>;
 
-type RowSection = { key: string; title: string; rows: Row[] };
+type RowSection = {
+  key: "all" | "installed" | "notInstalled";
+  title: string;
+  rows: Row[];
+};
 
 const rowKey = (row: Row): AppId =>
   row.kind === "desktop"
@@ -229,6 +237,15 @@ export function AppsPage({ onOpenAppConfig }: AppsPageProps = {}) {
     queryFn: () => providersApi.getCodebuddyConfigStatus(),
     staleTime: 30_000,
   });
+  const {
+    data: agyDesktopStatus,
+    isPending: isAgyDesktopStatusPending,
+    refetch: refetchAgyDesktopStatus,
+  } = useQuery({
+    queryKey: ["agy-desktop-status"],
+    queryFn: () => settingsApi.getAgyDesktopStatus(),
+    staleTime: 30_000,
+  });
 
   // 按「已安装 / 未安装」分两组。Claude Desktop 探不到是否安装，按有没有接入 CC Switch 分。
   // 首次探测还没出结果时不分组，免得各行探完一个跳一个；之后重新检查时沿用上次结果，位置不动。
@@ -249,12 +266,22 @@ export function AppsPage({ onOpenAppConfig }: AppsPageProps = {}) {
     // 清单为空 → 未安装（清单含登录 shell 解析到的默认入口，和版本探测看到的是同一处），
     // 版本探到「装了但跑不起来」时再归回已安装。跑在 WSL 里的工具本机清单说明不了什么，
     // 照旧等版本探测。
+    let cliInstalled: boolean | null;
     if (report && !report.is_wsl) {
-      return report.installs.length > 0 || isToolPresent(info, report);
+      cliInstalled = report.installs.length > 0 || isToolPresent(info, report);
+    } else if (!info && tools.isLoadingTools) {
+      // 清单未回（或 WSL）：首次探测还没出结果时先不分组
+      cliInstalled = null;
+    } else {
+      cliInstalled = isToolPresent(info, report);
     }
-    // 清单未回（或 WSL）：首次探测还没出结果时先不分组
-    if (!info && tools.isLoadingTools) return null;
-    return isToolPresent(info, report);
+    // Antigravity Desktop 挂在 Antigravity CLI 下方共用一行：只要任一端已安装就归入「已安装」
+    if (row.tool === "agy") {
+      if (cliInstalled === true) return true;
+      if (isAgyDesktopStatusPending || cliInstalled === null) return null;
+      return Boolean(agyDesktopStatus?.installed);
+    }
+    return cliInstalled;
   };
   // 两组共用一份顺序（拖动后写进设置，侧栏也按它排），每组只是按装没装过滤
   const appOrder = orderAppIds(settings?.appOrder);
@@ -390,7 +417,68 @@ export function AppsPage({ onOpenAppConfig }: AppsPageProps = {}) {
     );
   };
 
-  const renderRow = (row: Row) =>
+  // 服务端这台机器上的 Antigravity 桌面端，挂在 Antigravity CLI 行下（只做本机检测，不能在这里装卸）
+  const agyDesktopSubRow = (
+    <div
+      data-agy-desktop-subrow
+      className={cn(
+        "grid min-h-10 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 md:gap-y-0",
+        APP_ROW_GRID,
+        "mt-2.5 border-t border-border/60 pt-2.5",
+      )}
+    >
+      <div className="flex min-w-0 items-center gap-3 md:gap-4">
+        <AppGlyph
+          app="agy"
+          size={20}
+          badge="desktop"
+          badgeClassName="bg-card"
+        />
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-center gap-1.5 font-medium text-foreground">
+            <span className="truncate">Antigravity Desktop</span>
+          </div>
+          {agyDesktopStatus?.installPath && (
+            <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+              <span
+                className="min-w-0 truncate font-mono"
+                title={agyDesktopStatus.installPath}
+              >
+                {agyDesktopStatus.installPath}
+              </span>
+            </div>
+          )}
+        </div>
+      </div>
+      <div className="md:text-end">
+        <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+          {isAgyDesktopStatusPending ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
+          ) : agyDesktopStatus?.supported === false ? (
+            t("appsPage.desktopUnsupported")
+          ) : agyDesktopStatus?.installed ? (
+            agyDesktopStatus.version ? (
+              <span className="font-mono text-sm font-medium tabular-nums text-foreground">
+                {agyDesktopStatus.version}
+              </span>
+            ) : (
+              t("appsPage.desktopConnected")
+            )
+          ) : (
+            t("common.notInstalled")
+          )}
+          <HelpTip title="Antigravity Desktop" align="end">
+            {t("appsPage.agyDesktopHelp")}
+          </HelpTip>
+        </span>
+      </div>
+      <div className="hidden md:block" />
+      <div className="hidden md:block" />
+      <div className="hidden md:block" />
+    </div>
+  );
+
+  const renderRow = (row: Row, section: RowSection["key"]) =>
     row.kind === "workbuddy" ? (
       <AppRow
         key="workbuddy"
@@ -479,6 +567,12 @@ export function AppsPage({ onOpenAppConfig }: AppsPageProps = {}) {
             </p>
           ) : undefined
         }
+        subRow={
+          row.tool === "agy" &&
+          (section !== "installed" || agyDesktopStatus?.installed)
+            ? agyDesktopSubRow
+            : undefined
+        }
       />
     );
 
@@ -529,7 +623,10 @@ export function AppsPage({ onOpenAppConfig }: AppsPageProps = {}) {
               variant="outline"
               size="default"
               disabled={tools.isLoadingTools || tools.isAnyBusy}
-              onClick={() => void tools.checkForUpdates()}
+              onClick={() => {
+                void tools.checkForUpdates();
+                void refetchAgyDesktopStatus();
+              }}
             >
               <RefreshCw
                 className={cn(
@@ -656,7 +753,7 @@ export function AppsPage({ onOpenAppConfig }: AppsPageProps = {}) {
                     <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
                       {section.rows.map((row) => (
                         <SortableAppRow key={rowKey(row)} id={rowKey(row)}>
-                          {renderRow(row)}
+                          {renderRow(row, section.key)}
                         </SortableAppRow>
                       ))}
                     </div>
@@ -664,7 +761,7 @@ export function AppsPage({ onOpenAppConfig }: AppsPageProps = {}) {
                 </DndContext>
               ) : (
                 <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
-                  {section.rows.map(renderRow)}
+                  {section.rows.map((row) => renderRow(row, section.key))}
                 </div>
               )}
             </section>
@@ -742,6 +839,7 @@ export function AppsPage({ onOpenAppConfig }: AppsPageProps = {}) {
 
 function AppRow({
   app,
+  badge,
   name,
   meta,
   version,
@@ -749,8 +847,10 @@ function AppRow({
   visibility,
   menu,
   footer,
+  subRow,
 }: {
   app: AppId;
+  badge?: AppGlyphBadge;
   name: React.ReactNode;
   meta?: React.ReactNode;
   version?: React.ReactNode;
@@ -758,6 +858,7 @@ function AppRow({
   visibility: React.ReactNode;
   menu?: React.ReactNode;
   footer?: React.ReactNode;
+  subRow?: React.ReactNode;
 }) {
   const { t } = useTranslation();
   const dragHandle = useContext(DragHandleContext);
@@ -786,7 +887,12 @@ function AppRow({
         )}
       >
         <div className="col-start-1 row-start-1 flex min-w-0 items-center gap-3 md:col-start-auto md:row-start-auto md:gap-4">
-          <AppGlyph app={app} size={20} badgeClassName="bg-card" />
+          <AppGlyph
+            app={app}
+            size={20}
+            badge={badge}
+            badgeClassName="bg-card"
+          />
           <div className="min-w-0 flex-1">
             <div className="flex min-w-0 items-center gap-1.5 font-medium text-foreground">
               {name}
@@ -815,6 +921,7 @@ function AppRow({
         </div>
       </div>
       {footer && <div className="ms-9 mt-2">{footer}</div>}
+      {subRow}
     </div>
   );
 }
@@ -836,6 +943,7 @@ function ToolRow({
   onToggleExpanded,
   visibility,
   status,
+  subRow,
 }: {
   tool: ToolName;
   tools: ReturnType<typeof useToolManagement>;
@@ -846,6 +954,7 @@ function ToolRow({
   visibility: React.ReactNode;
   /** 行下的接入状态（目前只有 CodeBuddy：看服务端上的配置文件） */
   status?: React.ReactNode;
+  subRow?: React.ReactNode;
 }) {
   const { t } = useTranslation();
   const info = tools.toolVersionByName.get(tool);
@@ -1090,6 +1199,7 @@ function ToolRow({
   return (
     <AppRow
       app={TOOL_APP_IDS[tool]}
+      badge={tool === "agy" ? "terminal" : undefined}
       name={
         <>
           <span className="truncate">{toolDisplayName(tool)}</span>
@@ -1145,6 +1255,7 @@ function ToolRow({
         )
       }
       footer={footer}
+      subRow={subRow}
     />
   );
 }

@@ -134,11 +134,6 @@ export async function authLogout(
   });
 }
 
-/** 切号后提醒用：在跑的 agy 还用旧账号，续期时可能把旧登录写回钥匙串。 */
-export async function agyAccountIsRunning(): Promise<boolean> {
-  return invoke<boolean>("agy_account_is_running");
-}
-
 /** 「添加账号」等待中在服务端再开一个跑 `agy` 的终端（不重置这次登录）。 */
 export async function agyAccountOpenLoginTerminal(): Promise<void> {
   return invoke("agy_account_open_login_terminal");
@@ -346,7 +341,6 @@ export async function getClaudeLoginSwitch(): Promise<ClaudeLoginSwitchStatus> {
 }
 
 export const authApi = {
-  agyAccountIsRunning,
   workbuddyAccountLiveState,
   workbuddyAccountImportCurrent,
   workbuddyAccountPrepareNewLogin,

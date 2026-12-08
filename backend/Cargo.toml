@@ -74,7 +74,7 @@ sha2 = "0.10"
 hmac = "0.12"
 # Keep legacy SSE support alongside Streamable HTTP; newer SDKs removed SSE.
 rmcp = { version = "0.8.5", features = ["client", "transport-async-rw", "transport-sse-client-reqwest", "transport-streamable-http-client-reqwest"] }
-process-wrap = { version = "8.2", features = ["tokio1"] }
+process-wrap = { version = "10.0.2", features = ["tokio1"] }
 subtle = "2.6"
 json5 = "0.4"
 json-five = "0.3.1"

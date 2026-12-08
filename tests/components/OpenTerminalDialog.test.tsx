@@ -12,7 +12,6 @@ import { createTestQueryClient } from "../utils/testQueryClient";
 
 const openTerminalMock = vi.fn();
 const agyStatusMock = vi.fn();
-const agyRunningMock = vi.fn();
 
 vi.mock("@/lib/api", () => ({
   providersApi: {
@@ -20,7 +19,6 @@ vi.mock("@/lib/api", () => ({
   },
   authApi: {
     authGetStatus: (...args: unknown[]) => agyStatusMock(...args),
-    agyAccountIsRunning: () => agyRunningMock(),
   },
 }));
 // Web 版：能不能切 agy 账号看服务端（钥匙串），不看浏览器的平台
@@ -76,7 +74,6 @@ describe("OpenTerminalDialog", () => {
         { id: "b", login: "b@example.com" },
       ],
     });
-    agyRunningMock.mockReset().mockResolvedValue(false);
   });
 
   const agyOfficial = (accountId?: string) =>
@@ -96,13 +93,38 @@ describe("OpenTerminalDialog", () => {
         : undefined,
     }) as Provider;
 
-  it("says agy's sign-in will switch when the card is bound to another account", async () => {
-    agyRunningMock.mockResolvedValue(true);
-    renderDialog(vi.fn(), agyOfficial("b"), "agy");
+  it("says agy's sign-in will switch when the card is bound to another account and keeps open enabled", async () => {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(["/work/repo"]));
+    const onClose = renderDialog(vi.fn(), agyOfficial("b"), "agy");
     expect(
       await screen.findByText(/打开前把 agy 的登录切换到 b@example.com/),
     ).toBeInTheDocument();
-    expect(await screen.findByText(/检测到 agy 正在运行/)).toBeInTheDocument();
+    expect(
+      screen.queryByText(/检测到 Antigravity 桌面端或 agy CLI 正在运行/),
+    ).not.toBeInTheDocument();
+    // 上游这里还断言没有「本次使用 agy 当前登录」勾选框（上游只在 Linux 给）；Web 的浏览器
+    // 不知道服务端系统，能切号的服务端上都给，所以不搬这条断言。
+
+    const confirm = screen.getByRole("button", {
+      name: "provider.openTerminalDialog.confirm",
+    });
+    expect(confirm).toBeEnabled();
+    fireEvent.click(confirm);
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(openTerminalMock).toHaveBeenCalledWith("agy-official", "agy", {
+      cwd: "/work/repo",
+      skipPermissions: false,
+    });
+  });
+
+  it("opens directly when the card uses the account agy already uses", async () => {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(["/work/repo"]));
+    renderDialog(vi.fn(), agyOfficial("a"), "agy");
+    await waitFor(() => expect(agyStatusMock).toHaveBeenCalled());
+    const confirm = screen.getByRole("button", {
+      name: "provider.openTerminalDialog.confirm",
+    });
+    expect(confirm).toBeEnabled();
   });
 
   // 上游只在 Linux 上给这个选项；Web 的浏览器不知道服务端系统，能切号的服务端上都给

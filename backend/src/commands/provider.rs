@@ -220,12 +220,16 @@ pub(crate) async fn query_provider_usage_internal(
         // 只读这一家：别的行读不出来不影响；这一行本身读不出来就点名报错（上游 fca6b1bb）。
         let providers = state.db.get_provider_rows(&app_type)?;
         let provider = providers.get(provider_id)?;
-        let is_copilot = provider
-            .and_then(|p| p.meta.as_ref())
-            .and_then(|m| m.usage_script.as_ref())
-            .and_then(|s| s.template_type.as_ref())
-            .map(|t| t == TEMPLATE_TYPE_GITHUB_COPILOT)
-            .unwrap_or(false);
+        // 新建的 Copilot 反代卡不存用量配置（入口已隐藏），按卡认（上游 #10106）。
+        let copilot_proxy =
+            app_type != AppType::Copilot && provider.is_some_and(|p| p.is_github_copilot());
+        let is_copilot = copilot_proxy
+            || provider
+                .and_then(|p| p.meta.as_ref())
+                .and_then(|m| m.usage_script.as_ref())
+                .and_then(|s| s.template_type.as_ref())
+                .map(|t| t == TEMPLATE_TYPE_GITHUB_COPILOT)
+                .unwrap_or(false);
         let template_type = provider
             .and_then(|p| p.meta.as_ref())
             .and_then(|m| m.usage_script.as_ref())

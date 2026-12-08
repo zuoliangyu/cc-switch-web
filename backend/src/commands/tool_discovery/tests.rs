@@ -737,6 +737,14 @@ mod anchored_upgrade {
         assert_eq!(merge_path_segments("/usr/bin::/bin", ""), "/usr/bin:/bin");
     }
 
+    #[test]
+    fn agy_search_paths_include_desktop_app_bin() {
+        // 只装了 Antigravity 桌面版时 agy 在 ~/.gemini/bin（#10105 / #10162）。
+        let home = crate::config::get_home_dir();
+        let paths = build_tool_search_paths("agy");
+        assert!(paths.contains(&home.join(".gemini").join("bin")));
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn macos_search_paths_include_pnpm_global_bin_dirs() {

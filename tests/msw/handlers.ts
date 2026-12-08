@@ -579,6 +579,16 @@ export const handlers = [
   http.post(`${RUNTIME_ENDPOINT}/get_hermes_model_config`, () => success(null)),
   // Antigravity 官方账号要服务端有系统钥匙串；Docker / 没有 D-Bus 的 Linux 上是 false
   http.post(`${RUNTIME_ENDPOINT}/agy_account_supported`, () => success(false)),
+  // 服务端这台机器上没装 Antigravity 桌面端
+  http.post(`${RUNTIME_ENDPOINT}/get_agy_desktop_status`, () =>
+    success({
+      supported: true,
+      installed: false,
+      version: null,
+      installPath: null,
+      dataDirExists: false,
+    }),
+  ),
   // 服务端这台机器上的 WorkBuddy 没运行、没登录
   http.post(`${RUNTIME_ENDPOINT}/workbuddy_account_live_state`, () =>
     success({

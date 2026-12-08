@@ -48,6 +48,15 @@ export interface LatestReleaseInfo {
   hasUpdate: boolean;
 }
 
+/** 服务端这台机器上 Antigravity 桌面端的安装状态（只做本机检测）。 */
+export interface AgyDesktopStatus {
+  supported: boolean;
+  installed: boolean;
+  version: string | null;
+  installPath: string | null;
+  dataDirExists: boolean;
+}
+
 export const settingsApi = {
   async get(): Promise<Settings> {
     return await invoke("get_settings");
@@ -91,6 +100,10 @@ export const settingsApi = {
 
   async getDefaultConfigDir(appId: AppId): Promise<string> {
     return await invoke("get_default_config_dir", { app: appId });
+  },
+
+  async getAgyDesktopStatus(): Promise<AgyDesktopStatus> {
+    return await invoke("get_agy_desktop_status");
   },
 
   async getAppConfigDirOverride(): Promise<string | null> {

@@ -639,8 +639,8 @@ export async function invoke<T>(
       return claudeAccountWeb.defaultPlan<T>();
     case "get_claude_login_switch":
       return claudeAccountWeb.loginSwitch<T>();
-    case "agy_account_is_running":
-      return agyWeb.running<T>();
+    case "get_agy_desktop_status":
+      return agyWeb.desktopStatus<T>();
     case "agy_account_supported":
       return agyWeb.supported<T>();
     case "workbuddy_account_live_state":

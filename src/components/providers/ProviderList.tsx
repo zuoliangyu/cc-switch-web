@@ -58,6 +58,7 @@ import { isHermesReadOnlyProvider } from "@/config/hermesProviderMeta";
 import { invalidatePiProviderCaches, usePiCurrentState } from "@/lib/query/pi";
 import { isWorkBuddyOfficial } from "@/components/providers/workbuddyOfficial";
 import { useWorkBuddyOfficial } from "@/components/providers/useWorkBuddyOfficial";
+import { useAgyOfficial } from "@/components/providers/useAgyOfficial";
 import { useCodebuddyOfficialCards } from "@/lib/query/codebuddy";
 
 /** 切换式应用（Claude Code / Claude Desktop / Codex / Gemini CLI / Grok Build）由模式面板算好的模式状态与操作 */
@@ -176,6 +177,7 @@ export function ProviderList({
     );
   const { state: codebuddyAccounts, switchAccount: switchCodebuddyAccount } =
     useCodebuddyOfficialCards(hasCodebuddyOfficial);
+  const agyAccounts = useAgyOfficial(appId === "agy", providers);
 
   // 累加应用：供应商是否已写进应用自己的配置
   const isInConfig = useCallback(
@@ -430,6 +432,7 @@ export function ProviderList({
         t,
         providers: filteredProviders,
         openTerminal: (provider) => onOpenTerminal?.(provider),
+        accounts: agyAccounts,
       });
     }
     const defaultPrimary =
@@ -524,6 +527,7 @@ export function ProviderList({
     switchWorkBuddyAccount,
     codebuddyAccounts,
     switchCodebuddyAccount,
+    agyAccounts,
   ]);
 
   const claudeDesktopStatusMessages = useMemo(() => {
@@ -669,9 +673,12 @@ export function ProviderList({
       onDuplicate={onDuplicate}
       onConfigureUsage={onConfigureUsage ?? (() => undefined)}
       onOpenWebsite={onOpenWebsite}
-      // Antigravity 和 Copilot CLI 官方卡的「打开终端」已经是主按钮，「更多」菜单里不再重复
+      // 卡片主操作已经是「打开终端」时不再重复放一个终端图标按钮
       onOpenTerminal={
-        appId === "agy" ||
+        (appId === "agy" &&
+          presentation.buttons.some(
+            (button) => button.key === "openTerminal",
+          )) ||
         (appId === "copilot" && isOfficialAccount(appId, provider))
           ? undefined
           : onOpenTerminal

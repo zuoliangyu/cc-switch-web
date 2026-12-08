@@ -1369,11 +1369,12 @@ async fn claude_login_switch() -> Result<Json<crate::commands::ClaudeLoginSwitch
         .map_err(ApiError::internal)
 }
 
-async fn agy_account_is_running() -> Result<Json<bool>, ApiError> {
-    crate::commands::agy_account_is_running_internal()
+/// 服务端这台机器上 Antigravity 桌面端的安装状态（上游 `get_agy_desktop_status`，只做本机检测）
+async fn get_agy_desktop_status() -> Result<Json<crate::agy_config::AgyDesktopStatus>, ApiError> {
+    tokio::task::spawn_blocking(crate::agy_config::desktop_status)
         .await
         .map(Json)
-        .map_err(ApiError::internal)
+        .map_err(|e| ApiError::internal(format!("检测 Antigravity 桌面应用失败: {e}")))
 }
 
 /// 服务端能不能管理 Antigravity 官方账号（服务端要有系统钥匙串；Linux 要有 D-Bus 会话总线）
@@ -5661,7 +5662,7 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
         .route("/api/auth/claude/quota", get(claude_account_quota))
         .route("/api/auth/claude/default-plan", get(claude_default_plan))
         .route("/api/auth/claude/login-switch", get(claude_login_switch))
-        .route("/api/auth/agy/running", get(agy_account_is_running))
+        .route("/api/agy/desktop-status", get(get_agy_desktop_status))
         .route("/api/auth/agy/supported", get(agy_account_supported))
         .route(
             "/api/auth/workbuddy/live-state",
@@ -6293,6 +6294,10 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
     loop {
         let result = axum::serve(listener, app.clone())
             .with_graceful_shutdown(shutdown_signal())
+            .await;
+        // 「添加账号」登到一半就退出：写回被临时清空的 agy 登录（上游在 `cleanup_before_exit` 里做）
+        crate::commands::agy_account_manager()
+            .abandon_pending_logins()
             .await;
         // 请求排空后撤回客户端。失败时恢复 Web 入口和正在运行的路由，供修正配置后重试退出。
         match crate::mode::controller::detach_all(&app_state).await {

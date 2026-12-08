@@ -85,7 +85,7 @@ pub(crate) fn get_config_dir_internal(app: String) -> Result<String, String> {
             .to_path_buf(),
         AppType::Kimi => crate::kimi_config::data_dir(),
         AppType::Dsh => crate::dsh_config::data_dir(),
-        AppType::Agy => crate::agy_config::agy_dir(),
+        AppType::Agy => crate::agy_config::effective_config_dir(),
         AppType::Omp => crate::omp_config::get_omp_agent_dir().map_err(|e| e.to_string())?,
         AppType::Copilot => crate::copilot_config::copilot_dir(),
         AppType::WorkBuddy => crate::workbuddy_config::data_dir(),

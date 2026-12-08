@@ -137,10 +137,8 @@ pub(crate) fn get_default_config_dir_internal(
         AppType::Mcode => crate::mcode_config::native_data_dir(),
         AppType::Kimi => crate::kimi_config::native_data_dir(),
         AppType::Dsh => crate::dsh_config::native_data_dir(),
-        // agy 的目录覆盖随 D4 批次补，这里仍是固定的默认目录。
-        AppType::Agy => config::get_home_dir()
-            .join(".gemini")
-            .join("antigravity-cli"),
+        // agy 的目录覆盖是配置根目录（上游 `defaultFolder: ".gemini"`），默认即 `~/.gemini`。
+        AppType::Agy => crate::agy_config::native_root_dir(),
         AppType::Omp => crate::omp_config::get_omp_native_agent_dir().map_err(|e| e.to_string())?,
         // 以下应用的默认目录跟随各自的环境变量（`COPILOT_HOME` 等），否则在主目录下。
         AppType::Copilot => crate::copilot_config::native_copilot_dir(),
@@ -343,6 +341,7 @@ mod tests {
         settings.kimi_config_dir = Some(custom("kimi").to_string_lossy().into_owned());
         settings.mcode_config_dir = Some(custom("mcode").to_string_lossy().into_owned());
         settings.claude_desktop_config_dir = Some(custom("desktop").to_string_lossy().into_owned());
+        settings.agy_config_dir = Some(custom("agy").to_string_lossy().into_owned());
         crate::settings::update_settings(settings).unwrap();
 
         for (app, name, default) in [
@@ -376,6 +375,15 @@ mod tests {
                 get_config_dir_internal("claude-desktop".into(), None).unwrap()
             );
         }
+        // agy 的覆盖是配置根目录：当前目录落在覆盖根下，默认目录仍是 `~/.gemini`。
+        assert!(
+            std::path::Path::new(&get_config_dir_internal("agy".into(), None).unwrap())
+                .starts_with(custom("agy"))
+        );
+        assert_eq!(
+            get_default_config_dir_internal("agy".into(), None).unwrap(),
+            home.path().join(".gemini").to_string_lossy()
+        );
 
         crate::settings::update_settings(previous).unwrap();
     }

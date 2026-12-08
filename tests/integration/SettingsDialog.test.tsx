@@ -261,6 +261,7 @@ describe("SettingsPage integration", () => {
     ],
     ["kimi", "kimiConfigDir", "settings.browsePlaceholderKimi", "/env/kimi"],
     ["dsh", "dshConfigDir", "settings.browsePlaceholderDsh", "/env/dsh-home"],
+    ["agy", "agyConfigDir", "settings.browsePlaceholderAgy", "/env/gemini"],
     ["omp", "ompConfigDir", "settings.browsePlaceholderOmp", "/env/omp-agent"],
     [
       "copilot",

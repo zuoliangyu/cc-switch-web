@@ -938,6 +938,7 @@
     "browsePlaceholderKimi": "例: /home/<your-username>/.kimi-code",
     "browsePlaceholderOmp": "例: /home/<your-username>/.omp/agent",
     "browsePlaceholderDsh": "例: /home/<your-username>/.dsh",
+    "browsePlaceholderAgy": "例: /home/<your-username>/.gemini",
     "browsePlaceholderCopilot": "例: /home/<your-username>/.copilot",
     "browsePlaceholderWorkbuddy": "例: /home/<your-username>/.workbuddy",
     "browsePlaceholderCodebuddy": "例: /home/<your-username>/.codebuddy",

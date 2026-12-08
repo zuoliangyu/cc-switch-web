@@ -424,6 +424,14 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
           invalidate(["providers", "kimi"]);
           invalidateSkillsAndSessions = true;
         }
+        if (dirChanged("agyConfigDir")) {
+          invalidate(["providers", "agy"]);
+          invalidate(pluginKeys.installed("agy"));
+          invalidate(["agy-desktop-status"]);
+          // Web 专有：系统级网关提示在配置根目录指向 WSL 时不检测（D4b）
+          invalidate(["agyAdminGatewayPath"]);
+          invalidateSkillsAndSessions = true;
+        }
         if (dirChanged("copilotConfigDir")) {
           invalidate(["providers", "copilot"]);
           invalidate(["copilot", "cli-signed-in-account"]);

@@ -324,9 +324,9 @@ describe("SettingsPage", () => {
     const appSections = container.querySelectorAll(
       'section[id^="app-config-"]',
     );
-    // 每个应用一节、顺序同 APP_IDS（agy 的目录覆盖随 D4 补）；Copilot 的 VS Code 开关在自己那节里
+    // 每个应用一节、顺序同 APP_IDS；Copilot 的 VS Code 开关在自己那节里
     expect(Array.from(appSections).map((el) => el.id)).toEqual(
-      APP_IDS.filter((id) => id !== "agy").map((id) => `app-config-${id}`),
+      APP_IDS.map((id) => `app-config-${id}`),
     );
     const copilotSection = container.querySelector("#app-config-copilot");
     expect(copilotSection).not.toBeNull();

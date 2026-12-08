@@ -57,6 +57,9 @@ pub(crate) async fn get_agy_models_internal(
             Some(dir)
         }
         None => {
+            if let Some(dir) = crate::agy_config::override_root_dir() {
+                command.arg(format!("--gemini_dir={}", dir.display()));
+            }
             crate::agy_config::apply_neutral_current_dir(&mut command);
             None
         }

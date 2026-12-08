@@ -316,6 +316,7 @@ describe("useSettings hook", () => {
     ["mcodeConfigDir", 0],
     ["kimiConfigDir", 0],
     ["dshConfigDir", 0],
+    ["agyConfigDir", 1],
     ["ompConfigDir", 0],
     ["copilotConfigDir", 0],
     ["workbuddyConfigDir", 1],
@@ -342,7 +343,7 @@ describe("useSettings hook", () => {
     },
   );
 
-  // 上游 #10319（agy 的目录覆盖随 D4 补，这里不含）
+  // 上游 #10319
   it("invalidates app-specific query caches when newly added directories change", async () => {
     settingsFormMock = createSettingsFormMock({
       settings: {
@@ -350,6 +351,7 @@ describe("useSettings hook", () => {
         claudeDesktopConfigDir: "/custom/desktop",
         mcodeConfigDir: "/custom/mcode",
         kimiConfigDir: "/custom/kimi",
+        agyConfigDir: "/custom/agy",
         copilotConfigDir: "/custom/copilot",
         workbuddyConfigDir: "/custom/workbuddy",
         codebuddyConfigDir: "/custom/codebuddy",
@@ -373,6 +375,10 @@ describe("useSettings hook", () => {
         ["providers", "mcode"],
         ["plugins", "mcode", "installed"],
         ["providers", "kimi"],
+        ["providers", "agy"],
+        ["plugins", "agy", "installed"],
+        ["agy-desktop-status"],
+        ["agyAdminGatewayPath"],
         ["providers", "copilot"],
         ["copilot", "cli-signed-in-account"],
         ["providers", "workbuddy"],

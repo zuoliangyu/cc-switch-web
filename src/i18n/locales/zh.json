@@ -938,6 +938,7 @@
     "browsePlaceholderKimi": "例如：/home/<你的用户名>/.kimi-code",
     "browsePlaceholderOmp": "例如：/home/<你的用户名>/.omp/agent",
     "browsePlaceholderDsh": "例如：/home/<你的用户名>/.dsh",
+    "browsePlaceholderAgy": "例如：/home/<你的用户名>/.gemini",
     "browsePlaceholderCopilot": "例如：/home/<你的用户名>/.copilot",
     "browsePlaceholderWorkbuddy": "例如：/home/<你的用户名>/.workbuddy",
     "browsePlaceholderCodebuddy": "例如：/home/<你的用户名>/.codebuddy",

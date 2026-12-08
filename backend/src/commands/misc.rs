@@ -791,8 +791,9 @@ fn codex_launch_command(
 }
 
 /// Antigravity CLI 的「打开终端」（上游 agy_terminal_launch 的 Web 版）：官方登录卡跑 `agy`，
-/// 卡上设了模型就加 `--model`（只对这次会话生效）；Key 卡用它的私有 `--gemini_dir`，Key 和
-/// 地址只经这一个 agy 进程的环境传入，不进命令行。`conversation` 用来恢复 Key 卡的会话。
+/// 卡上设了模型就加 `--model`（只对这次会话生效），设置里覆盖了 agy 配置根目录时再加
+/// `--gemini_dir=<覆盖根目录>`；Key 卡用它的私有 `--gemini_dir`，Key 和地址只经这一个 agy
+/// 进程的环境传入，不进命令行。`conversation` 用来恢复 Key 卡的会话。
 pub(crate) fn open_agy_terminal(
     provider: &crate::provider::Provider,
     conversation: Option<&str>,
@@ -800,10 +801,23 @@ pub(crate) fn open_agy_terminal(
     cwd: Option<&Path>,
     proxy_env: &[(&'static str, String)],
 ) -> Result<(), String> {
+    let (args, env) = agy_terminal_args(provider, conversation, user_args)?;
+    let command = env_launch_command("agy", &provider.id, &args, &env)?;
+    launch_terminal_command(&command, cwd, None, proxy_env)
+        .map_err(|e| format!("启动终端失败: {e}"))
+}
+
+/// [`open_agy_terminal`] 的命令行参数与只给这个 agy 进程的环境变量。
+fn agy_terminal_args(
+    provider: &crate::provider::Provider,
+    conversation: Option<&str>,
+    user_args: &[String],
+) -> Result<(Vec<String>, Vec<(&'static str, Option<String>)>), String> {
     let launch = crate::services::provider::agy_direct::terminal_launch(provider)
         .map_err(|e| e.to_string())?;
-    // 只有 Key 卡有私有目录；卡上已经没有 Key 时私有目录对不上，不退回官方登录。
-    if conversation.is_some() && launch.gemini_dir.is_none() {
+    // 只有 Key 卡有私有目录（官方卡的 `--gemini_dir` 可能是覆盖根目录）；卡上已经没有 Key
+    // 时私有目录对不上，不退回官方登录。
+    if conversation.is_some() && !launch.key_mode {
         return Err(format!(
             "「{}」已不再带 API Key，无法恢复它在私有目录里的会话",
             provider.name
@@ -820,9 +834,7 @@ pub(crate) fn open_agy_terminal(
         args.push(format!("--conversation={conversation}"));
     }
     args.extend(user_args.iter().cloned());
-    let command = env_launch_command("agy", &provider.id, &args, &launch.env)?;
-    launch_terminal_command(&command, cwd, None, proxy_env)
-        .map_err(|e| format!("启动终端失败: {e}"))
+    Ok((args, launch.env))
 }
 
 /// 恢复 Antigravity 第三方 Key 模式的会话：和「打开终端」同样带私有目录、Key 和全局代理，
@@ -2603,6 +2615,79 @@ mod tests {
                 assert!(env.contains(&custom), "{env}");
             }
         }
+
+        crate::settings::update_settings(prev).unwrap();
+    }
+
+    /// 设置里覆盖了 agy 配置根目录：官方卡也带 `--gemini_dir=<覆盖根目录>`，但仍不能恢复
+    /// 私有目录里的会话；覆盖根目录下开着网关时官方卡照样拦下，Key 卡照常用私有目录（上游
+    /// #10319 `agy_terminal_launch_uses_override_root_and_preserves_gateway_guard` 的 Web 版）。
+    #[test]
+    #[serial_test::serial]
+    fn agy_terminal_launch_uses_override_root_and_preserves_gateway_guard() {
+        let dir = tempfile::tempdir().unwrap();
+        let _env = crate::test_support::EnvVars::new().set("CC_SWITCH_TEST_HOME", dir.path());
+        let custom_root = dir.path().join("custom-agy-root");
+        let prev = crate::settings::get_settings();
+        let mut next = prev.clone();
+        next.agy_config_dir = Some(
+            custom_root
+                .join("antigravity-cli")
+                .to_string_lossy()
+                .into_owned(),
+        );
+        crate::settings::update_settings(next).unwrap();
+
+        let root_arg = format!("--gemini_dir={}", custom_root.to_string_lossy());
+        let mut official = crate::provider::Provider::with_id(
+            "login".into(),
+            "Google".into(),
+            serde_json::json!({"env":{},"config":{"model":{"name":"Gemini 3.1 Pro (High)"}}}),
+            None,
+        );
+        official.category = Some("official".into());
+        let (args, _) = super::agy_terminal_args(&official, None, &[]).unwrap();
+        assert_eq!(
+            args,
+            vec![
+                root_arg.clone(),
+                "--model=Gemini 3.1 Pro (High)".to_string()
+            ]
+        );
+        assert!(super::agy_terminal_args(&official, Some("abc"), &[]).is_err());
+
+        official.settings_config = serde_json::json!({"env":{},"config":{}});
+        let (args, _) = super::agy_terminal_args(&official, None, &[]).unwrap();
+        assert_eq!(args, vec![root_arg.clone()]);
+
+        // 覆盖根目录下的共享配置开着网关：官方卡仍被拦下。
+        let shared_config_dir = custom_root.join("config");
+        std::fs::create_dir_all(&shared_config_dir).unwrap();
+        std::fs::write(
+            shared_config_dir.join("config.json"),
+            r#"{"gateway":{"enabled":true}}"#,
+        )
+        .unwrap();
+        let err = crate::services::provider::agy_direct::terminal_launch(&official).unwrap_err();
+        assert!(matches!(
+            err,
+            crate::error::AppError::Localized {
+                key: "agy.terminal.gateway_active",
+                ..
+            }
+        ));
+
+        // Key 卡在网关开着时照常用自己的私有目录，也能恢复会话。
+        let key_card = crate::provider::Provider::with_id(
+            "relay".into(),
+            "Relay".into(),
+            serde_json::json!({"env":{"GEMINI_API_KEY":"fixture","GOOGLE_GEMINI_BASE_URL":"https://r.test"}}),
+            None,
+        );
+        let (args, _) = super::agy_terminal_args(&key_card, Some("abc"), &[]).unwrap();
+        assert!(args[0].starts_with("--gemini_dir="), "{args:?}");
+        assert_ne!(args[0], root_arg);
+        assert_eq!(args.last().unwrap(), "--conversation=abc");
 
         crate::settings::update_settings(prev).unwrap();
     }

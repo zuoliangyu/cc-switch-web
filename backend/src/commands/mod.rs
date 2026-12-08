@@ -74,7 +74,7 @@ pub(crate) use tool_management::tool_version::local_tool_version;
 pub(crate) use tool_management::{
     decode_command_output, detected_tool_command, is_safe_tool_command_arg, locate_detected_tool,
     run_detected_tool_command_with_timeout, run_program_with_timeout, terminate_child_tree,
-    tool_runs_in_wsl,
+    tool_runs_in_wsl, AGY_CONFIG_DIR_ENV,
 };
 pub(crate) use workbuddy_account::*;
 

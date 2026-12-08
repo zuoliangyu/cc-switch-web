@@ -499,6 +499,8 @@ export interface Settings {
   ompConfigDir?: string;
   // 覆盖 DeepSeek Harness 主目录（相当于 DSH_HOME，可选）
   dshConfigDir?: string;
+  // 覆盖 Antigravity 配置根目录（可选，默认 ~/.gemini）
+  agyConfigDir?: string;
   // 覆盖 GitHub Copilot CLI 配置目录（可选）
   copilotConfigDir?: string;
   // 覆盖 WorkBuddy 数据目录（可选）

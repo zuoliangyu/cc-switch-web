@@ -589,6 +589,8 @@ pub struct AppSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dsh_config_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agy_config_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copilot_config_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workbuddy_config_dir: Option<String>,
@@ -727,6 +729,7 @@ impl Default for AppSettings {
             kimi_config_dir: None,
             omp_config_dir: None,
             dsh_config_dir: None,
+            agy_config_dir: None,
             copilot_config_dir: None,
             workbuddy_config_dir: None,
             codebuddy_config_dir: None,
@@ -777,6 +780,7 @@ impl AppSettings {
             &mut self.kimi_config_dir,
             &mut self.omp_config_dir,
             &mut self.dsh_config_dir,
+            &mut self.agy_config_dir,
             &mut self.copilot_config_dir,
             &mut self.workbuddy_config_dir,
             &mut self.codebuddy_config_dir,
@@ -1102,9 +1106,7 @@ pub fn reload_settings() -> Result<(), AppError> {
     Ok(())
 }
 
-/// 用户在设置里为该应用指定的配置目录。没有目录覆盖项的应用返回 `None`。
-///
-/// Web 版：agy 的目录覆盖随 D4 批次补（`agy_config` 同期在改），这里暂时仍返回 `None`。
+/// 用户在设置里为该应用指定的配置目录。每个应用都在 match 中显式映射，新增应用时漏写会编译不过。
 pub fn get_override_dir(app: &AppType) -> Option<PathBuf> {
     let settings = read_settings();
     let dir = match app {
@@ -1121,6 +1123,7 @@ pub fn get_override_dir(app: &AppType) -> Option<PathBuf> {
         AppType::Kimi => &settings.kimi_config_dir,
         AppType::Omp => &settings.omp_config_dir,
         AppType::Dsh => &settings.dsh_config_dir,
+        AppType::Agy => &settings.agy_config_dir,
         AppType::Copilot => &settings.copilot_config_dir,
         AppType::WorkBuddy => &settings.workbuddy_config_dir,
         AppType::Codebuddy => &settings.codebuddy_config_dir,
@@ -1129,7 +1132,6 @@ pub fn get_override_dir(app: &AppType) -> Option<PathBuf> {
             QoderEdition::Global => &settings.qoder_config_dir,
             QoderEdition::Cn => &settings.qoder_cn_config_dir,
         },
-        AppType::Agy => return None,
     };
     dir.as_deref().map(resolve_override_path)
 }
@@ -1507,6 +1509,7 @@ mod tests {
             kimi_config_dir: Some("/custom/kimi".into()),
             omp_config_dir: Some("/custom/omp".into()),
             dsh_config_dir: Some("/custom/dsh".into()),
+            agy_config_dir: Some("/custom/agy".into()),
             copilot_config_dir: Some("/custom/copilot".into()),
             workbuddy_config_dir: Some("/custom/workbuddy".into()),
             codebuddy_config_dir: Some("/custom/codebuddy".into()),
@@ -1543,6 +1546,7 @@ mod tests {
             (AppType::Kimi, "kimi"),
             (AppType::Omp, "omp"),
             (AppType::Dsh, "dsh"),
+            (AppType::Agy, "agy"),
             (AppType::Copilot, "copilot"),
             (AppType::WorkBuddy, "workbuddy"),
             (AppType::Codebuddy, "codebuddy"),
@@ -1652,6 +1656,7 @@ mod tests {
             "kimiConfigDir",
             "ompConfigDir",
             "dshConfigDir",
+            "agyConfigDir",
             "copilotConfigDir",
             "workbuddyConfigDir",
             "codebuddyConfigDir",

@@ -9,7 +9,8 @@ import type { Settings } from "@/types";
  * （syncsLive），都只在这里写一次。
  * Web 的默认目录由后端 `getDefaultConfigDir` 给出（与平台、环境变量一致），
  * 所以不像上游那样在表里写主目录下的子文件夹。
- * agy（Antigravity）的目录覆盖随 D4 批次补，暂不在表里。
+ * agy（Antigravity）的目录是配置根目录（默认 `~/.gemini`，指向其下的
+ * `antigravity-cli` / `antigravity` / `config` 时后端按上级目录算）。
  */
 export const DIRECTORY_APPS = [
   {
@@ -85,6 +86,12 @@ export const DIRECTORY_APPS = [
     syncsLive: false,
   },
   {
+    app: "agy",
+    field: "agyConfigDir",
+    placeholderKey: "settings.browsePlaceholderAgy",
+    syncsLive: true,
+  },
+  {
     app: "omp",
     field: "ompConfigDir",
     placeholderKey: "settings.browsePlaceholderOmp",
@@ -151,9 +158,9 @@ export const directoryFieldForApp = (
     ? "qoderCnConfigDir"
     : DIRECTORY_APP[app].field;
 
-// 编译期保证除 agy（随 D4 补）外每个 AppId 都在 DIRECTORY_APPS 中有对应条目。
+// 编译期保证每个 AppId 都在 DIRECTORY_APPS 中有对应条目。
 type _AssertAllAppsCovered =
-  Exclude<AppId, DirectoryAppId | "agy"> extends never ? true : never;
+  Exclude<AppId, DirectoryAppId> extends never ? true : never;
 const _ALL_APPS_COVERED: _AssertAllAppsCovered = true;
 void _ALL_APPS_COVERED;
 

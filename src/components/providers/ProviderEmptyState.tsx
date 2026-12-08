@@ -43,43 +43,51 @@ export function ProviderEmptyState({
 
   return (
     <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
-      <div className="mb-5 flex h-14 w-14 items-center justify-center rounded-2xl border border-border bg-muted/40 text-muted-foreground">
-        <Server className="h-6 w-6" strokeWidth={1.5} aria-hidden="true" />
-      </div>
-      <h3 className="text-base font-semibold text-foreground">
-        {t(emptyCopyNs ? `${emptyCopyNs}.empty.title` : "provider.noProviders")}
-      </h3>
-      {emptyCopyNs && (
-        <p className="mt-2 max-w-lg text-sm text-muted-foreground">
-          {t(`${emptyCopyNs}.empty.description`)}
-        </p>
-      )}
-      {showKeyFieldsHint && (
-        <p className="mt-2 max-w-lg text-sm text-muted-foreground">
-          {t("provider.noProvidersDescriptionKeyFields")}
-        </p>
-      )}
-      {(onImport || onCreate) && (
-        <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
-          {onImport && (
-            <Button variant="outline" onClick={onImport}>
-              <Download className="mr-2 h-4 w-4" />
-              {t("provider.importCurrent")}
-            </Button>
-          )}
-          {onCreate && (
-            <Button variant="outline" onClick={onCreate}>
-              <Plus className="mr-2 h-4 w-4" />
-              {t("provider.addProvider")}
-            </Button>
-          )}
-          {!emptyCopyNs && onImport && (
-            <HelpTip title={t("provider.noProviders")}>
-              {t("provider.noProvidersDescription")}
-            </HelpTip>
-          )}
+      {/* 使用教程圈的是这一块内容（不是整片空白区） */}
+      <div
+        data-tour="provider-empty"
+        className="flex max-w-lg flex-col items-center rounded-lg px-6 py-4"
+      >
+        <div className="mb-5 flex h-14 w-14 items-center justify-center rounded-2xl border border-border bg-muted/40 text-muted-foreground">
+          <Server className="h-6 w-6" strokeWidth={1.5} aria-hidden="true" />
         </div>
-      )}
+        <h3 className="text-base font-semibold text-foreground">
+          {t(
+            emptyCopyNs ? `${emptyCopyNs}.empty.title` : "provider.noProviders",
+          )}
+        </h3>
+        {emptyCopyNs && (
+          <p className="mt-2 max-w-lg text-sm text-muted-foreground">
+            {t(`${emptyCopyNs}.empty.description`)}
+          </p>
+        )}
+        {showKeyFieldsHint && (
+          <p className="mt-2 max-w-lg text-sm text-muted-foreground">
+            {t("provider.noProvidersDescriptionKeyFields")}
+          </p>
+        )}
+        {(onImport || onCreate) && (
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+            {onImport && (
+              <Button variant="outline" onClick={onImport}>
+                <Download className="mr-2 h-4 w-4" />
+                {t("provider.importCurrent")}
+              </Button>
+            )}
+            {onCreate && (
+              <Button variant="outline" onClick={onCreate}>
+                <Plus className="mr-2 h-4 w-4" />
+                {t("provider.addProvider")}
+              </Button>
+            )}
+            {!emptyCopyNs && onImport && (
+              <HelpTip title={t("provider.noProviders")}>
+                {t("provider.noProvidersDescription")}
+              </HelpTip>
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

@@ -1297,7 +1297,11 @@ function App() {
             </div>
             <div className="flex shrink-0 items-center">
               <div className="flex shrink-0 items-center gap-1.5 ml-auto">
-                {currentView === "accounts" && <RefreshAllQuotaButton />}
+                {currentView === "accounts" && (
+                  <span data-tour="auth-refresh" className="inline-flex">
+                    <RefreshAllQuotaButton />
+                  </span>
+                )}
                 {currentView === "prompts" && (
                   <Button
                     variant="ghost"
@@ -1617,6 +1621,7 @@ function App() {
                     <Button
                       onClick={() => openAddProvider(currentModeView)}
                       size="icon"
+                      data-tour="add-provider"
                       aria-label={t("header.addProvider")}
                       title={t("header.addProvider")}
                       className={`ml-2 hidden md:inline-flex ${addActionButtonClass}`}
@@ -1765,7 +1770,20 @@ function App() {
         }}
         onCancel={() => setLaunchDashboardOpen(false)}
       />
-      <FirstRunNoticeDialog />
+      <FirstRunNoticeDialog
+        onBeforeOpen={() => {
+          // 教程要圈的元素都在供应商页上：从设置 → 关于重新打开时先回到这一页
+          setIsAddOpen(false);
+          editProviderStore.close();
+          setCurrentView("providers");
+        }}
+        onNavigatePage={(page) => {
+          setIsAddOpen(false);
+          editProviderStore.close();
+          // Web 的授权中心页叫 accounts
+          setCurrentView(page === "auth" ? "accounts" : page);
+        }}
+      />
       <Suspense fallback={null}>
         <DeepLinkImportDialog />
       </Suspense>

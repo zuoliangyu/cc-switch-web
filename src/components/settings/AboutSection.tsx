@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   Copy,
   ExternalLink,
+  GraduationCap,
   Loader2,
   RefreshCw,
   Terminal,
@@ -27,6 +28,7 @@ import { motion } from "framer-motion";
 import ccswitchLogo from "@/assets/icons/logo.svg";
 import { isWindows } from "@/lib/platform";
 import { useUpdate } from "@/contexts/UpdateContext";
+import { startOnboardingTour } from "@/lib/onboardingTour";
 import { extractErrorMessage } from "@/utils/errorUtils";
 
 interface ToolVersion {
@@ -422,6 +424,16 @@ export function AboutSection() {
             >
               <ExternalLink className="h-3.5 w-3.5" />
               {t("settings.releaseNotes")}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={startOnboardingTour}
+              className="h-8 gap-1.5 text-xs"
+            >
+              <GraduationCap className="h-3.5 w-3.5" />
+              {t("tutorial.open")}
             </Button>
           </div>
         </div>

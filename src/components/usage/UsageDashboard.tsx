@@ -526,7 +526,10 @@ export function UsageDashboard({
         });
 
   const headerActions = (
-    <div className="flex h-8 shrink-0 items-stretch overflow-hidden rounded-md border border-border-hover bg-card">
+    <div
+      data-tour="usage-actions"
+      className="flex h-8 shrink-0 items-stretch overflow-hidden rounded-md border border-border-hover bg-card"
+    >
       <HoverTip
         content={
           sessionAutoSyncEnabled
@@ -607,7 +610,10 @@ export function UsageDashboard({
 
   // 范围栏：决定下面所有数据的四个条件放一组、左对齐；时间排第一，图表和指标都跟着它
   const filterRow = (
-    <div className="flex min-h-12 shrink-0 flex-wrap items-center gap-2 px-4 py-2 sm:px-6">
+    <div
+      data-tour="usage-filters"
+      className="flex min-h-12 shrink-0 flex-wrap items-center gap-2 px-4 py-2 sm:px-6"
+    >
       <UsageDateRangePicker
         selection={range}
         triggerLabel={rangeLabel}

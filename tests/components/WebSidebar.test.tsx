@@ -48,3 +48,30 @@ describe("WebSidebar update dot", () => {
     expect(screen.queryByTestId("sidebar-dot-settings")).toBeNull();
   });
 });
+
+describe("WebSidebar onboarding anchors", () => {
+  it("carries the upstream tour anchors on the app list and nav items", () => {
+    renderSidebar();
+    for (const anchor of [
+      "apps",
+      "nav-mcp",
+      "nav-skills",
+      "nav-plugins",
+      "nav-prompts",
+      "nav-sessions",
+      "nav-usage",
+      "nav-auth",
+      "nav-apps",
+      "nav-settings",
+    ]) {
+      expect(
+        document.querySelectorAll(`[data-tour="${anchor}"]`),
+        anchor,
+      ).toHaveLength(1);
+    }
+    // 应用列表整组圈：两个可见应用都在锚点里
+    expect(
+      document.querySelector('[data-tour="apps"]')?.querySelectorAll("button"),
+    ).toHaveLength(2);
+  });
+});

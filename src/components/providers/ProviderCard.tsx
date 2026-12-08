@@ -513,6 +513,7 @@ export function ProviderCard({
 
   return (
     <div
+      data-tour="provider-card"
       className={cn(
         "glass-card group relative overflow-hidden rounded-2xl border border-border-default text-card-foreground transition-[border-color,box-shadow,background-color] duration-150",
         tone ? tone.card : "hover:border-border-active hover:shadow-sm",

@@ -82,10 +82,67 @@
   },
   "firstRunNotice": {
     "title": "Welcome to CC Switch",
-    "bodyDefault": "CC Switch lets you switch between multiple Claude Code / Codex / Gemini CLI providers with a single click. If you already had these tools configured, CC Switch has saved your existing setup as a provider named “default” so none of your previous configuration is lost.",
-    "bodyOfficial": "An “Official” preset is also included in the list, so you can switch back to the official default at any time. Before switching, CC Switch automatically backs up your current config to “default”, so you can move back and forth safely.",
-    "confirm": "Got it",
+    "bodyDefault": "CC Switch lets you switch providers for Claude Code, Codex, Gemini CLI, and other AI coding tools in one click, while managing shared MCP servers, Skills, plugins, and sessions.",
+    "bodyBackup": "If you already had these tools configured, CC Switch has automatically saved your existing setup as a provider named “default” so none of your configuration is lost.",
+    "bodyOfficial": "An “Official” preset is also included so you can jump back to official defaults any time. Switching only changes the endpoint, key, and model—your other settings in the config file stay as they are—so feel free to switch back and forth.",
     "saveFailed": "Could not save the confirmation. Check the server data directory permissions and try again."
+  },
+  "tutorial": {
+    "open": "Tutorial",
+    "progress": "Step {{current}} of {{total}}",
+    "stepCounter": "{{current}} / {{total}}",
+    "skip": "Skip",
+    "back": "Back",
+    "next": "Next",
+    "done": "Get started",
+    "apps": {
+      "title": "Pick an app",
+      "body": "This sidebar list shows the apps CC Switch manages (Claude Code, Codex, Gemini CLI, and more). Select one to view its providers on the right. Use “Apps” at the bottom to install tools or choose which apps appear here."
+    },
+    "providers": {
+      "title": "Switch & manage providers",
+      "body": "Each card is a provider. Click Switch on the right of a card to write it into that app's config file. Apps that can use several providers at once (such as OpenCode) show Add and Remove instead.",
+      "empty": "This app has no providers yet. Click “Import current” or “Add provider” below to create your first card, then click Switch or Add on the right of the card to use it."
+    },
+    "add": {
+      "title": "Add a provider",
+      "body": "Click here to add a provider. Presets are ready for common services—pick one and paste your API key, or enter a custom endpoint and models."
+    },
+    "modes": {
+      "title": "Connection modes",
+      "body": "Supported apps let you switch how requests are routed from the top bar:",
+      "directTitle": "Direct",
+      "directDesc": "Default mode. The app connects directly to the active provider without a local proxy.",
+      "routeTitle": "Routing",
+      "routeDesc": "Requests go through the routing service on the server for hot-switching, failover queues, and usage tracking.",
+      "stackTitle": "Aggregation",
+      "stackDesc": "Switch directly to Aggregation in the top tabs for Claude Code, Codex, Antigravity, and Claude Desktop to expose models from multiple providers together.",
+      "unavailable": "The current app doesn't use connection modes. Select Claude Code, Codex, Gemini CLI, Grok Build, Antigravity, or Claude Desktop to see the mode tabs at the top."
+    },
+    "shared": {
+      "title": "MCP, Skills, Plugins, Prompts & Sessions",
+      "body": "The MCP, Skills, and Prompts pages manage shared configurations in one place and sync each item to chosen apps. Use Plugins to install and toggle official CLI plugins per app, and Sessions to browse and resume past conversations."
+    },
+    "more": {
+      "title": "Settings & preferences",
+      "body": "Configure general preferences, app config directories, local proxy routing and failover, network settings, and WebDAV data backups in Settings.",
+      "replay": "Want to see this again? Reopen the tutorial anytime from Settings → About."
+    },
+    "appsPage": {
+      "title": "Manage apps & sidebar",
+      "body": "Detect, install, and update supported CLI tools on the server machine here. Use the switches on the right to control sidebar visibility, and drag installed rows to reorder them.",
+      "callout": "Use the top-right actions to check for tool updates, diagnose install conflicts, or copy manual install and uninstall commands."
+    },
+    "usage": {
+      "title": "Usage & request logs",
+      "body": "Filter requests, tokens, cache hit rate, and estimated cost by date range, app, provider, or model, with trend charts, heatmaps, and detailed request logs below.",
+      "callout": "Use the top-right controls to sync session logs immediately, or open the gear drawer to adjust sync intervals, table columns, and model pricing."
+    },
+    "auth": {
+      "title": "Accounts & subscriptions",
+      "body": "Manage sign-ins and subscription quotas for Claude, GitHub Copilot, ChatGPT, xAI, Kimi, DeepSeek, and more in one place.",
+      "callout": "Turn off auto-open browser to copy login links for separate browser profiles, or use Refresh all in the header to update every account's quota."
+    }
   },
   "apiKeyInput": {
     "placeholder": "Enter API Key",
@@ -4928,7 +4985,10 @@
     "viewAria": "Skills view",
     "viewInstalled": "Installed",
     "viewInstalledCount": "Installed {{count}}",
-    "viewDiscover": "Discover",
+    "viewRepos": "Repositories",
+    "countOne": "{{count}} Skill",
+    "count": "{{count}} Skills",
+    "countFiltered": "{{shown}} of {{count}}",
     "searchPlaceholder": "Search name, folder, description or repo",
     "lastChecked": "Last checked: {{when}}",
     "justNow": "just now",
@@ -4939,11 +4999,13 @@
       "close": "Dismiss"
     },
     "filter": {
+      "button": "Filter",
+      "statusHeading": "Status",
+      "sourceHeading": "Source",
       "all": "All",
       "updates": "Has updates",
       "none": "Not enabled anywhere",
-      "inApp": "Enabled in {{app}}",
-      "sourceButton": "Source: {{source}}"
+      "inApp": "Enabled in {{app}}"
     },
     "source": {
       "local": "Local"
@@ -5019,8 +5081,6 @@
       "skillsShAria": "Search skills.sh",
       "skillsShHint": "Type at least 2 characters above and press Enter to search skills.sh.",
       "skillsShNone": "Nothing found on skills.sh for “{{query}}”",
-      "sourceAria": "Discover source",
-      "sourceRepos": "Repos · {{count}}",
       "reload": "Refresh repos",
       "listLabel": "Skills you can install",
       "installed": "Installed",
@@ -5040,7 +5100,6 @@
       "onlyUninstalled": "Not installed only"
     },
     "repos": {
-      "buttonAll": "Source: all",
       "buttonSome": "Source: {{count}} of {{total}}",
       "popoverAria": "Repositories used by Discover",
       "enableAria": "Use {{repo}} in Discover",

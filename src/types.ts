@@ -441,6 +441,9 @@ export interface Settings {
   failoverConfirmed?: boolean;
   // User has confirmed the first-run welcome notice
   firstRunNoticeConfirmed?: boolean;
+  // User has finished or skipped the onboarding tour (shown once to every user,
+  // including those who dismissed the old welcome dialog)
+  onboardingTourSeen?: boolean;
   // User has confirmed the auto-sync traffic warning
   autoSyncConfirmed?: boolean;
   // User has confirmed the common config first-run notice

@@ -517,6 +517,11 @@ pub struct AppSettings {
     /// User has confirmed the first-run welcome notice
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_run_notice_confirmed: Option<bool>,
+    /// User has finished or skipped the onboarding tour. Separate from
+    /// `first_run_notice_confirmed` so users who dismissed the old welcome
+    /// dialog still get the tour once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub onboarding_tour_seen: Option<bool>,
     /// User has confirmed the common config first-run notice
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub common_config_confirmed: Option<bool>,
@@ -679,6 +684,7 @@ impl Default for AppSettings {
             show_provider_search: true,
             failover_confirmed: None,
             first_run_notice_confirmed: None,
+            onboarding_tour_seen: None,
             common_config_confirmed: None,
             enable_claude_plugin_integration: None,
             copilot_vscode: Default::default(),

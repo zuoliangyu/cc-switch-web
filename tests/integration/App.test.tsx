@@ -179,6 +179,10 @@ const renderApp = (AppComponent: ComponentType) => {
 describe("App integration with MSW", () => {
   beforeEach(() => {
     resetProviderState();
+    setSettings({
+      firstRunNoticeConfirmed: true,
+      onboardingTourSeen: true,
+    });
     toastSuccessMock.mockReset();
     toastErrorMock.mockReset();
   });

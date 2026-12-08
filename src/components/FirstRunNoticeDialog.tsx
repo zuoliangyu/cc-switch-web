@@ -1,80 +1,79 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
-import { Sparkles } from "lucide-react";
 import { toast } from "sonner";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Button } from "@/components/ui/button";
+import { OnboardingTour, type TourPage } from "@/components/OnboardingTour";
 import { useSettingsQuery } from "@/lib/query";
 import { settingsApi } from "@/lib/api";
+import { useOnboardingTourRequest } from "@/lib/onboardingTour";
 
-/** 首次运行欢迎提示：仅当 firstRunNoticeConfirmed 仍未确认时弹出。 */
-export function FirstRunNoticeDialog() {
+interface FirstRunNoticeDialogProps {
+  /** 手动重看前把界面切到供应商页：要圈的侧栏、按钮、卡片都在这一页上 */
+  onBeforeOpen?: () => void;
+  /** 教程走到应用 / 用量 / 授权中心步骤时自动切过去，离开或结束时切回供应商页 */
+  onNavigatePage?: (page: TourPage) => void;
+}
+
+/**
+ * 使用教程的宿主：设置里 onboardingTourSeen 不是 true 时自动打开，
+ * 跳过或看完都写成 true，以后不再自动打开；关于页可以用 startOnboardingTour() 手动重看。
+ * 不沿用 firstRunNoticeConfirmed：关过旧欢迎弹窗的老用户也要看一次教程。
+ * 上游看完教程后还会接着弹「界面改版」与更新摘要，Web 没有这两个弹窗，不涉及。
+ */
+export function FirstRunNoticeDialog({
+  onBeforeOpen,
+  onNavigatePage,
+}: FirstRunNoticeDialogProps = {}) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const { data: settings } = useSettingsQuery();
-  const [acknowledged, setAcknowledged] = useState(false);
-  const [saving, setSaving] = useState(false);
+  // 点了就先关，不等保存回来
+  const [closed, setClosed] = useState(false);
+  const [replaying, setReplaying] = useState(false);
 
-  const isOpen =
-    !acknowledged &&
-    settings != null &&
-    settings.firstRunNoticeConfirmed !== true;
+  const firstRunPending =
+    !closed && settings != null && settings.onboardingTourSeen !== true;
+  const isOpen = firstRunPending || replaying;
 
-  const handleAcknowledge = async () => {
-    if (!settings || saving) return;
-    setSaving(true);
+  // 手动重看（从设置 → 关于）时先回到供应商页；首次启动本来就停在供应商页，
+  // 而且设置是异步读到的，那时再切页面会把用户刚点开的页面拽回去
+  useOnboardingTourRequest(() => {
+    onBeforeOpen?.();
+    setReplaying(true);
+  });
+
+  const acknowledgeFirstRun = async () => {
+    setClosed(true);
+    if (!settings) return;
     try {
       const { webdavSync: _ignoredWebdavSync, ...rest } = settings;
-      await settingsApi.save({ ...rest, firstRunNoticeConfirmed: true });
-      queryClient.setQueryData(["settings"], {
-        ...settings,
+      // firstRunNoticeConfirmed 一起写，降级回旧版也不再弹欢迎框
+      await settingsApi.save({
+        ...rest,
+        onboardingTourSeen: true,
         firstRunNoticeConfirmed: true,
       });
-      setAcknowledged(true);
+      queryClient.setQueryData(["settings"], {
+        ...settings,
+        onboardingTourSeen: true,
+        firstRunNoticeConfirmed: true,
+      });
     } catch (error) {
-      console.error("Failed to save firstRunNoticeConfirmed:", error);
+      console.error("Failed to save onboardingTourSeen:", error);
       toast.error(t("firstRunNotice.saveFailed"));
-    } finally {
-      setSaving(false);
     }
   };
 
+  const handleClose = () => {
+    setReplaying(false);
+    if (firstRunPending) void acknowledgeFirstRun();
+  };
+
   return (
-    <Dialog
+    <OnboardingTour
       open={isOpen}
-      onOpenChange={(open) => {
-        if (!open) void handleAcknowledge();
-      }}
-    >
-      <DialogContent className="max-w-md" zIndex="top">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <Sparkles className="h-5 w-5 text-blue-500" />
-            {t("firstRunNotice.title")}
-          </DialogTitle>
-        </DialogHeader>
-        <div className="space-y-3 px-6 py-5">
-          <DialogDescription className="whitespace-pre-line leading-relaxed">
-            {t("firstRunNotice.bodyDefault")}
-          </DialogDescription>
-          <DialogDescription className="whitespace-pre-line leading-relaxed">
-            {t("firstRunNotice.bodyOfficial")}
-          </DialogDescription>
-        </div>
-        <DialogFooter>
-          <Button disabled={saving} onClick={() => void handleAcknowledge()}>
-            {t("firstRunNotice.confirm")}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+      onClose={handleClose}
+      onNavigatePage={onNavigatePage}
+    />
   );
 }

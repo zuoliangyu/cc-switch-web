@@ -290,6 +290,7 @@ export function DshAccountCard({ status }: { status: DshAccountStatus }) {
   const balance = status.wallets.map(formatWallet).join(" · ");
   return (
     <div
+      data-tour="provider-card"
       className="glass-card relative overflow-hidden rounded-[28px] border border-border-default p-5 text-card-foreground sm:p-6"
       title={t("dsh.account.managedHint")}
     >

@@ -67,10 +67,10 @@
 | BF | 用量 / 价格 / 会话（含 CodeBuddy IDE 用量） | 12 | `f625bd49` `cd3ed037` `b00a3efb` `007e9f03` `f19c65c9` `3cb4f67e` `874110d9` `2ac55f7b` `4fb27701` `1de9b4ad` `8fb0f4bc` `9bdb7973` | 2 | 已合入（`4802937ba`）：12 项全部已迁移（另补上一轮漏迁的 Claude 首字估算） |
 | D3 | agy 路由 / 聚合 / 思考档位（Schema 接 Q 之后） | 14 | `620a5488` `b75884af` `80bbfbc0` `f4ac2da7` `75dcec66` `283c92a3` `7062fb70` `6bdcfd5b` `237ffb74` `d068b654` `9de1dccc` `05d9386c` `867a7f7c` `f40122a2` | 3 | 待做 |
 | C2 | 预设 / 模型列表 / 前端状态隔离 / WorkBuddy | 14 | `52b18b9f` `e3fa54d0` `7c67cd13` `386cf9d6` `0db20b46` `73462cbc` `c981ef3a` `d8e69af2` `e10cda45` `9b6a9a0b` `1ca69056` `2bb8fc00` `cf77d52f` `365f7749` | 3 | 待做 |
-| E1 | Skills / MCP / 同步加密 / 依赖安全 | 9 | `27b0a387` `52ef598b` `103ed399` `5637b12e` `f7e1274d` `021eaa54` `f52aeb1b` `07309687` `07b166d9` | 3 | 待做 |
+| E1 | Skills / MCP / 同步加密 / 依赖安全 | 9 | `27b0a387` `52ef598b` `103ed399` `5637b12e` `f7e1274d` `021eaa54` `f52aeb1b` `07309687` `07b166d9` | 3 | 已合入（`febf4ea06`）：已迁移 8，`5637b12e`（Skills 页统一布局）推迟转 O |
 | D4 | agy ACP 登录 / 额度修正 / Gemini 4 / 深链 | 18 | `137f5f7c` `80113bfd` `8213acfd` `d1ccdfc4` `38e762af` `fb94dedd` `f5cf2112` `a09b5418` `12f4b6aa` `62c1fce7` `28773ef6` `e002265c` `0c5b3514` `759ceebe` `2bd5e0be` `9c4e1751` `0dab2c55` `06ff9e44` | 4 | 待做 |
 | G1 | 应用页 / 终端 / WSL / 设置目录 / 插件 | 15 | `67070d27` `7c3d3f81` `54d0faae` `0663c0da` `60a302b6` `7b1c88c2` `ec997c4c` `14507cba` `750a85ab` `d1ef3bf6` `9ec7219d` `2c2249fc` `6e02dfff` `922faa60` `7ada0cc6` | 4 | 待做 |
-| O | 引导教程 | 3 | `64482a7d` `83068859` `a3cad14c` | 4 | 待做 |
+| O | 引导教程，另带 E1 推迟的 `5637b12e`（Skills 页统一布局，先做，引导锚点再加在新布局上） | 3 + 1 | `64482a7d` `83068859` `a3cad14c`（+ `5637b12e`） | 4 | 待做 |
 | 合计 | | 152 | | | |
 
 排法：agy 一组前后依赖强（同改 `agy_config.rs`、`agy_direct.rs`、账号与额度），D1 → D2 → D3 → D4 依次进行，每波占一个分身；Qoder 新增应用类型会碰到大量按应用分支的代码，放第一波，C1 / G1 / O 等依赖它的批次排在后面；同一波的三批尽量不碰同一批文件。
@@ -530,3 +530,38 @@
 - 台账 `ledger_check.py`：`bad rows: 0`。
 
 **未做的检查**：全量 `cargo test --lib` / 全量 vitest；Linux / macOS 分支未编译（MSIX 与注册表代码只在 Windows 编译，`cfg(any(windows, test))` 的纯函数在测试里跑过）；未在浏览器里点 Codex 表单的 Fast / Lite 与思考开关字段；未用真实 Codex CLI / MSIX 安装验证；Docker 未跑。
+
+### 2026-12-08 批次 E1（Skills / MCP / 同步加密 / 依赖安全，9 项）
+
+起点：worktree 分支 `worktree-agent-a457fb0b867b2c64f`，先 `git merge --ff-only main` 快进到 `dcac250a6`。
+
+**处置统计**：已迁移 8（`27b0a387` `52ef598b` `103ed399` `f7e1274d` `021eaa54` `f52aeb1b` `07309687` `07b166d9`），推迟 1（`5637b12e`，保持待迁移）。
+
+**做法**
+
+- `27b0a387`：`git apply -p3 --directory=backend/src` 套 `skill/sync.rs`（目录联接回退 `create_junction`）；Windows 用例手工迁入 `skill/tests.rs`；提示文案在 Web 的 `settings.skillSync.symlinkHint`，zh / en / ja 用 Edit 改。
+- `f52aeb1b`：Web 缺上游的 Pi 一类应用归属检查，先补：`PiSkillDeployment`、`inspect_pi_skill_destination`、`ensure_pi_skill_destination_matches`、`refresh_pi_skill_destination`、`compute_pi_deployment_hash` / `collect_tree_entries`、`skill_exists_in_app`、`is_pi_family_app`。`sync_to_app_dir` 覆盖前、`remove_from_app` 删除前对 Pi / MCode / agy / Kimi / DSH / Omp / Copilot / WorkBuddy / CodeBuddy 核对归属，不明就报错、不碰用户条目。`update_skill` 在替换 SSOT 前用 `inspect_update_destination` 核对（Pi / Omp 未托管条目记警告跳过，其余应用拒绝，整个更新在改动前失败），替换后按原部署方式刷新受管条目，没有条目的应用走普通同步。
+- `52ef598b`：`useToggleSkillApp` 只回滚出错那一格；Web 没有上游的 `useSkillsBulkToggle.test.tsx`，用例放进新文件 `tests/hooks/useSkillToggle.test.tsx`。
+- `f7e1274d`：`git apply --3way` 套用；三处加 `disabled={saving}` 的冲突（Web 主题类名不同）保留 Web 类名、手工补上 `disabled`。
+- `07b166d9`：`git apply -p3 --directory=backend/src --3way` 套 `services/webdav.rs`，无冲突。
+- `07309687`：`global_proxy.rs` 加 `reload_global_proxy_from_db`（锁提到模块级）与用例；`sync_support.rs` 的 `run_post_import_sync`（WebDAV 下载）与 `post_import_sync_warning_for_state`（SQL 导入、从 CC Switch 迁移）先重载代理，失败并入导入后警告；`restore_db_backup_internal`（备份恢复）恢复成功后重载代理，失败只记日志（Web 该接口原本不做导入后同步、只回字符串）。
+- `021eaa54`：`cargo update -p rustls --precise 0.23.46`、`-p rustls-webpki --precise 0.103.16`、`-p aws-lc-rs --precise 1.18.2`（升 rustls 时被连带抬到 1.19.0 / aws-lc-sys 0.47.0，压回上游锁文件的版本）、`-p webpki-roots@1.0.6 --precise 1.0.11`、`-p quinn --precise 0.11.12`、`-p quinn-proto --precise 0.11.19`（同时带入）、`-p rand@0.10.4 --precise 0.10.3`、`-p rand_pcg --precise 0.10.2`（对齐上游）。Web 没有 webpki-root-certs，跳过；webpki-roots 0.26.11 兼容壳不动。`.node-version` 改 22.23.4，Dockerfile / CI 的 Node 20 不动。联网正常，每次几秒。
+- `103ed399`：`git apply -p3 --directory=backend/src` 整份带入 `services/sync_crypto.rs`；`Cargo.toml` 加 `ring = "0.17"`（先不加 `--locked` 跑 `cargo check` 生成锁文件，锁文件里 ring 0.17.14 原本就在）。Web 没有上游给 S3 共用而拆出的 `sync_protocol.rs`，加解密辅助、`SyncEncryptionMeta`、`RemoteEncryptionStatus`、上传 / 下载守卫都写进 `services/webdav_sync.rs`；`upload` 加 `allow_plaintext_overwrite`（自动同步传 false），`fetch_remote_info` 回 `encrypted` / `encryptionStatus`，下载上限加加密开销。口令保存：`WebDavSyncSettings.encryption_key` 只在服务端本机设置；`get_settings_for_frontend` 清空口令、只回 `encryptionKeySet`（`skip_deserializing`，只在为真时序列化，不落盘）；`merge_settings_for_save` 全量保存一律沿用已存口令；`POST /api/webdav/settings` 新增 `encryptionKeyTouched`，为真才改口令（空串即关闭加密）；`POST /api/webdav/upload` 收可选 JSON `{ allowPlaintextOverwrite }`（不带请求体照旧可用）。口令不进日志、不进 manifest（只记盐和 keyCheck）、不进同步内容（settings.json 不在快照里）。前端：`WebdavSyncSection` 加口令框（已设置时占位显示「已设置」、不回填，另有「移除密钥」按钮与提示），上传 / 下载按远端加密状态拦截，远端已加密而本机无口令时须勾选确认才能明文覆盖；`settingsApi.webdavSyncUpload(allowPlaintextOverwrite)`、`webdavSyncSaveSettings(…, encryptionKeyTouched)`，运行时客户端 `core.ts` / `web.ts` 同步改；`types.ts` 加 `encryptionKey` / `encryptionKeySet` / `RemoteEncryptionStatus`。zh / en / ja 新增 11 条文案（另有 3 条 Web 自加：已设置占位、移除密钥、将移除提示）。
+- `5637b12e` 推迟：`git apply --3way` 只取两个组件试合，`SkillsPage.tsx` 4 处冲突（最大 149 行）、`UnifiedSkillsPanel.tsx` 8 处，自动合入部分把 Web 文件撑到约 3700 行（Web 2222、上游改后 2273），自动合并不可信；随即用 `git checkout HEAD --` 还原这两个文件。建议单独开小批按上游终态对照 Web 主题类名手工重写。
+
+**用过的命令行机械操作**：`git apply`（`27b0a387` sync.rs、`103ed399` sync_crypto.rs 整份新增、`07b166d9` webdav.rs 三方、`f7e1274d` 三方、`5637b12e` 试合后还原）；`cargo update -p … --precise`；`npx prettier --write src/components/settings/WebdavSyncSection.tsx`；`rustfmt --edition 2021 backend/src/services/skill/update.rs`；建 `node_modules` 联接（未提交）。其余改动均用 Edit / Write。
+
+**与上游的差异**
+
+- 上游 MCode 等应用「原生副本与 SSOT 一起暂存替换、写库失败整体回滚」（`update_managed_skill_files`）未迁；Web 更新后刷新失败只记警告，与 Web 原有同步失败处理一致。
+- 归属检查报错里的应用名用 `AppType::as_str()`（Web 没有 `display_name`）。
+- 加密口令不回传前端（上游桌面端把口令原样回填表单）；前端改为「已设置」标记 + 显式移除。
+- 备份恢复后只重载代理，不做上游 `run_post_import_sync` 的其余步骤（Web 该接口原本就不做）。
+
+**验证**
+
+- 后端：`cargo check --locked --lib --tests -j 4`、`cargo check --locked --bin cc-switch-web -j 4` 均无警告（改依赖后先不加 `--locked` 跑 `cargo check` 生成锁文件）；`cargo test --locked --lib -j 4 -- services::skill services::webdav services::sync_crypto commands::global_proxy commands::settings commands::sync_support commands::webdav_sync`：169 通过、0 失败（含 Windows 目录联接用例、加密 / 守卫用例、WebDAV PUT 重试用例、全局代理重载用例）；改动的 Rust 文件 `rustfmt --check --edition 2021` 干净。
+- 前端：`pnpm typecheck` 通过；`npx vitest run tests/hooks/useSkillToggle.test.tsx tests/components/McpFormModal.test.tsx tests/components/WebdavSyncSection.test.tsx tests/components/UnifiedSkillsPanel.test.tsx`：4 个文件 82 个用例全部通过（prettier 格式化后 `WebdavSyncSection.test.tsx` 单独重跑 26 通过）；改动的前端文件 `npx prettier --check` 干净。
+- 台账 `ledger_check.py`：bad rows: 0；含中文文件无 U+FFFD 替换字符。
+
+**未做的检查**：全量 `cargo test --lib`、全量 vitest、Docker 严格检查（按分工由协调者做）；Windows 目录联接用例在本机 Windows 上跑了，Unix 专用的 `update_skips_external_pi_symlink_instead_of_failing` 在本机不编译执行。

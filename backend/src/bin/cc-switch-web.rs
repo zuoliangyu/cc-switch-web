@@ -197,6 +197,9 @@ fn main() {
     if tray {
         cc_switch_lib::tray::run(cli.server);
     }
+    // Linux / Docker 构建没有托盘，`tray_enabled` 恒为 false
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let _ = tray;
 
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()

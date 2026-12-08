@@ -163,6 +163,15 @@ const aiCodeMirrorModels = (): PiPresetModel[] => [
   }),
 ];
 
+const stringAiModels = (): PiPresetModel[] => [
+  piModel("openai/gpt-6.2-sol", {
+    id: "gpt-6.2-sol",
+  }),
+  piModel("openai/gpt-6-astra", {
+    id: "gpt-6-astra",
+  }),
+];
+
 const fennoAiModels = (): PiPresetModel[] => [
   piModel("openai/gpt-6.2-sol", {
     id: "gpt-6.2-sol",
@@ -485,10 +494,7 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
       baseUrl: "https://www.string.ink/v1",
       api: "openai-completions",
       apiKey: "",
-      models: [
-        piModel("openai/gpt-6.2-sol", { id: "gpt-6.2-sol" }),
-        piModel("openai/gpt-6-astra", { id: "gpt-6-astra" }),
-      ],
+      models: stringAiModels(),
     },
     category: "aggregator",
     icon: "stringai",

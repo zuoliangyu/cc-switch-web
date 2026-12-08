@@ -65,11 +65,13 @@
 | D2 | agy Enterprise Gateway 切换与表单 | 13 | `37ddb153` `28a4dfc4` `292e9481` `402d8ec3` `64f98719` `840b3b25` `73b12d52` `e45576b8` `8a5c5886` `9802d7c0` `beed6dbd` `82fc176f` `38c96047` | 2 | 已合入（`99a79e948`）：已迁移 10、部分迁移 2（`402d8ec3`、`64f98719`，托盘部分不适用）、改判已有 1（`38c96047`） |
 | C1 | Codex / OpenCode / OMO / DSH / Claude 配置写入 | 17 | `e8bfa2ab` `166d6e81` `2ef23b3f` `efe1dd2a` `4c3aab4c` `31654e79` `ac987877` `f1e7762d` `0de95ced` `84dd0638` `3002f088` `9d2914ee` `09850601` `cd42262a` `c22aea21` `029e6f0e` `d236c5a2` | 2 | 已合入（`36871aaa7`）：已迁移 16、部分迁移 1（`31654e79`） |
 | BF | 用量 / 价格 / 会话（含 CodeBuddy IDE 用量） | 12 | `f625bd49` `cd3ed037` `b00a3efb` `007e9f03` `f19c65c9` `3cb4f67e` `874110d9` `2ac55f7b` `4fb27701` `1de9b4ad` `8fb0f4bc` `9bdb7973` | 2 | 已合入（`4802937ba`）：12 项全部已迁移（另补上一轮漏迁的 Claude 首字估算） |
-| D3 | agy 路由 / 聚合 / 思考档位（Schema 接 Q 之后） | 14 | `620a5488` `b75884af` `80bbfbc0` `f4ac2da7` `75dcec66` `283c92a3` `7062fb70` `6bdcfd5b` `237ffb74` `d068b654` `9de1dccc` `05d9386c` `867a7f7c` `f40122a2` | 3 | 待做 |
+| D3 | agy 路由 / 聚合 / 思考档位（Schema 接 Q 之后） | 14 | `620a5488` `b75884af` `80bbfbc0` `f4ac2da7` `75dcec66` `283c92a3` `7062fb70` `6bdcfd5b` `237ffb74` `d068b654` `9de1dccc` `05d9386c` `867a7f7c` `f40122a2` | 3 | 已合入（`1aac43066`）：已迁移 13、部分迁移 1（`620a5488`，托盘不适用），另把 `91b0e34b` 改判已迁移 |
+| D4a | agy ACP 登录 / 额度修正（D4 拆分；另带 D3 交来的 `d1ccdfc4` 前端余项与 agy `officialSubscription`） | 10 | `137f5f7c` `80113bfd` `8213acfd` `d1ccdfc4` `38e762af` `fb94dedd` `f5cf2112` `a09b5418` `12f4b6aa` `62c1fce7` | 4 | 进行中 |
+| D4b | agy Gemini 4 / 思考档位 / 深链 / 系统网关提示（D4 拆分；另带 G2 跳过的 agy 自定义目录） | 8 | `28773ef6` `e002265c` `0c5b3514` `759ceebe` `2bd5e0be` `9c4e1751` `0dab2c55` `06ff9e44` | 4 | 待做 |
 | C2 | 预设 / 模型列表 / 前端状态隔离 / WorkBuddy | 14 | `52b18b9f` `e3fa54d0` `7c67cd13` `386cf9d6` `0db20b46` `73462cbc` `c981ef3a` `d8e69af2` `e10cda45` `9b6a9a0b` `1ca69056` `2bb8fc00` `cf77d52f` `365f7749` | 3 | 已合入（`1beba09fb`）：已迁移 13，`9b6a9a0b` 推迟转 C3；另做协调者追加 3 项（Qoder 生效版本、深链 MCP 开关、OpenCode 缺 npm / options 报错）。执行中用了一次 `git show <hash>:<路径> > 文件` 取上游整份文件（不在允许的机械操作内，已告知用户，派活说明已补禁止） |
 | C3 | C2 推迟的切应用状态隔离与额度缓存失效（前端，约 1000 行，等 G1 合入后做） | 1 | `9b6a9a0b` | 4 之后 | 待做 |
 | E1 | Skills / MCP / 同步加密 / 依赖安全 | 9 | `27b0a387` `52ef598b` `103ed399` `5637b12e` `f7e1274d` `021eaa54` `f52aeb1b` `07309687` `07b166d9` | 3 | 已合入（`febf4ea06`）：已迁移 8，`5637b12e`（Skills 页统一布局）推迟转 O |
-| D4 | agy ACP 登录 / 额度修正 / Gemini 4 / 深链 | 18 | `137f5f7c` `80113bfd` `8213acfd` `d1ccdfc4` `38e762af` `fb94dedd` `f5cf2112` `a09b5418` `12f4b6aa` `62c1fce7` `28773ef6` `e002265c` `0c5b3514` `759ceebe` `2bd5e0be` `9c4e1751` `0dab2c55` `06ff9e44` | 4 | 待做 |
+| D4 | agy ACP 登录 / 额度修正 / Gemini 4 / 深链（执行时拆成 D4a / D4b，见上） | 18 | `137f5f7c` `80113bfd` `8213acfd` `d1ccdfc4` `38e762af` `fb94dedd` `f5cf2112` `a09b5418` `12f4b6aa` `62c1fce7` `28773ef6` `e002265c` `0c5b3514` `759ceebe` `2bd5e0be` `9c4e1751` `0dab2c55` `06ff9e44` | 4 | 拆分 |
 | G1 | 应用页 / 终端 / WSL / 设置目录 / 插件 | 15 | `67070d27` `7c3d3f81` `54d0faae` `0663c0da` `60a302b6` `7b1c88c2` `ec997c4c` `14507cba` `750a85ab` `d1ef3bf6` `9ec7219d` `2c2249fc` `6e02dfff` `922faa60` `7ada0cc6` | 4 | 已合入（`2a42fc239`）：已迁移 14，`14507cba` 推迟转 G2；`826dcec1` 随 `0663c0da` 改判已迁移 |
 | G2 | G1 推迟的其余 8 个应用自定义配置目录（45 个文件约 2000 行，含 Qoder `data_dir`；agy 部分等 D3 合入后随 D4） | 1 | `14507cba` | 4 之后 | 待做 |
 | O | 引导教程，另带 E1 推迟的 `5637b12e`（Skills 页统一布局，先做，引导锚点再加在新布局上） | 3 + 1 | `64482a7d` `83068859` `a3cad14c`（+ `5637b12e`） | 4 | 已合入（`417427e55`）：已迁移 3（含 `5637b12e`）、部分迁移 1（`a3cad14c`，更新摘要不适用） |
@@ -99,6 +101,7 @@
   - Q 合入后（2026-12-08）：Qoder 版本未选、界面语言也没存时，Web 后端按服务进程区域、前端按浏览器语言回落，两边可能不一致；改为后端把生效的版本回给前端、前端只用它（交 C2）。Q 的前端分身发现 Web 原有问题：`src/lib/deeplink/importer.ts` 导入已存在 id 的 MCP 链接会清掉 workbuddy / zcode / codebuddy（以及 qoder）开关，交 C2 一起修。
   - C1 合入后（2026-12-08）用户定下：OpenCode 写 live 时配置缺 `npm` / `options` 改成和上游一样报错拒绝写入（上游自 #1724 起；Web 原来只记日志照常写），交 C2。
   - A1 合入后（2026-12-08）：`91b0e34b` 余项（`mode::current::routing_providers` 同一读快照取当前那家与队列、`select_providers_from_snapshot`）连同早于本轮基线的缺口——上游 `provider_supports_failover`（开着故障转移时当前是 Codex 官方账号就只走这一家，避免拿它的入站令牌重试别的卡）——交 D3，与 `80bbfbc0` 的 agy 路由故障转移、`same_wire_protocol` 一起做，跟上游终态。
+  - D3 合入后（2026-12-08）：agy 应用规格的 `officialSubscription` Web 是 false、上游是 true（早于本轮基线的差异），跟上游改 true，交 D4a。
 
 ## 5. 提交矩阵
 
@@ -721,3 +724,36 @@
 **留给之后 / 需协调**
 
 - `14507cba`（其余 8 个应用的自定义配置目录，45 个文件约 2000 行）推迟，建议 D2 合入后单独成批 G2：其中 agy 相关文件与 D2 重叠；Qoder 两项给 `qoder_config::data_dir` 接覆盖。
+
+### 2026-12-08 批次 D3（agy 路由 / 聚合 / 思考档位：`620a5488` `b75884af` `80bbfbc0` `f4ac2da7` `75dcec66` `283c92a3` `7062fb70` `6bdcfd5b` `237ffb74` `d068b654` `9de1dccc` `05d9386c` `867a7f7c` `f40122a2`，14 项 + 追加 `91b0e34b` 余项）
+
+- worktree：`E:/zuolan_lib/AI_Hub/cc-switch-web/.claude/worktrees/agent-a9b1a0a39f8a4eff0`，分支 `worktree-agent-a9b1a0a39f8a4eff0`。分支建在 `5994b4c7f`，开工时 `git merge --ff-only main` 快进到 `208cf0927`（只移动本分支指针，没动 main）。
+- 处置：已迁移 13（`b75884af` `80bbfbc0` `f4ac2da7` `75dcec66` `283c92a3` `7062fb70` `6bdcfd5b` `237ffb74` `d068b654` `9de1dccc` `05d9386c` `867a7f7c` `f40122a2`），部分迁移 1（`620a5488`，托盘部分不适用），推迟 0；追加的 `91b0e34b` 由部分迁移改判已迁移。
+- 分工：主执行者做后端全部与路由 / 聚合相关前端；一个前端分身（同一 worktree，不跑 cargo）做 `f40122a2`、`7062fb70`、agy 表单一组（`b75884af` `6bdcfd5b` `237ffb74` `d068b654` `9de1dccc` 的前端部分）与 `05d9386c`（含后端 `commands/agy_account.rs`，由主执行者编译验证）。
+- 做法：
+  - 后端按上游顺序 `git format-patch --stdout -1 <hash> -- src-tauri/src` 导出，`git apply --3way -p3 --directory=backend/src`（排除 tray、`commands/failover.rs`、`mode/controller/tests.rs`、`database/*`、`handlers.rs`）。干净套上：`live/project/agy.rs`（全部 6 个提交）、`proxy/providers/agy.rs`（新）、`mode/stack.rs`、`mode/contract.rs`、`session_usage_agy.rs`、`sql_helpers.rs`、`usage/calculator.rs`、`forwarder.rs`、`forwarder/headers.rs`、`types.rs`、`app_config.rs`、`agy_config.rs`、`agy_account/tests.rs`、`agy_direct.rs` 的多数改动。冲突小的用 Edit 合（`handler_context.rs`、`response_processor.rs`、`usage/logger.rs`、`providers/mod.rs`、`server.rs`、`agy_direct.rs`、`provider_router.rs`）；冲突错位的 `mode/controller.rs`、`services/proxy.rs`、`services/provider/mod.rs`、`proxy/handlers.rs`、`commands/auth.rs`、`settings.rs`（只改注释）用 `git checkout --ours` 退回后按行为用 Edit 迁。
+  - 路由模式：控制器加 `agy_contract`、`write_proxy_with_edits` / `write_direct` 的 agy 分支、`check_agy_member`、`add_default` 跳过不能路由的卡；`reject_official` 对 agy 按 `agy_direct::is_official`；`set_route_locked` 拆出 `switch_route_locked`（调用方已持切换锁），新增 `settle_locked`；`agy_direct` 的路由切换 / 路由模式下保存走它们与 `reapply_after_save_locked`（Web 没有上游的 `resync_saved_row_locked` / `keep_row_if_written` / `lock_native_provider_operations`，用 Web 自己的）。代理 `/agy/v1beta/*`、`/agy/v1/*` 用 `any`，`handle_agy` 按上游 `9de1dccc` 终态写（含 `283c92a3` 的 `request_model` 与聚合解栈、genai 模型列表代答）。Web 的转发只发 POST：`RequestForwarder` 加 `method`（默认 POST），`send_upstream` 两条路径都用它。接管状态 `agy`（`services/proxy.rs`、`commands/proxy.rs`）。
+  - Schema 28 → 29：`migrate_v28_to_v29`；Web 的 `migrate_v12_to_v13` 重建体抽成上游同名的 `rebuild_proxy_config_with_app`（CHECK 按最新清单含 agy）；`dao/proxy.rs` 加 agy 默认值与默认行。
+  - `91b0e34b` 余项与 `provider_supports_failover` / `same_wire_protocol`：按 `b0950d3d` 终态的 `provider_router.rs`、`dao/failover.rs`（`RoutePointers`、`get_failover_route`）、`dao/providers.rs`（`routing_current_on_conn`）、`mode::current::{routing_providers, local_direct_pointer}`；上游 `commands/failover.rs` 的入队检查写成 `provider_router::require_failover_provider`，`web_server.rs` 加入队列接口调用（不合格 400）。
+  - `867a7f7c`：`auth_set_default_account_internal` 加 `app_state` 参数，agy 分支在 `spawn_blocking` 里调 `agy_direct::switch_account`。
+  - 前端（主执行者）：上游 `620a5488^..9de1dccc` 的 `ModeDialog`、`presentation.ts`、`ProviderList`、`RoutingSection`、`appSpecs`、`PricingConfigPanel`、`types/proxy.ts`、`routeSwitchNotification` 与 `appSpecs` / `providerPresentation` 用例合并 diff `git apply --3way`，冲突用 Edit 解（三个小文件 `git checkout --ours` 后手改）；上游 `useModeActions.ts` 在 Web 对应 `SwitchModePanel.tsx`；`routeSwitchNotification` 的新文案放 `webMode.toast.agyDesktopModelList`；`useAgyOfficial` 切号后失效 `["providers","agy"]`。zh / en / ja 加 `mode.dialog.agy*`、`providerCard.reason.*`（无 Key / 自定义 CA / 协议不同）、`providerCard.chip.otherProtocol`、`providerCard.section.stackDefaultHelpAgy`。
+  - 前端（分身）：见台账各行；`f40122a2`、`7062fb70`、`05d9386c` 用 `git format-patch` + `git apply --3way`，agy 表单一组用 `git diff beed6dbd 9de1dccc -- <6 个表单文件>` 的合并 diff 套用（D4 的 `0c5b3514` `759ceebe` `9c4e1751` 未带入）。
+- 新增 / 迁入用例：`mode::controller::tests::agy_contract_rejects_cards_that_can_only_connect_directly`、`agy_route_mode_points_the_gateway_at_the_router_and_back`（Web 改写的集成用例：进入路由、同协议换路由不碰文件且直连指针不动、不能路由的卡被拒、退出写回）；`provider_router` 的 `codex_official_current_stays_single_route_when_failover_is_stale`、`stale_codex_official_queue_entries_are_not_retry_targets`、`committed_codex_account_change_is_visible_to_failover_selection`（只验证路由器层）、`agy_failover_keeps_only_routable_cards_of_the_route_protocol`、`failover_rejects_agy_direct_only_and_other_protocol_cards`；`database::tests::migrate_v28_to_v29_adds_agy_proxy_row_and_preserves_values`；`proxy/providers/agy.rs`、`mode/stack.rs`、`live/project/agy.rs`、`response_processor`、`agy_account/tests.rs` 随补丁带入的上游用例。
+- 命令行机械操作：`git merge --ff-only main`；`git format-patch`（含 `-- src-tauri/src` 限路径导出）与 `git diff <a> <b> -- <文件>` 导出合并 diff，放 `%TEMP%/ccparity5/d3/`；`git apply --3way`（前先 `git add` 让索引与工作区一致）；`git checkout --ours <文件>`（上列文件）；分身用 `sed -i '410,617d' CodexFormFields.tsx` 删掉已整段搬进 `shared/ReasoningLevelsPicker.tsx` 的 208 行（整段搬移）；`rustfmt --edition 2021` 格式化改动的 Rust 文件；`npx prettier --write` 格式化改动的前端文件；建 `node_modules` 联接（未提交）。辅助脚本（补丁导出 / 套用、cargo 包装、rustfmt 包装）放 `%TEMP%/ccparity5/d3/`，不改源码。其余全部用 Edit / Write。
+- 与上游的差异：
+  - Web 的转发器用 `method` 字段带 HTTP 方法（上游是 `forward_with_retry` 的参数）。
+  - `AgyAdapter::get_auth_headers` 按 Web 接口不返回 `Result`，编码不了的头跳过并记日志。
+  - 上游 `get_failover_queue` 对 agy 过滤不合格卡，Web 的队列接口原本就不过滤，未加；入队检查在 Web 的 `web_server.rs`。
+  - 故障转移关闭时选家保留 Web 原有的「读指针出错回落 `is_current`」。
+  - Web 的聚合成员按名称 A–Z 排，`mode::stack` 的 agy 成员顺序断言相应改写。
+  - 上游 `tests/integration/provider_commands.rs` 的 agy 路由 / 聚合集成用例未逐条迁，改为上面一条 Web 控制器用例；`docs/agy-*-zh.md` 设计文档不迁；托盘部分不适用。
+  - `05d9386c`：Web 没有 `force` 参数与 not_found 重试（属 D4 `d1ccdfc4`），`AccountQuota.tsx` 保持 Web 版。
+- 验证（Windows，worktree 内，PATH 已去掉 bun / Codex 目录）：
+  - `cargo check --locked --lib --tests -j 4`、`cargo check --locked --bin cc-switch-web -j 4`：通过，无警告。
+  - `cargo test --locked --lib -j 4 -- proxy:: mode:: database:: live:: services::provider services::agy_account services::session_usage commands:: web_server services::proxy agy_config frontend_parity`：3023 通过 / 0 失败 / 8 忽略（原有 ignore）。
+  - 改动的 43 个 Rust 文件 `rustfmt --check --edition 2021`：干净（格式化后复查）。
+  - `pnpm typecheck`：通过。
+  - vitest（只跑相关文件）：主执行者 9 个文件 135 通过（providerPresentation、appSpecs、AgyOAuthSection、PricingConfigPanel、ProviderList、SwitchModePanel ×3、routeSwitchNotification）；改完语言文件后复跑分身相关 11 个文件 133 通过（AgyGatewayFields ×2、CommonConfigModalBehavior、AgyAccountQuota、QuotaLines、SubscriptionQuotaFooter、quotaRules、useSwitchProviderResult、CodexFormFields、codexReasoningLevelsLabel、ProviderCard.agy）；分身另报 27 个文件 290 通过。0 失败。
+  - 改动的前端文件 `npx prettier --check` 通过；三份语言文件 JSON 解析正常；台账与语言文件无 U+FFFD。
+  - 台账 `ledger_check.py`：bad rows: 0。
+- 未做：全量 `cargo test --lib`、全量 vitest、clippy、Docker；`agy_config::integration_tests`（`cfg(unix)`）在 Windows 上编译不到；没有在浏览器里走 agy 进入路由 / 聚合 / 故障转移，没有真实 agy CLI 或桌面版经本地路由的冒烟（尤其 genai `GET /v1beta/models` 经转发器原样转 GET 的真机路径）。

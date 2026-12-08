@@ -37,6 +37,7 @@ type ToolVersions = Awaited<
 const mocks = vi.hoisted(() => ({
   getManagedToolVersions: vi.fn(),
   getAgyDesktopStatus: vi.fn(async () => mocks.agyDesktopStatus),
+  isDesktopAppInstalled: vi.fn(async (_app?: string) => true),
   probeToolInstallations: vi.fn(),
   listToolInstallations: vi.fn(),
   runToolLifecycleAction: vi.fn(),
@@ -269,6 +270,19 @@ afterAll(() => {
   } else {
     Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
   }
+});
+
+// 桌面应用（WorkBuddy / ZCode）检测每个用例都回到默认：应用本体和配置文件都在
+beforeEach(() => {
+  mocks.isDesktopAppInstalled.mockReset().mockResolvedValue(true);
+  mocks.getWorkBuddyConfigStatus.mockReset().mockResolvedValue({
+    exists: true,
+    path: "/home/me/.workbuddy",
+  });
+  mocks.getZCodeConfigStatus.mockReset().mockResolvedValue({
+    exists: true,
+    path: "/home/me/.zcode",
+  });
 });
 
 describe("AppsPage concurrent CLI upgrades", () => {
@@ -737,6 +751,47 @@ describe("AppsPage concurrent CLI upgrades", () => {
     ).toBeNull();
   });
 
+  // 上游 922faa60：WorkBuddy / ZCode 装了没打开过时还没有配置文件，应用本体在也算已安装
+  it.each([
+    ["zcode", "ZCode"],
+    ["workbuddy", "WorkBuddy"],
+  ])(
+    "groups %s as installed when the app is there but was never opened",
+    async (app, name) => {
+      const missingConfig = { exists: false, path: "" };
+      if (app === "zcode") {
+        mocks.getZCodeConfigStatus.mockResolvedValue(missingConfig);
+      } else {
+        mocks.getWorkBuddyConfigStatus.mockResolvedValue(missingConfig);
+      }
+      await renderApps();
+      await waitFor(() =>
+        expect(rowApps("appsPage.sectionInstalled")).toContain(app),
+      );
+      expect(
+        await card(name).findByText("appsPage.desktopNotConnected"),
+      ).toBeInTheDocument();
+      expect(mocks.isDesktopAppInstalled).toHaveBeenCalledWith(app);
+    },
+  );
+
+  it.each(["zcode", "workbuddy"])(
+    "puts %s under not installed only when neither the app nor its config is found",
+    async (app) => {
+      mocks.isDesktopAppInstalled.mockResolvedValue(false);
+      const missingConfig = { exists: false, path: "" };
+      if (app === "zcode") {
+        mocks.getZCodeConfigStatus.mockResolvedValue(missingConfig);
+      } else {
+        mocks.getWorkBuddyConfigStatus.mockResolvedValue(missingConfig);
+      }
+      await renderApps();
+      await waitFor(() =>
+        expect(rowApps("appsPage.sectionNotInstalled")).toEqual([app]),
+      );
+    },
+  );
+
   it("saves the new order when a row is dropped onto another in its section", async () => {
     await renderApps();
     // jsdom 不做布局，算不出拖动落点：直接调各组 DndContext 收到的 onDragEnd
@@ -1050,7 +1105,7 @@ describe("AppsPage concurrent CLI upgrades", () => {
       card("Claude Code").getByRole("button", { name: "settings.toolInstall" }),
     ).toBeEnabled();
     expect(
-      card("Claude Code").getByText("common.notInstalled"),
+      card("Claude Code").getByText("appsPage.notDetected"),
     ).toBeInTheDocument();
     expect(mocks.probeToolInstallations).toHaveBeenCalledWith(["claude"]);
     expect(mocks.success).toHaveBeenCalledOnce();
@@ -1463,22 +1518,35 @@ describe("AppsPage concurrent CLI upgrades", () => {
   it("ignores a late probe from the old page after the remounted page upgrades a tool", async () => {
     const stale = deferred<ToolVersions>();
     const getVersions = mocks.getManagedToolVersions.getMockImplementation()!;
-    let firstClaudeProbe = true;
+    let holdNextClaude = false;
     let oldResult: ToolVersions = [];
     mocks.getManagedToolVersions.mockImplementation(async (tools: string[]) => {
-      if (tools.includes("claude") && firstClaudeProbe) {
-        firstClaudeProbe = false;
+      if (holdNextClaude && tools.includes("claude")) {
+        holdNextClaude = false;
         oldResult = await getVersions(tools);
         return stale.promise;
       }
       return getVersions(tools);
     });
-    const { AppsPage } = await import("@/components/apps/AppsPage");
-    const view = mountApps(AppsPage);
-    // 每个工具探测一次：TOOL_NAMES 共 17 个（Qoder 国际版 / 国内版各一个）
-    await waitFor(() =>
-      expect(mocks.getManagedToolVersions).toHaveBeenCalledTimes(17),
+    // 上游 6e02dfff：重挂会复用进行中的全量探测，所以晚到的旧结果来自旧页面手动「检查更新」
+    const { TOOL_NAMES } = await import("@/components/apps/useToolManagement");
+    const view = await renderApps();
+    expect(mocks.getManagedToolVersions).toHaveBeenCalledTimes(
+      TOOL_NAMES.length,
     );
+
+    holdNextClaude = true;
+    fireEvent.click(
+      within(view.container).getByRole("button", {
+        name: "appsPage.checkUpdates",
+      }),
+    );
+    await waitFor(() =>
+      expect(mocks.getManagedToolVersions).toHaveBeenCalledTimes(
+        TOOL_NAMES.length * 2,
+      ),
+    );
+
     view.unmount();
     const remounted = await renderApps();
     fireEvent.click(updateButton("Claude Code"));
@@ -2296,7 +2364,7 @@ describe("AppsPage concurrent CLI upgrades", () => {
       expect(rowApps("appsPage.sectionInstalled")).toContain("claude");
       expect(rowApps("appsPage.sectionNotInstalled")).toContain("codex");
     });
-    expect(card("Codex").queryByText("common.notInstalled")).toBeNull();
+    expect(card("Codex").queryByText("appsPage.notDetected")).toBeNull();
     await act(async () => {
       pending.resolve();
     });
@@ -2580,6 +2648,11 @@ describe("AppsPage visibility column", () => {
     vi.resetModules();
     missing.clear();
     missing.add("agy");
+    // 安装清单里也没有 agy：清单里有安装而版本没探到时只给「重试」不给安装（上游 6e02dfff）
+    const installedReports = async (tools: string[]) =>
+      tools.filter((tool) => !missing.has(tool)).map((tool) => report(tool));
+    mocks.listToolInstallations.mockImplementation(installedReports);
+    mocks.probeToolInstallations.mockImplementation(installedReports);
     mocks.agyDesktopStatus = {
       supported: true,
       installed: true,

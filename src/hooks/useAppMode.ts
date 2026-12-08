@@ -39,7 +39,8 @@ export function useAppMode(app: AppId) {
     enabled: supportsAppMode(app),
     // 不定时轮询（同上游）：键在 ["providers", app] 下，进出模式、切换与供应商改动随列表失效
     // 刷新，故障转移与应用项目由服务端推送的 provider-switched 刷新（见 useAppServerEvents），
-    // 其余随窗口重新聚焦重取
+    // 其余随窗口重新聚焦重取；切页重挂 30 秒内复用缓存（上游 0663c0da）
+    staleTime: 30_000,
   });
   const mutation = useMutation({
     mutationFn: (action: Action): Promise<RouteSwitchResult | void> => {

@@ -106,6 +106,11 @@ export const settingsApi = {
     return await invoke("get_agy_desktop_status");
   },
 
+  /** 服务端这台机器上有没有装这个桌面应用（只查应用本体，不看配置文件；Linux 上恒为 false） */
+  async isDesktopAppInstalled(appId: "workbuddy" | "zcode"): Promise<boolean> {
+    return await invoke("is_desktop_app_installed", { app: appId });
+  },
+
   async getAppConfigDirOverride(): Promise<string | null> {
     return await invoke("get_app_config_dir_override");
   },

@@ -29,6 +29,8 @@ export type ResolvedAppDirectoryOverrides = Partial<
 export interface UseDirectorySettingsProps {
   settings?: SettingsFormState | null;
   onUpdateSettings: (updates: Partial<SettingsFormState>) => void;
+  /** 为 false 时不查目录（不看目录的页面），默认 true */
+  enabled?: boolean;
 }
 
 export interface UseDirectorySettingsResult {
@@ -58,6 +60,7 @@ export interface UseDirectorySettingsResult {
 export function useDirectorySettings({
   settings,
   onUpdateSettings,
+  enabled = true,
 }: UseDirectorySettingsProps): UseDirectorySettingsResult {
   const { t } = useTranslation();
 
@@ -66,13 +69,20 @@ export function useDirectorySettings({
   );
   const [resolvedDirs, setResolvedDirs] =
     useState<ResolvedDirectories>(emptyDirectories);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(enabled);
+  const hasLoadedRef = useRef(false);
 
   const defaultsRef = useRef<ResolvedDirectories>(emptyDirectories());
   const initialAppConfigDirRef = useRef<string | undefined>(undefined);
 
-  // 加载目录信息
+  // 加载目录信息：只在需要目录的页面（`enabled`）加载，加载过一次后不随重挂重查（上游 0663c0da）
   useEffect(() => {
+    if (!enabled) {
+      setIsLoading(false);
+      return;
+    }
+    if (hasLoadedRef.current) return;
+
     let active = true;
     setIsLoading(true);
 
@@ -100,6 +110,7 @@ export function useDirectorySettings({
 
         if (!active) return;
 
+        hasLoadedRef.current = true;
         const normalizedOverride = sanitizeDir(overrideRaw ?? undefined);
 
         const defaults = emptyDirectories();
@@ -133,7 +144,7 @@ export function useDirectorySettings({
     return () => {
       active = false;
     };
-  }, []);
+  }, [enabled]);
 
   // 设置被重新读取时（例如别的设置项自动保存后），表单里的目录草稿会回到已保存的值；
   // 显示的目录跟着回去，本地刚改的那次不算（上游 99277921）。

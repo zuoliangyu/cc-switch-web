@@ -54,6 +54,11 @@ export interface UseSettingsResult {
 
 export type { SettingsFormState, ResolvedDirectories };
 
+export interface UseSettingsOptions {
+  /** 不看目录设置的页面传 false，省掉每个应用一次的目录查询（上游 0663c0da） */
+  loadDirectories?: boolean;
+}
+
 /**
  * useSettings - 组合层
  * 负责：
@@ -61,11 +66,12 @@ export type { SettingsFormState, ResolvedDirectories };
  * - 保存设置逻辑
  * - 重置设置逻辑
  */
-export function useSettings(): UseSettingsResult {
+export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
   const { t } = useTranslation();
   const { data } = useSettingsQuery();
   const saveMutation = useSaveSettingsMutation();
   const queryClient = useQueryClient();
+  const loadDirectories = options?.loadDirectories ?? true;
 
   // 1️⃣ 表单状态管理
   const {
@@ -95,6 +101,7 @@ export function useSettings(): UseSettingsResult {
     // 设置重新读取丢弃目录草稿时，显示的目录据此回到已保存值（上游 99277921）
     settings,
     onUpdateSettings: updateSettings,
+    enabled: loadDirectories,
   });
 
   // 3️⃣ 元数据管理

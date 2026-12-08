@@ -328,4 +328,35 @@ describe("useDirectorySettings", () => {
     act(() => result.current.resetAllDirectories());
     expect(result.current.appConfigDir).toBe("/saved/new-dir");
   });
+
+  // 上游 0663c0da：不看目录的页面不查目录；Web 的默认目录由后端给，不经 Tauri 的路径 IPC
+  it("skips all directory requests when disabled and loads once when enabled", async () => {
+    const disabled = renderHook(() =>
+      useDirectorySettings({
+        settings: createSettings(),
+        onUpdateSettings,
+        enabled: false,
+      }),
+    );
+    await waitFor(() => expect(disabled.result.current.isLoading).toBe(false));
+    expect(getDefaultAppConfigDirMock).not.toHaveBeenCalled();
+    expect(getDefaultConfigDirMock).not.toHaveBeenCalled();
+    expect(getConfigDirMock).not.toHaveBeenCalled();
+    expect(getAppConfigDirOverrideMock).not.toHaveBeenCalled();
+
+    const enabled = renderHook(() =>
+      useDirectorySettings({
+        settings: createSettings(),
+        onUpdateSettings,
+        enabled: true,
+      }),
+    );
+    await waitFor(() => expect(enabled.result.current.isLoading).toBe(false));
+    expect(getDefaultAppConfigDirMock).toHaveBeenCalledTimes(1);
+    expect(getAppConfigDirOverrideMock).toHaveBeenCalledTimes(1);
+
+    // 重渲染不重查
+    enabled.rerender();
+    expect(getAppConfigDirOverrideMock).toHaveBeenCalledTimes(1);
+  });
 });

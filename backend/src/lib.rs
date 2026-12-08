@@ -19,6 +19,7 @@ mod config;
 mod copilot_config;
 mod copilot_vscode;
 mod database;
+mod desktop_app;
 mod dsh_config;
 mod error;
 mod events;

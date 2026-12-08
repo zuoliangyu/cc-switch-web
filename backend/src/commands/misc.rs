@@ -301,6 +301,12 @@ pub(crate) fn open_provider_terminal_internal(
     let provider = providers
         .get(&provider_id)
         .ok_or_else(|| format!("提供商 {provider_id} 不存在"))?;
+    // 设置里的全局代理只给这一次启动的客户端（上游 7c3d3f81 / 54d0faae）
+    let proxy_env = terminal_proxy_env(
+        &app_type,
+        card_env_keys(provider),
+        crate::proxy::http_client::get_current_proxy_url().as_deref(),
+    );
 
     if app_type == AppType::Agy {
         // 绑了账号的官方卡：先把 agy 的全局登录切过去（不能切号的平台忽略绑定）；
@@ -314,24 +320,42 @@ pub(crate) fn open_provider_terminal_internal(
             )
             .map_err(|error| error.to_string())?;
         }
-        open_agy_terminal(provider, None, &user_args, launch_cwd.as_deref())?;
+        open_agy_terminal(
+            provider,
+            None,
+            &user_args,
+            launch_cwd.as_deref(),
+            &proxy_env,
+        )?;
         return Ok(true);
     }
 
     if app_type == AppType::Codex {
-        open_codex_terminal(state, provider, &user_args, launch_cwd.as_deref())?;
+        open_codex_terminal(
+            state,
+            provider,
+            &user_args,
+            launch_cwd.as_deref(),
+            &proxy_env,
+        )?;
         return Ok(true);
     }
 
     if app_type == AppType::GrokBuild {
-        open_grok_terminal(state, provider, &user_args, launch_cwd.as_deref())?;
+        open_grok_terminal(
+            state,
+            provider,
+            &user_args,
+            launch_cwd.as_deref(),
+            &proxy_env,
+        )?;
         return Ok(true);
     }
 
     if app_type == AppType::Copilot {
         let account = futures::executor::block_on(copilot_bound_account(state, provider))?;
         let command = copilot_launch_command(provider, account, &user_args)?;
-        launch_terminal_command(&command, launch_cwd.as_deref(), None)
+        launch_terminal_command(&command, launch_cwd.as_deref(), None, &proxy_env)
             .map_err(|e| format!("启动终端失败: {e}"))?;
         return Ok(true);
     }
@@ -354,13 +378,20 @@ pub(crate) fn open_provider_terminal_internal(
         };
         if let Some(config_dir) = config_dir {
             let command = claude_account_launch_command(&provider.id, config_dir, &user_args)?;
-            launch_terminal_command(&command, launch_cwd.as_deref(), None)
+            launch_terminal_command(&command, launch_cwd.as_deref(), None, &proxy_env)
                 .map_err(|e| format!("启动终端失败: {e}"))?;
             return Ok(true);
         }
     }
 
-    let env_vars = extract_env_vars_from_config(&provider.settings_config, &app_type);
+    let mut env_vars = extract_env_vars_from_config(&provider.settings_config, &app_type);
+    // Claude Code 从临时 settings 的 `env` 读代理（卡片 `env` 也写在这里，`card_env_keys` 已按它
+    // 判断过卡片自带的代理）：写进同一个文件，不另经启动脚本。
+    env_vars.extend(
+        proxy_env
+            .iter()
+            .map(|(key, value)| ((*key).to_string(), value.clone())),
+    );
     // Claude Code 的临时 settings 叠在用户级 settings.json 上：切到这张卡会清掉、卡上又没有的
     // 键要挡住，路由 / 聚合模式的占位凭据和别家的模型名才不会漏进这个终端。
     let drops = if app_type == AppType::Claude {
@@ -477,6 +508,7 @@ fn open_codex_terminal(
     provider: &crate::provider::Provider,
     user_args: &[String],
     cwd: Option<&Path>,
+    proxy_env: &[(&'static str, String)],
 ) -> Result<(), String> {
     use crate::services::provider::codex_terminal;
     let plan =
@@ -514,7 +546,8 @@ fn open_codex_terminal(
         &plan.env,
     )
     .and_then(|command| {
-        launch_terminal_command(&command, cwd, None).map_err(|e| format!("启动终端失败: {e}"))
+        launch_terminal_command(&command, cwd, None, proxy_env)
+            .map_err(|e| format!("启动终端失败: {e}"))
     });
     if result.is_err() {
         if let Some(path) = &catalog {
@@ -535,6 +568,7 @@ fn open_grok_terminal(
     provider: &crate::provider::Provider,
     user_args: &[String],
     cwd: Option<&Path>,
+    proxy_env: &[(&'static str, String)],
 ) -> Result<(), String> {
     use crate::mode::current::{self, Purpose};
     let in_use = current::provider_for(state.db.as_ref(), &AppType::GrokBuild, Purpose::InUse)
@@ -557,7 +591,8 @@ fn open_grok_terminal(
         .to_string_lossy()
         .into_owned();
     let command = grok_launch_command(&provider.id, grok_home, user_args)?;
-    launch_terminal_command(&command, cwd, None).map_err(|e| format!("启动终端失败: {e}"))
+    launch_terminal_command(&command, cwd, None, proxy_env)
+        .map_err(|e| format!("启动终端失败: {e}"))
 }
 
 /// `GROK_HOME` 经启动环境传入，再接用户参数。Windows 上 npm 装的是 grok.cmd：不加 `call`
@@ -763,6 +798,7 @@ pub(crate) fn open_agy_terminal(
     conversation: Option<&str>,
     user_args: &[String],
     cwd: Option<&Path>,
+    proxy_env: &[(&'static str, String)],
 ) -> Result<(), String> {
     let launch = crate::services::provider::agy_direct::terminal_launch(provider)
         .map_err(|e| e.to_string())?;
@@ -785,18 +821,85 @@ pub(crate) fn open_agy_terminal(
     }
     args.extend(user_args.iter().cloned());
     let command = env_launch_command("agy", &provider.id, &args, &launch.env)?;
-    launch_terminal_command(&command, cwd, None).map_err(|e| format!("启动终端失败: {e}"))
+    launch_terminal_command(&command, cwd, None, proxy_env)
+        .map_err(|e| format!("启动终端失败: {e}"))
 }
 
-/// 恢复 Antigravity 第三方 Key 模式的会话：和「打开终端」同样带私有目录和 Key，再接上
-/// `--conversation`。
+/// 恢复 Antigravity 第三方 Key 模式的会话：和「打开终端」同样带私有目录、Key 和全局代理，
+/// 再接上 `--conversation`。
 pub(crate) fn open_agy_resume_terminal(
     provider: &crate::provider::Provider,
     conversation: &str,
     cwd: Option<String>,
 ) -> Result<(), String> {
     let cwd = resolve_launch_cwd(cwd)?;
-    open_agy_terminal(provider, Some(conversation), &[], cwd.as_deref())
+    let proxy_env = terminal_proxy_env(
+        &AppType::Agy,
+        card_env_keys(provider),
+        crate::proxy::http_client::get_current_proxy_url().as_deref(),
+    );
+    open_agy_terminal(
+        provider,
+        Some(conversation),
+        &[],
+        cwd.as_deref(),
+        &proxy_env,
+    )
+}
+
+/// 把设置里的全局代理交给终端里启动的这一个客户端（上游 7c3d3f81 的 `add_global_proxy_env`，
+/// #10119）。
+///
+/// 全局代理只作用于 CC Switch 进程内的请求；终端里的 CLI 只认 `HTTPS_PROXY` 这类变量、
+/// 不读系统代理，服务端的环境里没设时会直连出去。
+/// - 卡片自己配了代理（任一代理变量，不分大小写；在卡片 `env` 里）就整组不加，免得大小写
+///   两套变量指向不同代理；卡片设了 NO_PROXY 也以卡片为准。
+/// - agy（Go）也传 SOCKS5，不补 NO_PROXY：Go 本来就不代理 localhost 和回环地址。
+/// - 其余客户端只传 http(s)：Node 写的 CLI 不支持 SOCKS，传了反而整个连不上；
+///   NO_PROXY 设成本机地址，连本地路由的请求不绕进代理。
+fn terminal_proxy_env<'a>(
+    app_type: &AppType,
+    card_env: impl IntoIterator<Item = &'a str>,
+    proxy_url: Option<&str>,
+) -> Vec<(&'static str, String)> {
+    let Some(url) = proxy_url else {
+        return Vec::new();
+    };
+    let card_keys: Vec<&str> = card_env.into_iter().collect();
+    let card_has = |key: &str| card_keys.iter().any(|name| name.eq_ignore_ascii_case(key));
+    if ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"]
+        .iter()
+        .any(|key| card_has(key))
+    {
+        return Vec::new();
+    }
+    let go_client = *app_type == AppType::Agy;
+    crate::services::claude_account::login::global_proxy_env(url, go_client, |_| go_client)
+        .into_iter()
+        .filter(|(key, _)| !card_has(key))
+        .collect()
+}
+
+/// 卡片配置里 `env` 的变量名（Claude 等应用的环境变量写在这里）。
+fn card_env_keys(provider: &crate::provider::Provider) -> impl Iterator<Item = &str> {
+    provider
+        .settings_config
+        .get("env")
+        .and_then(|env| env.as_object())
+        .into_iter()
+        .flat_map(|env| env.keys().map(String::as_str))
+}
+
+/// 会话恢复、CodeBuddy / Hermes 登录这类经 [`launch_terminal_command_internal`] 跑的命令也带上
+/// 全局代理（上游 54d0faae 的 `with_resume_proxy` / `launch_terminal_running`）：agy（Go）也传
+/// SOCKS5，其余只传 http(s) 并让本机地址直连。Web 的命令写在只有本人可读的启动脚本里、
+/// 不回显到终端，带账号密码的代理也照样传（上游是拼在显示出来的命令前面，所以跳过）。
+fn command_proxy_env(command: &str, proxy_url: Option<&str>) -> Vec<(&'static str, String)> {
+    let Some(url) = proxy_url else {
+        return Vec::new();
+    };
+    let go_client = command.trim_start().starts_with("agy ");
+    crate::services::claude_account::login::global_proxy_env(url, go_client, |_| go_client)
 }
 
 /// macOS / Linux：环境变量写进只有本人可读的临时文件，命令里先读入再删掉（启动脚本本身是 0755，
@@ -912,11 +1015,16 @@ pub(crate) fn launch_terminal_command_internal(
 ) -> Result<bool, String> {
     let launch_command = sanitize_terminal_command(command)?;
     let launch_cwd = resolve_launch_cwd(cwd)?;
+    let proxy_env = command_proxy_env(
+        &launch_command,
+        crate::proxy::http_client::get_current_proxy_url().as_deref(),
+    );
 
     launch_terminal_command(
         &launch_command,
         launch_cwd.as_deref(),
         custom_config.as_deref(),
+        &proxy_env,
     )
     .map_err(|e| format!("启动终端失败: {e}"))?;
 
@@ -938,10 +1046,10 @@ pub(crate) fn launch_terminal_running_with_exit_file(
     let launch_command = sanitize_terminal_command(command)?;
 
     #[cfg(target_os = "macos")]
-    let result = launch_macos_command_terminal(&launch_command, None, exit_file);
+    let result = launch_macos_command_terminal(&launch_command, None, exit_file, &[]);
 
     #[cfg(target_os = "linux")]
-    let result = launch_linux_command_terminal(&launch_command, None, exit_file);
+    let result = launch_linux_command_terminal(&launch_command, None, exit_file, &[]);
 
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let result = {
@@ -1044,31 +1152,37 @@ fn sanitize_terminal_command(command: String) -> Result<String, String> {
     Ok(trimmed.to_string())
 }
 
+/// `proxy_env`：设置里的全局代理，只给这一次启动（Unix 在启动脚本里 export、换成交互 shell
+/// 前 unset；Windows 在启动 .bat 里 `set`）。agy 登录自己把代理拼进命令，不经这里。
 fn launch_terminal_command(
     command: &str,
     cwd: Option<&Path>,
     _custom_config: Option<&str>,
+    proxy_env: &[(&'static str, String)],
 ) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
-        launch_macos_command_terminal(command, cwd, None)?;
+        launch_macos_command_terminal(command, cwd, None, proxy_env)?;
         return Ok(());
     }
 
     #[cfg(target_os = "linux")]
     {
-        launch_linux_command_terminal(command, cwd, None)?;
+        launch_linux_command_terminal(command, cwd, None, proxy_env)?;
         return Ok(());
     }
 
     #[cfg(target_os = "windows")]
     {
-        launch_windows_command_terminal(command, cwd)?;
+        launch_windows_command_terminal(command, cwd, proxy_env)?;
         return Ok(());
     }
 
     #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-    Err("不支持的操作系统".to_string())
+    {
+        let _ = (command, cwd, proxy_env);
+        Err("不支持的操作系统".to_string())
+    }
 }
 
 fn launch_terminal_with_env(
@@ -1079,12 +1193,7 @@ fn launch_terminal_with_env(
     user_args: &[String],
     cwd: Option<&Path>,
 ) -> Result<(), String> {
-    let temp_dir = std::env::temp_dir();
-    let config_file = temp_dir.join(format!(
-        "claude_{}_{}.json",
-        provider_id,
-        std::process::id()
-    ));
+    let config_file = unique_temp_path(&format!("claude_{}", ascii_file_stem(provider_id)), "json");
 
     write_claude_config(&config_file, &env_vars, provider_name, drops)?;
 
@@ -1102,7 +1211,8 @@ fn launch_terminal_with_env(
 
     #[cfg(target_os = "windows")]
     {
-        launch_windows_terminal(&temp_dir, &config_file, user_args, cwd)?;
+        // .bat 用 %~dp0 引用配置文件，两者须在同一目录（`unique_temp_path` 也用 temp_dir）
+        launch_windows_terminal(&std::env::temp_dir(), &config_file, user_args, cwd)?;
         Ok(())
     }
 
@@ -1155,8 +1265,18 @@ fn write_claude_config(
     std::fs::write(config_file, config_json).map_err(|e| format!("写入配置文件失败: {e}"))
 }
 
+/// 临时文件名里只留 ASCII 字母、数字、`-`、`_`：Windows 上文件名写进 .bat，cmd 按控制台
+/// 代码页解码，供应商 id 含中文时会乱码，`claude --settings` 报找不到文件（#10156）。
+/// 名字只为好认，唯一性由 [`unique_temp_path`] 的进程号、时间和序号保证。
+fn ascii_file_stem(value: &str) -> String {
+    value
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        .take(48)
+        .collect()
+}
+
 /// 同一进程里连开几个终端也不会撞名（上游 `unique_temp_path`）。
-#[cfg_attr(target_os = "windows", allow(dead_code))]
 fn unique_temp_path(stem: &str, ext: &str) -> PathBuf {
     use std::sync::atomic::{AtomicU64, Ordering};
     static SEQ: AtomicU64 = AtomicU64::new(0);
@@ -1173,16 +1293,28 @@ fn unique_temp_path(stem: &str, ext: &str) -> PathBuf {
 
 /// 启动脚本内容：切到目录、跑命令；`exit_file` 给了时把命令的退出码原子地写进去（先写
 /// `.tmp` 再 `mv`，轮询方不会读到半截），再换成一个干净的 bash 留住窗口。`exec` 不触发 EXIT
-/// trap，所以 `exec` 前先删掉脚本自己。
+/// trap，所以 `exec` 前先删掉脚本自己。`proxy_env`（全局代理）在命令前 export、换成交互
+/// shell 前 unset：只给这一次启动（上游 54d0faae 的 `proxy_env`）。
 #[cfg_attr(target_os = "windows", allow(dead_code))]
 fn build_shell_launcher_script(
     script_file: &Path,
     command: &str,
     cwd: Option<&Path>,
     exit_file: Option<&Path>,
+    proxy_env: &[(&'static str, String)],
 ) -> String {
     let script_q = shell_single_quote(&script_file.to_string_lossy());
     let cd_command = build_shell_cd_command(cwd);
+    let proxy_exports: String = proxy_env
+        .iter()
+        .map(|(name, value)| format!("export {name}={}\n", shell_single_quote(value)))
+        .collect();
+    let proxy_unset = if proxy_env.is_empty() {
+        String::new()
+    } else {
+        let names: Vec<&str> = proxy_env.iter().map(|(name, _)| *name).collect();
+        format!("unset {}\n", names.join(" "))
+    };
     let exit_record = exit_file
         .map(|path| {
             let exit_q = shell_single_quote(&path.to_string_lossy());
@@ -1193,13 +1325,13 @@ fn build_shell_launcher_script(
         })
         .unwrap_or_default();
     format!(
-        "#!/bin/bash\ntrap {cleanup} EXIT\n{cd_command}{command}\n{exit_record}rm -f -- {script_q}\nexec bash --norc --noprofile\n",
+        "#!/bin/bash\ntrap {cleanup} EXIT\n{cd_command}{proxy_exports}{command}\n{exit_record}rm -f -- {script_q}\n{proxy_unset}exec bash --norc --noprofile\n",
         cleanup = shell_single_quote(&format!("rm -f -- {script_q}")),
     )
 }
 
-/// 写只有本人能读、写、执行的启动脚本（0700，上游 9d6692b1）：agy 登录命令里可能带代理的
-/// 账号密码，Linux 的 `/tmp` 别的用户也能列出和读取。路径由 [`unique_temp_path`] 生成，
+/// 写只有本人能读、写、执行的启动脚本（0700，上游 9d6692b1）：agy 登录命令、全局代理里可能
+/// 带代理的账号密码，Linux 的 `/tmp` 别的用户也能列出和读取。路径由 [`unique_temp_path`] 生成，
 /// `create_new` 不会跟随别人预先放好的文件。
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn write_shell_launcher_script(
@@ -1207,11 +1339,13 @@ fn write_shell_launcher_script(
     command: &str,
     cwd: Option<&Path>,
     exit_file: Option<&Path>,
+    proxy_env: &[(&'static str, String)],
 ) -> Result<(), String> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
 
-    let script_content = build_shell_launcher_script(script_file, command, cwd, exit_file);
+    let script_content =
+        build_shell_launcher_script(script_file, command, cwd, exit_file, proxy_env);
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -1227,12 +1361,13 @@ fn launch_macos_command_terminal(
     command: &str,
     cwd: Option<&Path>,
     exit_file: Option<&Path>,
+    proxy_env: &[(&'static str, String)],
 ) -> Result<(), String> {
     let preferred = crate::settings::get_preferred_terminal();
     let terminal = preferred.as_deref().unwrap_or("terminal");
 
     let script_file = unique_temp_path("cc_switch_session_launcher", "sh");
-    write_shell_launcher_script(&script_file, command, cwd, exit_file)?;
+    write_shell_launcher_script(&script_file, command, cwd, exit_file, proxy_env)?;
 
     let result = match terminal {
         "iterm2" => launch_macos_iterm2(&script_file),
@@ -1263,17 +1398,28 @@ fn launch_macos_command_terminal(
 
 /// Linux 终端候选：首选终端在前（未知终端用 `-e`），其余按默认顺序兜底；
 /// 末尾是发行版的系统终端启动器 `x-terminal-emulator` 与 `xdg-terminal-exec`。
+///
+/// 每项后面跟的是“其余参数整段当 argv 执行”的标志：调用方在后面接 `bash <脚本>`。
+/// xfce4-terminal 的 `-e` 只吃一个字符串，`-e bash <脚本>` 会丢掉脚本路径，要用 `-x`（#3907）。
 #[cfg(target_os = "linux")]
 fn linux_terminal_candidates(preferred: Option<&str>) -> Vec<(String, Vec<&'static str>)> {
     let default_terminals = [
         ("gnome-terminal", vec!["--"]),
         ("konsole", vec!["-e"]),
-        ("xfce4-terminal", vec!["-e"]),
+        ("xfce4-terminal", vec!["-x"]),
         ("mate-terminal", vec!["--"]),
         ("lxterminal", vec!["-e"]),
         ("alacritty", vec!["-e"]),
         ("kitty", vec!["-e"]),
         ("ghostty", vec!["-e"]),
+        // Fedora 41+ / Ubuntu 25.10+ 的默认终端（#2589）
+        ("ptyxis", vec!["--"]),
+        // GNOME Console
+        ("kgx", vec!["--"]),
+        ("terminator", vec!["-x"]),
+        ("wezterm", vec!["start", "--"]),
+        // foot 把位置参数直接当命令
+        ("foot", vec![]),
         ("x-terminal-emulator", vec!["-e"]),
         ("xdg-terminal-exec", vec!["--"]),
     ];
@@ -1305,13 +1451,14 @@ fn launch_linux_command_terminal(
     command: &str,
     cwd: Option<&Path>,
     exit_file: Option<&Path>,
+    proxy_env: &[(&'static str, String)],
 ) -> Result<(), String> {
     use std::process::Command;
 
     let preferred = crate::settings::get_preferred_terminal();
 
     let script_file = unique_temp_path("cc_switch_session_launcher", "sh");
-    write_shell_launcher_script(&script_file, command, cwd, exit_file)?;
+    write_shell_launcher_script(&script_file, command, cwd, exit_file, proxy_env)?;
 
     let terminals_to_try = linux_terminal_candidates(preferred.as_deref());
 
@@ -1345,7 +1492,11 @@ fn launch_linux_command_terminal(
 }
 
 #[cfg(target_os = "windows")]
-fn launch_windows_command_terminal(command: &str, cwd: Option<&Path>) -> Result<(), String> {
+fn launch_windows_command_terminal(
+    command: &str,
+    cwd: Option<&Path>,
+    proxy_env: &[(&'static str, String)],
+) -> Result<(), String> {
     let preferred = crate::settings::get_preferred_terminal();
     let terminal = preferred.as_deref().unwrap_or("cmd");
 
@@ -1361,8 +1512,9 @@ fn launch_windows_command_terminal(command: &str, cwd: Option<&Path>) -> Result<
         .into_iter()
         .collect();
     let content = format!(
-        "@echo off\r\n{cwd_command}{command}\r\ndel \"%~f0\" >nul 2>&1\r\n",
+        "@echo off\r\n{cwd_command}{proxy}{command}\r\ndel \"%~f0\" >nul 2>&1\r\n",
         cwd_command = cwd_command,
+        proxy = windows_proxy_set_lines(proxy_env),
         command = command,
     );
 
@@ -1885,6 +2037,23 @@ fn escape_windows_batch_value(value: &str) -> String {
         .replace(')', "^)")
 }
 
+/// 全局代理写进启动 .bat 的 `set "名=值"` 行（上游 54d0faae 写进 `setlocal` 段）。引号里
+/// 只有 `%` 还会被 cmd 展开，要写成 `%%`；值里有引号或换行时写不进去，整组不带，按没配代理启动。
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn windows_proxy_set_lines(proxy_env: &[(&'static str, String)]) -> String {
+    if proxy_env
+        .iter()
+        .any(|(_, value)| value.contains('"') || value.chars().any(char::is_control))
+    {
+        log::warn!("全局代理地址含引号或控制字符，终端里不带代理");
+        return String::new();
+    }
+    proxy_env
+        .iter()
+        .map(|(name, value)| format!("set \"{name}={}\"\r\n", value.replace('%', "%%")))
+        .collect()
+}
+
 /// 组装 `cmd /C start ...`。终端里跑的 `claude` 等命令按这里的 PATH 查找：CC Switch
 /// 被 MSI 自动重启后只剩机器级 PATH（#6061），或是在装 CLI 之前就已启动，进程 PATH
 /// 都会缺用户级条目（#3877、#8446）。和检测、生命周期命令（#8173）一样用补全后的 PATH，
@@ -1944,7 +2113,7 @@ mod tests {
     fn shell_launcher_script_quotes_cleanup_and_records_exit_status() {
         let script = std::path::Path::new("/tmp/it's dir/cc_switch_session_launcher_1.sh");
         let exit_file = std::path::Path::new("/tmp/it's dir/exit.status");
-        let unix = super::build_shell_launcher_script(script, "agy", None, Some(exit_file));
+        let unix = super::build_shell_launcher_script(script, "agy", None, Some(exit_file), &[]);
         assert!(unix.starts_with("#!/bin/bash\ntrap "));
         let cmd_pos = unix.find("\nagy\n").unwrap();
         let rc_pos = unix.find("_cc_switch_rc=$?").unwrap();
@@ -1958,9 +2127,142 @@ mod tests {
         );
 
         // 没给退出码文件（普通「打开终端」）时不写记录
-        let plain = super::build_shell_launcher_script(script, "claude", None, None);
+        let plain = super::build_shell_launcher_script(script, "claude", None, None, &[]);
         assert!(!plain.contains("_cc_switch_rc"));
         assert!(plain.contains("\nclaude\n"));
+        assert!(!plain.contains("unset "));
+    }
+
+    /// 全局代理在命令前 export、换成留窗口的 bash 前 unset，只给这一次启动；值按单引号转义
+    /// （上游 54d0faae）。
+    #[test]
+    fn shell_launcher_script_exports_the_global_proxy_for_this_launch_only() {
+        let script = std::path::Path::new("/tmp/cc_switch_session_launcher_1.sh");
+        let proxy = vec![
+            (
+                "HTTPS_PROXY",
+                "http://user:pa'ss@127.0.0.1:7890".to_string(),
+            ),
+            ("NO_PROXY", "localhost,127.0.0.1,::1".to_string()),
+        ];
+        let unix = super::build_shell_launcher_script(script, "codex", None, None, &proxy);
+        let export = unix
+            .find("export HTTPS_PROXY='http://user:pa'\"'\"'ss@127.0.0.1:7890'\n")
+            .unwrap();
+        let no_proxy = unix
+            .find("export NO_PROXY='localhost,127.0.0.1,::1'\n")
+            .unwrap();
+        let run = unix.find("\ncodex\n").unwrap();
+        let unset = unix.find("unset HTTPS_PROXY NO_PROXY\n").unwrap();
+        let exec = unix.find("exec bash --norc --noprofile").unwrap();
+        assert!(export < no_proxy && no_proxy < run && run < unset && unset < exec);
+    }
+
+    #[test]
+    fn windows_proxy_lines_escape_percent_and_skip_unsafe_values() {
+        let lines = super::windows_proxy_set_lines(&[
+            ("HTTPS_PROXY", "http://u:p%41@127.0.0.1:7890".to_string()),
+            ("no_proxy", "localhost,127.0.0.1,::1".to_string()),
+        ]);
+        assert_eq!(
+            lines,
+            "set \"HTTPS_PROXY=http://u:p%%41@127.0.0.1:7890\"\r\nset \"no_proxy=localhost,127.0.0.1,::1\"\r\n"
+        );
+        assert!(super::windows_proxy_set_lines(&[]).is_empty());
+        assert!(
+            super::windows_proxy_set_lines(&[("HTTPS_PROXY", "http://a\"b@h:1".to_string())])
+                .is_empty()
+        );
+    }
+
+    /// 「打开终端」带全局代理的规则（上游 7c3d3f81 的 `global_proxy_reaches_terminal_clients`）。
+    #[test]
+    fn global_proxy_reaches_terminal_clients() {
+        use crate::app_config::AppType;
+        let proxy_keys = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"];
+        let with_proxy = |app: AppType, url: Option<&str>| {
+            super::terminal_proxy_env(&app, std::iter::empty(), url)
+        };
+
+        // agy (Go): SOCKS5 too, socks5h becomes socks5, NO_PROXY left to the user (#10119)
+        assert_eq!(
+            with_proxy(AppType::Agy, Some("socks5h://127.0.0.1:1080")),
+            proxy_keys
+                .map(|key| (key, "socks5://127.0.0.1:1080".to_string()))
+                .to_vec()
+        );
+
+        // Other clients: http(s) only, and the local router stays off the proxy
+        let mut expected: Vec<_> = proxy_keys
+            .map(|key| (key, "http://127.0.0.1:7890".to_string()))
+            .to_vec();
+        expected.extend(
+            ["NO_PROXY", "no_proxy"].map(|key| (key, "localhost,127.0.0.1,::1".to_string())),
+        );
+        for app in [
+            AppType::Claude,
+            AppType::Codex,
+            AppType::Gemini,
+            AppType::Copilot,
+        ] {
+            assert_eq!(with_proxy(app, Some("http://127.0.0.1:7890")), expected);
+        }
+        assert!(with_proxy(AppType::Claude, Some("socks5://127.0.0.1:1080")).is_empty());
+
+        // No proxy configured, or an unusable one: nothing added
+        assert!(with_proxy(AppType::Agy, None).is_empty());
+        assert!(with_proxy(AppType::Codex, Some("not a url")).is_empty());
+
+        // A card that configures any proxy keeps it whole: no mixed-case pair pointing elsewhere
+        assert!(super::terminal_proxy_env(
+            &AppType::Claude,
+            ["ANTHROPIC_BASE_URL", "https_proxy"],
+            Some("http://127.0.0.1:7890"),
+        )
+        .is_empty());
+
+        // A card NO_PROXY (either case) wins; the proxy itself still applies
+        assert_eq!(
+            super::terminal_proxy_env(
+                &AppType::Claude,
+                ["no_proxy"],
+                Some("http://127.0.0.1:7890"),
+            ),
+            proxy_keys
+                .map(|key| (key, "http://127.0.0.1:7890".to_string()))
+                .to_vec()
+        );
+
+        // card_env_keys reads the card's `env` object
+        let card = crate::provider::Provider::with_id(
+            "p".to_string(),
+            "P".to_string(),
+            serde_json::json!({ "env": { "HTTP_PROXY": "http://card:1" } }),
+            None,
+        );
+        assert_eq!(
+            super::card_env_keys(&card).collect::<Vec<_>>(),
+            vec!["HTTP_PROXY"]
+        );
+    }
+
+    /// 会话恢复 / 登录这类命令：agy 也传 SOCKS5、不补 NO_PROXY，其余只传 http(s)（上游 54d0faae）。
+    #[test]
+    fn resume_and_login_commands_carry_the_global_proxy() {
+        let http = Some("http://user:secret@127.0.0.1:7890");
+        let vars = super::command_proxy_env("claude --resume abc", http);
+        assert_eq!(vars.len(), 6);
+        assert!(vars.contains(&("NO_PROXY", "localhost,127.0.0.1,::1".to_string())));
+        assert_eq!(
+            super::command_proxy_env("agy --conversation=x", Some("socks5h://127.0.0.1:1080")),
+            ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"]
+                .map(|key| (key, "socks5://127.0.0.1:1080".to_string()))
+                .to_vec()
+        );
+        assert!(
+            super::command_proxy_env("codex resume x", Some("socks5://127.0.0.1:1080")).is_empty()
+        );
+        assert!(super::command_proxy_env("codex resume x", None).is_empty());
     }
 
     #[cfg(unix)]
@@ -1974,7 +2276,7 @@ mod tests {
         let script = tricky.join("run.sh");
         let exit_file = tricky.join("exit.status");
         let content =
-            super::build_shell_launcher_script(&script, "(exit 42)", None, Some(&exit_file));
+            super::build_shell_launcher_script(&script, "(exit 42)", None, Some(&exit_file), &[]);
         std::fs::write(&script, content).unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
 
@@ -1998,11 +2300,11 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let script = dir.path().join("launcher.sh");
-        super::write_shell_launcher_script(&script, "true", None, None).unwrap();
+        super::write_shell_launcher_script(&script, "true", None, None, &[]).unwrap();
         let mode = std::fs::metadata(&script).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o700);
         // 已存在的同名文件（可能是别人预先放好的）不覆盖
-        assert!(super::write_shell_launcher_script(&script, "true", None, None).is_err());
+        assert!(super::write_shell_launcher_script(&script, "true", None, None, &[]).is_err());
     }
 
     #[cfg(target_os = "linux")]
@@ -2013,6 +2315,20 @@ mod tests {
         assert!(candidates
             .iter()
             .any(|(name, args)| { name == "x-terminal-emulator" && args == &["-e"] }));
+        // xfce4-terminal 的 -e 只接一个字符串，`-e bash <脚本>` 会丢掉脚本路径（#3907）
+        assert!(candidates
+            .iter()
+            .any(|(name, args)| { name == "xfce4-terminal" && args == &["-x"] }));
+        // Fedora / Ubuntu 新版默认终端（#2589）
+        assert!(candidates
+            .iter()
+            .any(|(name, args)| { name == "ptyxis" && args == &["--"] }));
+        assert!(candidates
+            .iter()
+            .any(|(name, args)| { name == "wezterm" && args == &["start", "--"] }));
+        assert!(candidates
+            .iter()
+            .any(|(name, args)| { name == "foot" && args.is_empty() }));
         assert!(candidates
             .iter()
             .any(|(name, args)| { name == "xdg-terminal-exec" && args == &["--"] }));
@@ -2693,5 +3009,22 @@ mod tests {
         assert!(is_newer_version("0.1.3", "0.2.0"));
         assert!(!is_newer_version("0.1.3", "0.1.3"));
         assert!(!is_newer_version("0.2.0", "0.1.3"));
+    }
+
+    /// 供应商 id 含中文 / 空格时，Claude 临时配置文件名只留 ASCII（#10156）：Windows
+    /// 的 .bat 按控制台代码页解码文件名，非 ASCII 会乱码找不到文件。
+    #[test]
+    fn claude_terminal_config_file_name_is_ascii() {
+        assert_eq!(super::ascii_file_stem("随时跑路-relay 1"), "-relay1");
+        assert_eq!(super::ascii_file_stem(&"a".repeat(80)).len(), 48);
+
+        let file = super::unique_temp_path(
+            &format!("claude_{}", super::ascii_file_stem("随时跑路-relay 1")),
+            "json",
+        );
+        let name = file.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(name.is_ascii(), "{name}");
+        assert!(name.starts_with("claude_-relay1_"), "{name}");
+        assert_eq!(file.parent(), Some(std::env::temp_dir().as_path()));
     }
 }

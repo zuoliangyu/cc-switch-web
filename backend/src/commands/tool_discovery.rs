@@ -273,7 +273,11 @@ pub(super) fn tool_executable_candidates(tool: &str, dir: &Path) -> Vec<std::pat
 
     #[cfg(not(target_os = "windows"))]
     {
-        vec![dir.join(tool)]
+        let candidate = dir.join(tool);
+        if is_vscode_copilot_shim_launcher(tool, &candidate) {
+            return Vec::new();
+        }
+        vec![candidate]
     }
 }
 
@@ -775,7 +779,8 @@ fn is_foreign_pip_launcher(tool: &str, path: &Path) -> bool {
 /// 也不拿它当升级 / 卸载的目标，后面真正装好的 copilot 照常命中。
 ///
 /// 按目录认（上游 f38a612c 同法），`.exe` 与 `.cmd` 都算；反斜杠先换成斜杠，Windows 形态的
-/// 路径在任何宿主上都认得出来。
+/// 路径在任何宿主上都认得出来。Linux 上 `/usr/bin/copilot` 是指向它的符号链接，见
+/// [`is_vscode_copilot_shim_launcher`]。
 fn is_vscode_copilot_shim(tool: &str, path: &Path) -> bool {
     tool == "copilot"
         && path
@@ -783,6 +788,16 @@ fn is_vscode_copilot_shim(tool: &str, path: &Path) -> bool {
             .replace('\\', "/")
             .to_ascii_lowercase()
             .contains("/copilot-shim/")
+}
+
+/// On Linux the VS Code package links `/usr/bin/copilot` to its
+/// `bin/copilot-shim/copilot` placeholder (#10228), so the launcher path alone does not
+/// show it: follow the link and match the target as well.
+#[cfg(not(target_os = "windows"))]
+fn is_vscode_copilot_shim_launcher(tool: &str, path: &Path) -> bool {
+    tool == "copilot"
+        && (is_vscode_copilot_shim(tool, path)
+            || std::fs::canonicalize(path).is_ok_and(|real| is_vscode_copilot_shim(tool, &real)))
 }
 
 /// OpenCode Desktop has shipped both root-level and Electron `resources/` CLI sidecars.
@@ -1355,6 +1370,9 @@ pub(super) fn resolve_path_default_entry(
     let Some(real) = std::fs::canonicalize(&launcher).ok() else {
         return Ok(None);
     };
+    if is_vscode_copilot_shim(tool, &launcher) || is_vscode_copilot_shim(tool, &real) {
+        return Ok(None);
+    }
     Ok(Some(ResolvedPathDefault { launcher, real }))
 }
 

@@ -82,6 +82,18 @@ pub(crate) fn active_proxy_listeners() -> Vec<(String, u16)> {
         .unwrap_or_default()
 }
 
+/// 用调用方自己的参数建客户端，代理规则同 [`get_for_url`]：本机地址直连，其余走设置里的
+/// 全局代理，没配时跟随系统代理（上游 54d0faae）。
+pub(crate) fn build_for_url(builder: reqwest::ClientBuilder, url: &str) -> Result<Client, String> {
+    if is_loopback_url(url) {
+        return builder
+            .no_proxy()
+            .build()
+            .map_err(|e| format!("Failed to build HTTP client: {e}"));
+    }
+    build_client_from(builder, get_current_proxy_url().as_deref())
+}
+
 /// 不跟随重定向的客户端：本机地址直连，其余同 [`no_redirect`]（继承全局代理配置）
 pub(crate) fn no_redirect_for_url(url: &str) -> Result<Client, String> {
     if is_loopback_url(url) {

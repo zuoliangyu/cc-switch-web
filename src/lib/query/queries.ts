@@ -32,6 +32,36 @@ export interface UseProvidersQueryOptions {
   enabled?: boolean;
 }
 
+/**
+ * 供应商列表查询的公共部分（上游 `providersQueryOptions`）。不设 staleTime：Pi、Kimi、
+ * Copilot CLI 等应用的列表现读客户端自己的文件，终端里改完切回窗口要立刻重读。只想复用
+ * 缓存的地方（如授权中心）在自己的订阅上加 staleTime（上游 0663c0da / 826dcec1）。
+ */
+export const providersQueryOptions = (appId: AppId) => ({
+  queryKey: ["providers", appId] as const,
+  queryFn: async (): Promise<ProvidersQueryData> => {
+    let providers: Record<string, Provider> = {};
+    let currentProviderId = "";
+
+    try {
+      providers = await providersApi.getAll(appId);
+    } catch (error) {
+      console.error("获取供应商列表失败:", error);
+    }
+
+    try {
+      currentProviderId = await providersApi.getCurrent(appId);
+    } catch (error) {
+      console.error("获取当前供应商失败:", error);
+    }
+
+    return {
+      providers: sortProviders(providers),
+      currentProviderId,
+    };
+  },
+});
+
 export const useProvidersQuery = (
   appId: AppId,
   options?: UseProvidersQueryOptions,
@@ -39,32 +69,11 @@ export const useProvidersQuery = (
   const { isProxyRunning = false, enabled = true } = options || {};
 
   return useQuery({
-    queryKey: ["providers", appId],
+    ...providersQueryOptions(appId),
     enabled,
     // 当代理服务运行时，每 10 秒刷新一次供应商列表
     // 这样可以自动反映后端熔断器自动禁用代理目标的变更
     refetchInterval: isProxyRunning ? 10000 : false,
-    queryFn: async () => {
-      let providers: Record<string, Provider> = {};
-      let currentProviderId = "";
-
-      try {
-        providers = await providersApi.getAll(appId);
-      } catch (error) {
-        console.error("获取供应商列表失败:", error);
-      }
-
-      try {
-        currentProviderId = await providersApi.getCurrent(appId);
-      } catch (error) {
-        console.error("获取当前供应商失败:", error);
-      }
-
-      return {
-        providers: sortProviders(providers),
-        currentProviderId,
-      };
-    },
   });
 };
 

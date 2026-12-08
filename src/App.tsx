@@ -37,7 +37,11 @@ import { useProvidersQuery, useSettingsQuery } from "@/lib/query";
 import { syncLanguageFromSettings } from "@/i18n";
 import { hermesApi, providersApi, settingsApi, type AppId } from "@/lib/api";
 import { piApi } from "@/lib/api/pi";
-import { checkAllEnvConflicts, checkEnvConflicts } from "@/lib/api/env";
+import {
+  ENV_CHECK_APPS,
+  checkAllEnvConflicts,
+  checkEnvConflicts,
+} from "@/lib/api/env";
 import { useProviderActions } from "@/hooks/useProviderActions";
 import { useCopilotVscodeSyncNotifications } from "@/hooks/useCopilotVscodeSyncStatus";
 import { orderAppIds } from "@/config/appConfig";
@@ -394,14 +398,17 @@ function App() {
     void checkEnvOnStartup();
   }, []);
 
+  // 只在应用真正切换时查：首次挂载已由上面的启动检查覆盖（上游 0663c0da）
+  const prevActiveAppRef = useRef<AppId>(activeApp);
   useEffect(() => {
-    if (!["claude", "codex", "gemini"].includes(activeApp)) {
+    if (prevActiveAppRef.current === activeApp) return;
+    prevActiveAppRef.current = activeApp;
+    if (!(ENV_CHECK_APPS as readonly string[]).includes(activeApp)) {
       return;
     }
 
     const checkEnvOnSwitch = async () => {
       try {
-        if (activeApp === "mcode" || activeApp === "dsh") return;
         const conflicts = await checkEnvConflicts(activeApp);
         if (conflicts.length === 0) {
           return;

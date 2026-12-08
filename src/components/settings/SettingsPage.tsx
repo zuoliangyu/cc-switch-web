@@ -113,7 +113,9 @@ export function SettingsPage({
     autoSaveSettings,
     requiresRestart,
     acknowledgeRestart,
-  } = useSettings();
+  } = useSettings({
+    loadDirectories: section === "appConfig" || section === "data",
+  });
   const { data: savedSettings } = useSettingsQuery();
 
   const {

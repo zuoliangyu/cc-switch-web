@@ -619,6 +619,10 @@ export const handlers = [
       requires_reauth: false,
     }),
   ),
+  // 服务端这台机器上没装 WorkBuddy / ZCode 桌面应用本体
+  http.post(`${RUNTIME_ENDPOINT}/is_desktop_app_installed`, () =>
+    success(false),
+  ),
   // 服务端这台机器上没装 Antigravity 桌面端
   http.post(`${RUNTIME_ENDPOINT}/get_agy_desktop_status`, () =>
     success({

@@ -1,6 +1,11 @@
 import i18n, { type BackendModule, type ResourceKey } from "i18next";
 import { initReactI18next } from "react-i18next";
-import { isLanguage, languageFromLocale, type Language } from "./languages";
+import {
+  isLanguage,
+  languageFromLocale,
+  syncDocumentLanguage,
+  type Language,
+} from "./languages";
 
 // 语言包按需加载：首屏只拉当前语言（和兜底的英文），其余语言切换时再取。
 const LOCALE_LOADERS: Record<
@@ -74,6 +79,11 @@ const getInitialLanguage = (): Language => {
 };
 
 const initialLanguage = getInitialLanguage();
+
+// 页面 `<html lang>` 跟随界面语言：启动时按已存设置的语言校正、设置页切换
+// 都经 languageChanged，挂在这一处即可（#10097）。
+syncDocumentLanguage(initialLanguage);
+i18n.on("languageChanged", syncDocumentLanguage);
 
 /** 初始语言（和兜底的英文）加载完成；入口等它再渲染，首帧即显示正确文案。 */
 export const i18nReady: Promise<void> = i18n

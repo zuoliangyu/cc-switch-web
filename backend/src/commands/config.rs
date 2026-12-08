@@ -97,6 +97,19 @@ pub(crate) fn get_config_dir_internal(app: String) -> Result<String, String> {
     Ok(dir.to_string_lossy().to_string())
 }
 
+/// 服务端这台机器上有没有装这个桌面应用（只查应用本体，不看配置文件；上游 922faa60
+/// `is_desktop_app_installed`）。Linux / Docker 服务端恒为 false，由前端按配置文件判断。
+pub(crate) async fn is_desktop_app_installed_internal(app: String) -> Result<bool, String> {
+    let product_name = match AppType::from_str(&app).map_err(|e| e.to_string())? {
+        AppType::WorkBuddy => "WorkBuddy",
+        AppType::ZCode => "ZCode",
+        other => return Err(format!("{} 不支持桌面应用检测", other.as_str())),
+    };
+    tokio::task::spawn_blocking(move || crate::desktop_app::is_installed(product_name))
+        .await
+        .map_err(|e| format!("检测 {product_name} 失败: {e}"))
+}
+
 pub(crate) fn get_default_config_dir_internal(app: String) -> Result<String, String> {
     let dir = match AppType::from_str(&app).map_err(|e| e.to_string())? {
         // C-Phase0 脚手架：claude-desktop 配置目录尚未实现

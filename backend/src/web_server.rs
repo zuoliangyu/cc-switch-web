@@ -1410,6 +1410,22 @@ async fn get_agy_desktop_status() -> Result<Json<crate::agy_config::AgyDesktopSt
         .map_err(|e| ApiError::internal(format!("检测 Antigravity 桌面应用失败: {e}")))
 }
 
+#[derive(Debug, Deserialize)]
+struct DesktopAppQuery {
+    app: String,
+}
+
+/// 服务端这台机器上有没有装 WorkBuddy / ZCode 桌面应用本体（上游 922faa60
+/// `is_desktop_app_installed`；Linux / Docker 服务端恒为 false）
+async fn is_desktop_app_installed(
+    Query(query): Query<DesktopAppQuery>,
+) -> Result<Json<bool>, ApiError> {
+    crate::commands::is_desktop_app_installed_internal(query.app)
+        .await
+        .map(Json)
+        .map_err(ApiError::bad_request)
+}
+
 /// 服务端能不能管理 Antigravity 官方账号（服务端要有系统钥匙串；Linux 要有 D-Bus 会话总线）
 async fn agy_account_supported() -> Json<bool> {
     Json(crate::commands::agy_account_supported())
@@ -5898,6 +5914,7 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
         .route("/api/auth/claude/default-plan", get(claude_default_plan))
         .route("/api/auth/claude/login-switch", get(claude_login_switch))
         .route("/api/agy/desktop-status", get(get_agy_desktop_status))
+        .route("/api/desktop-app/installed", get(is_desktop_app_installed))
         .route("/api/auth/agy/supported", get(agy_account_supported))
         .route(
             "/api/auth/workbuddy/live-state",

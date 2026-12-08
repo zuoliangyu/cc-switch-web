@@ -3,6 +3,7 @@
 //! Handles provider CRUD operations, switching, and configuration management.
 
 pub(crate) mod agy_direct;
+mod agy_editor;
 pub(crate) mod claude_direct;
 pub(crate) mod claude_editor;
 pub(crate) use claude_editor::{switch_drops as claude_switch_drops, SwitchDrops};
@@ -2417,18 +2418,32 @@ impl ProviderService {
         if app_type == AppType::Qoder {
             return qoder::add(state, provider, add_to_live);
         }
-        // Antigravity 的卡只用来打开终端：添加只存行，不写任何文件、不设当前。官方卡绑了账号时
-        // 同步切 agy 的全局登录（复制卡片时 add_to_live 为 false，不切）。
+        // Antigravity：切换式，写 config.json 的网关块（见 agy_direct）。添加经编辑器保存：
+        // 第一张卡设成当前并写文件，其余只存行；官方卡绑了账号且是当前卡时同步切 agy 的登录。
+        // 复制卡片时 add_to_live 为 false：只存行，还没有当前卡时同上游一样设成当前（不换登录）。
         if app_type == AppType::Agy {
             if add_to_live {
                 return agy_direct::save_from_editor(
                     state,
                     &crate::commands::agy_account_manager(),
                     provider,
+                    None,
                 );
             }
             Self::validate_provider_settings(&app_type, &provider)?;
+            agy_direct::projection(&provider)?;
+            let _guard = futures::executor::block_on(
+                state.proxy_service.lock_switch_for_app(app_type.as_str()),
+            );
             state.db.save_provider(&app_type, &provider)?;
+            let current = crate::mode::current::provider_for(
+                &state.db,
+                &app_type,
+                crate::mode::current::Purpose::Direct,
+            )?;
+            if current.is_none() {
+                agy_direct::switch_to(state.db.as_ref(), None, &provider)?;
+            }
             return Ok(true);
         }
         // Copilot CLI：官方卡只存行；自带模型卡写进 providers.json（累加式）。
@@ -2745,7 +2760,7 @@ impl ProviderService {
             }
             return Self::save_gemini(state, provider, None, false);
         }
-        // Antigravity 的卡只用来打开终端：编辑只存行，不写任何文件；改了官方卡绑定的账号时同步切 agy 的登录。
+        // Antigravity：编辑当前卡时重新投影 config.json；改了官方卡绑定的账号时同步切 agy 的登录。
         if app_type == AppType::Agy {
             if original_id.is_some_and(|id| id != provider.id) {
                 return Err(AppError::Message(
@@ -2756,6 +2771,7 @@ impl ProviderService {
                 state,
                 &crate::commands::agy_account_manager(),
                 provider,
+                None,
             );
         }
         if app_type == AppType::Copilot {
@@ -3190,11 +3206,6 @@ impl ProviderService {
             return Ok(());
         }
 
-        // Antigravity 的卡没有「启用」（只用来打开终端），旧版留下的当前指针不拦删除。
-        if app_type == AppType::Agy {
-            return state.db.delete_provider(&app_type, id);
-        }
-
         // For other apps: Check both local settings and database
         let local_current = crate::settings::get_current_provider(&app_type);
         let db_current = state.db.get_current_provider(&app_type)?;
@@ -3215,7 +3226,6 @@ impl ProviderService {
     /// 正被使用的照样不能删（上游 fca6b1bb；「正在使用」与 Web 普通删除同一套判断）。
     fn delete_unreadable(state: &AppState, app_type: &AppType, id: &str) -> Result<(), AppError> {
         if !app_type.spec().additive
-            && !matches!(app_type, AppType::Agy)
             && (crate::settings::get_current_provider(app_type).as_deref() == Some(id)
                 || state.db.get_current_provider(app_type)?.as_deref() == Some(id)
                 || crate::mode::current::is_referenced(&state.db, app_type, id)?)
@@ -3420,7 +3430,6 @@ impl ProviderService {
             Err(error @ AppError::Localized { key, .. })
                 if *key == "provider.switch.official_blocked_by_proxy"
                     || *key == "switch.desktop_needs_routing"
-                    || *key == "agy.switch.unsupported"
                     || *key == "copilot.switch.unsupported" =>
             {
                 log::info!("[SWITCH] {app} 拒绝切到 {id}: {error}");
@@ -3447,13 +3456,10 @@ impl ProviderService {
         if app_type == AppType::Qoder {
             return qoder::switch(state, id);
         }
-        // Antigravity 的卡只作用于它打开的终端，没有「启用」（见 agy_config 模块说明）。
+        // Antigravity：写 config.json 的网关块（见 agy_direct）。这条路径不换登录，官方卡的
+        // 账号切换由 HTTP 层带着授权中心走 `agy_direct::switch_with_login`。
         if app_type == AppType::Agy {
-            return Err(AppError::localized(
-                "agy.switch.unsupported",
-                "Antigravity 的卡片不需要启用，用「打开终端」启动即可",
-                "Antigravity cards are not enabled; use Open terminal to start one",
-            ));
+            return agy_direct::switch_without_login(state, id);
         }
         // Copilot CLI：官方卡只用来打开终端；自带模型卡的「切换」就是添加进 providers.json，
         // 不改 Copilot 自己的默认模型（见 copilot_config 模块说明）。

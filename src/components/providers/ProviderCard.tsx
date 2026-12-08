@@ -11,7 +11,6 @@ import { isWorkBuddyOfficial } from "@/components/providers/workbuddyOfficial";
 import { WorkBuddyOfficialAccountLine } from "@/components/providers/WorkBuddyOfficialAccountLine";
 import { WorkBuddyQuotaFooter } from "@/components/providers/WorkBuddyQuotaFooter";
 import {
-  AgyInUseChip,
   AgyOfficialSubtitle,
   CodebuddyOfficialAccountLine,
   CodebuddyOfficialQuota,
@@ -225,17 +224,6 @@ function extractCopilotSummary(provider: Provider): string | null {
   return model || baseUrl || null;
 }
 
-/** Antigravity 卡片直接显示当前模型，省得进编辑才知道。 */
-function extractAgyModel(provider: Provider): string | null {
-  const config = provider.settingsConfig as Record<string, any>;
-  const model = config?.config?.model?.name;
-  if (typeof model === "string" && model.trim()) return model.trim();
-  const envModel = config?.env?.GEMINI_MODEL;
-  return typeof envModel === "string" && envModel.trim()
-    ? envModel.trim()
-    : null;
-}
-
 export function ProviderCard({
   provider,
   appId,
@@ -319,13 +307,9 @@ export function ProviderCard({
     isOfficial &&
     !claudeBoundAccountId &&
     officialSubscriptionEnabled;
-  const agyModel = useMemo(
-    () =>
-      appId === "agy"
-        ? extractAgyModel(provider)
-        : appId === "copilot"
-          ? extractCopilotSummary(provider)
-          : null,
+  // Antigravity 卡和 Claude Code / Codex 一样显示备注 / 官网 / 端点，绑号官方卡只显示账号（上游 82fc176f）
+  const copilotSummary = useMemo(
+    () => (appId === "copilot" ? extractCopilotSummary(provider) : null),
     [appId, provider],
   );
 
@@ -380,7 +364,7 @@ export function ProviderCard({
     : undefined;
   // Antigravity 官方卡绑了授权中心的账号：额度查绑定的号（服务端不支持切号时忽略绑定），
   // 与 AgyOfficialQuotaFooter 一致；只有 Antigravity 官方卡才问服务端支不支持切号。
-  // 账号与「agy 在用」由条件挂载的 AgyInUseChip / AgyOfficialSubtitle 订阅缓存
+  // 账号由条件挂载的 AgyOfficialSubtitle 订阅缓存
   const isAgyOfficial = appId === "agy" && isOfficial;
   const agySupported = useAgyAccountSupported(isAgyOfficial);
   const canShowAgyAccount = isAgyOfficial && agySupported;
@@ -577,17 +561,6 @@ export function ProviderCard({
               </CardChip>
             ))}
 
-            {canShowAgyAccount && !presentation.status && (
-              <AgyInUseChip
-                boundAccountId={agyBoundAccountId}
-                renderChip={(chip) => (
-                  <CardChip className={CHIP_TONE[chip.tone]} title={chip.title}>
-                    {chip.label}
-                  </CardChip>
-                )}
-              />
-            )}
-
             {presentation.showHealth && health && (
               <ProviderHealthBadge
                 consecutiveFailures={health.consecutive_failures}
@@ -636,17 +609,16 @@ export function ProviderCard({
               showPlan={usageEnabled}
             />
           ) : canShowAgyAccount ? (
-            // Antigravity 官方卡显示它用的号（绑定的号，没绑就是 agy 当前登录的号）与模型
+            // Antigravity 官方卡显示它用的号（绑定的号，没绑就是 agy 当前登录的号）
             <AgyOfficialSubtitle
               boundAccountId={agyBoundAccountId}
-              agyModel={agyModel}
               planSuffix={planSuffix}
               fallback={oauthSubtitle}
             />
-          ) : agyModel ? (
+          ) : copilotSummary ? (
             <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-              <span className="min-w-0 truncate" title={agyModel}>
-                {agyModel}
+              <span className="min-w-0 truncate" title={copilotSummary}>
+                {copilotSummary}
               </span>
               {planSuffix}
             </div>

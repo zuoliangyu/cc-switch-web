@@ -88,10 +88,6 @@ export const MCP_LINK_APPS: readonly AppId[] = [
 export const isAdditiveLinkApp = (app: AppId | undefined): boolean =>
   !!app && appHas(app, "additive");
 
-/** 卡片只用来打开终端、没有「启用」的应用：链接只导入，忽略 `enabled` */
-export const isLaunchOnlyLinkApp = (app: AppId | undefined): boolean =>
-  app === "agy";
-
 const API_FORMAT_VALUES: readonly DeepLinkApiFormat[] = [
   "anthropic",
   "openai_chat",

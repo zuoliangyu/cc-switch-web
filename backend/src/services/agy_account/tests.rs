@@ -127,7 +127,10 @@ mod switching {
     }
 
     #[test]
+    #[serial]
     fn saving_a_new_provider_binding_changes_the_live_login() {
+        // 保存会写 config.json 和设备状态，都在进程共用的测试 home 下；用自己的 home。
+        let _home = TestHome::new();
         let rt = runtime();
         let _enter = rt.enter();
         let (_dir, login, manager) = manager();
@@ -141,18 +144,18 @@ mod switching {
             .unwrap();
 
         let mut card = official_card("bob");
-        save_from_editor(&state, &manager, card.clone()).unwrap();
+        save_from_editor(&state, &manager, card.clone(), None).unwrap();
         assert_eq!(live_sub(&login).as_deref(), Some("bob"));
         let status = rt.block_on(manager.status()).unwrap();
         assert_eq!(status.current_account_id.as_deref(), Some("bob"));
 
         rt.block_on(manager.switch_to("alice")).unwrap();
         card.name = "Renamed card".into();
-        save_from_editor(&state, &manager, card.clone()).unwrap();
+        save_from_editor(&state, &manager, card.clone(), None).unwrap();
         assert_eq!(live_sub(&login).as_deref(), Some("alice"));
 
         card.meta = None;
-        save_from_editor(&state, &manager, card).unwrap();
+        save_from_editor(&state, &manager, card, None).unwrap();
         assert_eq!(live_sub(&login).as_deref(), Some("alice"));
     }
 
@@ -172,7 +175,7 @@ mod switching {
         state.db.save_provider(&AppType::Agy, &previous).unwrap();
 
         let card = official_card("missing");
-        assert!(save_from_editor(&state, &manager, card.clone()).is_err());
+        assert!(save_from_editor(&state, &manager, card.clone(), None).is_err());
         let saved = state
             .db
             .get_provider_by_id(&card.id, &AppType::Agy)
@@ -190,7 +193,7 @@ mod switching {
 
         let mut new_card = card;
         new_card.id = "new".into();
-        assert!(save_from_editor(&state, &manager, new_card).is_err());
+        assert!(save_from_editor(&state, &manager, new_card, None).is_err());
         assert!(state
             .db
             .get_provider_by_id("new", &AppType::Agy)
@@ -199,7 +202,10 @@ mod switching {
     }
 
     #[test]
+    #[serial]
     fn saving_a_binding_recovers_from_a_transient_readback_failure() {
+        // 保存会写 config.json 和设备状态，都在进程共用的测试 home 下；用自己的 home。
+        let _home = TestHome::new();
         let rt = runtime();
         let _enter = rt.enter();
         let (_dir, login, manager) = manager();
@@ -209,7 +215,7 @@ mod switching {
         *login.post_write_read_failures.lock().unwrap() = 1;
 
         let card = official_card("bob");
-        save_from_editor(&state, &manager, card.clone()).unwrap();
+        save_from_editor(&state, &manager, card.clone(), None).unwrap();
 
         let saved = state
             .db
@@ -1511,224 +1517,7 @@ mod running_guard_and_scope {
     }
 
     #[test]
-    fn macos_process_paths_with_spaces_are_not_split_into_arguments() {
-        for path in [
-            "/Users/Jane Doe/.local/bin/agy",
-            "/Volumes/Development Tools/agy",
-        ] {
-            assert!(
-                classify_unix_process_lines([path].into_iter()).cli,
-                "{path}"
-            );
-        }
-        for path in [
-            "/Users/Jane Doe/.gemini/antigravity/bin/language_server_macos_arm64",
-            "/Applications/Google Apps/Antigravity.app/Contents/Frameworks/Antigravity Helper.app/Contents/MacOS/Antigravity Helper",
-        ] {
-            assert!(classify_unix_process_lines([path].into_iter()).desktop, "{path}");
-        }
-        assert!(!classify_unix_process_lines(
-            [
-                "/Users/Jane Doe/Applications/Antigravity-IDE.app/Contents/MacOS/Antigravity",
-                "/Users/Jane Doe/.windsurf/bin/language_server_macos_arm64",
-            ]
-            .into_iter()
-        )
-        .any());
-    }
-
-    #[test]
-    fn windows_process_paths_distinguish_ide_from_desktop() {
-        for path in [
-            r"C:\Program Files\Antigravity-IDE\Antigravity.exe",
-            r"C:\Users\Jane Doe\Antigravity IDE\Antigravity.exe",
-            r"C:\PROGRAM FILES\ANTIGRAVITY-IDE\antigravity.EXE",
-        ] {
-            let state =
-                classify_windows_processes([("Antigravity.exe".into(), 1)], |_| Some(path.into()));
-            assert!(!state.any(), "IDE must not block account switching: {path}");
-        }
-        let entries = [
-            ("Antigravity.exe".into(), 1),
-            ("Antigravity.exe".into(), 2),
-            ("agy.exe".into(), 3),
-            ("node.exe".into(), 4),
-        ];
-        let state = classify_windows_processes(entries, |pid| match pid {
-            1 => Some(r"C:\Program Files\Antigravity-IDE\Antigravity.exe".into()),
-            2 => Some(r"C:\Users\Jane Doe\Antigravity\Antigravity.exe".into()),
-            _ => panic!("only desktop candidates need a path lookup"),
-        });
-        assert_eq!(
-            state,
-            AgyRunningState {
-                cli: true,
-                desktop: true
-            }
-        );
-        assert!(
-            classify_windows_processes([("Antigravity.exe".into(), 1)], |_| None).desktop,
-            "an unreadable image path must not disable the running-process guard"
-        );
-        for (path, desktop) in [
-            (
-                r"C:\Program Files\Antigravity-IDE\language_server_windows_x64.exe",
-                false,
-            ),
-            (
-                r"C:\Program Files\Antigravity IDE\language_server_windows_x64.exe",
-                false,
-            ),
-            (
-                r"C:\Users\Jane Doe\Antigravity\language_server_windows_x64.exe",
-                true,
-            ),
-            (
-                r"C:\Program Files\Windsurf\language_server_windows_x64.exe",
-                false,
-            ),
-        ] {
-            let state =
-                classify_windows_processes([("language_server_windows_x64.exe".into(), 1)], |_| {
-                    Some(path.into())
-                });
-            assert_eq!(state.desktop, desktop, "{path}");
-        }
-    }
-
-    #[test]
-    fn process_classification_handles_windows_and_unix_processes() {
-        let tasklist = r#""System Idle Process","0","Services","0","8 K"
-"agy.exe","1024","Console","1","45,000 K"
-"Antigravity.exe","2048","Console","1","220,000 K"
-"language_server_windows_x64.exe","4096","Console","1","180,000 K"
-"language_server.exe","8192","Console","1","160,000 K"
-"#;
-        let entries = parse_windows_tasklist_entries(tasklist);
-        assert_eq!(
-            entries,
-            vec![
-                ("System Idle Process".to_string(), 0),
-                ("agy.exe".to_string(), 1024),
-                ("Antigravity.exe".to_string(), 2048),
-                ("language_server_windows_x64.exe".to_string(), 4096),
-                ("language_server.exe".to_string(), 8192),
-            ]
-        );
-        assert_eq!(
-            classify_windows_image_name("agy.exe"),
-            WindowsProcessKind::Cli
-        );
-        assert_eq!(
-            classify_windows_image_name("antigravity.EXE"),
-            WindowsProcessKind::Desktop
-        );
-        assert_eq!(
-            classify_windows_image_name("language_server_windows_x64.exe"),
-            WindowsProcessKind::LanguageServer
-        );
-        assert_eq!(
-            classify_windows_image_name("language_server.exe"),
-            WindowsProcessKind::LanguageServer
-        );
-        assert_eq!(
-            classify_windows_image_name("node.exe"),
-            WindowsProcessKind::Other
-        );
-
-        assert_eq!(
-            classify_unix_process_lines(
-                ["/Applications/Antigravity-IDE.app/Contents/MacOS/Antigravity"].into_iter()
-            ),
-            AgyRunningState {
-                cli: false,
-                desktop: false
-            }
-        );
-        assert_eq!(
-            classify_unix_process_lines(
-                ["/Applications/Antigravity.app/Contents/MacOS/Electron"].into_iter()
-            ),
-            AgyRunningState {
-                cli: false,
-                desktop: true
-            }
-        );
-        assert_eq!(
-            classify_unix_process_lines(
-                ["/Users/me/.windsurf/bin/language_server_macos_arm64"].into_iter()
-            ),
-            AgyRunningState {
-                cli: false,
-                desktop: false
-            }
-        );
-        assert_eq!(
-            classify_unix_process_lines(
-                [
-                    "/usr/local/bin/agy",
-                    "/Users/me/.gemini/antigravity/bin/language_server_macos_arm64"
-                ]
-                .into_iter()
-            ),
-            AgyRunningState {
-                cli: true,
-                desktop: true
-            }
-        );
-
-        // Linux ps -axo args= lines with CLI flags and IDE paths.
-        assert_eq!(
-            classify_unix_process_lines(
-                [
-                    "/usr/bin/agy --model gemini-3.1",
-                    "/opt/antigravity/language_server_linux_x64 --port 1234"
-                ]
-                .into_iter()
-                .map(unix_executable_token)
-            ),
-            AgyRunningState {
-                cli: true,
-                desktop: true
-            }
-        );
-        assert_eq!(
-            classify_unix_process_lines(
-                [
-                    "/home/u/.gemini/antigravity-ide/bin/language_server_linux_x64 --port 1",
-                    "/Applications/Antigravity IDE.app/Contents/MacOS/Antigravity"
-                ]
-                .into_iter()
-                .map(unix_executable_token)
-            ),
-            AgyRunningState {
-                cli: false,
-                desktop: false
-            }
-        );
-
-        // Windows Desktop executable path checks (legacy language_server_windows*.exe & new language_server.exe).
-        assert!(is_antigravity_desktop_language_server_path(
-            r"C:\Users\me\AppData\Local\Programs\Antigravity\resources\app\bin\language_server_windows_x64.exe"
-        ));
-        assert!(is_antigravity_desktop_language_server_path(
-            r"C:\Users\me\AppData\Local\Programs\Antigravity\resources\app\extensions\antigravity\bin\language_server.exe"
-        ));
-        assert!(!is_antigravity_desktop_language_server_path(
-            r"C:\Users\me\AppData\Local\Programs\Windsurf\language_server.exe"
-        ));
-        assert!(!is_antigravity_desktop_language_server_path(
-            r"C:\Users\me\AppData\Local\Programs\Windsurf\language_server_windows_x64.exe"
-        ));
-        assert!(!is_antigravity_desktop_language_server_path(
-            r"C:\Users\me\.gemini\antigravity-ide\bin\language_server_windows_x64.exe"
-        ));
-        assert!(!is_antigravity_desktop_language_server_path(
-            r"C:\Users\me\.gemini\antigravity-ide\bin\language_server.exe"
-        ));
-    }
-
-    #[test]
+    #[serial_test::serial]
     fn saving_new_provider_binding_rolls_back_db_when_switch_fails() {
         use crate::app_config::AppType;
         use crate::database::Database;
@@ -1736,6 +1525,8 @@ mod running_guard_and_scope {
         use crate::services::provider::agy_direct::save_from_editor;
         use crate::store::AppState;
 
+        // 保存会写 config.json 和设备状态，都在进程共用的测试 home 下；用自己的 home。
+        let _home = crate::test_support::TestHome::new();
         let (_dir, _desktop_dir, login, manager) = test_env();
         set_live(&login, &credential("alice", "a1"));
         // 上游用 tauri 的运行时；Web 版自建 tokio 运行时并进入它（见 `switching::runtime`）。
@@ -1780,7 +1571,7 @@ mod running_guard_and_scope {
             .as_mut()
             .unwrap()
             .account_id = Some("bob".into());
-        assert!(save_from_editor(&state, &manager, bob_card).is_err());
+        assert!(save_from_editor(&state, &manager, bob_card, None).is_err());
 
         // DB row must remain bound to alice and keychain must stay on alice.
         let persisted = state

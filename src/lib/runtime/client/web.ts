@@ -1761,6 +1761,20 @@ export async function saveWebGrokEditor(payload: unknown) {
     payload,
   );
 }
+export async function getWebAgyEditorView(payload: unknown) {
+  return requestWithBody<import("@/lib/api/providers").ProviderEditorView>(
+    "/api/providers/agy/editor/view",
+    "POST",
+    payload,
+  );
+}
+export async function saveWebAgyEditor(payload: unknown) {
+  return requestWithBody<boolean>(
+    "/api/providers/agy/editor/save",
+    "POST",
+    payload,
+  );
+}
 export async function getWebGeminiEditorView(payload: unknown) {
   return requestWithBody<import("@/lib/api/providers").ProviderEditorView>(
     "/api/providers/gemini/editor/view",

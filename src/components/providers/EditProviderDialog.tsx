@@ -88,7 +88,8 @@ export function EditProviderDialog({
       (appId === "claude" ||
         appId === "codex" ||
         appId === "gemini" ||
-        appId === "grokbuild") &&
+        appId === "grokbuild" ||
+        appId === "agy") &&
       !!provider,
     provider?.settingsConfig ?? {},
     provider?.id ?? "",
@@ -98,14 +99,17 @@ export function EditProviderDialog({
         ? "grokbuild"
         : appId === "gemini"
           ? "gemini"
-          : "claude",
+          : appId === "agy"
+            ? "agy"
+            : "claude",
     provider?.category,
   );
   const editorReady =
     (appId !== "claude" &&
       appId !== "codex" &&
       appId !== "gemini" &&
-      appId !== "grokbuild") ||
+      appId !== "grokbuild" &&
+      appId !== "agy") ||
     !!providerEditor.view;
   // 表单里「添加或管理账号」打开的授权中心（盖在表单上，关掉回到表单）
   const [authSettingsTarget, setAuthSettingsTarget] =
@@ -143,7 +147,8 @@ export function EditProviderDialog({
         appId === "claude" ||
         appId === "codex" ||
         appId === "gemini" ||
-        appId === "grokbuild"
+        appId === "grokbuild" ||
+        appId === "agy"
       )
         return;
 
@@ -245,7 +250,8 @@ export function EditProviderDialog({
       (appId === "claude" ||
         appId === "codex" ||
         appId === "gemini" ||
-        appId === "grokbuild") &&
+        appId === "grokbuild" ||
+        appId === "agy") &&
       providerEditor.view
     )
       return providerEditor.view.settings;
@@ -307,7 +313,8 @@ export function EditProviderDialog({
         (appId === "claude" ||
           appId === "codex" ||
           appId === "gemini" ||
-          appId === "grokbuild") &&
+          appId === "grokbuild" ||
+          appId === "agy") &&
         !providerEditor.view
       )
         return;
@@ -316,7 +323,8 @@ export function EditProviderDialog({
           ...((appId === "claude" ||
             appId === "codex" ||
             appId === "gemini" ||
-            appId === "grokbuild") &&
+            appId === "grokbuild" ||
+            appId === "agy") &&
           providerEditor.view
             ? {
                 editorSave: {

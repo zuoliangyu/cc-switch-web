@@ -312,6 +312,15 @@ export function useProviderActions(
               closeButton: true,
             },
           );
+        } else if (activeApp === "agy") {
+          // CLI 每次启动都读 config.json；桌面版只在启动时读（上游 28a4dfc4）
+          toast.success(
+            t("notifications.agyRestartRequired", {
+              defaultValue:
+                "切换成功。新开的 agy 立即生效，Antigravity 桌面版重启后生效",
+            }),
+            { closeButton: true, ...splitExtras },
+          );
         } else {
           // 普通供应商：显示切换成功
           // 共存式应用走到这里是「添加」，显示“已添加到配置”；

@@ -96,6 +96,21 @@ export const handlers = [
     else updateProvider("grokbuild", provider);
     return success(true);
   }),
+  http.post(`${RUNTIME_ENDPOINT}/get_agy_editor_view`, async ({ request }) => {
+    const { settings } = await withJson<{ settings: Record<string, unknown> }>(
+      request,
+    );
+    return success({ settings: { liveConfig: {}, ...settings }, inactive: [] });
+  }),
+  http.post(`${RUNTIME_ENDPOINT}/save_agy_editor`, async ({ request }) => {
+    const { provider, add } = await withJson<{
+      provider: Provider;
+      add: boolean;
+    }>(request);
+    if (add) addProvider("agy", provider);
+    else updateProvider("agy", provider);
+    return success(true);
+  }),
   http.post(
     `${RUNTIME_ENDPOINT}/get_gemini_editor_view`,
     async ({ request }) => {

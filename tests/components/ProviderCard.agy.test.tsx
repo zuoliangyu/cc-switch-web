@@ -65,21 +65,31 @@ const relay: Provider = {
   },
 };
 
-describe("ProviderCard Antigravity model", () => {
-  it("shows the configured model instead of the endpoint", () => {
-    renderCard(relay);
-    expect(screen.getByText("Gemini 3.1 Pro (High)")).toBeInTheDocument();
-    expect(
-      screen.queryByText("https://relay.example.com"),
-    ).not.toBeInTheDocument();
+describe("ProviderCard Antigravity subtitle", () => {
+  it("shows the endpoint on key cards like Claude Code / Codex, not the gateway models", () => {
+    renderCard({
+      ...relay,
+      settingsConfig: {
+        ...relay.settingsConfig,
+        gateway: {
+          models: ["gemini-3.6-pro", "gemini-3.8-flash"],
+          defaultModel: "gemini-3.8-flash",
+        },
+      },
+    });
+    expect(screen.getByText("https://relay.example.com")).toBeInTheDocument();
+    expect(screen.queryByText("gemini-3.8-flash +1")).not.toBeInTheDocument();
+    expect(screen.queryByText("Gemini 3.1 Pro (High)")).not.toBeInTheDocument();
   });
 
-  it("falls back to GEMINI_MODEL and leaves other apps alone", () => {
+  it("does not show the legacy display-name model", () => {
     renderCard({
       ...relay,
       settingsConfig: { env: { GEMINI_MODEL: "Gemini 3.8 Flash (Low)" } },
     });
-    expect(screen.getByText("Gemini 3.8 Flash (Low)")).toBeInTheDocument();
+    expect(
+      screen.queryByText("Gemini 3.8 Flash (Low)"),
+    ).not.toBeInTheDocument();
   });
 
   it("keeps showing the endpoint for Gemini CLI cards", () => {

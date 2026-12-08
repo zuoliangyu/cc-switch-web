@@ -251,14 +251,34 @@
         "account": "Account",
         "accountFollow": "Follow agy's current sign-in",
         "accountMissing": "An account not on this computer",
-        "accountHelp": "Quit running Antigravity Desktop and agy CLI before saving a new bound account. Reopen Antigravity afterwards to use it. Add accounts in Auth Center.",
-        "configJson": "Model configuration (CC Switch format)",
-        "configJsonHint": "Only model settings are supported here. Change other Antigravity options in agy; manage MCP in the MCP panel.",
-        "endpointHelp": "Leave empty for Google's default API. Third-party endpoints must support the Gemini API and agy's built-in Gemini models.",
+        "accountHelp": "Saving a new account binding switches the sign-in for new agy sessions on the server. Opening a terminal from this card also switches to its bound account. Add accounts in the Auth Center.",
+        "configJson": "Config file (config.json)",
+        "configJsonHint": "Both the agy CLI and the Antigravity desktop app (on the machine running CC Switch) read this file; the desktop app reads it only at startup, so restart it after saving. MCP servers are managed in the MCP panel.",
+        "configJsonInvalid": "config.json must be a JSON object",
+        "endpointHelp": "Leave empty to use Google's default API. Enter the domain or path prefix only; agy appends /v1beta or /v1 itself.",
         "modelHelp": "Use the display name from the model list (Fetch Models). Applies to that session only.",
-        "keyFieldsHint": "The model, key and endpoint are only used by \"Open Terminal\" and are never written to Antigravity's own settings.",
-        "envFile": "Launcher environment variables",
-        "envFileHint": "When agy is started from the card's \"Open Terminal\", CC Switch passes the API key and endpoint to that one agy process only and never writes them to a file. Other environment variables are not applied."
+        "keyFieldsHint": "Below is ~/.gemini/config/config.json as it will look after switching to this card. gateway, models and caCertPath switch with the card and come from the options above; edits to them here are not saved. Everything else (plugins, user settings, …) is agy's global configuration and applies to every card once saved.",
+        "protocol": "Protocol",
+        "protocolGenai": "Gemini native (genai)",
+        "protocolOpenai": "OpenAI-compatible (Chat Completions)",
+        "protocolHelp": "The format agy uses to call this endpoint. Choose genai for Google's API and Gemini relays; choose OpenAI-compatible for relays that only support /v1/chat/completions.",
+        "models": "Model IDs",
+        "modelsHelp": "agy's model picker shows only these models; the first row is the default. Leave it empty and agy fetches the model list from this endpoint.",
+        "modelsEmpty": "No models: agy fetches the model list from this endpoint.",
+        "defaultModel": "Default",
+        "setDefaultModel": "Make default",
+        "modelOptions": "More options",
+        "displayName": "Display name",
+        "contextWindow": "Context window",
+        "maxOutputTokens": "Max output",
+        "limitsHelp": "agy only knows the context window of Gemini, GPT and Claude models. Other models (such as DeepSeek, Kimi or Qwen) need a context window, or every agy turn fails; with a context window alone they get 4096 output tokens. Set the context window together with the output limit, at least twice as large. Picking a model from the list fills these from models.dev.",
+        "limitInvalid": "The context window and output limit must be positive integers",
+        "outputNeedsContext": "Set the context window too; agy fails with an output limit alone",
+        "contextTooSmall": "The context window must be at least twice the output limit, or every agy turn fails",
+        "contextRequired": "agy doesn't recognize this model: set a context window, or every agy turn fails",
+        "modelIssue": "Model {{model}}: {{reason}}",
+        "caCertPath": "CA certificate (optional)",
+        "caCertPathHelp": "If the endpoint uses a self-signed or internal certificate, enter the path to its PEM file on the server."
       }
     },
     "openTerminalDialog": {
@@ -266,7 +286,6 @@
       "description": "A terminal opens in the folder you pick and starts {{app}} with \"{{name}}\"'s settings. Usually you'd pick your project folder.",
       "isolationTitle": "This terminal is isolated",
       "isolationBody": "It stays on \"{{name}}\": switching providers in CC Switch later won't affect it, and it won't change the provider CC Switch is currently using.",
-      "isolationBodyAgy": "The key and endpoint of \"{{name}}\" go only to agy in this terminal and are never written to a file; running agy directly in another terminal still uses your Google sign-in.",
       "isolationBodyCopilot": "copilot in this terminal starts with --model set to the first model of \"{{name}}\", for this session only. The endpoint and key come from Copilot's providers.json, so other terminals can pick it with /model too.",
       "dirLabel": "Folder",
       "dirPlaceholder": "e.g. /home/me/project or D:\\work\\project",
@@ -294,6 +313,7 @@
     "formSubtitleStack": "{{app}} (Aggregation mode)"
   },
   "notifications": {
+    "agyRestartRequired": "Switched. New agy sessions use it right away; restart the Antigravity desktop app for it to take effect there",
     "providerAdded": "Provider added",
     "officialProviderExists": "This official provider already exists — no need to add it again",
     "switchSuccess": "Switch successful!",
@@ -4565,9 +4585,7 @@
   "agy": {
     "official": {
       "switched": "Switched to \"{{name}}\". If Antigravity is running, restart it for the change to take effect.",
-      "switchFailed": "Couldn't switch the Antigravity account",
-      "accountMissing": "The bound Antigravity account is not on this computer. Add it in Auth Center or edit this card to choose another.",
-      "accountMissingChip": "Account missing"
+      "switchFailed": "Couldn't switch the Antigravity account"
     }
   },
   "authCenter": {

@@ -27,6 +27,12 @@ import {
   formatRequestOverrideObject,
 } from "@/lib/requestOverrides";
 import { providersApi, type AppId, type AuthCenterTarget } from "@/lib/api";
+import { AgyConfigEditor } from "./AgyConfigEditor";
+import {
+  AGY_LIVE_CONFIG_KEY,
+  parseAgyLiveConfig,
+  useAgyLiveConfig,
+} from "./hooks/useAgyLiveConfig";
 import type {
   ProviderCategory,
   ProviderMeta,
@@ -117,6 +123,14 @@ import { usesGeminiStyleForm } from "@/config/appConfig";
 import { KimiProviderForm } from "./KimiProviderForm";
 import { QoderProviderForm } from "./QoderProviderForm";
 import { CopilotProviderForm } from "./CopilotProviderForm";
+import {
+  AGY_MODEL_ISSUE_KEYS,
+  AgyGatewayFields,
+  agyGatewayFromSettings,
+  agyGatewayIssue,
+  agyGatewayToSettings,
+  type AgyGatewayDraft,
+} from "./AgyGatewayFields";
 import { WorkBuddyProviderForm } from "./WorkBuddyProviderForm";
 import { CodebuddyProviderForm } from "./CodebuddyProviderForm";
 import { OmoFormFields } from "./OmoFormFields";
@@ -739,6 +753,10 @@ function ProviderFormFull({
   const [selectedClaudeAccountId, setSelectedClaudeAccountId] = useState<
     string | null
   >(() => resolveManagedAccountId(initialData?.meta, "claude_official"));
+  // Antigravity 第三方卡的网关选项（行的 `gateway` 对象：协议、模型 ID、CA 证书）
+  const [agyGateway, setAgyGateway] = useState<AgyGatewayDraft>(() =>
+    agyGatewayFromSettings(initialData?.settingsConfig),
+  );
   // Antigravity 官方卡绑定的授权中心账号；null = 跟着 agy 当前的登录
   const [selectedAgyAccountId, setSelectedAgyAccountId] = useState<
     string | null
@@ -1026,6 +1044,34 @@ function ProviderFormFull({
     // agy 只认 settings.json 里的 model.name（显示名），模型字段读写那里
     preferConfigModel: appId === "agy",
   });
+
+  // Antigravity：表单现在的行（不含编辑器投影），用来重新投影底部的 config.json
+  const agyDraftRow = useMemo(() => {
+    if (appId !== "agy") return null;
+    try {
+      const row: Record<string, unknown> = {
+        env: envStringToObj(geminiEnv),
+        config: geminiConfig.trim() ? JSON.parse(geminiConfig) : {},
+      };
+      const gateway =
+        category !== "official" ? agyGatewayToSettings(agyGateway) : undefined;
+      if (gateway) row.gateway = gateway;
+      return row;
+    } catch {
+      return null;
+    }
+  }, [appId, envStringToObj, geminiEnv, geminiConfig, category, agyGateway]);
+  // 编辑时初始是编辑器视图投影好的行；新增时是对话框按空行投影的 live（providerLiveBase）
+  const [agyLiveConfig, setAgyLiveConfig] = useAgyLiveConfig({
+    enabled: appId === "agy",
+    initialSettings: initialData?.settingsConfig ?? providerLiveBase,
+    draftRow: agyDraftRow,
+    category,
+  });
+  const agyLiveConfigError =
+    agyLiveConfig.trim() && !parseAgyLiveConfig(agyLiveConfig)
+      ? t("provider.form.agy.configJsonInvalid")
+      : "";
 
   const updateGeminiEnvField = useCallback(
     (
@@ -1357,6 +1403,26 @@ function ProviderFormFull({
       toast.error(
         t("providerForm.localProxyRequestOverridesInvalid", {
           error: overridesResult.error,
+        }),
+      );
+      return;
+    }
+
+    if (agyLiveConfigError) {
+      toast.error(agyLiveConfigError);
+      return;
+    }
+
+    // agy 收到不合要求的上下文 / 输出上限时每次对话都报错，保存前拦下
+    const agyIssue =
+      appId === "agy" && category !== "official"
+        ? agyGatewayIssue(agyGateway)
+        : null;
+    if (agyIssue) {
+      toast.error(
+        t("provider.form.agy.modelIssue", {
+          model: agyIssue.model,
+          reason: t(AGY_MODEL_ISSUE_KEYS[agyIssue.issue]),
         }),
       );
       return;
@@ -1733,10 +1799,20 @@ function ProviderFormFull({
       try {
         const envObj = envStringToObj(geminiEnv);
         const configObj = geminiConfig.trim() ? JSON.parse(geminiConfig) : {};
-        const combined = {
+        const combined: Record<string, unknown> = {
           env: envObj,
           config: configObj,
         };
+        // 官方卡没有网关：网关和 Google 登录互斥，不给它留选项
+        const gateway =
+          appId === "agy" && category !== "official"
+            ? agyGatewayToSettings(agyGateway)
+            : undefined;
+        if (gateway) combined.gateway = gateway;
+        // 编辑器显示的 config.json：后端拆出用户改过的全局设置，存行前去掉
+        const liveConfig =
+          appId === "agy" ? parseAgyLiveConfig(agyLiveConfig) : null;
+        if (liveConfig) combined[AGY_LIVE_CONFIG_KEY] = liveConfig;
         settingsConfig = JSON.stringify(combined);
       } catch (err) {
         settingsConfig = values.settingsConfig.trim();
@@ -2117,6 +2193,7 @@ function ProviderFormFull({
       if (usesGeminiStyleForm(appId)) {
         const base = overlayGeminiProviderFields(providerLiveBase ?? {}, {});
         resetGeminiConfig(base.env, base.config);
+        setAgyGateway(agyGatewayFromSettings(undefined));
       }
       if (appId === "opencode") {
         opencodeForm.resetOpencodeState();
@@ -2187,6 +2264,7 @@ function ProviderFormFull({
         preset.settingsConfig,
       );
       resetGeminiConfig(merged.env, merged.config);
+      setAgyGateway(agyGatewayFromSettings(preset.settingsConfig));
 
       form.reset({
         name: preset.nameKey ? t(preset.nameKey) : preset.name,
@@ -2826,7 +2904,8 @@ function ProviderFormFull({
               onCustomEndpointsChange={setDraftCustomEndpoints}
               autoSelect={endpointAutoSelect}
               onAutoSelectChange={setEndpointAutoSelect}
-              shouldShowModelField={true}
+              // Antigravity 第三方卡的模型在网关选项里填模型 ID；这里的是官方卡的显示名
+              shouldShowModelField={appId !== "agy" || category === "official"}
               model={geminiModel}
               onModelChange={handleGeminiModelChange}
               speedTestEndpoints={speedTestEndpoints}
@@ -2839,6 +2918,15 @@ function ProviderFormFull({
               id="gemini-billing-multiplier"
               value={billingMultiplier}
               onChange={setBillingMultiplier}
+            />
+          )}
+
+          {appId === "agy" && category !== "official" && (
+            <AgyGatewayFields
+              value={agyGateway}
+              onChange={setAgyGateway}
+              apiKey={geminiApiKey}
+              baseUrl={geminiBaseUrl}
             />
           )}
 
@@ -2988,10 +3076,17 @@ function ProviderFormFull({
               />
               {settingsConfigErrorField}
             </>
+          ) : appId === "agy" ? (
+            agyLiveConfig.trim() ? (
+              <AgyConfigEditor
+                value={agyLiveConfig}
+                onChange={setAgyLiveConfig}
+                error={agyLiveConfigError}
+              />
+            ) : null
           ) : usesGeminiStyleForm(appId) ? (
             <>
               <GeminiConfigEditor
-                isAgy={appId === "agy"}
                 keyFieldMode
                 envValue={geminiEnv}
                 configValue={geminiConfig}

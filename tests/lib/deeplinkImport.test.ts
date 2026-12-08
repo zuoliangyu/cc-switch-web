@@ -736,6 +736,17 @@ describe("导入时的生效开关", () => {
     expect(providersApiMock.switch).toHaveBeenCalledTimes(1);
   });
 
+  it("Antigravity 和别的切换式应用一样，打开开关时切换（上游 292e9481）", async () => {
+    const request = parseDeepLinkUrl(providerLink("agy"));
+    await importFromDeepLink({ ...request, enabled: true });
+    expect(providersApiMock.add).toHaveBeenCalledTimes(1);
+    expect(providersApiMock.switch).toHaveBeenCalledTimes(1);
+    vi.clearAllMocks();
+    await importFromDeepLink({ ...request, enabled: false });
+    expect(providersApiMock.addWithoutSwitching).toHaveBeenCalledTimes(1);
+    expect(providersApiMock.switch).not.toHaveBeenCalled();
+  });
+
   it("累加式应用按开关决定写不写进配置，旧链接没写时照旧写进去", async () => {
     const request = parseDeepLinkUrl(providerLink("pi"));
     await importFromDeepLink({ ...request, enabled: false });

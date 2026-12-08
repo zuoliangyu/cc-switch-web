@@ -40,7 +40,6 @@ import {
 } from "@/components/providers/DshAccount";
 import {
   buildAdditiveSections,
-  buildLaunchSections,
   buildSwitchSections,
   type CardPresentation,
   type ProviderSection,
@@ -58,7 +57,6 @@ import { isHermesReadOnlyProvider } from "@/config/hermesProviderMeta";
 import { invalidatePiProviderCaches, usePiCurrentState } from "@/lib/query/pi";
 import { isWorkBuddyOfficial } from "@/components/providers/workbuddyOfficial";
 import { useWorkBuddyOfficial } from "@/components/providers/useWorkBuddyOfficial";
-import { useAgyOfficial } from "@/components/providers/useAgyOfficial";
 import { useCodebuddyOfficialCards } from "@/lib/query/codebuddy";
 import { useQoderOfficialCards } from "@/lib/query/qoder";
 
@@ -178,7 +176,6 @@ export function ProviderList({
     );
   const { state: codebuddyAccounts, switchAccount: switchCodebuddyAccount } =
     useCodebuddyOfficialCards(hasCodebuddyOfficial);
-  const agyAccounts = useAgyOfficial(appId === "agy", providers);
   // Qoder 官方账号卡：绑定的号是不是 Qoder 现在登着的号（决定「已添加 / 可添加」）、卡片上的「添加」
   const hasQoderOfficial =
     appId === "qoder" &&
@@ -437,12 +434,32 @@ export function ProviderList({
       });
     }
     if (appId === "agy") {
-      return buildLaunchSections({
+      // Antigravity 只有直连：经 config.json 的 Enterprise Gateway 块切换，没有路由和聚合
+      const none = () => undefined;
+      return buildSwitchSections({
         app: appId,
         t,
         providers: filteredProviders,
-        openTerminal: (provider) => onOpenTerminal?.(provider),
-        accounts: agyAccounts,
+        active: "direct",
+        view: "direct",
+        directId: currentProviderId || null,
+        routeId: null,
+        failoverOn: false,
+        queue: [],
+        stackMembers: new Map(),
+        routingReason: () => "",
+        serviceRunning: false,
+        actions: {
+          switchDirect: onSwitch,
+          needsRouteDialog: onSwitch,
+          exitAndUse: onSwitch,
+          routeTo: none,
+          queueAdd: none,
+          queueRemove: none,
+          stackAdd: none,
+          stackRemove: none,
+          stackSetDefault: none,
+        },
       });
     }
     const defaultPrimary =
@@ -541,7 +558,6 @@ export function ProviderList({
     switchWorkBuddyAccount,
     codebuddyAccounts,
     switchCodebuddyAccount,
-    agyAccounts,
     qoderAccounts,
     switchQoderAccount,
   ]);
@@ -667,10 +683,10 @@ export function ProviderList({
   }
 
   // 「当前」只用来决定官方订阅 / OAuth 额度自动刷新：Pi 没有当前项，OMO / Hermes 各看自己的当前项；
-  // Antigravity 没有「启用」，每张卡都随时能打开，额度一律照常显示；Copilot CLI 只有官方卡有额度，同理
+  // Copilot CLI 没有「启用」，只有官方卡有额度，额度一律照常显示
   const isCurrentFor = (provider: Provider) => {
     if (appId === "pi" || appId === "omp") return false;
-    if (appId === "agy" || appId === "copilot") return true;
+    if (appId === "copilot") return true;
     if (provider.category === "omo") return provider.id === currentOmoId;
     if (provider.category === "omo-slim")
       return provider.id === currentOmoSlimId;
@@ -690,13 +706,9 @@ export function ProviderList({
       onDuplicate={onDuplicate}
       onConfigureUsage={onConfigureUsage ?? (() => undefined)}
       onOpenWebsite={onOpenWebsite}
-      // 卡片主操作已经是「打开终端」时不再重复放一个终端图标按钮
+      // Copilot CLI 官方卡的「打开终端」已经是主按钮，「更多」菜单里不再重复
       onOpenTerminal={
-        (appId === "agy" &&
-          presentation.buttons.some(
-            (button) => button.key === "openTerminal",
-          )) ||
-        (appId === "copilot" && isOfficialAccount(appId, provider))
+        appId === "copilot" && isOfficialAccount(appId, provider)
           ? undefined
           : onOpenTerminal
       }

@@ -69,7 +69,8 @@ export function AddProviderDialog({
       (appId === "claude" ||
         appId === "codex" ||
         appId === "gemini" ||
-        appId === "grokbuild"),
+        appId === "grokbuild" ||
+        appId === "agy"),
     {},
     "add",
     appId === "codex"
@@ -78,13 +79,16 @@ export function AddProviderDialog({
         ? "grokbuild"
         : appId === "gemini"
           ? "gemini"
-          : "claude",
+          : appId === "agy"
+            ? "agy"
+            : "claude",
   );
   const editorReady =
     (appId !== "claude" &&
       appId !== "codex" &&
       appId !== "gemini" &&
-      appId !== "grokbuild") ||
+      appId !== "grokbuild" &&
+      appId !== "agy") ||
     !!providerEditor.view;
   // 累加模式应用、Pi、Grok Build 与 Claude Desktop 不支持统一供应商投影。
   const showUniversal =
@@ -359,7 +363,8 @@ export function AddProviderDialog({
         appId === "claude" ||
         appId === "codex" ||
         appId === "gemini" ||
-        appId === "grokbuild"
+        appId === "grokbuild" ||
+        appId === "agy"
       ) {
         if (!providerEditor.view) return;
         providerData.editorSave = {

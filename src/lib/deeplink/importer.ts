@@ -513,7 +513,7 @@ const buildProviderSettings = (
         },
       };
     case "agy":
-      // agy 只认 settings.json 里的 model.name（显示名），Key 和地址只经打开的终端传入
+      // Key 和地址投影成 config.json 的网关；模型名沿用旧行形状（官方卡的显示名）
       return {
         env: {
           GEMINI_API_KEY: request.apiKey ?? "",
@@ -735,11 +735,11 @@ const importProvider = async (
   // 写进应用的配置文件；旧链接没写时照旧写进去。切换式应用开关关闭时只存进列表：`add` 在
   // 还没有当前供应商时会让这家直接生效，所以走不写客户端配置的路径。
   const additive = isAdditiveLinkApp(app);
-  // Antigravity 没有「启用」（卡片只用来打开终端），只导入；Copilot CLI 的自带模型卡是累加式，
-  // 开关决定要不要马上写进 providers.json
-  const activate =
-    app !== "agy" &&
-    (additive ? (request.enabled ?? true) : (request.enabled ?? false));
+  // Antigravity 是切换式（经 config.json 的网关切换，上游 37ddb153 / 292e9481），和别的切换式
+  // 应用一样按开关切换；Copilot CLI 的自带模型卡是累加式，开关决定要不要马上写进 providers.json
+  const activate = additive
+    ? (request.enabled ?? true)
+    : (request.enabled ?? false);
 
   if (additive) {
     await providersApi.add(provider, app, activate);

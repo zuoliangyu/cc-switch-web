@@ -4525,6 +4525,53 @@ async fn save_grok_editor(
     .await
 }
 
+/// Antigravity 编辑器：底部显示切到这张卡之后的 `~/.gemini/config/config.json`（上游 840b3b25）。
+async fn agy_editor_view(
+    State(state): State<WebApiState>,
+    Json(payload): Json<GeminiEditorViewRequest>,
+) -> Result<Json<crate::services::provider::claude_editor::EditorView>, ApiError> {
+    let category = if let Some(id) = payload.provider_id.as_deref() {
+        let row = state
+            .app_state
+            .db
+            .get_provider_by_id(id, &AppType::Agy)
+            .map_err(|e| ApiError::internal(e.to_string()))?;
+        if row
+            .as_ref()
+            .is_some_and(crate::services::provider::agy_direct::is_official)
+        {
+            Some("official".to_string())
+        } else {
+            payload.category
+        }
+    } else {
+        payload.category
+    };
+    blocking_json(move || {
+        crate::services::provider::ProviderService::agy_editor_view(
+            state.app_state.as_ref(),
+            &payload.settings,
+            category.as_deref(),
+        )
+    })
+    .await
+}
+
+async fn save_agy_editor(
+    State(state): State<WebApiState>,
+    Json(payload): Json<ClaudeEditorSaveRequest>,
+) -> Result<Json<bool>, ApiError> {
+    blocking_json(move || {
+        crate::services::provider::ProviderService::save_agy(
+            state.app_state.as_ref(),
+            payload.provider,
+            Some(payload.editor),
+            payload.add,
+        )
+    })
+    .await
+}
+
 async fn claude_editor_view(
     State(state): State<WebApiState>,
     Json(settings): Json<serde_json::Value>,
@@ -5939,6 +5986,8 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
             "/api/providers/grokbuild/editor/save",
             post(save_grok_editor),
         )
+        .route("/api/providers/agy/editor/view", post(agy_editor_view))
+        .route("/api/providers/agy/editor/save", post(save_agy_editor))
         .route(
             "/api/providers/gemini/editor/view",
             post(gemini_editor_view),

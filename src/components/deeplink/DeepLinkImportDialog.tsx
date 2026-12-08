@@ -40,10 +40,7 @@ import {
   linkCodingPlanProvider,
   usageWillBeEnabled,
 } from "@/lib/deeplink/importer";
-import {
-  isAdditiveLinkApp,
-  isLaunchOnlyLinkApp,
-} from "@/lib/deeplink/linkRules";
+import { isAdditiveLinkApp } from "@/lib/deeplink/linkRules";
 import type {
   DeepLinkApiFormat,
   DeepLinkImportRequest,
@@ -69,10 +66,6 @@ const API_FORMAT_LABELS: Record<DeepLinkApiFormat, string> = {
  * 一直是写进去的，初始值保持打开；切换式应用和提示词默认关闭。
  */
 const initialActivation = (request: DeepLinkImportRequest): boolean => {
-  // Antigravity 的卡没有「启用」，只导入（导入时同样忽略 enabled）
-  if (request.resource === "provider" && isLaunchOnlyLinkApp(request.app)) {
-    return false;
-  }
   if (request.resource === "provider" && isAdditiveLinkApp(request.app)) {
     return request.enabled ?? true;
   }
@@ -873,23 +866,20 @@ export function DeepLinkImportDialog() {
                     导入后是否立即生效由用户决定，链接里的 enabled 只是初始值。切换式应用打开后
                     会立即切到这家，客户端流量随之改走链接里的地址，所以打开时要给出提示。
                   */}
-                  {/* Antigravity 的卡没有「启用」，只导入，不给这个开关 */}
-                  {!isLaunchOnlyLinkApp(request.app) && (
-                    <ActivationSwitch
-                      id="deeplink-activate-after-import"
-                      label={
-                        additiveApp && request.app
-                          ? request.app === "pi"
-                            ? t("deeplink.enableInPiAfterImport")
-                            : t("deeplink.addToAppAfterImport", {
-                                app: getAppLabel(request.app),
-                              })
-                          : t("deeplink.switchAfterImport")
-                      }
-                      checked={activateAfterImport}
-                      onCheckedChange={setActivateAfterImport}
-                    />
-                  )}
+                  <ActivationSwitch
+                    id="deeplink-activate-after-import"
+                    label={
+                      additiveApp && request.app
+                        ? request.app === "pi"
+                          ? t("deeplink.enableInPiAfterImport")
+                          : t("deeplink.addToAppAfterImport", {
+                              app: getAppLabel(request.app),
+                            })
+                        : t("deeplink.switchAfterImport")
+                    }
+                    checked={activateAfterImport}
+                    onCheckedChange={setActivateAfterImport}
+                  />
                   {activateAfterImport && !additiveApp && (
                     <div className="rounded-lg border border-yellow-500/30 bg-yellow-500/10 p-3 text-sm text-yellow-700 dark:text-yellow-300">
                       {t("deeplink.providerEnabledWarning")}

@@ -669,6 +669,12 @@ pub(crate) fn write_live_with_login(
     if matches!(app_type, AppType::ClaudeDesktop) {
         return crate::claude_desktop_config::apply_provider(db, provider);
     }
+    if *app_type == AppType::Agy {
+        // Antigravity 同理：只替换 config.json 的网关块，不换登录（上游 37ddb153）。
+        crate::mode::operation::settle(db, "agy")?;
+        super::agy_direct::reapply(db, Some(provider), provider)?;
+        return Ok(());
+    }
     let mut effective_provider = provider.clone();
     effective_provider.settings_config =
         build_effective_settings_with_common_config(db, app_type, provider)?;
@@ -1254,16 +1260,15 @@ pub fn sync_current_to_live(state: &AppState) -> Result<(), AppError> {
     // Sync providers based on mode
     for app_type in AppType::all() {
         // MiniMax Code / Kimi Code 的原生配置由各自维护，不做全量回写（上游 06082e18、e4873bc8）；
-        // Antigravity 的卡只作用于它打开的终端，全量同步不写真实 settings.json；
         // Oh My Pi 的 models.yml 只经它自己的供应商服务改动（上游同样跳过）；
         // GitHub Copilot CLI 的自带模型卡只经「添加 / 编辑」写进 providers.json（文件里的条目归
         // Copilot，列表从文件读回），全量同步不重写它；官方卡只用来打开终端、从不写文件。
+        // Antigravity 是切换式：重投影当前卡到 config.json 的网关块（上游 37ddb153）。
         if matches!(
             app_type,
             AppType::Mcode
                 | AppType::Kimi
                 | AppType::Dsh
-                | AppType::Agy
                 | AppType::Omp
                 | AppType::Copilot
                 | AppType::Qoder
@@ -1585,9 +1590,13 @@ pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool
         settings_config,
         None,
     );
-    // agy、Copilot CLI 的 Key 只在进程环境里，从不落盘：从 live 导入的一定是客户端自己的登录。
+    // Copilot CLI 的 Key 只在进程环境里，从不落盘：从 live 导入的一定是客户端自己的登录。
+    // agy：config.json 里有网关（带 Key）的导入成第三方卡，否则是 agy 自己的登录。
     provider.category = Some(
-        if matches!(app_type, AppType::Agy | AppType::Copilot) {
+        if matches!(app_type, AppType::Copilot)
+            || (matches!(app_type, AppType::Agy)
+                && !crate::agy_config::has_gateway_key(&provider.settings_config))
+        {
             "official"
         } else {
             "custom"

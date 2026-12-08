@@ -30,6 +30,8 @@ import {
   saveWebCodexEditor,
   getWebGrokEditorView,
   saveWebGrokEditor,
+  getWebAgyEditorView,
+  saveWebAgyEditor,
   saveWebGeminiEditor,
   saveWebClaudeEditor,
   extractWebCommonConfigSnippet,
@@ -525,6 +527,10 @@ export async function invoke<T>(
       return (await getWebGrokEditorView(args)) as T;
     case "save_grok_editor":
       return (await saveWebGrokEditor(args)) as T;
+    case "get_agy_editor_view":
+      return (await getWebAgyEditorView(args)) as T;
+    case "save_agy_editor":
+      return (await saveWebAgyEditor(args)) as T;
     case "get_gemini_editor_view":
       return (await getWebGeminiEditorView(args)) as T;
     case "save_gemini_editor":

@@ -10,7 +10,6 @@ import {
 import { agyAuthStatusQuery } from "@/lib/query/subscription";
 import CodebuddyAccountQuotaFooter from "@/components/CodebuddyAccountQuotaFooter";
 import { codebuddyRegion } from "@/components/providers/forms/CodebuddyLogin";
-import type { CardChip } from "./presentation";
 
 /*
  * 供应商卡片上各应用的托管账号行（上游 f29d0804）：每个应用的账号查询只在对应卡片上挂载，
@@ -24,70 +23,37 @@ const WARNING_TEXT = "text-amber-600 dark:text-amber-400";
 function useResolvedAgyAccount(boundAccountId: string | null) {
   // 与表单、打开终端共用 agyAuthStatusQuery（窗口重新聚焦时重读 agy 当前登录）
   const { data } = useQuery(agyAuthStatusQuery);
-  const activeAccountId = data?.default_account_id;
-  const targetAccountId = boundAccountId ?? activeAccountId;
+  const targetAccountId = boundAccountId ?? data?.default_account_id;
   const account = targetAccountId
     ? data?.accounts.find((item) => item.id === targetAccountId)
     : undefined;
-  return { account, activeAccountId };
-}
-
-/** Antigravity 官方卡标题旁的「agy 在用」徽标，仅在支持切号的 Antigravity 官方卡上挂载。 */
-export function AgyInUseChip({
-  boundAccountId,
-  renderChip,
-}: {
-  boundAccountId: string | null;
-  renderChip: (chip: CardChip) => ReactNode;
-}) {
-  const { t } = useTranslation();
-  const { account, activeAccountId } = useResolvedAgyAccount(boundAccountId);
-
-  if (!account || account.id !== activeAccountId) {
-    return null;
-  }
-
-  return renderChip({
-    key: "agy-login",
-    label: t("authCenter.inUseBy", { app: "agy" }),
-    tone: "success",
-  });
+  return { account };
 }
 
 /**
- * Antigravity 官方卡副标题：它用的号（绑定的号，没绑就是 agy 当前登录的号）+ 当前模型 + 套餐；
- * 没查到账号且没有模型时回落默认副标题。
+ * Antigravity 官方卡副标题（账号邮箱 + 套餐），和 Claude / Codex 的绑号卡一样；它用的号是
+ * 绑定的号，没绑就是 agy 当前登录的号；未查到账号时回落默认副标题（上游 82fc176f）。
  */
 export function AgyOfficialSubtitle({
   boundAccountId,
-  agyModel,
   planSuffix,
   fallback,
 }: {
   boundAccountId: string | null;
-  agyModel: string | null;
   planSuffix: ReactNode;
   fallback: ReactNode;
 }) {
   const { account } = useResolvedAgyAccount(boundAccountId);
 
-  if (!account && !agyModel) {
+  if (!account) {
     return fallback;
   }
 
   return (
     <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-      {account && (
-        <span className="min-w-0 truncate" title={account.login}>
-          {account.login}
-        </span>
-      )}
-      {account && agyModel && <span aria-hidden="true">·</span>}
-      {agyModel && (
-        <span className="min-w-0 truncate" title={agyModel}>
-          {agyModel}
-        </span>
-      )}
+      <span className="min-w-0 truncate" title={account.login}>
+        {account.login}
+      </span>
       {planSuffix}
     </div>
   );

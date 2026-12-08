@@ -6,7 +6,7 @@ export function useProviderEditorView(
   enabled: boolean,
   settings: Record<string, unknown>,
   identity: string,
-  appId: "claude" | "codex" | "gemini" | "grokbuild" = "claude",
+  appId: "claude" | "codex" | "gemini" | "grokbuild" | "agy" = "claude",
   category?: string,
 ) {
   const serialized = JSON.stringify(settings);
@@ -39,11 +39,18 @@ export function useProviderEditorView(
                 identity === "add" ? undefined : identity,
                 identity === "add" ? "official" : category,
               )
-            : providersApi.getGeminiEditorView(
-                JSON.parse(serialized),
-                identity === "add" ? undefined : identity,
-                category,
-              )
+            : appId === "agy"
+              ? // Antigravity：底部显示切到这张卡之后的 config.json（上游 840b3b25）
+                providersApi.getAgyEditorView(
+                  JSON.parse(serialized),
+                  identity === "add" ? undefined : identity,
+                  category,
+                )
+              : providersApi.getGeminiEditorView(
+                  JSON.parse(serialized),
+                  identity === "add" ? undefined : identity,
+                  category,
+                )
       ).then(
         (view) => {
           if (!cancelled) setState({ key, view });

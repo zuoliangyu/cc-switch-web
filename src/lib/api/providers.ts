@@ -68,6 +68,14 @@ export const providersApi = {
   ): Promise<ProviderEditorView> {
     return invoke("get_gemini_editor_view", { settings, providerId, category });
   },
+  /** Antigravity：投影后的 `~/.gemini/config/config.json` 放在 `settings.liveConfig` */
+  async getAgyEditorView(
+    settings: Record<string, unknown>,
+    providerId?: string,
+    category?: string,
+  ): Promise<ProviderEditorView> {
+    return invoke("get_agy_editor_view", { settings, providerId, category });
+  },
   async getClaudeEditorView(
     settings: Record<string, unknown>,
   ): Promise<ProviderEditorView> {
@@ -107,6 +115,12 @@ export const providersApi = {
       });
     if (appId === "claude" && editorSave)
       return invoke("save_claude_editor", {
+        provider,
+        editor: editorSave,
+        add: true,
+      });
+    if (appId === "agy" && editorSave)
+      return invoke("save_agy_editor", {
         provider,
         editor: editorSave,
         add: true,
@@ -154,6 +168,12 @@ export const providersApi = {
       });
     if (appId === "claude" && editorSave)
       return invoke("save_claude_editor", {
+        provider,
+        editor: editorSave,
+        add: false,
+      });
+    if (appId === "agy" && editorSave)
+      return invoke("save_agy_editor", {
         provider,
         editor: editorSave,
         add: false,

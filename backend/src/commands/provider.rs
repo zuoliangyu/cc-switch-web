@@ -118,6 +118,15 @@ pub(crate) fn switch_provider_by_name_internal(
     id: String,
 ) -> Result<SwitchResult, String> {
     let app_type = AppType::from_str(&app).map_err(|e| e.to_string())?;
+    // Antigravity 官方卡绑了授权中心账号时先换 agy 的登录（上游 37ddb153 的命令层）。
+    if app_type == AppType::Agy {
+        return crate::services::provider::agy_direct::switch_with_login(
+            state,
+            &crate::commands::agy_account_manager(),
+            &id,
+        )
+        .map_err(|e| e.to_string());
+    }
     switch_provider_internal(state, app_type, &id).map_err(|e| e.to_string())
 }
 

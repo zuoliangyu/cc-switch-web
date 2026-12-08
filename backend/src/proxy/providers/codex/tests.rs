@@ -293,6 +293,35 @@ wire_api = "responses"
     ));
 }
 
+/// 上游 #10175：Stack 成员配置里顶层 `web_search = "disabled"` 时也去掉托管 `web_search`；
+/// `live` / `cached` / 未设置照常保留。上游用模拟上游在 forwarder 层验证，Web 改写成
+/// 判定函数级用例（forwarder 只在 Stack 请求上调用它，路由请求不受影响）。
+#[test]
+fn stack_web_search_rejection_honors_provider_web_search_disable() {
+    let base = r#"model_provider = "custom"
+[model_providers.custom]
+base_url = "http://localhost:4000/v1"
+wire_api = "responses"
+"#;
+    for (setting, strip) in [
+        (Some("disabled"), true),
+        (Some("live"), false),
+        (Some("cached"), false),
+        (None, false),
+    ] {
+        let config = match setting {
+            Some(setting) => format!("web_search = \"{setting}\"\n{base}"),
+            None => base.to_string(),
+        };
+        let provider = create_provider(json!({ "config": config }));
+        assert_eq!(
+            codex_stack_upstream_rejects_web_search(&provider, Some("gemini-4-hydrogen")),
+            strip,
+            "setting={setting:?}"
+        );
+    }
+}
+
 #[test]
 fn copilot_catalog_profile_survives_live_projection_and_format_overrides() {
     use crate::codex_config::{codex_disables_web_search, CodexCatalogToolProfile};

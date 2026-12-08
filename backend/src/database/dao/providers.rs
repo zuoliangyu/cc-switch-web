@@ -214,6 +214,14 @@ impl Database {
         failover_only: bool,
     ) -> Result<Rows<Provider>, AppError> {
         let conn = lock_conn!(self.conn);
+        Self::load_providers_on_conn(&conn, app_type, failover_only)
+    }
+
+    pub(super) fn load_providers_on_conn(
+        conn: &rusqlite::Connection,
+        app_type: &AppType,
+        failover_only: bool,
+    ) -> Result<Rows<Provider>, AppError> {
         let query = if failover_only {
             format!(
                 "{PROVIDER_SELECT} WHERE app_type = ?1 AND in_failover_queue = 1

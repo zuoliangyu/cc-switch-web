@@ -54,6 +54,8 @@ pub struct RequestContext {
     pub tag: &'static str,
     /// 应用类型字符串（如 "claude"、"codex"、"gemini"）
     pub app_type_str: &'static str,
+    /// 应用类型（响应 model 回写等按应用判断时使用）
+    pub app_type: AppType,
     /// Session ID（从客户端请求提取或新生成）
     pub session_id: String,
     /// Session ID 是否来自客户端；生成值不能用作上游缓存身份。
@@ -212,6 +214,7 @@ impl RequestContext {
             outbound_model: None,
             tag,
             app_type_str,
+            app_type,
             session_id,
             session_client_provided: session_result.client_provided,
             rectifier_config,

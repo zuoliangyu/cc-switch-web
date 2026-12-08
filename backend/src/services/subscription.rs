@@ -908,10 +908,17 @@ pub async fn query_codex_quota(
     tool: &str,
     expired_hint: &str,
 ) -> SubscriptionQuota {
-    let (mut quota, reset_credits) = tokio::join!(
-        query_codex_usage(access_token, account_id, tool, expired_hint),
-        query_codex_reset_credits(access_token, account_id),
-    );
+    use crate::proxy::codex_quota_protection::{begin_quota_refresh, observe_quota};
+
+    // 上游 #10276：刷新额度的读数同步进额度保护缓存；按修订号避免刷新期间覆盖更新的响应头读数。
+    let usage = async {
+        let start_revision = begin_quota_refresh();
+        let quota = query_codex_usage(access_token, account_id, tool, expired_hint).await;
+        observe_quota(access_token, account_id, &quota, start_revision);
+        quota
+    };
+    let (mut quota, reset_credits) =
+        tokio::join!(usage, query_codex_reset_credits(access_token, account_id));
     if quota.success {
         quota.reset_credits = reset_credits;
     }

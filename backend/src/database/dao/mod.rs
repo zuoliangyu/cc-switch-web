@@ -3,7 +3,7 @@
 //! Database access operations for each domain
 
 pub mod custom_icons;
-mod failover;
+pub(super) mod failover;
 mod mcp;
 mod profiles;
 mod prompts;

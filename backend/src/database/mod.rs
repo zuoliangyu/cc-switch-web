@@ -212,8 +212,14 @@ impl Database {
         .map_err(|e| AppError::Database(format!("Configure SQLite connection: {e}")))
     }
 
-    fn from_connection(conn: Connection) -> Self {
-        let read_cache = Arc::new(read_cache::ProxyReadCache::default());
+    fn from_connection(
+        conn: Connection,
+        failover_reader: Option<dao::failover::FailoverReader>,
+    ) -> Self {
+        let read_cache = Arc::new(read_cache::ProxyReadCache {
+            failover_reader: failover_reader.map(Mutex::new),
+            ..Default::default()
+        });
         register_db_change_hook(&conn, read_cache.clone());
         Self {
             conn: Arc::new(Mutex::new(conn)),
@@ -289,8 +295,11 @@ impl Database {
                 .map_err(|e| AppError::Database(e.to_string()))?;
         }
         Self::configure_connection(&conn)?;
+        // 上游 #10185：路由用单独的只读连接按 SQLite 提交感知故障转移队列变化，
+        // 外部进程直接改库也能立刻生效，且检查提交不需要拿写连接的锁。
+        let failover_reader = dao::failover::FailoverReader::open(&db_path)?;
 
-        let db = Self::from_connection(conn);
+        let db = Self::from_connection(conn, Some(failover_reader));
         db.create_tables()?;
 
         // Pre-migration backup: only when upgrading from an existing database
@@ -336,7 +345,7 @@ impl Database {
             .map_err(|e| AppError::Database(e.to_string()))?;
         Self::configure_connection(&conn)?;
 
-        let db = Self::from_connection(conn);
+        let db = Self::from_connection(conn, None);
         db.create_tables()?;
         db.ensure_model_pricing_seeded()?;
 

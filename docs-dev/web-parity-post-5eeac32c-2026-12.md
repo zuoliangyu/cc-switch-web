@@ -59,7 +59,8 @@
 | 子批次 | 范围 | 项数 | 提交 | 波次 | 状态 |
 | --- | --- | --- | --- | --- | --- |
 | Q | Qoder 新应用（按终态整体移植，Schema 27 → 28） | 4 | `04f13831` `b1236a1b` `da3076f2` `d3e76590` | 1 | 待做 |
-| D1 | agy 账号 / 登录 / 桌面端（网关之前） | 16 | `e716d8d8` `4cecfaa3` `ec663402` `ab96ccbf` `5bef86ac` `0d13ec4c` `700ff619` `cd18ab35` `9d6692b1` `a5dd0c04` `3261fecd` `92d69a07` `30f54adc` `64c9fb44` `b2306621` `102611ea` | 1 | 待做 |
+| D1 | agy 账号 / 登录 / 桌面端（网关之前） | 16 | `e716d8d8` `4cecfaa3` `ec663402` `ab96ccbf` `5bef86ac` `0d13ec4c` `700ff619` `cd18ab35` `9d6692b1` `a5dd0c04` `3261fecd` `92d69a07` `30f54adc` `64c9fb44` `b2306621` `102611ea` | 1 | 已合入（`6d2d4d9e6`）：已迁移 9、部分迁移 1（`5bef86ac`）、推迟 6 转 D1b |
+| D1b | agy 终端登录一组（D1 推迟，Web 对应在 `commands/misc.rs`，结构与上游 `terminal_launch.rs` 不同） | 6 | `700ff619` `cd18ab35` `9d6692b1` `3261fecd` `64c9fb44` `30f54adc` | 1–2 之间（D2 之前） | 进行中 |
 | A1 | 代理 / 协议转换 | 17 | `50473613` `0afb1f26` `6e53984c` `afdaf61e` `36ccf3a2` `91b0e34b` `45ed2818` `96baeb6e` `33c4b65e` `fa00460c` `4fb54085` `51944049` `39f1059d` `193fd501` `f2ad41d9` `76df83e3` `4b7dd4a6` | 1 | 待做 |
 | D2 | agy Enterprise Gateway 切换与表单 | 13 | `37ddb153` `28a4dfc4` `292e9481` `402d8ec3` `64f98719` `840b3b25` `73b12d52` `e45576b8` `8a5c5886` `9802d7c0` `beed6dbd` `82fc176f` `38c96047` | 2 | 待做 |
 | C1 | Codex / OpenCode / OMO / DSH / Claude 配置写入 | 17 | `e8bfa2ab` `166d6e81` `2ef23b3f` `efe1dd2a` `4c3aab4c` `31654e79` `ac987877` `f1e7762d` `0de95ced` `84dd0638` `3002f088` `9d2914ee` `09850601` `cd42262a` `c22aea21` `029e6f0e` `d236c5a2` | 2 | 待做 |
@@ -312,3 +313,17 @@
   - `76df83e3` 保留 Web 显式指定 ring 的写法；`51944049` 用到 `sha2`，迁时确认后端依赖。
   - Qoder：`14507cba` 的 Qoder 两项、`da3076f2`、`d3e76590` 的 Qoder 部分、引导教程的 Qoder 锚点依赖 Q 先合入。
   - 引导：`83068859` 的 `firstRunNotice.bodyOfficial` 改 v4 说法可单独做；`a3cad14c` 只取 `onboardingTourSeen` 与触发条件。
+
+### 2026-12-08 批次 D1（agy 账号 / 登录 / 桌面端，网关之前，16 项）
+
+- 处置：已迁移 9（`e716d8d8` `4cecfaa3` `ec663402` `ab96ccbf` `0d13ec4c` `a5dd0c04` `92d69a07` `102611ea` `b2306621`），部分迁移 1（`5bef86ac`，托盘不适用），推迟保持待迁移 6（`700ff619` `cd18ab35` `9d6692b1` `3261fecd` `64c9fb44` `30f54adc`）。
+- 起点：worktree 分支建在 5994b4c7f，台账提交 f03d9d0d2 只在 main 上；先 `git merge --ff-only main` 快进到 f03d9d0d2 再开工（只移动本分支指针，没有新提交、没动 main）。
+- 做法：
+  - 命令行机械操作：`git format-patch` 导出上游补丁；`git apply -p3 --directory=backend/src --3way --include=…`（后端）与 `git apply --3way --include=…`（前端 / 用例）套用 `e716d8d8` `4cecfaa3`（只 mod.rs）`ab96ccbf` `0d13ec4c` `b2306621` `a5dd0c04`（只 src，另导出不含 Cargo.lock 的补丁）`92d69a07`；冲突一律用 Edit 解；三份语言文件与 `useManagedAuth.test.tsx` 冲突过碎，`git checkout --ours` 回 Web 版后用 Edit 手工补上游改动；`cargo update -p process-wrap --precise 10.0.2`；`npx prettier --write src/components/apps/AppsPage.tsx`。
+  - 后端：桌面端探测、凭据域同步、Linux 双集合、添加账号先清空登录 / 取消写回、同号重登识别照迁；托盘用的 `last_known_status` / `remember` 不迁；保留 Web 的 `login.available()` / D-Bus 判断；删 `agy_account_is_running`（路由 `/api/auth/agy/running`、前端 api、运行时客户端），新增 `GET /api/agy/desktop-status`；`ConfigStatus` 在 `agy_config.rs` 本地定义（Web 没有通用 `get_config_status`），`config_status()` 与不再有调用方的 `agy_running_state` / `agy_running` 加 `allow(dead_code)`；`with_login_store` 改 `#[cfg(test)]`；`RestoreLogin.account_id` 留着与上游同形。退出写回挂在 `web_server.rs` 的 `with_graceful_shutdown` 返回后、`detach_all` 之前。`query_provider_usage_internal` 认出非 Copilot 应用里的 Copilot 反代卡。
+  - 前端：应用页 agy 行下挂桌面端子行（类名按 Web 主题重写，窄屏两列），`renderRow` 带分组 key（`102611ea`）；`useAgyOfficial` 用服务端 `useAgyAccountSupported` 而不是浏览器平台判断，toast 用 sonner；授权中心重登结果提示、取消清目标；zh / en / ja 文案同步，Web 文案保留「在运行 CC Switch 的机器上」。
+- 与上游的差异：无托盘；无 S3 同步故 `cloud_snapshot_waits…` 用例不迁；上游 `pi_search_paths…` 用例 Web 原本没有不迁；OpenTerminalDialog 用例去掉「没有『本次使用当前登录』勾选框」的断言（Web 在能切号的服务端上都给）；AppsPage 新用例：「已安装」组两条另留一个未安装行（Web 只有一组时不画分组区域）；`groups Antigravity under not-installed…` 保留上游原断言与「检查更新」重查一步，只在开头把安装清单 mock 换回空的——根因是所在 describe 没有 beforeEach，沿用了上一组最后一条用例把每个工具都报成有 `C:/npm/<tool>.cmd` 的清单，清单有安装就算 CLI 已装（Web 与上游同一分组规则），agy 因此进了「已安装」，等「未安装」组超时；属于用例隔离问题，不是 Web 行为差异。
+- 验证：
+  - 后端：`cargo check --locked --lib --tests -j 4`、`cargo check --locked --bin cc-switch-web -j 4` 无警告；`cargo test --locked --lib -j 4 -- agy_account agy_config claude_account tool_discovery subscription_agy mcp_connectivity session_manager::providers::agy commands::provider` 196 通过 / 0 失败 / 1 忽略（需要桌面 Secret Service 的真机用例）；改动的 21 个 Rust 文件 `rustfmt --check --edition 2021` 干净。
+  - 前端：`pnpm typecheck` 通过；`npx vitest run` AppsPage 74 通过；OpenTerminalDialog / AgyOAuthSection / ProviderList.agySwitch / SessionReader / providerPresentation / sessionUtils / useManagedAuth 7 个文件 147 通过；改动的前端文件 `npx prettier --check` 全部通过。
+- 未做：全量 `cargo test --lib`、全量 vitest、Docker；推迟的 6 项（终端登录一组 + `30f54adc`），去向 D1b（D2 之前单独成批）。

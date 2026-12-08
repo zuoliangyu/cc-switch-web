@@ -251,6 +251,7 @@ impl StreamCheckService {
                 | AppType::Pi
                 | AppType::Omp
                 | AppType::ZCode
+                | AppType::Qoder
         ) {
             return Self::check_once_without_adapter(app_type, provider, config, start).await;
         }
@@ -384,6 +385,9 @@ impl StreamCheckService {
             }
             AppType::ZCode => {
                 unreachable!("ZCode 已通过 check_once_without_adapter 处理")
+            }
+            AppType::Qoder => {
+                unreachable!("Qoder CLI 已通过 check_once_without_adapter 处理")
             }
             AppType::Copilot => {
                 unreachable!("Copilot CLI 已通过 check_once_without_adapter 处理")
@@ -832,6 +836,16 @@ impl StreamCheckService {
             }
             AppType::ZCode => {
                 Self::check_zcode_stream(
+                    &client,
+                    provider,
+                    &model_to_test,
+                    test_prompt,
+                    request_timeout,
+                )
+                .await
+            }
+            AppType::Qoder => {
+                Self::check_qoder_stream(
                     &client,
                     provider,
                     &model_to_test,
@@ -1387,6 +1401,60 @@ impl StreamCheckService {
         .await
     }
 
+    /// Qoder CLI 的卡片就是 settings.json 里 `providers` 的一条：顶层 `baseUrl` / `apiKey`
+    /// （可写成 `${ENV}`）/ `protocol`。上游流式检查只探测 baseUrl；Web 仍发真实请求，按协议
+    /// 走 Anthropic / Chat / Responses。
+    async fn check_qoder_stream(
+        client: &Client,
+        provider: &Provider,
+        model: &str,
+        test_prompt: &str,
+        timeout: std::time::Duration,
+    ) -> Result<(u16, String), AppError> {
+        let settings = &provider.settings_config;
+        let base_url = Self::qoder_base_url(provider)?;
+        let api_key = settings
+            .get("apiKey")
+            .and_then(|v| v.as_str())
+            .map(crate::qoder_config::resolve_credential)
+            .map(|key| key.trim().to_string())
+            .filter(|key| !key.is_empty())
+            .ok_or_else(|| AppError::Message("Qoder provider is missing apiKey".into()))?;
+        let (strategy, api_format) = match settings
+            .get("protocol")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+        {
+            "anthropic" => (AuthStrategy::ClaudeAuth, "anthropic"),
+            "openai-responses" => (AuthStrategy::Bearer, "openai_responses"),
+            _ => (AuthStrategy::Bearer, "openai_chat"),
+        };
+        let auth = AuthInfo::new(api_key, strategy);
+        Self::check_claude_stream(
+            client,
+            &base_url,
+            &auth,
+            model,
+            test_prompt,
+            timeout,
+            provider,
+            Some(api_format),
+            None,
+        )
+        .await
+    }
+
+    fn qoder_base_url(provider: &Provider) -> Result<String, AppError> {
+        provider
+            .settings_config
+            .get("baseUrl")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.trim_end_matches('/').to_string())
+            .ok_or_else(|| AppError::Message("Qoder provider is missing baseUrl".into()))
+    }
+
     /// OpenCode 供应商是否按 V2 原生格式（`package` + `settings`）存储（#8969）。
     fn opencode_is_native(provider: &Provider) -> bool {
         crate::opencode_config::provider_format(
@@ -1607,6 +1675,10 @@ impl StreamCheckService {
             // ZCode 与 OpenCode V1 同形：`models` 是以模型 ID 为键的对象
             AppType::ZCode => Self::extract_opencode_model(provider)
                 .unwrap_or_else(|| config.claude_model.clone()),
+            // Qoder：卡片自己的默认模型（`model`），没有时取 `models` 的第一个
+            AppType::Qoder => crate::qoder_models::default_model(&provider.settings_config)
+                .map(str::to_string)
+                .unwrap_or_else(|| config.codex_model.clone()),
             AppType::OpenClaw => {
                 // OpenClaw uses models array in settings_config
                 // Try to extract first model from the models array

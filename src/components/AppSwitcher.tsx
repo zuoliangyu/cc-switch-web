@@ -62,6 +62,7 @@ export function AppSwitcher({
     workbuddy: "workbuddy",
     codebuddy: "codebuddy",
     zcode: "zcode",
+    qoder: "qoder",
   };
   const appDisplayName: Record<AppId, string> = {
     claude: "Claude",
@@ -82,6 +83,7 @@ export function AppSwitcher({
     workbuddy: "WorkBuddy",
     codebuddy: "CodeBuddy",
     zcode: "ZCode",
+    qoder: "Qoder CLI",
   };
 
   // Filter apps based on visibility settings (default all visible)

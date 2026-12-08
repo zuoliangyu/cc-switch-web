@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 pub use model::SessionMessage;
 use providers::{
     agy, claude, codebuddy, codex, copilot, dsh, gemini, grokbuild, hermes, kimi, mcode, omp,
-    openclaw, opencode, pi, workbuddy, zcode,
+    openclaw, opencode, pi, qoder, workbuddy, zcode,
 };
 
 #[derive(Debug, Clone, Serialize)]
@@ -96,7 +96,7 @@ pub(crate) struct SessionScan {
 pub(crate) fn scan_sessions_with_status() -> SessionScan {
     use providers::utils::ScanStatus;
     type Scanner = fn(&mut ScanStatus) -> Vec<SessionMeta>;
-    let scanners: [(&str, Scanner); 17] = [
+    let scanners: [(&str, Scanner); 18] = [
         ("codex", codex::scan_sessions_with_status),
         ("claude", claude::scan_sessions_with_status),
         ("opencode", opencode::scan_sessions_with_status),
@@ -108,6 +108,8 @@ pub(crate) fn scan_sessions_with_status() -> SessionScan {
         ("omp", omp::scan_sessions_with_status),
         ("mcode", mcode::scan_sessions_with_status),
         ("copilot", copilot::scan_sessions_with_status),
+        // 国际版和国内版的会话都归在 qoder 下
+        ("qoder", qoder::scan_sessions_with_status),
         // Kimi Code、DeepSeek Harness、Antigravity 的扫描还不报告读取失败，按完整处理
         ("kimi", |_| kimi::scan_sessions()),
         ("dsh", |_| dsh::scan_sessions()),
@@ -185,6 +187,7 @@ pub fn load_messages(provider_id: &str, source_path: &str) -> Result<Vec<Session
         "copilot" => copilot::load_messages(path),
         "workbuddy" => workbuddy::load_messages(path),
         "codebuddy" => codebuddy::load_messages(path),
+        "qoder" => qoder::load_messages(path),
         _ => Err(format!("Unsupported provider: {provider_id}")),
     }
 }
@@ -264,6 +267,12 @@ fn delete_session_source(
                 .into(),
         );
     }
+    if provider_id == "qoder" {
+        return Err(
+            "Delete this session in Qoder CLI so its session state and history stay consistent"
+                .into(),
+        );
+    }
     if provider_id == "zcode" {
         return Err(
             "Delete this session in ZCode so its history and usage records stay consistent".into(),
@@ -333,6 +342,7 @@ fn provider_roots(provider_id: &str) -> Result<Vec<PathBuf>, String> {
         "copilot" => copilot::session_roots(),
         "workbuddy" => workbuddy::session_roots(),
         "codebuddy" => codebuddy::session_roots(),
+        "qoder" => qoder::session_roots(),
         _ => return Err(format!("Unsupported provider: {provider_id}")),
     };
 

@@ -49,6 +49,7 @@ const mocks = vi.hoisted(() => ({
   settings: {} as {
     visibleApps?: Record<string, boolean>;
     appOrder?: string[];
+    qoderEdition?: "global" | "cn";
   },
   updateSettings: vi.fn(),
   autoSaveSettings: vi.fn(async () => null),
@@ -72,6 +73,11 @@ const mocks = vi.hoisted(() => ({
     installPath: null as string | null,
     dataDirExists: false,
   },
+  getQoderConfigStatus: vi.fn(async () => ({
+    exists: false,
+    path: "/home/me/.qoder",
+    edition: "global" as const,
+  })),
 }));
 
 vi.mock("@/lib/api", () => ({ settingsApi: mocks }));
@@ -80,6 +86,7 @@ vi.mock("@/lib/api/providers", () => ({
     getWorkBuddyConfigStatus: mocks.getWorkBuddyConfigStatus,
     getZCodeConfigStatus: mocks.getZCodeConfigStatus,
     getCodebuddyConfigStatus: mocks.getCodebuddyConfigStatus,
+    getQoderConfigStatus: mocks.getQoderConfigStatus,
   },
 }));
 vi.mock("@/lib/api/claudeDesktop", () => ({
@@ -1468,8 +1475,9 @@ describe("AppsPage concurrent CLI upgrades", () => {
     });
     const { AppsPage } = await import("@/components/apps/AppsPage");
     const view = mountApps(AppsPage);
+    // 每个工具探测一次：TOOL_NAMES 共 17 个（Qoder 国际版 / 国内版各一个）
     await waitFor(() =>
-      expect(mocks.getManagedToolVersions).toHaveBeenCalledTimes(15),
+      expect(mocks.getManagedToolVersions).toHaveBeenCalledTimes(17),
     );
     view.unmount();
     const remounted = await renderApps();
@@ -2671,5 +2679,47 @@ describe("AppsPage visibility column", () => {
         callsBefore,
       ),
     );
+  });
+});
+
+// 上游 04f13831：Qoder CLI 的国际版 / 国内版是同一个应用，应用页只显示设置里选的那个版本
+describe("AppsPage Qoder edition", () => {
+  it("shows the CLI of the edition chosen in settings and saves a switch", async () => {
+    vi.resetModules();
+    mocks.updateSettings.mockReset();
+    mocks.autoSaveSettings.mockReset().mockResolvedValue(null);
+    mocks.settings = { qoderEdition: "global" };
+    try {
+      const view = await renderApps();
+      const names = Array.from(
+        view.container.querySelectorAll("[data-tool-row]"),
+        (row) => row.textContent ?? "",
+      );
+      expect(names.some((name) => name.includes("Qoder CLI CN"))).toBe(false);
+      const row = card("Qoder CLI");
+      const edition = row.getByRole("group", { name: "qoder.edition" });
+      expect(
+        within(edition).getByRole("button", { name: "qoder.globalEdition" }),
+      ).toHaveAttribute("aria-pressed", "true");
+      fireEvent.click(
+        within(edition).getByRole("button", { name: "qoder.chinaEdition" }),
+      );
+      await waitFor(() =>
+        expect(mocks.autoSaveSettings).toHaveBeenCalledWith({
+          qoderEdition: "cn",
+        }),
+      );
+      expect(mocks.updateSettings).toHaveBeenCalledWith({
+        qoderEdition: "cn",
+      });
+    } finally {
+      mocks.settings = {};
+    }
+  });
+
+  it("defaults to the China edition for a Chinese interface", async () => {
+    vi.resetModules();
+    await renderApps();
+    expect(card("Qoder CLI CN").getByRole("group")).toBeInTheDocument();
   });
 });

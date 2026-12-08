@@ -351,6 +351,7 @@ function App() {
     workbuddy: true,
     codebuddy: true,
     zcode: true,
+    qoder: true,
   };
 
   // 默认打开的应用跟应用页拖出来的顺序走
@@ -533,10 +534,11 @@ function App() {
 
   // Kimi「添加」：写进 config.toml 但不改默认模型；改默认模型走「设为默认」（切换）
   // Kimi「添加」只写进 config.toml、不改默认模型；「切换」走 switchProvider。
-  // Copilot CLI 的自带模型卡同理：「添加」只写进 providers.json，默认模型在 copilot 里用 /model 选
+  // Copilot CLI 的自带模型卡同理：「添加」只写进 providers.json，默认模型在 copilot 里用 /model 选。
+  // Qoder 的「添加」写进当前版本 settings.json 的 providers；官方账号卡的「添加」走切号
   const addNativeProviderToConfig = async (
     provider: Provider,
-    app: "kimi" | "copilot",
+    app: "kimi" | "copilot" | "qoder",
   ) => {
     try {
       await providersApi.addToLiveConfig(provider.id, app);
@@ -1066,7 +1068,9 @@ function App() {
                           appId={activeApp}
                           isLoading={isLoading}
                           onSwitch={
-                            activeApp === "kimi" || activeApp === "copilot"
+                            activeApp === "kimi" ||
+                            activeApp === "copilot" ||
+                            activeApp === "qoder"
                               ? (provider: Provider) =>
                                   addNativeProviderToConfig(provider, activeApp)
                               : switchProvider
@@ -1091,7 +1095,9 @@ function App() {
                               : undefined
                           }
                           onSetAsDefault={
-                            activeApp === "openclaw" || activeApp === "opencode"
+                            activeApp === "openclaw" ||
+                            activeApp === "opencode" ||
+                            activeApp === "qoder"
                               ? setAsDefaultModel
                               : activeApp === "hermes" || activeApp === "kimi"
                                 ? (provider: Provider) =>
@@ -1274,6 +1280,7 @@ function App() {
               activeApp !== "dsh" &&
               activeApp !== "workbuddy" &&
               activeApp !== "codebuddy" &&
+              activeApp !== "qoder" &&
               (settingsData?.showProfileSwitcher ?? false) && (
                 <div className="flex shrink-0 items-center">
                   <ProfileSwitcher activeApp={activeApp} />

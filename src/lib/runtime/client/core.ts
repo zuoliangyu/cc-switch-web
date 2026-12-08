@@ -233,6 +233,7 @@ import {
   agyWeb,
   workbuddyWeb,
   codebuddyWeb,
+  qoderWeb,
   claudeAccountWeb,
   dshWeb,
   fetchWebModelsDev,
@@ -678,6 +679,29 @@ export async function invoke<T>(
       );
     case "get_codebuddy_config_status":
       return codebuddyWeb.configStatus<T>();
+    case "get_qoder_auth_status":
+      return qoderWeb.authStatus<T>();
+    case "import_current_qoder_account":
+      return qoderWeb.importCurrent<T>();
+    case "start_qoder_login":
+      return qoderWeb.startLogin<T>(
+        (args?.accountId as string | null | undefined) ?? null,
+      );
+    case "poll_qoder_login":
+      return qoderWeb.pollLogin<T>(args?.flowId as string);
+    case "cancel_qoder_login":
+      return qoderWeb.cancelLogin<T>(args?.flowId as string);
+    case "use_qoder_account":
+      return qoderWeb.useAccount<T>(args?.accountId as string);
+    case "delete_qoder_account":
+      return qoderWeb.deleteAccount<T>(args?.accountId as string);
+    case "set_qoder_default_model":
+      return qoderWeb.setDefaultModel<T>(
+        args?.providerId as string,
+        (args?.model as string | null | undefined) ?? null,
+      );
+    case "get_qoder_config_status":
+      return qoderWeb.configStatus<T>();
     case "get_agy_models":
       return agyWeb.models<T>(args ?? {});
     case "dsh_account_status":

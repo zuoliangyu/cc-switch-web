@@ -685,9 +685,10 @@ fn project_dir_for(source: &ValidatedSource) -> Option<PathBuf> {
 
     use super::providers::{
         agy, claude, codebuddy, codex, copilot, dsh, gemini, grokbuild, hermes, kimi, mcode, omp,
-        openclaw, opencode, pi, workbuddy,
+        openclaw, opencode, pi, qoder, workbuddy,
     };
     let sessions = match source.provider_id.as_str() {
+        "qoder" => qoder::scan_sessions(),
         "codex" => codex::scan_sessions(),
         "claude" => claude::scan_sessions(),
         "opencode" => opencode::scan_sessions(),

@@ -35,6 +35,7 @@ fn commits_with_db(app: &AppType) -> bool {
             | AppType::WorkBuddy
             | AppType::Codebuddy
             | AppType::ZCode
+            | AppType::Qoder
     )
 }
 
@@ -224,14 +225,25 @@ impl McpService {
                 save_with_pi()
             }
         };
+        let save_with_qoder = || {
+            if server.apps.qoder || prev_apps.qoder {
+                mcp::qoder::sync_and_commit(
+                    &server.id,
+                    server.apps.qoder.then_some(&server.server),
+                    save_with_zcode,
+                )
+            } else {
+                save_with_zcode()
+            }
+        };
         if server.apps.mcode || prev_apps.mcode {
             mcp::mcode::sync_and_commit(
                 &server.id,
                 server.apps.mcode.then_some(&server.server),
-                save_with_zcode,
+                save_with_qoder,
             )?;
         } else {
-            save_with_zcode()?;
+            save_with_qoder()?;
         }
 
         // 处理禁用：若旧版本启用但新版本取消，则需要从该应用的 live 配置移除
@@ -329,10 +341,17 @@ impl McpService {
                     delete_with_pi()
                 }
             };
+            let delete_with_qoder = || {
+                if server.apps.qoder {
+                    mcp::qoder::sync_and_commit(id, None, delete_with_zcode)
+                } else {
+                    delete_with_zcode()
+                }
+            };
             if server.apps.mcode {
-                mcp::mcode::sync_and_commit(id, None, delete_with_zcode)?;
+                mcp::mcode::sync_and_commit(id, None, delete_with_qoder)?;
             } else {
-                delete_with_zcode()?;
+                delete_with_qoder()?;
             }
             if !server.apps.pi {
                 // 取消勾选只在 Pi 里禁用、条目还留着：服务器删了就一并清掉（尽力而为）
@@ -398,6 +417,8 @@ impl McpService {
                     mcp::codebuddy::sync_and_commit(server_id, spec, commit)?;
                 } else if app == AppType::ZCode {
                     mcp::zcode::sync_and_commit(server_id, spec, commit)?;
+                } else if app == AppType::Qoder {
+                    mcp::qoder::sync_and_commit(server_id, spec, commit)?;
                 } else if app == AppType::Agy {
                     mcp::agy::sync_and_commit(
                         server_id,
@@ -488,6 +509,7 @@ impl McpService {
             AppType::WorkBuddy => mcp::workbuddy::sync(&server.id, Some(&server.server))?,
             AppType::Codebuddy => mcp::codebuddy::sync(&server.id, Some(&server.server))?,
             AppType::ZCode => mcp::zcode::sync_single_server_to_zcode(&server.id, &server.server)?,
+            AppType::Qoder => mcp::qoder::sync(&server.id, Some(&server.server))?,
             AppType::Omp => mcp::omp::sync_single_server_to_omp(&server.id, &server.server)?,
             AppType::ClaudeDesktop => {
                 // C-Phase0：claude-desktop 运行时尚未实现，跳过 MCP 同步
@@ -541,6 +563,7 @@ impl McpService {
             AppType::WorkBuddy => mcp::workbuddy::sync(id, None)?,
             AppType::Codebuddy => mcp::codebuddy::sync(id, None)?,
             AppType::ZCode => mcp::zcode::remove_server_from_zcode(id)?,
+            AppType::Qoder => mcp::qoder::sync(id, None)?,
             AppType::Omp => mcp::omp::remove_server_from_omp(id)?,
             AppType::ClaudeDesktop => {
                 // C-Phase0：claude-desktop 运行时尚未实现，跳过 MCP 移除
@@ -687,6 +710,7 @@ impl McpService {
             AppType::WorkBuddy => return mcp::workbuddy::import(state),
             AppType::Codebuddy => return mcp::codebuddy::import(state),
             AppType::ZCode => return mcp::zcode::import(state),
+            AppType::Qoder => return mcp::qoder::import(state),
             // Web 后端还没有 Hermes 的 MCP 同步（见 `sync_server_to_app`），不导入。
             AppType::ClaudeDesktop | AppType::OpenClaw | AppType::Hermes => return Ok(0),
         };
@@ -719,6 +743,7 @@ impl McpService {
             AppType::Omp,
             AppType::Copilot,
             AppType::ZCode,
+            AppType::Qoder,
         ] {
             match Self::import_from_app(state, &app) {
                 Ok(count) => total += count,

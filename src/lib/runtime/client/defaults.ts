@@ -25,6 +25,7 @@ const visibleApps: VisibleApps = {
   workbuddy: true,
   codebuddy: true,
   zcode: true,
+  qoder: true,
 };
 
 export const getDefaultSettings = (): Settings => ({

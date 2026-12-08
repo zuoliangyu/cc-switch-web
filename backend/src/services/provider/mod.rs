@@ -44,6 +44,9 @@ mod omp;
 #[cfg(test)]
 mod opencode_tests;
 mod pi;
+pub(crate) mod qoder;
+#[cfg(test)]
+mod qoder_tests;
 #[cfg(test)]
 mod unreadable_tests;
 mod usage;
@@ -1904,6 +1907,9 @@ impl ProviderService {
         state: &AppState,
         app_type: AppType,
     ) -> Result<IndexMap<String, Provider>, AppError> {
+        if app_type == AppType::Qoder {
+            return qoder::list(state);
+        }
         // DSH 的列表会回写行：整个快照与回读和增删改用同一把锁，进行中的列表不会恢复已删的行
         let _dsh_guard = (app_type == AppType::Dsh).then(|| {
             futures::executor::block_on(state.proxy_service.lock_switch_for_app(app_type.as_str()))
@@ -2176,6 +2182,9 @@ impl ProviderService {
     ///
     /// 对于累加模式应用（OpenCode, OpenClaw），不存在"当前供应商"概念，直接返回空字符串。
     pub fn current(state: &AppState, app_type: AppType) -> Result<String, AppError> {
+        if app_type == AppType::Qoder {
+            return qoder::current();
+        }
         if app_type == AppType::Kimi {
             return crate::kimi_config::current_provider();
         }
@@ -2404,6 +2413,9 @@ impl ProviderService {
         }
         if app_type == AppType::Omp {
             return omp::add(state, provider, add_to_live);
+        }
+        if app_type == AppType::Qoder {
+            return qoder::add(state, provider, add_to_live);
         }
         // Antigravity 的卡只用来打开终端：添加只存行，不写任何文件、不设当前。官方卡绑了账号时
         // 同步切 agy 的全局登录（复制卡片时 add_to_live 为 false，不切）。
@@ -2763,6 +2775,9 @@ impl ProviderService {
         if app_type == AppType::Omp {
             return omp::update(state, original_id, provider);
         }
+        if app_type == AppType::Qoder {
+            return qoder::update(state, original_id, provider);
+        }
         let _switch_guard = if matches!(
             app_type,
             AppType::Claude | AppType::Codex | AppType::Gemini | AppType::GrokBuild
@@ -3035,6 +3050,15 @@ impl ProviderService {
 
     /// Delete a provider
     ///
+    /// Qoder「设为默认」：见 [`qoder::set_default`]。
+    pub fn set_qoder_default(
+        state: &AppState,
+        id: &str,
+        model: Option<&str>,
+    ) -> Result<(), AppError> {
+        qoder::set_default(state, id, model)
+    }
+
     pub(crate) fn update_pi_usage_script(
         state: &AppState,
         app_type: AppType,
@@ -3055,6 +3079,9 @@ impl ProviderService {
         }
         if app_type == AppType::Omp {
             return omp::delete(state, id);
+        }
+        if app_type == AppType::Qoder {
+            return qoder::delete(state, id);
         }
         if app_type == AppType::Dsh {
             let _guard = futures::executor::block_on(
@@ -3198,6 +3225,9 @@ impl ProviderService {
                 futures::executor::block_on(state.proxy_service.lock_switch_for_app("copilot"));
             return Self::add_copilot_to_live(state, id);
         }
+        if app_type == AppType::Qoder {
+            return qoder::add_to_live(state, id);
+        }
         if app_type != AppType::Kimi {
             return Err(AppError::InvalidInput(format!(
                 "{} adds providers through switch",
@@ -3232,6 +3262,9 @@ impl ProviderService {
         }
         if app_type == AppType::Omp {
             return omp::remove(state, id);
+        }
+        if app_type == AppType::Qoder {
+            return qoder::remove(state, id);
         }
         if app_type == AppType::Copilot {
             let _guard =
@@ -3383,6 +3416,9 @@ impl ProviderService {
         }
         if app_type == AppType::Omp {
             return omp::enable(state, id);
+        }
+        if app_type == AppType::Qoder {
+            return qoder::switch(state, id);
         }
         // Antigravity 的卡只作用于它打开的终端，没有「启用」（见 agy_config 模块说明）。
         if app_type == AppType::Agy {
@@ -4232,7 +4268,8 @@ impl ProviderService {
             | AppType::Copilot
             | AppType::WorkBuddy
             | AppType::Codebuddy
-            | AppType::ZCode => Ok(String::new()),
+            | AppType::ZCode
+            | AppType::Qoder => Ok(String::new()),
         }
     }
 
@@ -4260,7 +4297,8 @@ impl ProviderService {
             | AppType::Copilot
             | AppType::WorkBuddy
             | AppType::Codebuddy
-            | AppType::ZCode => Ok(String::new()),
+            | AppType::ZCode
+            | AppType::Qoder => Ok(String::new()),
         }
     }
 
@@ -4783,6 +4821,11 @@ impl ProviderService {
                         "ZCode configuration must be a JSON object".into(),
                     ));
                 }
+            }
+            // 官方账号卡只绑定账号，不写进 settings.json
+            AppType::Qoder if qoder::is_official(provider) => {}
+            AppType::Qoder => {
+                crate::qoder_models::validate_provider(&provider.id, &provider.settings_config)?
             }
             AppType::Copilot => {
                 crate::copilot_config::validate_provider(&provider.id, &provider.settings_config)?

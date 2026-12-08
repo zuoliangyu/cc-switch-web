@@ -35,6 +35,7 @@ pub mod session_usage_mcode;
 pub mod session_usage_omp;
 pub(crate) mod session_usage_opencode;
 pub(crate) mod session_usage_pi;
+pub mod session_usage_qoder;
 pub mod session_usage_workbuddy;
 pub mod session_usage_zcode;
 pub(crate) mod skill;

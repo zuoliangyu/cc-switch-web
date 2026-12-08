@@ -23,6 +23,7 @@ import { routeSwitchNotification } from "@/utils/routeSwitchNotification";
 import { injectCodingPlanUsageScript } from "@/config/codingPlanProviders";
 import { getOpencodeDeclaredModels } from "@/components/providers/forms/helpers/opencodeFormUtils";
 import { openclawKeys } from "@/hooks/useOpenClaw";
+import { qoderApi } from "@/lib/api/qoder";
 import { getRoutingReason } from "@/utils/routingReason";
 import { supportsOfficialProxyTakeover } from "@/utils/providerCapabilities";
 import { codexHistorySplitToastExtras } from "@/utils/codexHistorySplitHint";
@@ -424,6 +425,30 @@ export function useProviderActions(
     async (provider: Provider, modelId?: string) => {
       if (activeApp === "opencode") {
         await setOpenCodeDefaultModel(provider, modelId);
+        return;
+      }
+      if (activeApp === "qoder") {
+        // 自定义卡把 model.name 指到它的模型（没选就用它自己的默认模型），官方卡改成 auto
+        try {
+          await qoderApi.setDefaultModel(provider.id, modelId);
+          toast.success(
+            t("notifications.openclawDefaultModelSet", {
+              defaultValue: "已设为默认模型",
+            }),
+            { closeButton: true },
+          );
+        } catch (error) {
+          toast.error(
+            extractErrorMessage(error) ||
+              t("notifications.openclawDefaultModelSetFailed", {
+                defaultValue: "设置默认模型失败",
+              }),
+          );
+        } finally {
+          await queryClient.invalidateQueries({
+            queryKey: ["providers", "qoder"],
+          });
+        }
         return;
       }
       const config = provider.settingsConfig as OpenClawProviderConfig;

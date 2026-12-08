@@ -108,7 +108,8 @@ impl Database {
             enabled_copilot BOOLEAN NOT NULL DEFAULT 0,
             enabled_workbuddy BOOLEAN NOT NULL DEFAULT 0,
             enabled_codebuddy BOOLEAN NOT NULL DEFAULT 0,
-            enabled_zcode BOOLEAN NOT NULL DEFAULT 0
+            enabled_zcode BOOLEAN NOT NULL DEFAULT 0,
+            enabled_qoder BOOLEAN NOT NULL DEFAULT 0
         )",
             [],
         )
@@ -146,6 +147,7 @@ impl Database {
             enabled_workbuddy BOOLEAN NOT NULL DEFAULT 0,
             enabled_codebuddy BOOLEAN NOT NULL DEFAULT 0,
             enabled_zcode BOOLEAN NOT NULL DEFAULT 0,
+            enabled_qoder BOOLEAN NOT NULL DEFAULT 0,
             installed_at INTEGER NOT NULL DEFAULT 0,
             content_hash TEXT,
             updated_at INTEGER NOT NULL DEFAULT 0,
@@ -455,6 +457,8 @@ impl Database {
             ("skills", "enabled_codebuddy"),
             ("mcp_servers", "enabled_zcode"),
             ("skills", "enabled_zcode"),
+            ("mcp_servers", "enabled_qoder"),
+            ("skills", "enabled_qoder"),
         ] {
             if Self::table_exists(conn, table)? {
                 Self::add_column_if_missing(conn, table, column, "BOOLEAN NOT NULL DEFAULT 0")?;
@@ -653,6 +657,11 @@ impl Database {
                         log::info!("迁移数据库从 v26 到 v27（技能仓库支持 GitLab / Gitea 主机）");
                         Self::migrate_v26_to_v27(conn)?;
                         Self::set_user_version(conn, 27)?;
+                    }
+                    27 => {
+                        log::info!("迁移数据库从 v27 到 v28（MCP/Skills 添加 Qoder CLI 支持）");
+                        Self::migrate_v27_to_v28(conn)?;
+                        Self::set_user_version(conn, 28)?;
                     }
                     _ => {
                         return Err(AppError::Database(format!(
@@ -1695,6 +1704,22 @@ impl Database {
                     conn,
                     table,
                     "enabled_zcode",
+                    "BOOLEAN NOT NULL DEFAULT 0",
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    /// v27 -> v28 迁移：为 mcp_servers、skills 添加 enabled_qoder 列（Qoder CLI 的 MCP 与
+    /// Skills 开关）。上游 04f13831，上游编号 v30 -> v31；缺列才加，可重复执行。
+    pub(crate) fn migrate_v27_to_v28(conn: &Connection) -> Result<(), AppError> {
+        for table in ["mcp_servers", "skills"] {
+            if Self::table_exists(conn, table)? {
+                Self::add_column_if_missing(
+                    conn,
+                    table,
+                    "enabled_qoder",
                     "BOOLEAN NOT NULL DEFAULT 0",
                 )?;
             }

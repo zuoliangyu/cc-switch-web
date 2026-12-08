@@ -160,6 +160,12 @@ export const APP_ICON_MAP: Record<AppId, AppConfig> = {
     activeClass: "theme-chip-tertiary",
     badgeClass: "theme-chip-tertiary border-0 gap-1.5",
   },
+  qoder: {
+    label: "Qoder CLI",
+    icon: <ProviderIcon icon="qoder" name="Qoder CLI" size={14} />,
+    activeClass: "theme-chip-tertiary",
+    badgeClass: "theme-chip-tertiary border-0 gap-1.5",
+  },
 };
 
 export const DEFAULT_VISIBLE_APPS = Object.fromEntries(

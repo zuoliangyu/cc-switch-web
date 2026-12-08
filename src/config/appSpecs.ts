@@ -262,6 +262,20 @@ export const APP_SPECS = {
     piFamily: false,
     officialSubscription: false,
   },
+  // Qoder CLI：国际版 / 国内版是同一个应用，设置里的 qoderEdition 决定读写哪个目录。
+  // 累加式：卡片「添加」写进当前版本 settings.json 的 providers；官方账号卡一号一张，添加＝切号。
+  qoder: {
+    localProxy: false,
+    routeMode: false,
+    stack: false,
+    additive: true,
+    skills: true,
+    mcp: true,
+    plugins: false,
+    managedAccount: false,
+    piFamily: false,
+    officialSubscription: false,
+  },
 } as const satisfies Record<AppId, AppCaps>;
 
 /** `APP_SPECS` 里 `cap` 为 true 的应用 ID */

@@ -28,6 +28,37 @@ pub fn get_settings_internal() -> crate::settings::AppSettings {
     crate::settings::get_settings_for_frontend()
 }
 
+/// Qoder 只写选中的那个版本：换了版本就把 MCP、Skills、提示词重新写进新版本的目录（上游
+/// 04f13831）。尽力而为：某一项写不进去只记日志，下次开关或编辑时还会再写。
+///
+/// Web 没有上游的 `PromptService::sync_to_live`，这里直接把库里启用的 Qoder 提示词写进
+/// 新版本的 AGENTS.md（没有启用的提示词时不动文件）。
+fn reproject_qoder_edition(state: &crate::store::AppState) {
+    use crate::app_config::AppType;
+    if let Err(err) = crate::mcp::qoder::sync_enabled(state) {
+        log::warn!("切换 Qoder 版本后写入 MCP 失败: {err}");
+    }
+    if let Err(err) = crate::services::skill::SkillService::sync_to_app(&state.db, &AppType::Qoder)
+    {
+        log::warn!("切换 Qoder 版本后写入 Skills 失败: {err:#}");
+    }
+    let prompt = (|| -> Result<(), crate::error::AppError> {
+        if let Some(prompt) = state
+            .db
+            .get_prompts(&AppType::Qoder)?
+            .into_values()
+            .find(|prompt| prompt.enabled)
+        {
+            let path = crate::prompt_files::prompt_file_path(&AppType::Qoder)?;
+            crate::config::write_text_file(&path, &prompt.content)?;
+        }
+        Ok(())
+    })();
+    if let Err(err) = prompt {
+        log::warn!("切换 Qoder 版本后写入提示词失败: {err}");
+    }
+}
+
 /// 保存设置
 pub fn save_settings_internal(
     state: &crate::store::AppState,
@@ -35,6 +66,8 @@ pub fn save_settings_internal(
 ) -> Result<bool, String> {
     let existing = crate::settings::get_settings();
     let merged = merge_settings_for_save(settings, &existing);
+    let qoder_edition_changed =
+        crate::qoder_config::edition_for(&merged) != crate::qoder_config::edition_for(&existing);
     let unify_changed = merged.unify_codex_session_history != existing.unify_codex_session_history;
     let unify_enabled = merged.unify_codex_session_history;
     let preserve_login_changed = merged.preserve_codex_official_auth_on_switch
@@ -51,6 +84,9 @@ pub fn save_settings_internal(
         || crate::settings::update_settings(merged),
     )
     .map_err(|e| e.to_string())?;
+    if qoder_edition_changed {
+        reproject_qoder_edition(state);
+    }
     // 关掉「搜索消息正文」就删索引文件：网页在保存后还会单独调一次清理，
     // 这里兜住绕过网页、直接 PUT 设置的情况（重复清理没有副作用）
     if content_search_disabled {

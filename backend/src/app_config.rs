@@ -48,11 +48,13 @@ macro_rules! app_flags {
             pub codebuddy: bool,
             #[serde(default)]
             pub zcode: bool,
+            #[serde(default)]
+            pub qoder: bool,
         }
 
         impl $name {
             /// [`Self::enabled_apps`] 的顺序：同步、移除都按它走，不要随意调整
-            const ORDER: [AppType; 16] = [
+            const ORDER: [AppType; 17] = [
                 AppType::Claude,
                 AppType::Codex,
                 AppType::Gemini,
@@ -69,6 +71,7 @@ macro_rules! app_flags {
                 AppType::Omp,
                 AppType::Dsh,
                 AppType::ZCode,
+                AppType::Qoder,
             ];
 
             fn slot(&mut self, app: &AppType) -> Option<&mut bool> {
@@ -89,6 +92,7 @@ macro_rules! app_flags {
                     AppType::WorkBuddy => Some(&mut self.workbuddy),
                     AppType::Codebuddy => Some(&mut self.codebuddy),
                     AppType::ZCode => Some(&mut self.zcode),
+                    AppType::Qoder => Some(&mut self.qoder),
                     AppType::OpenClaw | AppType::ClaudeDesktop => None,
                 }
             }
@@ -331,6 +335,7 @@ pub enum AppType {
     WorkBuddy,
     Codebuddy,
     ZCode,
+    Qoder,
 }
 
 /// 一个应用支持哪些功能。每个应用都在 [`AppType::spec`] 里写全每一项，新增应用时漏写
@@ -485,6 +490,15 @@ impl AppType {
                 route_mode: false,
                 stack: false,
             },
+            // 国际版、国内版是同一个应用，按设备设置 `qoderEdition` 选数据目录和 CLI。
+            // 累加式（同 Kimi）：卡片存库，「添加」写进所选版本 settings.json 的 providers。
+            AppType::Qoder => AppSpec {
+                id: "qoder",
+                additive: true,
+                local_proxy: false,
+                route_mode: false,
+                stack: false,
+            },
         }
     }
 
@@ -493,7 +507,7 @@ impl AppType {
     }
 
     /// 所有应用（含 Claude Desktop），按默认顺序（与上游一致）。
-    pub const ALL: [AppType; 18] = [
+    pub const ALL: [AppType; 19] = [
         AppType::Claude,
         AppType::ClaudeDesktop,
         AppType::Codex,
@@ -512,6 +526,7 @@ impl AppType {
         AppType::WorkBuddy,
         AppType::Codebuddy,
         AppType::ZCode,
+        AppType::Qoder,
     ];
 
     /// 通用 CLI 同步目标：[`Self::ALL`] 去掉 Claude Desktop（它用独立的 profile 写入入口）。
@@ -556,10 +571,11 @@ impl FromStr for AppType {
             "workbuddy" | "work-buddy" | "work_buddy" => Ok(AppType::WorkBuddy),
             "codebuddy" | "codebuddy-code" | "codebuddy_code" => Ok(AppType::Codebuddy),
             "zcode" | "z-code" | "z_code" => Ok(AppType::ZCode),
+            "qoder" | "qoder-cli" | "qodercli" => Ok(AppType::Qoder),
             other => Err(AppError::localized(
                 "unsupported_app",
-                format!("不支持的应用标识: '{other}'。可选值: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy, codebuddy, zcode。"),
-                format!("Unsupported app id: '{other}'. Allowed: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy, codebuddy, zcode."),
+                format!("不支持的应用标识: '{other}'。可选值: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy, codebuddy, zcode, qoder。"),
+                format!("Unsupported app id: '{other}'. Allowed: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy, codebuddy, zcode, qoder."),
             )),
         }
     }
@@ -903,7 +919,8 @@ impl MultiAppConfig {
             | AppType::Copilot
             | AppType::WorkBuddy
             | AppType::Codebuddy
-            | AppType::ZCode => return Ok(false),
+            | AppType::ZCode
+            | AppType::Qoder => return Ok(false),
         };
 
         prompts.insert(id, prompt);
@@ -957,7 +974,8 @@ impl MultiAppConfig {
                 | AppType::Copilot
                 | AppType::WorkBuddy
                 | AppType::Codebuddy
-                | AppType::ZCode => continue,
+                | AppType::ZCode
+                | AppType::Qoder => continue,
             };
 
             for (id, entry) in old_servers {

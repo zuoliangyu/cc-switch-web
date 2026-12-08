@@ -42,6 +42,8 @@ pub(crate) fn provider_exists_in_live_config(
         AppType::Codebuddy => crate::codebuddy_config::provider_key_exists(provider_id),
         AppType::ZCode => crate::zcode_config::get_providers()
             .map(|providers| providers.contains_key(provider_id)),
+        AppType::Qoder => crate::qoder_models::providers(crate::qoder_config::current_edition())
+            .map(|providers| providers.contains_key(provider_id)),
         // 切换式应用的 live 只有当前那一家，没有按标识存的条目。
         AppType::Claude
         | AppType::ClaudeDesktop
@@ -80,6 +82,7 @@ pub(crate) fn remove_provider_from_live(
         | AppType::Dsh
         | AppType::Agy
         | AppType::Omp
+        | AppType::Qoder
         | AppType::Copilot => Err(AppError::Message(format!(
             "App {} does not support remove from live config",
             app_type.as_str()
@@ -431,7 +434,8 @@ fn settings_contain_common_config(app_type: &AppType, settings: &Value, snippet:
         | AppType::Omp
         | AppType::WorkBuddy
         | AppType::Codebuddy
-        | AppType::ZCode => false,
+        | AppType::ZCode
+        | AppType::Qoder => false,
     }
 }
 
@@ -514,7 +518,8 @@ pub(crate) fn remove_common_config_from_settings(
         | AppType::Omp
         | AppType::WorkBuddy
         | AppType::Codebuddy
-        | AppType::ZCode => Ok(settings.clone()),
+        | AppType::ZCode
+        | AppType::Qoder => Ok(settings.clone()),
     }
 }
 
@@ -582,7 +587,8 @@ fn apply_common_config_to_settings(
         | AppType::Omp
         | AppType::WorkBuddy
         | AppType::Codebuddy
-        | AppType::ZCode => Ok(settings.clone()),
+        | AppType::ZCode
+        | AppType::Qoder => Ok(settings.clone()),
     }
 }
 
@@ -871,6 +877,12 @@ pub(crate) fn preflight_codex_live_write(
 
 pub(crate) fn write_live_snapshot(app_type: &AppType, provider: &Provider) -> Result<(), AppError> {
     match app_type {
+        // Qoder 的条目和库由 `services::provider::qoder` 在同一个操作里提交
+        AppType::Qoder => {
+            return Err(AppError::InvalidInput(
+                "Qoder providers are written by the Qoder provider service".into(),
+            ));
+        }
         AppType::ClaudeDesktop => {
             return Err(AppError::Message(
                 "Claude Desktop 配置必须通过独立的写入引擎保存".into(),
@@ -1254,6 +1266,7 @@ pub fn sync_current_to_live(state: &AppState) -> Result<(), AppError> {
                 | AppType::Agy
                 | AppType::Omp
                 | AppType::Copilot
+                | AppType::Qoder
         ) {
             continue;
         }
@@ -1415,6 +1428,9 @@ pub fn read_live_settings(app_type: AppType) -> Result<Value, AppError> {
         AppType::WorkBuddy => Ok(json!(crate::workbuddy_config::get_providers()?)),
         AppType::Codebuddy => Ok(json!(crate::codebuddy_config::get_providers()?)),
         AppType::ZCode => Ok(json!(crate::zcode_config::get_providers()?)),
+        AppType::Qoder => Ok(json!(crate::qoder_models::providers(
+            crate::qoder_config::current_edition()
+        )?)),
         AppType::Copilot => crate::copilot_config::read_live_settings(),
     }
 }
@@ -1557,7 +1573,8 @@ pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool
         | AppType::Omp
         | AppType::WorkBuddy
         | AppType::Codebuddy
-        | AppType::ZCode => {
+        | AppType::ZCode
+        | AppType::Qoder => {
             unreachable!("additive mode apps are handled by early return")
         }
     };

@@ -1239,6 +1239,11 @@ async fn get_live_provider_ids(Path(app): Path<String>) -> Result<Json<Vec<Strin
             .map(|providers| providers.keys().cloned().collect()),
         Ok(AppType::ZCode) => crate::zcode_config::get_providers()
             .map(|providers| providers.keys().cloned().collect()),
+        // Qoder：所选版本 settings.json 的 providers（列表读取时已导入成卡片）
+        Ok(AppType::Qoder) => {
+            crate::qoder_models::providers(crate::qoder_config::current_edition())
+                .map(|providers| providers.keys().cloned().collect())
+        }
         Ok(app_type) => {
             return Err(ApiError::bad_request(format!(
                 "{} does not support live provider ids",
@@ -1532,6 +1537,102 @@ async fn codebuddy_account_quota(
 /// 「应用」页 CodeBuddy 行的接入状态（服务端这台机器上有没有 models.json / settings.json）。
 async fn codebuddy_config_status() -> Json<crate::commands::CodebuddyConfigStatus> {
     Json(crate::commands::codebuddy_config_status_internal())
+}
+
+/// Qoder CLI 账号（授权中心）：登录、收录、切换都作用于服务端这台机器上所选版本的 Qoder；
+/// 授权链接由前端在用户浏览器里打开。上游是 Tauri 命令 `*_qoder_*`。
+async fn qoder_auth_status() -> Result<Json<crate::commands::QoderAuthStatus>, ApiError> {
+    crate::commands::get_qoder_auth_status_internal()
+        .await
+        .map(Json)
+        .map_err(ApiError::bad_request)
+}
+
+async fn qoder_auth_import_current() -> Result<Json<crate::commands::QoderAuthStatus>, ApiError> {
+    crate::commands::import_current_qoder_account_internal()
+        .await
+        .map(Json)
+        .map_err(ApiError::bad_request)
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct QoderStartLoginRequest {
+    #[serde(default)]
+    account_id: Option<String>,
+}
+
+async fn qoder_auth_start_login(
+    Json(payload): Json<QoderStartLoginRequest>,
+) -> Result<Json<String>, ApiError> {
+    crate::commands::start_qoder_login_internal(payload.account_id)
+        .await
+        .map(Json)
+        .map_err(ApiError::bad_request)
+}
+
+async fn qoder_auth_poll_login(
+    Path(flow_id): Path<String>,
+) -> Result<Json<crate::commands::QoderLoginProgress>, ApiError> {
+    crate::commands::poll_qoder_login_internal(flow_id)
+        .await
+        .map(Json)
+        .map_err(ApiError::bad_request)
+}
+
+async fn qoder_auth_cancel_login(Path(flow_id): Path<String>) -> Result<Json<()>, ApiError> {
+    crate::commands::cancel_qoder_login_internal(flow_id)
+        .await
+        .map(Json)
+        .map_err(ApiError::bad_request)
+}
+
+async fn qoder_auth_use_account(
+    Path(account_id): Path<String>,
+) -> Result<Json<crate::commands::QoderAuthStatus>, ApiError> {
+    crate::commands::use_qoder_account_internal(account_id)
+        .await
+        .map(Json)
+        .map_err(ApiError::bad_request)
+}
+
+async fn qoder_auth_delete_account(
+    State(state): State<WebApiState>,
+    Path(account_id): Path<String>,
+) -> Result<Json<crate::commands::QoderAuthStatus>, ApiError> {
+    crate::commands::delete_qoder_account_internal(state.app_state.as_ref(), account_id)
+        .await
+        .map(Json)
+        .map_err(ApiError::bad_request)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct QoderDefaultModelRequest {
+    provider_id: String,
+    #[serde(default)]
+    model: Option<String>,
+}
+
+/// 供应商卡片更多菜单里的「设为默认」：改所选版本 settings.json 的 `model.name`。
+async fn qoder_set_default_model(
+    State(state): State<WebApiState>,
+    Json(payload): Json<QoderDefaultModelRequest>,
+) -> Result<Json<()>, ApiError> {
+    let app_state = state.app_state.clone();
+    blocking_json(move || {
+        crate::commands::set_qoder_default_model_internal(
+            app_state.as_ref(),
+            &payload.provider_id,
+            payload.model.as_deref(),
+        )
+    })
+    .await
+}
+
+/// 「应用」页 Qoder 行的接入状态（Web 专有；上游走通用 `get_config_status`）。
+async fn qoder_config_status() -> Json<crate::commands::QoderConfigStatus> {
+    Json(crate::commands::qoder_config_status_internal())
 }
 
 #[derive(Debug, Deserialize)]
@@ -5699,6 +5800,26 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
         )
         .route("/api/auth/codebuddy/quota", get(codebuddy_account_quota))
         .route("/api/codebuddy/config-status", get(codebuddy_config_status))
+        .route("/api/qoder/config-status", get(qoder_config_status))
+        .route("/api/qoder/default-model", post(qoder_set_default_model))
+        .route("/api/qoder/auth/status", get(qoder_auth_status))
+        .route(
+            "/api/qoder/auth/import-current",
+            post(qoder_auth_import_current),
+        )
+        .route("/api/qoder/auth/login", post(qoder_auth_start_login))
+        .route(
+            "/api/qoder/auth/login/:flow_id",
+            get(qoder_auth_poll_login).delete(qoder_auth_cancel_login),
+        )
+        .route(
+            "/api/qoder/auth/accounts/:account_id/use",
+            post(qoder_auth_use_account),
+        )
+        .route(
+            "/api/qoder/auth/accounts/:account_id",
+            axum::routing::delete(qoder_auth_delete_account),
+        )
         .route("/api/providers/agy/models", post(get_agy_models))
         .route("/api/auth/kimi/status", get(kimi_oauth_status))
         .route("/api/auth/kimi/start", post(kimi_oauth_start))

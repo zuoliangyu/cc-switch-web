@@ -1988,9 +1988,9 @@ fn migration_from_v22_adds_copilot_and_workbuddy_flags_without_changing_dsh_stat
     Database::set_user_version(&conn, 22).expect("set user_version=22");
 
     Database::apply_schema_migrations_on_conn(&conn).expect("upgrade v22 database");
-    // v22 → … → v26（ZCode）→ v27（技能仓库主机）
+    // v22 → … → v26（ZCode）→ v27（技能仓库主机）→ v28（Qoder）
     assert_eq!(Database::get_user_version(&conn).unwrap(), SCHEMA_VERSION);
-    assert_eq!(SCHEMA_VERSION, 27);
+    assert_eq!(SCHEMA_VERSION, 28);
     for table in ["mcp_servers", "skills"] {
         let flags: (bool, bool, bool, bool, bool) = conn
             .query_row(
@@ -2028,6 +2028,7 @@ fn fresh_install_has_dsh_copilot_and_workbuddy_flags_at_current_version() {
             "enabled_workbuddy",
             "enabled_codebuddy",
             "enabled_zcode",
+            "enabled_qoder",
         ] {
             assert!(
                 Database::has_column(&conn, table, column).expect("inspect column"),
@@ -2035,6 +2036,38 @@ fn fresh_install_has_dsh_copilot_and_workbuddy_flags_at_current_version() {
             );
         }
     }
+}
+
+/// 上游 04f13831（`qoder_migration_adds_enabled_qoder_to_v30_and_fresh_databases`，上游编号
+/// v30 -> v31）：Web v27 库（还没有 Qoder）升级后两张表都有 `enabled_qoder`，已有行默认 0、
+/// 别的开关原样；全新库同样有这一列。
+#[test]
+fn qoder_migration_adds_enabled_qoder_to_v27_and_fresh_databases() -> Result<(), AppError> {
+    let conn = Connection::open_in_memory()?;
+    Database::create_tables_on_conn(&conn)?;
+    for table in ["mcp_servers", "skills"] {
+        conn.execute_batch(&format!("ALTER TABLE {table} DROP COLUMN enabled_qoder;"))?;
+    }
+    conn.execute_batch("INSERT INTO mcp_servers (id, name, server_config, enabled_zcode) VALUES ('m', 'm', '{\"command\":\"echo\"}', 1); INSERT INTO skills (id, name, directory, enabled_zcode) VALUES ('s', 's', 's', 1);")?;
+    Database::set_user_version(&conn, 27)?;
+    Database::apply_schema_migrations_on_conn(&conn)?;
+    assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
+    for (table, id) in [("mcp_servers", "m"), ("skills", "s")] {
+        let flags = conn.query_row(
+            &format!("SELECT enabled_zcode, enabled_qoder FROM {table} WHERE id = '{id}'"),
+            [],
+            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+        )?;
+        assert_eq!(flags, (1, 0), "{table}");
+    }
+
+    let fresh = Connection::open_in_memory()?;
+    Database::create_tables_on_conn(&fresh)?;
+    Database::apply_schema_migrations_on_conn(&fresh)?;
+    for table in ["mcp_servers", "skills"] {
+        assert!(Database::has_column(&fresh, table, "enabled_qoder")?);
+    }
+    Ok(())
 }
 
 /// 上游 d0da1349（workbuddy_fresh_install_has_columns_and_persists_flags_independently）：

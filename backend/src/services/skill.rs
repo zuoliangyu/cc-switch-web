@@ -819,6 +819,13 @@ impl SkillService {
             AppType::Codebuddy => return Ok(crate::codebuddy_config::data_dir().join("skills")),
             // ZCode：`$ZCODE_HOME/skills`（`get_zcode_dir` 已含目录覆盖），见下面的默认路径
             AppType::ZCode => {}
+            // Qoder：只同步到设备上选中的版本；切换版本时由设置保存重新投影
+            AppType::Qoder => {
+                return Ok(
+                    crate::qoder_config::data_dir(crate::qoder_config::current_edition())
+                        .join("skills"),
+                )
+            }
         }
 
         // 默认路径：回退到用户主目录下的标准位置
@@ -842,6 +849,9 @@ impl SkillService {
             AppType::WorkBuddy => crate::workbuddy_config::data_dir().join("skills"),
             AppType::Codebuddy => crate::codebuddy_config::data_dir().join("skills"),
             AppType::ZCode => crate::zcode_config::get_zcode_dir().join("skills"),
+            AppType::Qoder => {
+                crate::qoder_config::data_dir(crate::qoder_config::current_edition()).join("skills")
+            }
         })
     }
 
@@ -1235,6 +1245,23 @@ impl SkillService {
         // 更新状态
         skill.apps.set_enabled_for(app, enabled);
 
+        // Qoder 可以在 settings.json 里停用一个目录还在的 skill：启用时一并清掉它的停用标记，
+        // 目录或数据库失败时 settings.json 跟着回滚（上游 04f13831）
+        if enabled && *app == AppType::Qoder {
+            crate::qoder_config::enable_skill_and_commit(
+                crate::qoder_config::current_edition(),
+                &skill.directory,
+                || {
+                    Self::sync_to_app_dir(&skill.directory, app)
+                        .and_then(|()| Ok(db.update_skill_apps(id, &skill.apps)?))
+                        .map(|_| ())
+                        .map_err(|error| crate::error::AppError::Message(error.to_string()))
+                },
+            )?;
+            log::info!("Skill {} 的 {:?} 状态已更新为 {}", skill.name, app, enabled);
+            return Ok(());
+        }
+
         // 同步文件
         if enabled {
             Self::sync_to_app_dir(&skill.directory, app)?;
@@ -1414,6 +1441,7 @@ impl SkillService {
                         | AppType::Omp
                         | AppType::WorkBuddy
                         | AppType::Codebuddy
+                        | AppType::Qoder
                 ) || !apps.is_enabled_for(&app)
                     || exists_in_app
                 {

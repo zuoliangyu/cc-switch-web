@@ -308,6 +308,18 @@ export const providersApi = {
   async getCodebuddyConfigStatus(): Promise<{ exists: boolean; path: string }> {
     return await invoke("get_codebuddy_config_status");
   },
+
+  /**
+   * 「应用」页 Qoder 行的接入状态（Web 专有）：服务端这台机器上，设置里选的那个版本的数据目录
+   * 下有没有 settings.json。
+   */
+  async getQoderConfigStatus(): Promise<{
+    exists: boolean;
+    path: string;
+    edition: "global" | "cn";
+  }> {
+    return await invoke("get_qoder_config_status");
+  },
 };
 
 /** WorkBuddy models.json 里的一个模型 id 及归属（CC Switch 供应商 id；null 是用户自己加的）。 */

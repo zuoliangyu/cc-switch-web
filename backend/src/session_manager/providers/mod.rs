@@ -16,6 +16,7 @@ pub mod opencode;
 mod opencode_blocks;
 pub mod pi;
 mod pi_blocks;
+pub mod qoder;
 pub(crate) mod utils;
 pub mod workbuddy;
 pub mod zcode;

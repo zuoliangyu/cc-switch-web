@@ -14,7 +14,8 @@ export type ManagedAuthProvider =
 export type AuthCenterTarget =
   | ManagedAuthProvider
   | "kimi_oauth"
-  | "dsh_account";
+  | "dsh_account"
+  | "qoder_oauth";
 
 /** ChatGPT 托管账号的登录方式：浏览器（PKCE，回调落在服务端本机 1455 端口）或设备码 */
 export type CodexLoginMethod = "browser" | "device_code";

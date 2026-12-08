@@ -27,6 +27,7 @@ export function ProviderEmptyState({
   const emptyCopyNs =
     appId === "mcode" ||
     appId === "kimi" ||
+    appId === "qoder" ||
     appId === "omp" ||
     appId === "dsh" ||
     appId === "workbuddy" ||

@@ -479,6 +479,7 @@ const mergeProviderConfig = (
     case "omp":
     case "workbuddy":
     case "zcode":
+    case "qoder":
       mergeAdditiveConfig(merged, payload.value);
       // 从 config 里补来的地址和 Key 同样要查，让确认框当场报错
       checkLinkValues(merged);

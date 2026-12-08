@@ -69,6 +69,7 @@ const SLUG_ID_APPS = new Set<AppId>([
   "omp",
   "workbuddy",
   "zcode",
+  "qoder",
 ]);
 
 /**
@@ -649,6 +650,19 @@ const buildProviderSettings = (
         models: { [model]: {} },
       };
     }
+    case "qoder": {
+      // Qoder settings.json 的 providers 节点：一家供应商、链接里的一个模型；Key 原样写入
+      // （也可以是 `${ENV}` 引用）。上游 build_qoder_settings
+      const model = requiredLinkModel(request);
+      return {
+        displayName: request.name ?? "",
+        protocol: nativeProtocol("qoder", apiFormat),
+        baseUrl: endpoint,
+        apiKey: request.apiKey ?? "",
+        model,
+        models: [{ model }],
+      };
+    }
     default:
       throw new Error(`不支持的 provider app：${String(request.app)}`);
   }
@@ -800,6 +814,7 @@ const mergeMcpApps = (apps: string | undefined) => {
     workbuddy: targets.includes("workbuddy"),
     zcode: targets.includes("zcode"),
     codebuddy: targets.includes("codebuddy"),
+    qoder: targets.includes("qoder"),
   };
 };
 
@@ -957,6 +972,7 @@ const importMcp = async (
               omp: Boolean(current.apps.omp) || targetApps.omp,
               agy: Boolean(current.apps.agy) || targetApps.agy,
               copilot: Boolean(current.apps.copilot) || targetApps.copilot,
+              qoder: Boolean(current.apps.qoder) || targetApps.qoder,
             },
           }
         : {

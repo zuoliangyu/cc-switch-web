@@ -22,6 +22,8 @@ const SESSION_PROVIDER_APPS: Record<string, AppId> = {
   "WorkBuddy (Session)": "workbuddy",
   "CodeBuddy (Session)": "codebuddy",
   "ZCode (Session)": "zcode",
+  "Qoder CLI (Session)": "qoder",
+  "Qoder CLI CN (Session)": "qoder",
   "DeepSeek Harness (Session)": "dsh",
 };
 

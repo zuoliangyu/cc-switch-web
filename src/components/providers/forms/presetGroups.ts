@@ -482,6 +482,8 @@ export function loginAccountKey(
       return "workbuddy";
     case "codebuddy":
       return "codebuddy";
+    case "qoder":
+      return "qoder";
     default:
       return "claude";
   }

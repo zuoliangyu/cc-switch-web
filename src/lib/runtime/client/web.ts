@@ -1106,6 +1106,41 @@ export const codebuddyWeb = {
   configStatus: <T>() => requestJson<T>("/api/codebuddy/config-status"),
 };
 
+/**
+ * Qoder CLI 账号与「设为默认」（`/api/qoder/*`）：按设置里选的版本读写服务端那台机器上的
+ * Qoder 数据目录；登录在服务端运行 `qodercli login`，授权链接交给浏览器打开。
+ */
+export const qoderWeb = {
+  authStatus: <T>() => requestJson<T>("/api/qoder/auth/status"),
+  importCurrent: <T>() =>
+    requestWithBody<T>("/api/qoder/auth/import-current", "POST"),
+  startLogin: <T>(accountId: string | null) =>
+    requestWithBody<T>("/api/qoder/auth/login", "POST", { accountId }),
+  pollLogin: <T>(flowId: string) =>
+    requestJson<T>(`/api/qoder/auth/login/${encodeURIComponent(flowId)}`),
+  cancelLogin: <T>(flowId: string) =>
+    requestWithBody<T>(
+      `/api/qoder/auth/login/${encodeURIComponent(flowId)}`,
+      "DELETE",
+    ),
+  useAccount: <T>(accountId: string) =>
+    requestWithBody<T>(
+      `/api/qoder/auth/accounts/${encodeURIComponent(accountId)}/use`,
+      "POST",
+    ),
+  deleteAccount: <T>(accountId: string) =>
+    requestWithBody<T>(
+      `/api/qoder/auth/accounts/${encodeURIComponent(accountId)}`,
+      "DELETE",
+    ),
+  setDefaultModel: <T>(providerId: string, model: string | null) =>
+    requestWithBody<T>("/api/qoder/default-model", "POST", {
+      providerId,
+      model,
+    }),
+  configStatus: <T>() => requestJson<T>("/api/qoder/config-status"),
+};
+
 /** Claude Code 官方订阅账号（`/api/auth/claude/*`）；加号、列表、删号走通用 `/api/auth/*` */
 export const claudeAccountWeb = {
   submitPaste: <T>(flowId: string, pasted: string) =>

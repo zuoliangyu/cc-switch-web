@@ -91,6 +91,7 @@ pub(crate) fn get_config_dir_internal(app: String) -> Result<String, String> {
         AppType::WorkBuddy => crate::workbuddy_config::data_dir(),
         AppType::Codebuddy => crate::codebuddy_config::data_dir(),
         AppType::ZCode => crate::zcode_config::get_zcode_dir(),
+        AppType::Qoder => crate::qoder_config::data_dir(crate::qoder_config::current_edition()),
     };
 
     Ok(dir.to_string_lossy().to_string())
@@ -124,6 +125,8 @@ pub(crate) fn get_default_config_dir_internal(app: String) -> Result<String, Str
         AppType::Codebuddy => crate::codebuddy_config::data_dir(),
         // ZCode 默认目录 `~/.zcode`（设备级覆盖见 `zcode_config_dir`）
         AppType::ZCode => config::get_home_dir().join(".zcode"),
+        // Qoder 没有设备级目录覆盖（上游 14507cba 才加，G1 批），默认目录按所选版本
+        AppType::Qoder => crate::qoder_config::data_dir(crate::qoder_config::current_edition()),
     };
 
     Ok(dir.to_string_lossy().to_string())

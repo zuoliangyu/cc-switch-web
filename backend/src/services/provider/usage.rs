@@ -117,13 +117,24 @@ pub async fn query_usage(
 ) -> Result<UsageResult, AppError> {
     let (script_code, timeout, api_key, base_url, access_token, user_id, template_type) = {
         let providers = state.db.get_provider_rows(&app_type)?;
-        let provider = providers.get(provider_id)?.ok_or_else(|| {
+        let mut provider = providers.get(provider_id)?.cloned().ok_or_else(|| {
             AppError::localized(
                 "provider.not_found",
                 format!("供应商不存在: {provider_id}"),
                 format!("Provider not found: {provider_id}"),
             )
         })?;
+        // Qoder 的地址和 Key 以 settings.json 为准：在 Qoder 里改过之后，不等刷新列表也按新的查
+        // （上游 b1236a1b `load_usage_provider`）。
+        if matches!(app_type, AppType::Qoder) {
+            if let Some(native) =
+                crate::qoder_models::providers(crate::qoder_config::current_edition())?
+                    .shift_remove(provider_id)
+            {
+                provider.settings_config = native;
+            }
+        }
+        let provider = &provider;
 
         let usage_script = provider
             .meta
@@ -158,6 +169,32 @@ pub async fn query_usage(
             .filter(|u| !u.is_empty())
             .or_else(|| extract_base_url_from_provider(provider))
             .unwrap_or_default();
+
+        // Qoder 的卡片是 settings.json 里的一条（顶层 baseUrl / apiKey）；Key 可以写成 `${VAR}`
+        // 引用环境变量，脚本里显式填的也按同样规则解析。
+        let (api_key, base_url) = if matches!(app_type, AppType::Qoder) {
+            let settings = &provider.settings_config;
+            let field = |name: &str| {
+                settings
+                    .get(name)
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string()
+            };
+            let api_key = if api_key.is_empty() {
+                field("apiKey")
+            } else {
+                api_key
+            };
+            let base_url = if base_url.is_empty() {
+                field("baseUrl").trim_end_matches('/').to_string()
+            } else {
+                base_url
+            };
+            (crate::qoder_config::resolve_credential(&api_key), base_url)
+        } else {
+            (api_key, base_url)
+        };
 
         (
             usage_script.code.clone(),

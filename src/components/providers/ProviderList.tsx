@@ -60,6 +60,7 @@ import { isWorkBuddyOfficial } from "@/components/providers/workbuddyOfficial";
 import { useWorkBuddyOfficial } from "@/components/providers/useWorkBuddyOfficial";
 import { useAgyOfficial } from "@/components/providers/useAgyOfficial";
 import { useCodebuddyOfficialCards } from "@/lib/query/codebuddy";
+import { useQoderOfficialCards } from "@/lib/query/qoder";
 
 /** 切换式应用（Claude Code / Claude Desktop / Codex / Gemini CLI / Grok Build）由模式面板算好的模式状态与操作 */
 export type SwitchModeProps = Omit<SwitchModeInput, "app" | "t" | "providers">;
@@ -178,6 +179,14 @@ export function ProviderList({
   const { state: codebuddyAccounts, switchAccount: switchCodebuddyAccount } =
     useCodebuddyOfficialCards(hasCodebuddyOfficial);
   const agyAccounts = useAgyOfficial(appId === "agy", providers);
+  // Qoder 官方账号卡：绑定的号是不是 Qoder 现在登着的号（决定「已添加 / 可添加」）、卡片上的「添加」
+  const hasQoderOfficial =
+    appId === "qoder" &&
+    Object.values(providers).some(
+      (provider) => provider.category === "official",
+    );
+  const { state: qoderAccounts, switchAccount: switchQoderAccount } =
+    useQoderOfficialCards(hasQoderOfficial);
 
   // 累加应用：供应商是否已写进应用自己的配置
   const isInConfig = useCallback(
@@ -185,6 +194,7 @@ export function ProviderList({
       switch (appId) {
         case "mcode":
         case "kimi":
+        case "qoder":
         case "dsh":
         case "copilot":
         case "workbuddy":
@@ -481,6 +491,8 @@ export function ProviderList({
       workbuddyOfficial,
       codebuddyAccounts,
       copilotDefaultId: appId === "copilot" ? currentProviderId : null,
+      qoderCurrentId: appId === "qoder" ? currentProviderId : null,
+      qoderAccounts,
       extraAdded: showDshAccountCard ? 1 : 0,
       actions: {
         add: onSwitch,
@@ -496,7 +508,9 @@ export function ProviderList({
         switchAccount: (provider) =>
           appId === "codebuddy"
             ? switchCodebuddyAccount(provider)
-            : void switchWorkBuddyAccount(provider),
+            : appId === "qoder"
+              ? switchQoderAccount(provider)
+              : void switchWorkBuddyAccount(provider),
         openTerminal: (provider) => onOpenTerminal?.(provider),
       },
     });
@@ -528,6 +542,8 @@ export function ProviderList({
     codebuddyAccounts,
     switchCodebuddyAccount,
     agyAccounts,
+    qoderAccounts,
+    switchQoderAccount,
   ]);
 
   const claudeDesktopStatusMessages = useMemo(() => {
@@ -630,6 +646,7 @@ export function ProviderList({
         onImport={
           appId === "mcode" ||
           appId === "kimi" ||
+          appId === "qoder" ||
           appId === "dsh" ||
           appId === "workbuddy" ||
           appId === "codebuddy"

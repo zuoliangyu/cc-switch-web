@@ -393,6 +393,13 @@ export const handlers = [
       domain: null,
     }),
   ),
+  // 授权中心的 Qoder 分区一打开就读账号状态：默认装了、没登录
+  http.post(`${RUNTIME_ENDPOINT}/get_qoder_auth_status`, () =>
+    success({ installed: true, loggedIn: false }),
+  ),
+  http.post(`${RUNTIME_ENDPOINT}/get_qoder_config_status`, () =>
+    success({ exists: false, path: "/home/mock/.qoder", edition: "global" }),
+  ),
 
   http.post(`${RUNTIME_ENDPOINT}/get_workbuddy_config_status`, () =>
     success({ exists: false, path: "/home/mock/.workbuddy" }),

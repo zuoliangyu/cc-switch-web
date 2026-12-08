@@ -14,6 +14,7 @@ import { WorkBuddyAccountSection } from "@/components/settings/auth/WorkBuddyAcc
 import { ToggleCard } from "@/components/settings/auth/ToggleCard";
 import { AutoQuotaToggle } from "@/components/settings/auth/AutoQuotaToggle";
 import { CodebuddyAccountSection } from "@/components/providers/forms/CodebuddyAccountSection";
+import { QoderAuthSection } from "@/components/providers/QoderAuthSection";
 import { useAuthOpenBrowser, writeAuthOpenBrowser } from "@/lib/authLoginLink";
 import type { AuthCenterTarget } from "@/lib/api";
 import type { AppId } from "@/lib/api/types";
@@ -136,6 +137,12 @@ const AUTH_CARDS: readonly AuthCard[] = [
     target: "codebuddy_oauth",
     apps: ["codebuddy"],
     render: (helpSide) => <CodebuddyAccountSection helpSide={helpSide} />,
+  },
+  {
+    // Qoder：在服务端这台机器上运行 Qoder CLI 登录，授权链接在浏览器里打开
+    target: "qoder_oauth",
+    apps: ["qoder"],
+    render: () => <QoderAuthSection />,
   },
 ];
 

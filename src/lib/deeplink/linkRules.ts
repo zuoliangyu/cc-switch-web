@@ -25,12 +25,14 @@ export const PROVIDER_LINK_APPS: readonly AppId[] = [
   "omp",
   "workbuddy",
   "zcode",
+  "qoder",
 ];
 
 /**
  * 这几家的节点没有模型就选不到任何模型：链接必须带 `model`。Copilot CLI 不调上游 /models
  * 也要模型，但模型可以来自内嵌 config，合并后构建卡片时再查（上游 required_link_model）。
  * WorkBuddy 的卡至少要一个模型才能保存，ZCode 的自定义地址没有内置模型可回落（上游 04140e06）。
+ * Qoder 的一家供应商写链接里的一个模型（上游 build_qoder_settings）。
  */
 export const MODEL_REQUIRED_LINK_APPS: readonly AppId[] = [
   "pi",
@@ -40,6 +42,7 @@ export const MODEL_REQUIRED_LINK_APPS: readonly AppId[] = [
   "omp",
   "workbuddy",
   "zcode",
+  "qoder",
 ];
 
 /** 可以通过链接导入提示词的应用 */
@@ -75,6 +78,7 @@ export const MCP_LINK_APPS: readonly AppId[] = [
   "workbuddy",
   "zcode",
   "codebuddy",
+  "qoder",
 ];
 
 /**
@@ -187,6 +191,12 @@ const NATIVE_VALUES: Partial<
     anthropic: "anthropic",
     openai_chat: "openai-compatible",
     openai_responses: "openai",
+  },
+  // Qoder settings.json 的 `protocol`（上游 b1236a1b）；Gemini 原生不支持
+  qoder: {
+    anthropic: "anthropic",
+    openai_chat: "openai",
+    openai_responses: "openai-responses",
   },
 };
 

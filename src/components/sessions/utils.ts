@@ -24,6 +24,7 @@ export const SESSION_APP_IDS = [
   "workbuddy",
   "codebuddy",
   "zcode",
+  "qoder",
 ] as const satisfies readonly AppId[];
 
 export type SessionAppId = (typeof SESSION_APP_IDS)[number];
@@ -56,6 +57,8 @@ export const SESSION_SOURCE_PATHS: Record<SessionAppId, string[]> = {
   workbuddy: ["~/.workbuddy/projects"],
   codebuddy: ["~/.codebuddy/projects"],
   zcode: ["~/.zcode/cli/db/db.sqlite"],
+  // 国际版和国内版的会话都列出来
+  qoder: ["~/.qoder/projects", "~/.qoder-cn/projects"],
 };
 
 /** 这些应用的会话只能在原软件里删（后端也会拒绝）：只删文件会让它们自己的索引失效。 */
@@ -66,6 +69,7 @@ const NATIVE_DELETE_HINT_KEYS: Record<string, string> = {
   workbuddy: "workbuddy.deleteSessionHint",
   codebuddy: "sessionManager.codebuddyDeleteHint",
   zcode: "sessionManager.zcodeDeleteHint",
+  qoder: "qoder.deleteSessionHint",
 };
 
 /** Antigravity 只有 CLI 的会话（`antigravity-cli/brain`）能在这里删（后端连索引一起清）；

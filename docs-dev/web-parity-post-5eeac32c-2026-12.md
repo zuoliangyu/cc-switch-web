@@ -60,7 +60,7 @@
 | --- | --- | --- | --- | --- | --- |
 | Q | Qoder 新应用（按终态整体移植，Schema 27 → 28） | 4 | `04f13831` `b1236a1b` `da3076f2` `d3e76590` | 1 | 已合入（`be44cb0d1`）：4 项全部已迁移 |
 | D1 | agy 账号 / 登录 / 桌面端（网关之前） | 16 | `e716d8d8` `4cecfaa3` `ec663402` `ab96ccbf` `5bef86ac` `0d13ec4c` `700ff619` `cd18ab35` `9d6692b1` `a5dd0c04` `3261fecd` `92d69a07` `30f54adc` `64c9fb44` `b2306621` `102611ea` | 1 | 已合入（`6d2d4d9e6`）：已迁移 9、部分迁移 1（`5bef86ac`）、推迟 6 转 D1b |
-| D1b | agy 终端登录一组（D1 推迟，Web 对应在 `commands/misc.rs`，结构与上游 `terminal_launch.rs` 不同） | 6 | `700ff619` `cd18ab35` `9d6692b1` `3261fecd` `64c9fb44` `30f54adc` | 1–2 之间（D2 之前） | 进行中 |
+| D1b | agy 终端登录一组（D1 推迟，Web 对应在 `commands/misc.rs`，结构与上游 `terminal_launch.rs` 不同） | 6 | `700ff619` `cd18ab35` `9d6692b1` `3261fecd` `64c9fb44` `30f54adc` | 1–2 之间（D2 之前） | 已合入（`7b93dabef`）：6 项全部已迁移 |
 | A1 | 代理 / 协议转换 | 17 | `50473613` `0afb1f26` `6e53984c` `afdaf61e` `36ccf3a2` `91b0e34b` `45ed2818` `96baeb6e` `33c4b65e` `fa00460c` `4fb54085` `51944049` `39f1059d` `193fd501` `f2ad41d9` `76df83e3` `4b7dd4a6` | 1 | 已合入（`7f91a7030`）：已迁移 16、部分迁移 1（`91b0e34b` 余项交 D3） |
 | D2 | agy Enterprise Gateway 切换与表单 | 13 | `37ddb153` `28a4dfc4` `292e9481` `402d8ec3` `64f98719` `840b3b25` `73b12d52` `e45576b8` `8a5c5886` `9802d7c0` `beed6dbd` `82fc176f` `38c96047` | 2 | 待做 |
 | C1 | Codex / OpenCode / OMO / DSH / Claude 配置写入 | 17 | `e8bfa2ab` `166d6e81` `2ef23b3f` `efe1dd2a` `4c3aab4c` `31654e79` `ac987877` `f1e7762d` `0de95ced` `84dd0638` `3002f088` `9d2914ee` `09850601` `cd42262a` `c22aea21` `029e6f0e` `d236c5a2` | 2 | 待做 |
@@ -416,3 +416,28 @@
 
 - `proxy/forwarder/tests.rs` 里 `#[cfg(unix)] mod system_proxy_quit`（4 条，来自 `45ed2818`）在 Windows 上不编译、未运行，需在 Linux 全量复核时确认。
 - 没跑全量 `cargo test --lib`、clippy、Docker 严格检查（按分工由协调者在 main 上跑）。
+
+### 2026-12-08 批次 D1b（agy 终端登录一组：`700ff619` `cd18ab35` `9d6692b1` `3261fecd` `30f54adc` `64c9fb44`，6 项）
+
+- worktree：`E:/zuolan_lib/AI_Hub/cc-switch-web/.claude/worktrees/agent-a4a728d3553c1bb71`，分支 `worktree-agent-a4a728d3553c1bb71`。分支建在 `5994b4c7f`，开工时 `git merge --ff-only main` 快进到 `2fae1dda3`（只移动本分支指针，没动 main）。
+- 处置：已迁移 6（`700ff619` `cd18ab35` `9d6692b1` `3261fecd` `30f54adc` `64c9fb44`），推迟 0。
+- 做法：
+  - 先看 `5eeac32c..b0950d3d` 里 `terminal_launch.rs` / `agy_account` 的全貌（拓扑顺序 700ff619 → cd18ab35 → 9d6692b1 → 7c3d3f81 / 54d0faae（G1）→ 3261fecd → 30f54adc → 64c9fb44），终端部分直接按 64c9fb44 时的终态迁，不逐层改。
+  - 命令行机械操作：`git format-patch -1` 导出 4 个上游补丁到 `%TEMP%/ccparity5/d1b/`；后端 `git apply -p3 --directory=backend/src --3way --include='backend/src/services/agy_account/*' --include='backend/src/agy_config.rs'`（700ff619、9d6692b1）、加 `--include='backend/src/services/workbuddy_account/*'`（30f54adc，新文件 `stash.rs` 随之带入）、只取 `agy_account/tests.rs`（64c9fb44）；前端 `git apply --3way --include='src/components/*' --include='src/lib/*' --include='tests/*'`（700ff619、9d6692b1、30f54adc）；冲突一律用 Edit 解；`rustfmt --edition 2021 src/commands/misc.rs src/web_server.rs` 格式化；建 `node_modules` 联接（未提交）。三份语言文件、`commands/*`、`web_server.rs`、运行时客户端、MSW、`terminal_program.rs` 全部用 Edit / Write 手工改。
+  - 服务层：登录面（终端 / 桌面端）、桌面端首轮直接收录、退出码文件与续开终端换文件、agy 1.5 登出残留视为未登录、切号成功清空待添加流程、交互式 zsh/bash 回退、只认 `agy.exe`、未收录登录不再自动收录（`uncollected_login`、`import_current`、按账号分条的登录暂存 `stash.rs`）、WorkBuddy 同样只报名字；冲突处保留 Web 的 `self.login.available()`，上游给托盘的 `remember(...)` 一律去掉。
+  - 命令层（`commands/agy_account.rs`、`commands/auth.rs`）：`LoginSurface` / `resolve_login_surface`、`open_terminal_with_bin(bin, exit_file)`、`open_agy_desktop` / `open_desktop_with_target`、`login_proxy_vars`（agy 登录终端带全局代理，含 SOCKS5）、`agy_account_import_current_internal`；`ManagedAuthDeviceCodeResponse.login_surface`、`ManagedAuthStatus.uncollected_login`；删掉 Web 旧的 `format_windows_login_command`（写 .bat 的方案）。
+  - 终端：Unix 走 Web `misc.rs` 已有的启动脚本，加 `exit_file` 参数（命令后原子写退出码）与 `launch_terminal_running_with_exit_file`（`cfg(not(windows))`，对应 3261fecd）；启动脚本改为 `unique_temp_path` + `create_new` 0700，`exec bash` 前显式删脚本（`exec` 不触发 EXIT trap，改唯一文件名后不删会在 /tmp 堆积）。Windows 新建 `commands/terminal_program.rs`（整个模块 `cfg(windows)`）：`run_terminal_command`、cmd / PowerShell / wt 三个命令构造（`CC_SWITCH_TERMINAL_PROGRAM` + `^` 转义）、命名管道 `WindowsExitPipe` 与 `launch_terminal_command_with_exit_file`；`misc.rs` 的 `windows_start_command` / `windows_powershell_program` 改 `pub(super)`，`run_windows_start_command_with_env` 改调 `run_terminal_command`。`Cargo.toml` 的 tokio 加 `net` 特性（同上游；锁文件不变）。
+  - 路由：`POST /api/auth/agy/open-desktop`、`POST /api/auth/agy/import-current`；前端 `authApi.agyAccountOpenDesktop` / `agyAccountImportCurrent`、`src/lib/runtime/client/{core,web}.ts`、`tests/msw/handlers.ts`。
+  - 前端：`AgyOAuthSection` 桌面端登录提示与「打开 Antigravity」、未收录提示与「收录当前账号」；`WorkBuddyOfficialSection` / `WorkBuddyAccountSection` 未收录提示带登录名、官方卡表单可收录；`useManagedAuth` 删号取消进行中的登录；`ManagedAccountsGroup` 登录中禁用设为默认。
+- 与上游的差异：
+  - 文案：只改 zh / en / ja；agyHelp、桌面端等待提示、空列表、报错都写明终端 / 桌面端开在运行 CC Switch 的服务端机器上；「既没 agy 也没桌面端」的报错另写明 Docker 镜像不带 agy。
+  - 「重新打开终端」时没找到 agy：所有平台都报错（上游 Unix 退回裸 `agy`），沿用 Web 之前「不开必死终端」的做法；对应用例改写为跨平台的 `login_without_agy_fails_instead_of_a_dead_terminal`。
+  - Web 启动脚本末尾仍 `exec bash --norc --noprofile` 留窗口（上游是 `read -r` 等回车），退出码在 `exec` 之前记下；用例改写为 `shell_launcher_script_*` 三条（字符串一条跨平台，执行与 0700 两条只在 Unix）。
+  - Ghostty 热启动前置（AppleScript `activate`）：Web 的 Ghostty 走 `open -a`，没有对应写法，不迁。
+  - 「全局代理带给通用终端 / 所有子进程」（`7c3d3f81`、`54d0faae`）不在本批，仍归 G1；本批只迁 9d6692b1 里 agy 登录终端专用的 `login_proxy_vars`。`snapshot_only` / `gateway_in_use`（8a5c5886，D2）不迁。
+  - 上游按钮 `variant="neutral"` Web 没有，用 `outline`；toast 用 sonner。
+- 验证：
+  - 后端：`cargo check --locked --lib --tests -j 4`、`cargo check --locked --bin cc-switch-web -j 4` 无警告；`cargo test --locked --lib -j 4 -- agy_account agy_config workbuddy_account terminal_program commands::misc commands::auth subscription_agy` 149 通过 / 0 失败 / 1 忽略（需要桌面 Secret Service 的真机用例），含 `terminal_program` 的 8 条 Windows 用例（真起 cmd / PowerShell、命名管道）与新增的 `shell_launcher_script_quotes_cleanup_and_records_exit_status`；改动的 12 个 Rust 文件 `rustfmt --check --edition 2021` 干净。
+  - 前端：`pnpm typecheck` 通过；`npx vitest run` AgyOAuthSection / useManagedAuth / AuthCenterPanel / CodebuddyAccountSection / ProviderList.agySwitch 5 个文件 72 通过；改动的 14 个前端文件 `npx prettier --check` 通过。
+  - 台账 `ledger_check.py`：bad rows: 0；改过的中日文文件无 U+FFFD 替换字符。
+- 未做：全量 `cargo test --lib`、全量 vitest、Docker；macOS / Linux 专属分支（`launch_terminal_running_with_exit_file`、`write_shell_launcher_script`、两条 `cfg(unix)` 用例、agy_config 的 Unix 集成用例）在 Windows 上编译不到，留待本轮最后的 Linux 检查；真机 Windows 终端 / 命名管道只跑了用例里的 `cmd /C start /B /WAIT` 模拟，没有开真实终端窗口走一遍加号。

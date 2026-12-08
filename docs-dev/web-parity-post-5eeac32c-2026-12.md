@@ -95,6 +95,7 @@
   - `826dcec1` 判已有的前提是供应商列表查询没有 `staleTime`；G1 迁 `0663c0da` 若加了 30 秒 `staleTime`，要连同 `826dcec1` 一起迁。
   - Schema：Web 当前 27；Q 用 28，D3（`80bbfbc0`）接 29，其他批次需要升 Schema 时先报协调者，按合入顺序编号。
   - Q 合入后（2026-12-08）：Qoder 版本未选、界面语言也没存时，Web 后端按服务进程区域、前端按浏览器语言回落，两边可能不一致；改为后端把生效的版本回给前端、前端只用它（交 C2）。Q 的前端分身发现 Web 原有问题：`src/lib/deeplink/importer.ts` 导入已存在 id 的 MCP 链接会清掉 workbuddy / zcode / codebuddy（以及 qoder）开关，交 C2 一起修。
+  - C1 合入后（2026-12-08）用户定下：OpenCode 写 live 时配置缺 `npm` / `options` 改成和上游一样报错拒绝写入（上游自 #1724 起；Web 原来只记日志照常写），交 C2。
   - A1 合入后（2026-12-08）：`91b0e34b` 余项（`mode::current::routing_providers` 同一读快照取当前那家与队列、`select_providers_from_snapshot`）连同早于本轮基线的缺口——上游 `provider_supports_failover`（开着故障转移时当前是 Codex 官方账号就只走这一家，避免拿它的入站令牌重试别的卡）——交 D3，与 `80bbfbc0` 的 agy 路由故障转移、`same_wire_protocol` 一起做，跟上游终态。
 
 ## 5. 提交矩阵

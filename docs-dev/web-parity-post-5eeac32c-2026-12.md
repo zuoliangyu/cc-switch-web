@@ -62,7 +62,7 @@
 | D1 | agy 账号 / 登录 / 桌面端（网关之前） | 16 | `e716d8d8` `4cecfaa3` `ec663402` `ab96ccbf` `5bef86ac` `0d13ec4c` `700ff619` `cd18ab35` `9d6692b1` `a5dd0c04` `3261fecd` `92d69a07` `30f54adc` `64c9fb44` `b2306621` `102611ea` | 1 | 已合入（`6d2d4d9e6`）：已迁移 9、部分迁移 1（`5bef86ac`）、推迟 6 转 D1b |
 | D1b | agy 终端登录一组（D1 推迟，Web 对应在 `commands/misc.rs`，结构与上游 `terminal_launch.rs` 不同） | 6 | `700ff619` `cd18ab35` `9d6692b1` `3261fecd` `64c9fb44` `30f54adc` | 1–2 之间（D2 之前） | 已合入（`7b93dabef`）：6 项全部已迁移 |
 | A1 | 代理 / 协议转换 | 17 | `50473613` `0afb1f26` `6e53984c` `afdaf61e` `36ccf3a2` `91b0e34b` `45ed2818` `96baeb6e` `33c4b65e` `fa00460c` `4fb54085` `51944049` `39f1059d` `193fd501` `f2ad41d9` `76df83e3` `4b7dd4a6` | 1 | 已合入（`7f91a7030`）：已迁移 16、部分迁移 1（`91b0e34b` 余项交 D3） |
-| D2 | agy Enterprise Gateway 切换与表单 | 13 | `37ddb153` `28a4dfc4` `292e9481` `402d8ec3` `64f98719` `840b3b25` `73b12d52` `e45576b8` `8a5c5886` `9802d7c0` `beed6dbd` `82fc176f` `38c96047` | 2 | 待做 |
+| D2 | agy Enterprise Gateway 切换与表单 | 13 | `37ddb153` `28a4dfc4` `292e9481` `402d8ec3` `64f98719` `840b3b25` `73b12d52` `e45576b8` `8a5c5886` `9802d7c0` `beed6dbd` `82fc176f` `38c96047` | 2 | 已合入（`99a79e948`）：已迁移 10、部分迁移 2（`402d8ec3`、`64f98719`，托盘部分不适用）、改判已有 1（`38c96047`） |
 | C1 | Codex / OpenCode / OMO / DSH / Claude 配置写入 | 17 | `e8bfa2ab` `166d6e81` `2ef23b3f` `efe1dd2a` `4c3aab4c` `31654e79` `ac987877` `f1e7762d` `0de95ced` `84dd0638` `3002f088` `9d2914ee` `09850601` `cd42262a` `c22aea21` `029e6f0e` `d236c5a2` | 2 | 已合入（`36871aaa7`）：已迁移 16、部分迁移 1（`31654e79`） |
 | BF | 用量 / 价格 / 会话（含 CodeBuddy IDE 用量） | 12 | `f625bd49` `cd3ed037` `b00a3efb` `007e9f03` `f19c65c9` `3cb4f67e` `874110d9` `2ac55f7b` `4fb27701` `1de9b4ad` `8fb0f4bc` `9bdb7973` | 2 | 已合入（`4802937ba`）：12 项全部已迁移（另补上一轮漏迁的 Claude 首字估算） |
 | D3 | agy 路由 / 聚合 / 思考档位（Schema 接 Q 之后） | 14 | `620a5488` `b75884af` `80bbfbc0` `f4ac2da7` `75dcec66` `283c92a3` `7062fb70` `6bdcfd5b` `237ffb74` `d068b654` `9de1dccc` `05d9386c` `867a7f7c` `f40122a2` | 3 | 待做 |
@@ -565,3 +565,35 @@
 - 台账 `ledger_check.py`：bad rows: 0；含中文文件无 U+FFFD 替换字符。
 
 **未做的检查**：全量 `cargo test --lib`、全量 vitest、Docker 严格检查（按分工由协调者做）；Windows 目录联接用例在本机 Windows 上跑了，Unix 专用的 `update_skips_external_pi_symlink_instead_of_failing` 在本机不编译执行。
+
+### 2026-12-08 批次 D2（agy Enterprise Gateway 切换与表单：`37ddb153` `28a4dfc4` `292e9481` `402d8ec3` `64f98719` `840b3b25` `73b12d52` `e45576b8` `8a5c5886` `9802d7c0` `beed6dbd` `82fc176f` `38c96047`，13 项）
+
+- worktree：`E:/zuolan_lib/AI_Hub/cc-switch-web/.claude/worktrees/agent-a12ca2d07f06885f1`，分支 `worktree-agent-a12ca2d07f06885f1`。分支建在 `5994b4c7f`，开工时 `git merge --ff-only main` 快进到 `ad52fb315`（只移动本分支指针，没动 main）。
+- 处置：已迁移 10（`37ddb153` `28a4dfc4` `292e9481` `840b3b25` `73b12d52` `e45576b8` `8a5c5886` `9802d7c0` `beed6dbd` `82fc176f`），部分迁移 2（`402d8ec3`、`64f98719`，托盘不适用），已有 1（`38c96047`，改判），推迟 0。
+- 做法：
+  - 后端（按上游顺序套补丁）：`37ddb153` 的 `agy_config.rs` / `live/floor.rs` / `live/project/{agy,mod}.rs` / `agy_direct.rs`，`840b3b25` 的 `agy_editor.rs`（新）/ `gemini_editor.rs` / `agy_direct.rs` / `agy_account/tests.rs`，`9802d7c0` 全部（干净），`8a5c5886` 全部，`402d8ec3` 只取 `services/agy_account/`。`services/provider/mod.rs`、`live.rs`、`commands/provider.rs`、`web_server.rs` 与 Web 差太多，按行为用 Edit 改：
+    - Web 没有 `lock_native_provider_operations` / `keep_row_if_written` / `prepare_new_provider` / `tauri::async_runtime`：`agy_direct` 内用 `proxy_service.lock_switch_for_app("agy")`、`futures::executor::block_on` 与本地 `keep_row_if_written`（换登录或写文件失败时恢复保存前的行，新卡删掉）；D1 没带上游保存时拿 `sync_mutex` 的那一步，这里也不加。
+    - 切换：`ProviderService::switch` → `agy_direct::switch_without_login`（拿切换锁只换文件）；HTTP 切换 `switch_provider_by_name_internal` 对 agy 走 `switch_with_login`（官方卡先换授权中心绑定账号，失败整个不切）。添加：`add_to_live` 时走 `save_from_editor`（第一张卡设为当前并写文件，其余只存行）；复制卡（`addToLive=false`）同上游通用路径：存行，没有当前卡时设为当前。编辑：`save_from_editor`（当前卡重投影、非当前卡只存行）。删除与读不出行的删除不再放过 agy（当前卡禁删）。`write_live_with_login` 加 agy 分支（settle 后 `agy_direct::reapply`），`sync_current_to_live` 不再跳过 agy。导入：`config.json` 开着网关且有 Key 时导入为 `custom` 默认卡，否则仍是官方登录。
+    - 编辑器：Web 编辑器按应用走各自路由，不经上游 `ProviderService::editor_view` 分派。`agy_editor.rs` 里加 `ProviderService::agy_editor_view`（先拿切换锁再 `settle`）与 `save_agy`，新增 `POST /api/providers/agy/editor/view`、`POST /api/providers/agy/editor/save`。
+    - `402d8ec3`：删 `AgyRunningState`、`agy_running_state`、`agy_running`、进程分类一族与 3 条用例（`/api/auth/agy/running` D1 已删），`bound_account_id` 改 `pub(crate)`。
+    - 新增跨平台用例 `services::provider::agy_direct::tests::gateway_switch_flow_on_every_platform`（上游切换集成用例在 `agy_config::integration_tests`，`cfg(unix)`，Windows 上不跑）：首卡设当前、切到 Key 卡只换网关块且保留 plugins / userSettings、当前卡禁删、网关导入为 custom 卡、编辑器保存非当前卡只写全局设置、切回官方卡清网关。
+  - 前端：`28a4dfc4` `73b12d52` `e45576b8` `beed6dbd` 的 `src/components`、`src/hooks`、`src/config`、`tests` 部分 `git apply --3way`，冲突用 Edit 解；`GeminiConfigEditor.tsx`、`GeminiConfigSections.tsx`、`CommonConfigModalBehavior.test.tsx` 三方合并冲突过碎，`git checkout --ours` 回 Web 版后用 Edit 去掉 `isAgy` / 加 AgyConfigEditor 用例；`useAgyOfficial.ts` 只剩 `useAgyAccountSwitch`，用 Write 重写（保留 Web 的 sonner）。
+    - `ProviderList`：agy 用 `buildSwitchSections` 的直连视图（Web 的 actions 没有 `queueMove`），删 `buildLaunchSections` 与 `ProviderList.agySwitch.test.tsx`（上游同删，`git rm`）。
+    - 表单：`AgyGatewayFields`（终态 = `beed6dbd`，toast 改 sonner，`text-fg-2` / `text-caption` 换 Web 的 `text-muted-foreground` / `text-xs`），`AgyConfigEditor`（同样换类名），`useAgyLiveConfig`（改调 `providersApi.getAgyEditorView`）。Web 没有上游的 `projectDraft` 与 `editorView` 规格项：Add / Edit 对话框与 `useProviderEditorView` 把 agy 列进编辑器视图应用（编辑时不再按「当前卡读 live」回填），新增时的初始 config.json 取对话框按空行投影的 `providerLiveBase`。
+    - API：`providersApi.getAgyEditorView`、add / update 带 `editorSave` 时走 `save_agy_editor`；运行时客户端 `get_agy_editor_view` / `save_agy_editor`；MSW 两个 handler。
+    - 卡片：直接迁 `82fc176f` 终态（Key 卡回落备注 / 官网 / 端点，绑号官方卡只显示账号，去掉「agy 在用」徽标）；`ProviderCard.agyModel.test.tsx` `git mv` 为 `ProviderCard.agy.test.tsx` 并按上游改断言，Web 自有的 mock（`useAgyAccountSupported`）与额度用例保留。
+    - 深链（`292e9481`）：Web 在前端，`importer.ts` 去掉 agy 只导入、按开关切换，`DeepLinkImportDialog` 给 agy 开关与提示，删 `linkRules.isLaunchOnlyLinkApp`；用例加在 `tests/lib/deeplinkImport.test.ts`。
+    - 切换提示 `notifications.agyRestartRequired`：Web 的 `useProviderActions` 成功提示结构不同（没有逐应用的重启提示），单加 agy 分支。
+    - 文案：zh / en / ja 的 `provider.form.agy` 换成网关版（删 `envFile` / `envFileHint`，加协议、模型、上下文 / 输出、CA 证书等 22 个键），`notifications.agyRestartRequired`，删 `provider.openTerminalDialog.isolationBodyAgy`、`agy.official.accountMissing` / `accountMissingChip`；涉及本机的说法写明服务端（`accountHelp`、`configJsonHint` 的桌面版、`caCertPathHelp` 的 PEM 路径）。
+  - 命令行机械操作：`git format-patch -1`（及按路径导出 `402d8ec3` 的 `agy_account` 部分）到 `%TEMP%/ccparity5/d2/p/`；`git apply --3way -p3 --directory=backend/src [--include=…]`（后端）与 `git apply --3way --include='src/components/*' --include='src/hooks/*' --include='src/config/*' --include='tests/*'`（前端），套用前 `git add` 让索引与工作区一致；`git checkout --ours`（上面三个文件）；`git rm tests/components/ProviderList.agySwitch.test.tsx`；`git mv tests/components/ProviderCard.agyModel.test.tsx tests/components/ProviderCard.agy.test.tsx`；`rustfmt --edition 2021 src/services/provider/agy_editor.rs`；建 `node_modules` 联接（未提交）。辅助只读脚本放 `%TEMP%/ccparity5/d2/`（补丁导出、文件比对、语言包比对、cargo 包装）。其余全部用 Edit / Write。
+- 与上游的差异：
+  - 无托盘：`402d8ec3`、`64f98719`、`38c96047` 的托盘部分不适用；`useTrayNavigation` 不适用。
+  - 锁与回滚用 Web 自己的写法（见上）；保存官方卡绑定时不拿 WebDAV `sync_mutex`（同 D1）。
+  - 编辑器视图与保存走 agy 专用路由；新增时的初始投影来源不同（`providerLiveBase`），行为等价。
+  - `38c96047` 改判已有：Web 的 agy 官方卡一律显示官方额度，不看用量配置。
+  - 本批迁到 `38c96047` 为止，D3（`620a5488` 起：路由 / 聚合 / 思考档位、表单帮助改 tooltip）与 D4（`28773ef6`、`0dab2c55`、`06ff9e44` 等）的内容没有提前做。
+- 验证：
+  - 后端：`cargo check --locked --lib --tests -j 4`、`cargo check --locked --bin cc-switch-web -j 4` 无警告；`cargo test --locked --lib -j 4 -- agy services::provider web_server frontend_parity commands::provider commands::agy_account subscription_agy live:: mode::` 606 通过 / 0 失败 / 1 忽略（需要桌面 Secret Service 的真机用例）；`-- commands::misc commands::auth database::` 175 通过 / 0 失败 / 4 忽略；改动的 15 个 Rust 文件 `rustfmt --check --edition 2021` 干净。
+  - 前端：`pnpm typecheck` 通过；`npx vitest run` 本批新增 / 改动及直接相关的 22 个文件（AgyGatewayFields ×2、useAgyLiveConfig、CommonConfigModalBehavior、ProviderCard.agy、providerPresentation、deeplinkImport、DeepLinkImportDialog、OpenTerminalDialog、AgyOAuthSection、AddProviderDialog、EditProviderDialog.session、useProviderActions、ProviderForm.agyLogin、ProviderCard.cacheIsolation、ProviderCard.configureUsage、GeminiFormFields、agyLocales、UsageScriptModal、AgyAccountQuota、useManagedAuth、AuthCenterPanel）348 通过 / 0 失败；改动的 35 个前端文件 `npx prettier --check` 通过；三份语言文件 JSON 解析正常、无 U+FFFD。
+  - 台账 `ledger_check.py`：bad rows: 0。
+- 未做：全量 `cargo test --lib`、全量 vitest、Docker；`agy_config::integration_tests`（`cfg(unix)`，含上游 `cards_switch_only_the_gateway_block`、`key_launch_prepares_a_private_profile_with_its_own_gateway`、`live_gateway_is_imported_as_the_current_key_card`）在 Windows 上编译不到，留待 Linux 检查；没有在浏览器里走 agy 添加 / 编辑 / 切换 / 深链导入，没有真实 agy CLI 或桌面版读网关的冒烟。

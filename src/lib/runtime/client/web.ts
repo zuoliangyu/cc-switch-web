@@ -1057,6 +1057,12 @@ export const agyWeb = {
     ),
   openLoginTerminal: <T>() =>
     requestWithBody<T>("/api/auth/agy/open-login-terminal", "POST"),
+  /** 「添加账号」桌面端登录等待中在服务端打开 Antigravity 桌面端（上游 700ff619） */
+  openDesktop: <T>() =>
+    requestWithBody<T>("/api/auth/agy/open-desktop", "POST"),
+  /** 收录 agy 当前登着、还没收录的号（上游 30f54adc） */
+  importCurrent: <T>() =>
+    requestWithBody<T>("/api/auth/agy/import-current", "POST"),
   supported: <T>() => requestJson<T>("/api/auth/agy/supported"),
   /** 服务端这台机器上 Antigravity 桌面端的安装状态（上游 `get_agy_desktop_status`） */
   desktopStatus: <T>() => requestJson<T>("/api/agy/desktop-status"),

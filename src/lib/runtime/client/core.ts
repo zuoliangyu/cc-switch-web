@@ -629,6 +629,10 @@ export async function invoke<T>(
       return agyWeb.lastQuota<T>(args?.accountId as string);
     case "agy_account_open_login_terminal":
       return agyWeb.openLoginTerminal<T>();
+    case "agy_account_open_desktop":
+      return agyWeb.openDesktop<T>();
+    case "agy_account_import_current":
+      return agyWeb.importCurrent<T>();
     case "claude_account_submit_paste":
       return claudeAccountWeb.submitPaste<T>(
         args?.flowId as string,

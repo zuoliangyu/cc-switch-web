@@ -28,6 +28,8 @@ mod skill;
 mod stream_check;
 mod subscription;
 mod sync_support;
+#[cfg(target_os = "windows")]
+mod terminal_program;
 pub(crate) mod tool_management;
 
 mod usage;

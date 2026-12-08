@@ -1333,6 +1333,23 @@ async fn agy_account_open_login_terminal() -> Result<Json<()>, ApiError> {
         .map_err(ApiError::bad_request)
 }
 
+/// 「添加账号」等待中「打开 Antigravity」：在服务端这台机器上启动桌面端（上游 700ff619）。
+async fn agy_account_open_desktop() -> Result<Json<()>, ApiError> {
+    crate::commands::agy_account_open_desktop_internal()
+        .await
+        .map(Json)
+        .map_err(ApiError::bad_request)
+}
+
+/// 授权中心「收录当前账号」：把 agy 现在登着、还没收录的号收进账号表（上游 30f54adc）。
+async fn agy_account_import_current() -> Result<Json<crate::commands::ManagedAuthAccount>, ApiError>
+{
+    crate::commands::agy_account_import_current_internal()
+        .await
+        .map(Json)
+        .map_err(ApiError::bad_request)
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ClaudeAccountPasteRequest {
@@ -5758,6 +5775,11 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
         .route(
             "/api/auth/agy/open-login-terminal",
             post(agy_account_open_login_terminal),
+        )
+        .route("/api/auth/agy/open-desktop", post(agy_account_open_desktop))
+        .route(
+            "/api/auth/agy/import-current",
+            post(agy_account_import_current),
         )
         .route("/api/auth/claude/paste", post(claude_account_submit_paste))
         .route("/api/auth/claude/quota", get(claude_account_quota))

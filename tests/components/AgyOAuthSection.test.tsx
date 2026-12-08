@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   useManagedAuth: vi.fn(),
   openExternal: vi.fn(),
   openLoginTerminal: vi.fn(() => Promise.resolve()),
+  openDesktop: vi.fn(() => Promise.resolve()),
   authSetDefaultAccount: vi.fn(),
   toastError: vi.fn(),
   toastSuccess: vi.fn(),
@@ -58,6 +59,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
     authApi: {
       ...actual.authApi,
       agyAccountOpenLoginTerminal: mocks.openLoginTerminal,
+      agyAccountOpenDesktop: mocks.openDesktop,
       authSetDefaultAccount: mocks.authSetDefaultAccount,
     },
   };
@@ -113,6 +115,8 @@ describe("AgyOAuthSection", () => {
     mocks.openExternal.mockReset();
     mocks.openLoginTerminal.mockReset();
     mocks.openLoginTerminal.mockResolvedValue(undefined);
+    mocks.openDesktop.mockReset();
+    mocks.openDesktop.mockResolvedValue(undefined);
     mocks.authSetDefaultAccount.mockReset();
     mocks.toastError.mockReset();
     mocks.toastSuccess.mockReset();
@@ -236,6 +240,38 @@ describe("AgyOAuthSection", () => {
       .getAllByTestId("agy-quota")
       .map((el) => `${el.textContent}:${el.getAttribute("data-current")}`);
     expect(current).toEqual(["a:false", "b:true"]);
+  });
+
+  it("guides desktop sign-in when no agy CLI exists", async () => {
+    const auth = baseAuth();
+    Object.assign(auth, {
+      isPolling: true,
+      isAddingAccount: true,
+      pollingState: "polling",
+      deviceCode: {
+        provider: "agy_oauth",
+        device_code: "flow",
+        user_code: "",
+        verification_uri: "",
+        expires_in: 600,
+        interval: 2,
+        login_surface: "desktop",
+      },
+    });
+    mocks.useManagedAuth.mockReturnValue(auth);
+    renderSection();
+
+    // 提示切到桌面端登录：不动钥匙串，等桌面端登录的新号
+    expect(screen.getByText(/已改用桌面端登录/)).toBeInTheDocument();
+    expect(
+      screen.queryByText(/已在运行 CC Switch 的机器上打开终端运行 agy/),
+    ).not.toBeInTheDocument();
+    // 「打开 Antigravity」走 agy_account_open_desktop，不再开终端
+    await userEvent.click(
+      screen.getByRole("button", { name: "打开 Antigravity" }),
+    );
+    expect(mocks.openDesktop).toHaveBeenCalled();
+    expect(mocks.openLoginTerminal).not.toHaveBeenCalled();
   });
 
   it("shows quota for every account that can still sign in", () => {
@@ -406,5 +442,39 @@ describe("AgyOAuthSection", () => {
     expect(mocks.toastSuccess).toHaveBeenCalledWith(
       "已添加 Antigravity 账号。",
     );
+  });
+
+  it("disables switching while a sign-in is in progress", async () => {
+    const auth = baseAuth();
+    auth.accounts = [
+      account("a", "a@example.com"),
+      account("b", "b@example.com"),
+    ];
+    auth.defaultAccountId = "a";
+    Object.assign(auth, {
+      isPolling: true,
+      isAddingAccount: true,
+      pollingState: "polling",
+      deviceCode: {
+        provider: "agy_oauth",
+        device_code: "flow",
+        user_code: "",
+        verification_uri: "",
+        expires_in: 600,
+        interval: 2,
+      },
+    });
+    mocks.useManagedAuth.mockReturnValue(auth);
+    renderSection();
+
+    // 等待登录时切号会改写钥匙串，被当成这次登录的结果：菜单项禁用
+    await userEvent.click(
+      screen.getByRole("button", { name: "b@example.com 的更多操作" }),
+    );
+    expect(
+      await screen.findByRole("menuitem", {
+        name: "切换 Antigravity 到这个账号",
+      }),
+    ).toHaveAttribute("aria-disabled", "true");
   });
 });

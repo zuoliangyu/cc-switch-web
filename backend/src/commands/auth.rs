@@ -48,6 +48,10 @@ pub struct ManagedAuthStatus {
     pub default_account_id: Option<String>,
     pub migration_error: Option<String>,
     pub accounts: Vec<ManagedAuthAccount>,
+    /// agy-only：钥匙串里现在的登录还没收录进账号表，这里给出它的显示名，界面凭它
+    /// 提示用户点「收录当前账号」（状态读取不自动收录，见 agy_account 模块文档）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub uncollected_login: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -58,6 +62,10 @@ pub struct ManagedAuthDeviceCodeResponse {
     pub verification_uri: String,
     pub expires_in: u64,
     pub interval: u64,
+    /// agy 专用：这次登录的入口——`terminal`（服务端终端里跑 agy）或 `desktop`（服务端上的
+    /// Antigravity 桌面端登录）。前端按它切换提示文案和「重新打开」按钮。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub login_surface: Option<String>,
 }
 
 fn ensure_auth_provider(auth_provider: &str) -> Result<&str, String> {
@@ -116,7 +124,7 @@ fn map_xai_account(
     }
 }
 
-fn map_agy_account(
+pub(crate) fn map_agy_account(
     account: crate::services::agy_account::AgyAccount,
     current_account_id: Option<&str>,
 ) -> ManagedAuthAccount {
@@ -220,6 +228,7 @@ fn map_device_code_response(
         verification_uri: response.verification_uri,
         expires_in: response.expires_in,
         interval: response.interval,
+        login_surface: None,
     }
 }
 
@@ -273,24 +282,71 @@ pub(crate) async fn auth_start_login_internal(
                 .map_err(|e| e.to_string())?;
             Ok(map_device_code_response(auth_provider, response))
         }
-        // 在 agy 里登录：在服务端这台机器上打开终端跑 `agy`，钥匙串里的登录换了就收录（不用
-        // agy 的 OAuth 客户端，上游 9f387c2e）。重新登录也是这样：同一个号登录后按账号覆盖旧副本，
-        // 所以不需要 target_account_id。既没有用户码也没有授权页，device_code 放这次登录的 id。
+        // 在 agy 里登录：服务端这台机器上找到 agy 就打开终端跑 `agy`，钥匙串里的登录换了就收录
+        // （不用 agy 的 OAuth 客户端，上游 9f387c2e）；没装 agy 但装了 Antigravity 桌面端时，
+        // 登录交给桌面端自己完成（桌面端 Sign in 与 CLI 共用同一把钥匙串），这里只观察收录；
+        // 桌面端已有没收录过的登录时直接收录，不用重新登（上游 700ff619）。重新登录也是这样：
+        // 同一个号登录后按账号覆盖旧副本，所以不需要 target_account_id。既没有用户码也没有授权页，
+        // device_code 放这次登录的 id。
         AUTH_PROVIDER_AGY_OAUTH => {
+            use crate::commands::agy_account::{
+                LoginSurface, LOGIN_SURFACE_DESKTOP, LOGIN_SURFACE_TERMINAL,
+            };
             let manager = crate::commands::agy_account_manager();
-            let start = manager.start_login().await.map_err(|e| e.to_string())?;
-            if let Err(error) = crate::commands::open_agy_login_terminal().await {
-                manager.cancel_login(&start.flow_id).await;
-                return Err(error);
+            match crate::commands::agy_account::resolve_login_surface().await {
+                LoginSurface::Terminal(bin) => {
+                    let start = manager.start_login().await.map_err(|e| e.to_string())?;
+                    if let Err(error) = crate::commands::agy_account::open_terminal_with_bin(
+                        Some(bin),
+                        start.exit_status_file.clone(),
+                    )
+                    .await
+                    {
+                        manager.cancel_login(&start.flow_id).await;
+                        return Err(error);
+                    }
+                    Ok(ManagedAuthDeviceCodeResponse {
+                        provider: auth_provider.to_string(),
+                        device_code: start.flow_id,
+                        user_code: String::new(),
+                        verification_uri: String::new(),
+                        expires_in: start.expires_in,
+                        interval: 2,
+                        login_surface: Some(LOGIN_SURFACE_TERMINAL.into()),
+                    })
+                }
+                LoginSurface::Desktop(launchable) => {
+                    let start = manager
+                        .start_login_desktop()
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    // 钥匙串里已经是没收录过的登录：第一次轮询就直接收录，不用打开桌面端
+                    if !start.already_signed_in {
+                        // 打开失败不取消：用户手动打开桌面端也能完成这次登录
+                        if let Err(error) =
+                            crate::commands::agy_account::open_desktop_with_target(launchable)
+                                .await
+                        {
+                            log::warn!("[AgyAccount] 自动打开 Antigravity 桌面端失败: {error}");
+                        }
+                    }
+                    Ok(ManagedAuthDeviceCodeResponse {
+                        provider: auth_provider.to_string(),
+                        device_code: start.flow_id,
+                        user_code: String::new(),
+                        verification_uri: String::new(),
+                        expires_in: start.expires_in,
+                        interval: 2,
+                        login_surface: Some(LOGIN_SURFACE_DESKTOP.into()),
+                    })
+                }
+                LoginSurface::Missing => Err(crate::error::AppError::localized(
+                    "agy.account.login_surface_missing",
+                    "服务端没有找到 Antigravity CLI（agy），也没有检测到 Antigravity 桌面端。请先在运行 CC Switch 的这台机器上安装其中一个，再点「添加账号」（Docker 镜像里不带 agy）。",
+                    "No Antigravity CLI (agy) was found on the server and no Antigravity desktop install was detected. Install either one on the machine running CC Switch and try again (the Docker image does not include agy).",
+                )
+                .to_string()),
             }
-            Ok(ManagedAuthDeviceCodeResponse {
-                provider: auth_provider.to_string(),
-                device_code: start.flow_id,
-                user_code: String::new(),
-                verification_uri: String::new(),
-                expires_in: start.expires_in,
-                interval: 2,
-            })
         }
         // 同上：在新账号目录里跑 `claude auth login`，授权页地址是它要打开的那个。Web 一律不在
         // 服务端开浏览器（用户的浏览器可能在别的机器上）：地址交给前端，回不到服务端本机时
@@ -310,6 +366,7 @@ pub(crate) async fn auth_start_login_internal(
                 verification_uri: start.auth_url,
                 expires_in: start.expires_in,
                 interval: 1,
+                login_surface: None,
             })
         }
         AUTH_PROVIDER_WORKBUDDY_ACCOUNT => Err(workbuddy_login_unsupported()),
@@ -334,6 +391,7 @@ pub(crate) async fn auth_start_login_internal(
                 verification_uri: String::new(),
                 expires_in: start.expires_in,
                 interval: 2,
+                login_surface: None,
             })
         }
         _ => unreachable!(),
@@ -500,6 +558,7 @@ pub(crate) async fn auth_get_status_internal(
                 authenticated: status.authenticated,
                 default_account_id: default_account_id.clone(),
                 migration_error: status.migration_error,
+                uncollected_login: None,
                 accounts: status
                     .accounts
                     .into_iter()
@@ -518,6 +577,7 @@ pub(crate) async fn auth_get_status_internal(
                 authenticated: status.authenticated,
                 default_account_id: default_account_id.clone(),
                 migration_error: None,
+                uncollected_login: None,
                 accounts: status
                     .accounts
                     .into_iter()
@@ -536,6 +596,7 @@ pub(crate) async fn auth_get_status_internal(
                 authenticated: status.authenticated,
                 default_account_id: default_account_id.clone(),
                 migration_error: None,
+                uncollected_login: None,
                 accounts: status
                     .accounts
                     .into_iter()
@@ -555,6 +616,7 @@ pub(crate) async fn auth_get_status_internal(
                 authenticated: !status.accounts.is_empty(),
                 default_account_id: current.clone(),
                 migration_error: None,
+                uncollected_login: status.uncollected_login,
                 accounts: status
                     .accounts
                     .into_iter()
@@ -571,6 +633,7 @@ pub(crate) async fn auth_get_status_internal(
                 authenticated: !status.accounts.is_empty(),
                 default_account_id: current.clone(),
                 migration_error: None,
+                uncollected_login: None,
                 accounts: status
                     .accounts
                     .into_iter()
@@ -590,6 +653,7 @@ pub(crate) async fn auth_get_status_internal(
                 authenticated: !status.accounts.is_empty(),
                 default_account_id: current.clone(),
                 migration_error: None,
+                uncollected_login: None,
                 accounts: status
                     .accounts
                     .into_iter()
@@ -604,6 +668,7 @@ pub(crate) async fn auth_get_status_internal(
                 authenticated: !accounts.is_empty(),
                 default_account_id: None,
                 migration_error: None,
+                uncollected_login: None,
                 accounts: accounts.into_iter().map(map_claude_account).collect(),
             })
         }

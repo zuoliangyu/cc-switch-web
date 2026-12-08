@@ -56,6 +56,8 @@ export interface ManagedAuthStatus {
   default_account_id: string | null;
   migration_error?: string | null;
   accounts: ManagedAuthAccount[];
+  /** agy-only：钥匙串里现在的登录还没收录进账号表，这里给出它的显示名，界面凭它提示用户点「收录当前账号」 */
+  uncollected_login?: string | null;
 }
 
 export interface ManagedAuthDeviceCodeResponse {
@@ -65,6 +67,8 @@ export interface ManagedAuthDeviceCodeResponse {
   verification_uri: string;
   expires_in: number;
   interval: number;
+  /** agy 专用：这次登录的入口——terminal（服务端终端里跑 agy）或 desktop（服务端上的 Antigravity 桌面端登录），前端按它切换提示与「重新打开」按钮 */
+  login_surface?: "terminal" | "desktop" | null;
 }
 
 export async function authStartLogin(
@@ -140,6 +144,16 @@ export async function agyAccountOpenLoginTerminal(): Promise<void> {
   return invoke("agy_account_open_login_terminal");
 }
 
+/** 「添加账号」桌面端登录等待中在服务端打开 Antigravity 桌面端（不重置这次登录）。 */
+export async function agyAccountOpenDesktop(): Promise<void> {
+  return invoke("agy_account_open_desktop");
+}
+
+/** 收录 Antigravity 当前登录的账号（已收录的就更新副本）。 */
+export async function agyAccountImportCurrent(): Promise<ManagedAuthAccount> {
+  return invoke<ManagedAuthAccount>("agy_account_import_current");
+}
+
 /**
  * WorkBuddy 桌面端这边的登录情况：在不在运行、有没有登录、认不认得出、收录过没有。
  * Web 版看的是服务端这台机器上的 WorkBuddy。
@@ -149,6 +163,8 @@ export interface WorkBuddyLiveState {
   signedIn: boolean;
   recognized: boolean;
   imported: boolean;
+  /** 当前登录还没收录时给出它的显示名；状态读取不自动收录，界面凭它提示用户点「收录」 */
+  uncollectedLogin?: string | null;
   /** 最近一次「重新登录」的结果（后端会留一会儿，按 id 只提示一次） */
   reauth?: WorkBuddyReauthOutcome | null;
 }

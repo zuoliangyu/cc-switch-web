@@ -923,6 +923,35 @@ pub(crate) fn launch_terminal_command_internal(
     Ok(true)
 }
 
+/// 在服务端首选终端里跑一条可信命令（agy 登录），命令退出后把退出码写进 `exit_file`，
+/// 「添加账号」的轮询看到就立刻结束，不用干等超时（上游 9d6692b1 的
+/// `launch_terminal_running_with_exit_file`）。只有 agy 登录在用，Windows 下 agy 不经脚本启动
+/// （见 `terminal_program::launch_terminal_command_with_exit_file`），所以只在非 Windows 编译
+/// （上游 3261fecd）。
+///
+/// **Security**：`command` 会被原样拼进 shell 脚本，调用方必须保证它是可信字符串。
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn launch_terminal_running_with_exit_file(
+    command: String,
+    exit_file: Option<&Path>,
+) -> Result<(), String> {
+    let launch_command = sanitize_terminal_command(command)?;
+
+    #[cfg(target_os = "macos")]
+    let result = launch_macos_command_terminal(&launch_command, None, exit_file);
+
+    #[cfg(target_os = "linux")]
+    let result = launch_linux_command_terminal(&launch_command, None, exit_file);
+
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    let result = {
+        let _ = (&launch_command, exit_file);
+        Err("不支持的操作系统".to_string())
+    };
+
+    result.map_err(|e| format!("启动终端失败: {e}"))
+}
+
 fn extract_env_vars_from_config(
     config: &serde_json::Value,
     app_type: &AppType,
@@ -1022,13 +1051,13 @@ fn launch_terminal_command(
 ) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
-        launch_macos_command_terminal(command, cwd)?;
+        launch_macos_command_terminal(command, cwd, None)?;
         return Ok(());
     }
 
     #[cfg(target_os = "linux")]
     {
-        launch_linux_command_terminal(command, cwd)?;
+        launch_linux_command_terminal(command, cwd, None)?;
         return Ok(());
     }
 
@@ -1126,45 +1155,84 @@ fn write_claude_config(
     std::fs::write(config_file, config_json).map_err(|e| format!("写入配置文件失败: {e}"))
 }
 
+/// 同一进程里连开几个终端也不会撞名（上游 `unique_temp_path`）。
+#[cfg_attr(target_os = "windows", allow(dead_code))]
+fn unique_temp_path(stem: &str, ext: &str) -> PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.subsec_nanos())
+        .unwrap_or_default();
+    std::env::temp_dir().join(format!(
+        "{stem}_{}_{nanos:x}{}.{ext}",
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    ))
+}
+
+/// 启动脚本内容：切到目录、跑命令；`exit_file` 给了时把命令的退出码原子地写进去（先写
+/// `.tmp` 再 `mv`，轮询方不会读到半截），再换成一个干净的 bash 留住窗口。`exec` 不触发 EXIT
+/// trap，所以 `exec` 前先删掉脚本自己。
+#[cfg_attr(target_os = "windows", allow(dead_code))]
+fn build_shell_launcher_script(
+    script_file: &Path,
+    command: &str,
+    cwd: Option<&Path>,
+    exit_file: Option<&Path>,
+) -> String {
+    let script_q = shell_single_quote(&script_file.to_string_lossy());
+    let cd_command = build_shell_cd_command(cwd);
+    let exit_record = exit_file
+        .map(|path| {
+            let exit_q = shell_single_quote(&path.to_string_lossy());
+            let tmp_q = shell_single_quote(&format!("{}.tmp", path.to_string_lossy()));
+            format!(
+                "_cc_switch_rc=$?\nprintf '%s\\n' \"$_cc_switch_rc\" > {tmp_q} && mv -f {tmp_q} {exit_q} || rm -f -- {tmp_q}\n"
+            )
+        })
+        .unwrap_or_default();
+    format!(
+        "#!/bin/bash\ntrap {cleanup} EXIT\n{cd_command}{command}\n{exit_record}rm -f -- {script_q}\nexec bash --norc --noprofile\n",
+        cleanup = shell_single_quote(&format!("rm -f -- {script_q}")),
+    )
+}
+
+/// 写只有本人能读、写、执行的启动脚本（0700，上游 9d6692b1）：agy 登录命令里可能带代理的
+/// 账号密码，Linux 的 `/tmp` 别的用户也能列出和读取。路径由 [`unique_temp_path`] 生成，
+/// `create_new` 不会跟随别人预先放好的文件。
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn write_shell_launcher_script(
     script_file: &Path,
     command: &str,
     cwd: Option<&Path>,
+    exit_file: Option<&Path>,
 ) -> Result<(), String> {
-    use std::os::unix::fs::PermissionsExt;
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
 
-    let cd_command = build_shell_cd_command(cwd);
-    let script_content = format!(
-        r#"#!/bin/bash
-trap 'rm -f "{script_file}"' EXIT
-{cd_command}
-{command}
-exec bash --norc --noprofile
-"#,
-        script_file = script_file.display(),
-        cd_command = cd_command,
-        command = command,
-    );
-
-    std::fs::write(script_file, &script_content).map_err(|e| format!("写入启动脚本失败: {e}"))?;
-    std::fs::set_permissions(script_file, std::fs::Permissions::from_mode(0o755))
-        .map_err(|e| format!("设置脚本权限失败: {e}"))?;
-
-    Ok(())
+    let script_content = build_shell_launcher_script(script_file, command, cwd, exit_file);
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o700)
+        .open(script_file)
+        .map_err(|e| format!("写入启动脚本失败: {e}"))?;
+    file.write_all(script_content.as_bytes())
+        .map_err(|e| format!("写入启动脚本失败: {e}"))
 }
 
 #[cfg(target_os = "macos")]
-fn launch_macos_command_terminal(command: &str, cwd: Option<&Path>) -> Result<(), String> {
+fn launch_macos_command_terminal(
+    command: &str,
+    cwd: Option<&Path>,
+    exit_file: Option<&Path>,
+) -> Result<(), String> {
     let preferred = crate::settings::get_preferred_terminal();
     let terminal = preferred.as_deref().unwrap_or("terminal");
 
-    let temp_dir = std::env::temp_dir();
-    let script_file = temp_dir.join(format!(
-        "cc_switch_session_launcher_{}.sh",
-        std::process::id()
-    ));
-    write_shell_launcher_script(&script_file, command, cwd)?;
+    let script_file = unique_temp_path("cc_switch_session_launcher", "sh");
+    write_shell_launcher_script(&script_file, command, cwd, exit_file)?;
 
     let result = match terminal {
         "iterm2" => launch_macos_iterm2(&script_file),
@@ -1177,16 +1245,20 @@ fn launch_macos_command_terminal(command: &str, cwd: Option<&Path>) -> Result<()
         _ => launch_macos_terminal_app(&script_file),
     };
 
-    if result.is_err() && terminal != "terminal" {
+    let final_result = if result.is_err() && terminal != "terminal" {
         log::warn!(
             "首选终端 {} 启动失败，回退到 Terminal.app: {:?}",
             terminal,
             result.as_ref().err()
         );
-        return launch_macos_terminal_app(&script_file);
+        launch_macos_terminal_app(&script_file)
+    } else {
+        result
+    };
+    if final_result.is_err() {
+        let _ = std::fs::remove_file(&script_file);
     }
-
-    result
+    final_result
 }
 
 /// Linux 终端候选：首选终端在前（未知终端用 `-e`），其余按默认顺序兜底；
@@ -1229,17 +1301,17 @@ fn linux_terminal_candidates(preferred: Option<&str>) -> Vec<(String, Vec<&'stat
 }
 
 #[cfg(target_os = "linux")]
-fn launch_linux_command_terminal(command: &str, cwd: Option<&Path>) -> Result<(), String> {
+fn launch_linux_command_terminal(
+    command: &str,
+    cwd: Option<&Path>,
+    exit_file: Option<&Path>,
+) -> Result<(), String> {
     use std::process::Command;
 
     let preferred = crate::settings::get_preferred_terminal();
 
-    let temp_dir = std::env::temp_dir();
-    let script_file = temp_dir.join(format!(
-        "cc_switch_session_launcher_{}.sh",
-        std::process::id()
-    ));
-    write_shell_launcher_script(&script_file, command, cwd)?;
+    let script_file = unique_temp_path("cc_switch_session_launcher", "sh");
+    write_shell_launcher_script(&script_file, command, cwd, exit_file)?;
 
     let terminals_to_try = linux_terminal_candidates(preferred.as_deref());
 
@@ -1819,7 +1891,7 @@ fn escape_windows_batch_value(value: &str) -> String {
 /// 只影响启动的终端，不改 CC Switch 自身的环境；Windows Terminal 从命令行开新标签时
 /// 也沿用调用方的环境。
 #[cfg(target_os = "windows")]
-fn windows_start_command(
+pub(super) fn windows_start_command(
     args: &[&str],
     envs: &[(&str, &str)],
     effective_path: &str,
@@ -1843,7 +1915,7 @@ fn windows_start_command(
 /// App Execution Alias（跟随不了的重解析点），`Path::exists` 会判成不存在，这里用
 /// `symlink_metadata`。
 #[cfg(target_os = "windows")]
-fn windows_powershell_program(path: &str) -> &'static str {
+pub(super) fn windows_powershell_program(path: &str) -> &'static str {
     let has_pwsh = std::env::split_paths(path)
         .filter(|dir| !dir.as_os_str().is_empty())
         .any(|dir| std::fs::symlink_metadata(dir.join("pwsh.exe")).is_ok());
@@ -1855,38 +1927,84 @@ fn windows_powershell_program(path: &str) -> &'static str {
 }
 
 /// 同 `run_windows_start_command`，额外给启动的终端设置环境变量（`start` 会继承）。
-///
-/// stdio 指向 NUL、只等 `cmd` 的退出码，不能用 `output()` 捕获：`start` 打开的终端会
-/// 继承这里的 stdout/stderr 管道句柄，管道要等那个窗口和里面的进程全部退出才到 EOF，
-/// 调用就一直挂到用户关掉终端，界面也一直转圈（#6712）。启动失败仍能从退出码看出来。
+/// stdio 的处理见 [`super::terminal_program::run_terminal_command`]（#6712）。
 #[cfg(target_os = "windows")]
 fn run_windows_start_command_with_env(
     args: &[&str],
     terminal_name: &str,
     envs: &[(&str, &str)],
 ) -> Result<(), String> {
-    use std::process::Stdio;
-
-    let status = windows_start_command(args, envs, &effective_path_string())
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map_err(|e| format!("启动 {} 失败: {e}", terminal_name))?;
-
-    if !status.success() {
-        return Err(format!(
-            "{} 启动失败 (exit code: {:?})",
-            terminal_name,
-            status.code()
-        ));
-    }
-
-    Ok(())
+    let command = windows_start_command(args, envs, &effective_path_string());
+    super::terminal_program::run_terminal_command(command, terminal_name, &[])
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn shell_launcher_script_quotes_cleanup_and_records_exit_status() {
+        let script = std::path::Path::new("/tmp/it's dir/cc_switch_session_launcher_1.sh");
+        let exit_file = std::path::Path::new("/tmp/it's dir/exit.status");
+        let unix = super::build_shell_launcher_script(script, "agy", None, Some(exit_file));
+        assert!(unix.starts_with("#!/bin/bash\ntrap "));
+        let cmd_pos = unix.find("\nagy\n").unwrap();
+        let rc_pos = unix.find("_cc_switch_rc=$?").unwrap();
+        let exec_pos = unix.find("exec bash --norc --noprofile").unwrap();
+        // 先跑命令、再记退出码、最后才换成留窗口的 bash
+        assert!(cmd_pos < rc_pos && rc_pos < exec_pos);
+        assert!(unix.contains("mv -f"));
+        // `exec` 不触发 EXIT trap：exec 之前显式删掉脚本，路径里的单引号要转义
+        assert!(
+            unix.contains("rm -f -- '/tmp/it'\"'\"'s dir/cc_switch_session_launcher_1.sh'\nexec")
+        );
+
+        // 没给退出码文件（普通「打开终端」）时不写记录
+        let plain = super::build_shell_launcher_script(script, "claude", None, None);
+        assert!(!plain.contains("_cc_switch_rc"));
+        assert!(plain.contains("\nclaude\n"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shell_launcher_script_executes_cleanup_and_exit_file_recording() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let tricky = dir.path().join("it's dir");
+        std::fs::create_dir_all(&tricky).unwrap();
+        let script = tricky.join("run.sh");
+        let exit_file = tricky.join("exit.status");
+        let content =
+            super::build_shell_launcher_script(&script, "(exit 42)", None, Some(&exit_file));
+        std::fs::write(&script, content).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        // 末尾 `exec bash` 读到 stdin 的 EOF 就退出
+        let status = std::process::Command::new("bash")
+            .arg(&script)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert_eq!(std::fs::read_to_string(&exit_file).unwrap().trim(), "42");
+        assert!(!script.exists(), "script should remove itself before exec");
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn shell_launcher_script_is_private_and_never_follows_existing_files() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("launcher.sh");
+        super::write_shell_launcher_script(&script, "true", None, None).unwrap();
+        let mode = std::fs::metadata(&script).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700);
+        // 已存在的同名文件（可能是别人预先放好的）不覆盖
+        assert!(super::write_shell_launcher_script(&script, "true", None, None).is_err());
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn linux_terminal_candidates_include_system_launchers() {

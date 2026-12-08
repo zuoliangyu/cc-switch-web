@@ -586,6 +586,24 @@ export const handlers = [
   http.post(`${RUNTIME_ENDPOINT}/get_hermes_model_config`, () => success(null)),
   // Antigravity 官方账号要服务端有系统钥匙串；Docker / 没有 D-Bus 的 Linux 上是 false
   http.post(`${RUNTIME_ENDPOINT}/agy_account_supported`, () => success(false)),
+  // 「打开 Antigravity」：服务端启动桌面端成功（不重置这次登录）
+  http.post(`${RUNTIME_ENDPOINT}/agy_account_open_desktop`, () =>
+    success(null),
+  ),
+  // 「收录当前账号」：agy 现在登着、还没收录的号收进来
+  http.post(`${RUNTIME_ENDPOINT}/agy_account_import_current`, () =>
+    success({
+      id: "agy-current",
+      provider: "agy_oauth",
+      login: "current@example.com",
+      avatar_url: null,
+      authenticated_at: 0,
+      is_default: true,
+      github_domain: "google.com",
+      reauth_required: false,
+      requires_reauth: false,
+    }),
+  ),
   // 服务端这台机器上没装 Antigravity 桌面端
   http.post(`${RUNTIME_ENDPOINT}/get_agy_desktop_status`, () =>
     success({

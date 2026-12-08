@@ -763,7 +763,7 @@ function AccountRow({
         >
           {canSetDefault && (
             <DropdownMenuItem
-              disabled={settingDefault}
+              disabled={settingDefault || busy}
               onSelect={() => onSetDefault?.(account.id)}
               className="h-[30px] rounded-md px-2.5 text-sm"
             >

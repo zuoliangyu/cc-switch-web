@@ -60,7 +60,8 @@ describe("FirstRunNoticeDialog", () => {
         />,
       ),
     );
-    expect(screen.getByText("firstRunNotice.title")).toBeInTheDocument();
+    // 教程按需加载：等它挂上
+    expect(await screen.findByText("firstRunNotice.title")).toBeInTheDocument();
     // 首次启动不切页面：设置是异步读到的，那时切会把用户刚点开的页面拽回去
     expect(onBeforeOpen).not.toHaveBeenCalled();
     expect(onNavigatePage).not.toHaveBeenCalled();

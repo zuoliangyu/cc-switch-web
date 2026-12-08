@@ -107,6 +107,25 @@ const APP_DATA_CHUNKS: Array<[string, string[]]> = [
       "src/config/claudeDesktopProviderPresets.ts",
     ],
   ],
+  [
+    "presets-apps",
+    [
+      "src/config/grokBuildProviderPresets.ts",
+      "src/config/workbuddyChatPresets.ts",
+      "src/config/workbuddyProviderPresets.ts",
+      "src/config/zcodeProviderPresets.ts",
+      "src/config/kimiProviderPresets.ts",
+      "src/config/dshProviderPresets.ts",
+      "src/config/copilotProviderPresets.ts",
+      "src/config/qoderProviderPresets.ts",
+      "src/config/codebuddyProviderPresets.ts",
+      "src/config/agyPresetModels.ts",
+      "src/config/codingPlanProviders.ts",
+      "src/config/presetSearchAliases.ts",
+      "src/config/presetFamilies.ts",
+      "src/config/mcpPresets.ts",
+    ],
+  ],
 ];
 
 function packageNameFromId(id: string): string | undefined {

@@ -1,11 +1,18 @@
-import { useState } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { OnboardingTour, type TourPage } from "@/components/OnboardingTour";
+import type { TourPage } from "@/components/OnboardingTour";
 import { useSettingsQuery } from "@/lib/query";
 import { settingsApi } from "@/lib/api";
 import { useOnboardingTourRequest } from "@/lib/onboardingTour";
+
+// 教程每个用户只自动弹一次，按需加载，不占首屏包
+const OnboardingTour = lazy(() =>
+  import("@/components/OnboardingTour").then((m) => ({
+    default: m.OnboardingTour,
+  })),
+);
 
 interface FirstRunNoticeDialogProps {
   /** 手动重看前把界面切到供应商页：要圈的侧栏、按钮、卡片都在这一页上 */
@@ -69,11 +76,18 @@ export function FirstRunNoticeDialog({
     if (firstRunPending) void acknowledgeFirstRun();
   };
 
+  // 第一次打开前不挂载（也就不加载教程代码）；打开过之后保持挂载，关闭时的退场动画照常
+  const everOpened = useRef(false);
+  if (isOpen) everOpened.current = true;
+  if (!everOpened.current) return null;
+
   return (
-    <OnboardingTour
-      open={isOpen}
-      onClose={handleClose}
-      onNavigatePage={onNavigatePage}
-    />
+    <Suspense fallback={null}>
+      <OnboardingTour
+        open={isOpen}
+        onClose={handleClose}
+        onNavigatePage={onNavigatePage}
+      />
+    </Suspense>
   );
 }

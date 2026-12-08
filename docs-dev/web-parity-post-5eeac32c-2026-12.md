@@ -74,7 +74,7 @@
 | D4 | agy ACP 登录 / 额度修正 / Gemini 4 / 深链（执行时拆成 D4a / D4b，见上） | 18 | `137f5f7c` `80113bfd` `8213acfd` `d1ccdfc4` `38e762af` `fb94dedd` `f5cf2112` `a09b5418` `12f4b6aa` `62c1fce7` `28773ef6` `e002265c` `0c5b3514` `759ceebe` `2bd5e0be` `9c4e1751` `0dab2c55` `06ff9e44` | 4 | 拆分 |
 | G1 | 应用页 / 终端 / WSL / 设置目录 / 插件 | 15 | `67070d27` `7c3d3f81` `54d0faae` `0663c0da` `60a302b6` `7b1c88c2` `ec997c4c` `14507cba` `750a85ab` `d1ef3bf6` `9ec7219d` `2c2249fc` `6e02dfff` `922faa60` `7ada0cc6` | 4 | 已合入（`2a42fc239`）：已迁移 14，`14507cba` 推迟转 G2；`826dcec1` 随 `0663c0da` 改判已迁移 |
 | G2 | G1 推迟的其余 8 个应用自定义配置目录（45 个文件约 2000 行，含 Qoder `data_dir`；agy 部分等 D3 合入后随 D4） | 1 | `14507cba` | 4 之后 | 已合入（`bebe06388`）：agy 以外 7 个应用已迁，处置部分迁移，agy 转 G2b |
-| G2b | `14507cba` 的 agy 部分（`agy_config_dir` 设置、`--gemini_dir` 等，见 G2 记录「agy 部分」；另把 D4b 的 `admin_gateway_path` WSL 判断改用 `agy_root_dir`），等 D4a 合入后做 | 1 | `14507cba` | 最后 | 待做 |
+| G2b | `14507cba` 的 agy 部分（`agy_config_dir` 设置、`--gemini_dir` 等，见 G2 记录「agy 部分」；另把 D4b 的 `admin_gateway_path` WSL 判断改用 `agy_root_dir`），等 D4a 合入后做 | 1 | `14507cba` | 最后 | 已合入（`5eca08567`）：`14507cba` 改判已迁移 |
 | O | 引导教程，另带 E1 推迟的 `5637b12e`（Skills 页统一布局，先做，引导锚点再加在新布局上） | 3 + 1 | `64482a7d` `83068859` `a3cad14c`（+ `5637b12e`） | 4 | 已合入（`417427e55`）：已迁移 3（含 `5637b12e`）、部分迁移 1（`a3cad14c`，更新摘要不适用） |
 | 合计 | | 152 | | | |
 
@@ -917,3 +917,46 @@
   - vitest（只跑相关文件）：AgyAccountQuota、AgyOAuthSection、AuthCenterGroups、DshAccountCard、DshAddProviderDialog、appSpecs、useSwitchProviderResult、quotaManualOnly、ProviderCard.agy、UsageScriptModal 10 个文件 124 通过；AuthCenterPanel、CodebuddyAccountSection、CodexOAuthSection、KimiAccountLogin、KimiAccountQuotaFooter、KimiAddProviderDialog、ProviderCard.{cacheIsolation,claudeAccount,codebuddyOfficial,codexAccount,configureUsage,copilotAccount,grokAccount,usageExpansion,xaiAccount,xaiQuota}、ProviderCardActions、ProviderList、UsagePolling、UsageScriptModal.codexAccount、SubscriptionQuotaFooter、QuotaLines、ClaudeOfficialSection 23 个文件 264 条（首跑 configureUsage 里「agy 官方卡不开配置」一条按新规格失败，改用例后 ProviderCard.agy + configureUsage 复跑 14 通过）。0 失败。
   - 改动的前端文件与三语文件 `npx prettier --check` 通过；台账与三语文件无 U+FFFD；`ledger_check.py`：bad rows: 0。
 - 未做：全量 `cargo test --lib`、全量 vitest、clippy、Docker；`agy_account::tests` 里 `cfg(unix)` 的 ACP 集成用例（mock agy 脚本：探测、粘贴、切号先停 ACP 等）在 Windows 上编译不到，留待 Linux 检查；没有用真实新版 agy 走一遍 ACP 添加账号（需要能联网的 Google 账号与带钥匙串的服务端）。
+
+### 2026-12-08 批次 G2b（`14507cba` 的 agy 部分，1 项）
+
+- worktree：`E:/zuolan_lib/AI_Hub/cc-switch-web/.claude/worktrees/agent-a75541ad449aab2fd`，分支 `worktree-agent-a75541ad449aab2fd`。分支建在 `5994b4c7f`，开工时 `git merge --ff-only main` 快进到 `cccf463ed`（只移动本分支指针，没动 main）。
+
+**处置统计**：`14507cba` 部分迁移 → 已迁移（G2 已做其余 7 个应用，本批补齐 agy）。
+
+**做法**
+
+- 后端
+  - `settings.rs`：加 `agy_config_dir`（默认值、`normalize_paths` 去空白）；`get_override_dir` 里 agy 从 `return None` 改为读这个字段，删掉「agy 随 D4」的注释；两个设置用例（毒化恢复、去空白）补 agy。
+  - `agy_config.rs`（`git apply --3way` 套上，开头冲突是 Web 自有的 `ConfigStatus` 与上游新增函数相邻，用 Edit 两边都留）：`override_root_dir` / `agy_root_dir` / `agy_root_from_override`（指向 `antigravity-cli` / `antigravity` / `config` 时取上级），`agy_dir` / `desktop_dir` / `customizations_dir` 改从根目录拼；`AgyLaunch` 加 `key_mode`，官方卡的 `gemini_dir` 取覆盖根目录；上游两个用例一并带入。Web 专有：新增 `native_root_dir()`（不看覆盖的 `~/.gemini`），`agy_root_dir` 用它兜底。
+  - D4b 遗留：`admin_gateway_path` 的 WSL 判断改用 `agy_root_dir()`，删掉「Web 还没有 agy 自定义配置目录」的注释。
+  - 干净套上：`agy_direct::terminal_launch` 网关互斥改按 `key_mode`；`commands/model_fetch.rs`、`services/subscription_agy.rs` 官方模式带覆盖根目录 `--gemini_dir`；`session_manager/providers/agy.rs` 的 `ResumeMode::CustomRoot` 与用例；`services/plugin_manager/mod.rs` 的 `cli_context` 给 agy 带 `CC_SWITCH_AGY_CONFIG_DIR` 与用例 `agy_plugin_command_uses_the_configured_root`。
+  - `services/skill.rs`：上游改的第一处 Web 早已用 `customizations_dir`（冲突取 Web），默认路径表里的 agy 改 `customizations_dir()`；`skill/tests.rs` 加 `agy_skills_dir_honors_override_dir`（`tempdir()` 改 `tempfile::tempdir()`）。
+  - 上游 `commands/tool_process.rs` 在 Web 是 `commands/tool_management.rs`，手工迁：`AGY_CONFIG_DIR_ENV`、`configured_tool_args`、`run_detected_tool_command_with_timeout` 取目录并拒绝控制字符、Unix 拼 `--gemini_dir`、Windows 带目录时不走 CALL 直接传参、`wsl_tool_invocation` / `build_wsl_tool_command` 从环境变量拼、`build_wsl_env_argv` 转换 `CC_SWITCH_AGY_CONFIG_DIR`；`commands/mod.rs` 导出常量。用例：上游 `agy_directory_is_one_literal_argument_for_native_and_wsl_commands`（Unix）、`agy_batch_directory_preserves_spaces_and_shell_characters`（Windows）、WSL 环境变量用例补 agy 一项、原 Windows 捕获用例补 `None` 参数；Web 加 Windows 上也跑的 `agy_directory_argument_precedes_plugin_args`。
+  - 上游 `terminal_launch.rs::agy_terminal_launch` 在 Web 是 `commands/misc.rs::open_agy_terminal`（原本就按 `gemini_dir` / `model` 拼参数）：抽出 `agy_terminal_args`，恢复会话的「不是 Key 卡」判断从 `gemini_dir.is_none()` 改为 `!key_mode`（官方卡带覆盖根目录时仍拒绝，同上游按 `detail` 判断）；上游用例改写为 `agy_terminal_launch_uses_override_root_and_preserves_gateway_guard`（断言参数、恢复拒绝、覆盖根下网关拦官方卡、Key 卡照常）。
+  - `commands/config.rs`：agy 默认目录改 `agy_config::native_root_dir()`（`~/.gemini`，上游 `defaultFolder: ".gemini"`；原来给 `~/.gemini/antigravity-cli`，与覆盖的根目录语义不符）；`default_directory_ignores_the_settings_override` 补 agy 断言。当前目录仍是 `effective_config_dir()`（同上游）。
+- 前端
+  - `directoryApps.ts`：按 `AppId` 顺序在 dsh 后补 agy 一行（`syncsLive: true`，同上游），去掉编译期检查里的 `"agy"` 排除与表头注释；`types.ts` 加 `agyConfigDir`。
+  - `useSettings`：agy 目录变了失效 `["providers","agy"]`、`pluginKeys.installed("agy")`、`["agy-desktop-status"]`、技能与会话；Web 另失效 D4b 的系统网关提示 `["agyAdminGatewayPath"]`（WSL 判断跟根目录走）。
+  - 三语 `browsePlaceholderAgy`（zh / en / ja）。
+  - 用例：`useSettings`（保存与 live 投影次数表加 agy、缓存失效用例加 agy 四个键）、`useDirectorySettings`（初始化 / 草稿丢弃 / 恢复默认三处加 agy）、`SettingsDialog`（组件：每个应用一节不再排除 agy；集成：后端默认目录还原加 agy）。
+
+**命令行机械操作**
+
+- `git merge --ff-only main`（起点快进）；`cmd //c "mklink /J node_modules …"`（联接，未提交）。
+- `git format-patch --stdout -1 14507cba -- <agy 相关 8 个文件>`，`git apply --3way -p3 --directory=backend/src` 套上（`agy_config.rs`、`skill.rs`、`skill/tests.rs` 冲突用 Edit 解）。
+- `rustfmt --edition 2021 backend/src/commands/misc.rs`（新用例一处换行）。
+- 其余全部用 Edit / Write。
+
+**与上游的差异**
+
+- 上游 `tool_process.rs` / `terminal_launch.rs` 在 Web 分别是 `tool_management.rs` / `misc.rs`，按行为迁；终端用例改测 `agy_terminal_args`（Web 不生成上游 `ProviderLaunch` 的 batch 命令）。
+- Web 默认目录由后端给，新增 `native_root_dir`；`useSettings` 多失效一个 `agyAdminGatewayPath`。
+
+**验证（快检查）**
+
+- 后端（`-j 4`，PATH 去掉 `~/.bun/bin` 与 `Programs/OpenAI/Codex/bin`）：`cargo check --locked --lib --tests`、`cargo check --locked --bin cc-switch-web` 0 警告；`cargo test --locked --lib -- agy_config settings:: commands::config commands::misc commands::tool_management services::plugin_manager services::skill session_manager::providers::agy services::subscription_agy services::provider::agy_direct commands::model_fetch`：354 通过 / 0 失败 / 0 忽略；新用例按名再跑一次 7 通过（`agy_terminal_launch_uses_override_root_and_preserves_gateway_guard`、`agy_plugin_command_uses_the_configured_root`、`agy_directory_argument_precedes_plugin_args`、`wsl_env_translates_unc_config_paths_and_skips_host_paths`、`default_directory_ignores_the_settings_override` 等），另 `agy_batch_directory_preserves_spaces_and_shell_characters`、`agy_skills_dir_honors_override_dir`、`custom_agy_override_root_includes_gemini_dir_in_resume_command` 在第一轮通过。`agy_config` 的两个新用例在上游就放在 `#[cfg(all(test, unix))]` 的 `integration_tests` 里，Windows 上不编译。改动的 13 个 Rust 文件 `rustfmt --check --edition 2021` 干净。
+- 前端：`pnpm typecheck` 通过；`npx vitest run` `useSettings`、`useDirectorySettings`、`SettingsDialog`（组件 / 集成）、`AppsPage`、`useSettingsForm` 6 个文件全过；同跑的 `SwitchModePanel.test.tsx` 有 2 条失败（「Antigravity 系统级网关提示」两条：`get_subscription_quota` 没有 MSW handler），与本批无关：本批没碰该组件、MSW 与额度代码，原因是 D4a 把 agy `officialSubscription` 改 true 后 agy 页会查额度，而 D4b 这两条用例没 mock，推断 main 上同样失败（未在 main 上复跑），交协调者。改动的 10 个前端文件 `prettier --check` 通过。
+- 台账 `ledger_check.py`：`bad rows: 0`；含中文的改动文件无 U+FFFD；`git diff --check` 干净。
+
+**未做的检查**：全量 `cargo test --lib` / 全量 vitest；Unix 专属用例（`agy_directory_is_one_literal_argument_for_native_and_wsl_commands`、插件用例的 Unix 段）在 Windows 上编译不到；WSL 路径的 agy 插件调用没有实机验证；没有在浏览器里走设置页；Docker 未跑。

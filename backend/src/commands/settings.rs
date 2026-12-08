@@ -17,6 +17,13 @@ fn merge_settings_for_save(
         }
         _ => {}
     }
+    // 加密口令从不发给前端，全量保存带回来的总是空串：一律沿用现有的，
+    // 只有 WebDAV 设置自己的保存接口能改它。
+    if let (Some(incoming_sync), Some(existing_sync)) =
+        (&mut incoming.webdav_sync, &existing.webdav_sync)
+    {
+        incoming_sync.encryption_key = existing_sync.encryption_key.clone();
+    }
     incoming.local_migrations = existing.local_migrations.clone();
     // 客户端地址只经 PUT /api/proxy/client-host 保存（它还要重写客户端）；全量保存带的是前端
     // 缓存里的旧值，透传会把刚保存的地址冲掉。
@@ -474,6 +481,45 @@ mod tests {
             both_empty.webdav_sync.as_ref().map(|v| v.password.as_str()),
             Some("")
         );
+    }
+
+    /// 加密口令从不发给前端：全量保存一律沿用现有口令，前端也无法借此改掉它。
+    #[test]
+    fn save_settings_never_changes_the_sync_encryption_key() {
+        let existing = AppSettings {
+            webdav_sync: Some(WebDavSyncSettings {
+                encryption_key: "passphrase".to_string(),
+                ..WebDavSyncSettings::default()
+            }),
+            ..AppSettings::default()
+        };
+        for incoming_key in ["", "attacker"] {
+            let incoming = AppSettings {
+                webdav_sync: Some(WebDavSyncSettings {
+                    encryption_key: incoming_key.to_string(),
+                    ..WebDavSyncSettings::default()
+                }),
+                ..AppSettings::default()
+            };
+            let merged = merge_settings_for_save(incoming, &existing);
+            assert_eq!(
+                merged
+                    .webdav_sync
+                    .as_ref()
+                    .map(|v| v.encryption_key.as_str()),
+                Some("passphrase")
+            );
+        }
+
+        // 发给前端的 JSON 只有「已设置」标记，没有口令；标记也不会被读回。
+        let mut redacted = existing.webdav_sync.clone().unwrap();
+        redacted.encryption_key_set = !redacted.encryption_key.is_empty();
+        redacted.encryption_key.clear();
+        let json = serde_json::to_value(&redacted).unwrap();
+        assert_eq!(json["encryptionKeySet"], serde_json::json!(true));
+        assert_eq!(json["encryptionKey"], serde_json::json!(""));
+        let parsed: WebDavSyncSettings = serde_json::from_value(json).unwrap();
+        assert!(!parsed.encryption_key_set);
     }
 }
 

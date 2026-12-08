@@ -145,6 +145,17 @@ pub struct WebDavSyncSettings {
     pub remote_root: String,
     #[serde(default = "default_profile")]
     pub profile: String,
+    /// 云数据加密口令（留空则不加密）。只存在服务端本机设置里，不进同步内容，
+    /// 也不回传给前端（前端只看 `encryption_key_set`）。
+    #[serde(default)]
+    pub encryption_key: String,
+    /// 只在发给前端的副本里填：本机是否已设置加密口令。不读入、不落盘。
+    #[serde(
+        default,
+        skip_deserializing,
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub encryption_key_set: bool,
     #[serde(default)]
     pub status: WebDavSyncStatus,
 }
@@ -159,6 +170,8 @@ impl Default for WebDavSyncSettings {
             password: String::new(),
             remote_root: default_remote_root(),
             profile: default_profile(),
+            encryption_key: String::new(),
+            encryption_key_set: false,
             status: WebDavSyncStatus::default(),
         }
     }
@@ -1009,6 +1022,8 @@ pub fn get_settings_for_frontend() -> AppSettings {
     let mut settings = get_settings();
     if let Some(sync) = &mut settings.webdav_sync {
         sync.password.clear();
+        sync.encryption_key_set = !sync.encryption_key.trim().is_empty();
+        sync.encryption_key.clear();
     }
     settings.webdav_backup = None;
     settings.local_migrations = None;

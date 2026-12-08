@@ -399,6 +399,14 @@ struct WebdavTestRequest {
 struct WebdavSaveSettingsRequest {
     settings: WebDavSyncSettings,
     password_touched: Option<bool>,
+    encryption_key_touched: Option<bool>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WebdavUploadRequest {
+    #[serde(default)]
+    allow_plaintext_overwrite: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -3464,11 +3472,18 @@ async fn webdav_test_connection(
     .map_err(|e| ApiError::bad_request(e.to_string()))
 }
 
-async fn webdav_sync_upload(State(state): State<WebApiState>) -> Result<Json<Value>, ApiError> {
-    crate::commands::webdav_sync_upload_internal(state.app_state.db.clone())
-        .await
-        .map(Json)
-        .map_err(|e| ApiError::internal(format!("failed to upload webdav snapshot: {e}")))
+async fn webdav_sync_upload(
+    State(state): State<WebApiState>,
+    payload: Option<Json<WebdavUploadRequest>>,
+) -> Result<Json<Value>, ApiError> {
+    let request = payload.map(|Json(request)| request).unwrap_or_default();
+    crate::commands::webdav_sync_upload_internal(
+        state.app_state.db.clone(),
+        request.allow_plaintext_overwrite,
+    )
+    .await
+    .map(Json)
+    .map_err(|e| ApiError::internal(format!("failed to upload webdav snapshot: {e}")))
 }
 
 async fn webdav_sync_download(State(state): State<WebApiState>) -> Result<Json<Value>, ApiError> {
@@ -3481,10 +3496,14 @@ async fn webdav_sync_download(State(state): State<WebApiState>) -> Result<Json<V
 async fn webdav_sync_save_settings(
     Json(payload): Json<WebdavSaveSettingsRequest>,
 ) -> Result<Json<Value>, ApiError> {
-    crate::commands::webdav_sync_save_settings_internal(payload.settings, payload.password_touched)
-        .await
-        .map(Json)
-        .map_err(|e| ApiError::internal(format!("failed to save webdav sync settings: {e}")))
+    crate::commands::webdav_sync_save_settings_internal(
+        payload.settings,
+        payload.password_touched,
+        payload.encryption_key_touched,
+    )
+    .await
+    .map(Json)
+    .map_err(|e| ApiError::internal(format!("failed to save webdav sync settings: {e}")))
 }
 
 async fn webdav_sync_clear_settings() -> Result<Json<Value>, ApiError> {

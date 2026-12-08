@@ -301,6 +301,14 @@ pub struct MigrationResult {
     pub errors: Vec<String>,
 }
 
+/// Pi 一类应用（技能目录可能由应用自己或用户管理）里同名条目经核对后确认归 CC Switch 管理
+/// 的部署方式：软链指向受管副本，或内容与受管副本完全相同的复制目录。
+#[derive(Debug)]
+enum PiSkillDeployment {
+    Symlink { expected_target: PathBuf },
+    Copy { expected_hash: String },
+}
+
 /// skills.sh API 原始响应（只取用到的字段，其余由 serde 忽略）
 #[derive(Debug, Clone, Deserialize)]
 struct SkillsShApiResponse {

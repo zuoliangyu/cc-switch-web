@@ -325,10 +325,22 @@ export interface WebDavSyncSettings {
   password?: string;
   remoteRoot?: string;
   profile?: string;
+  /** 云数据加密口令：只在保存时发给服务端，服务端从不回传（读回总是空） */
+  encryptionKey?: string;
+  /** 服务端是否已存了加密口令（只读） */
+  encryptionKeySet?: boolean;
   status?: WebDavSyncStatus;
 }
 
 export type RemoteSnapshotLayout = "current" | "legacy";
+
+export type RemoteEncryptionStatus =
+  | "none"
+  | "matched"
+  | "missing_key"
+  | "key_mismatch"
+  | "unsupported_version"
+  | "malformed";
 
 // 远端快照信息（下载前预览）
 export interface RemoteSnapshotInfo {
@@ -342,6 +354,8 @@ export interface RemoteSnapshotInfo {
   artifacts: string[];
   layout: RemoteSnapshotLayout;
   remotePath: string;
+  encrypted?: boolean;
+  encryptionStatus?: RemoteEncryptionStatus;
 }
 
 /** 用量金额的显示方式；对应 Rust `UsageDisplaySettings`。保存时后端丢掉认不出的值，前端读取时再兜底。 */

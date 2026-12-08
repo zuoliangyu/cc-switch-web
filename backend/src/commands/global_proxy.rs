@@ -2,12 +2,16 @@
 //!
 //! 提供获取、设置和测试全局代理的本地服务命令。
 
+use crate::database::Database;
 use crate::proxy::http_client;
 use crate::store::AppState;
 use serde::Serialize;
 use std::net::{Ipv4Addr, SocketAddrV4, TcpStream};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+
+/// 写库和应用代理要按同一顺序完成，避免运行态与数据库记录不一致。
+static PROXY_UPDATE: Mutex<()> = Mutex::new(());
 
 /// 获取全局代理 URL
 ///
@@ -51,7 +55,6 @@ pub(crate) fn set_global_proxy_url_internal(state: &AppState, url: String) -> Re
 
     // 2. 保存和应用必须按相同顺序完成（同一把锁内先写库、再应用），避免两个并发
     //    请求交错后运行态与数据库记录不一致；DB 写失败时不会应用到运行态。
-    static PROXY_UPDATE: Mutex<()> = Mutex::new(());
     let _update = PROXY_UPDATE
         .lock()
         .map_err(|_| "Failed to lock global proxy update".to_string())?;
@@ -68,6 +71,23 @@ pub(crate) fn set_global_proxy_url_internal(state: &AppState, url: String) -> Re
             .unwrap_or_else(|| "direct connection".to_string())
     );
 
+    Ok(())
+}
+
+/// 按数据库里的全局代理重建运行态
+///
+/// WebDAV 下载、SQL 导入、备份恢复会整表替换 settings，运行态的代理要跟着新库走：
+/// 新库没配代理就切回直连。新库里的代理无效时同样切回直连（重启后启动流程也是直连），
+/// 错误交给调用方作为导入后的警告。
+pub(crate) fn reload_global_proxy_from_db(db: &Database) -> Result<(), String> {
+    let _update = PROXY_UPDATE
+        .lock()
+        .map_err(|_| "Failed to lock global proxy update".to_string())?;
+    let stored = db.get_global_proxy_url().map_err(|e| e.to_string())?;
+    if let Err(error) = http_client::apply_proxy(stored.as_deref()) {
+        let _ = http_client::apply_proxy(None);
+        return Err(error);
+    }
     Ok(())
 }
 
@@ -222,4 +242,40 @@ pub(crate) async fn scan_local_proxies_internal() -> Vec<DetectedProxy> {
     })
     .await
     .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reload_global_proxy_from_db;
+    use crate::database::Database;
+    use crate::proxy::http_client::{apply_proxy, get_current_proxy_url, lock_proxy_env};
+
+    #[test]
+    #[serial_test::serial]
+    fn reload_follows_the_database_proxy_including_clearing_it() {
+        let _lock = lock_proxy_env();
+        let previous = get_current_proxy_url();
+        let db = Database::memory().expect("memory db");
+
+        apply_proxy(None).expect("start direct");
+        db.set_global_proxy_url(Some("http://127.0.0.1:7890"))
+            .expect("store proxy");
+        reload_global_proxy_from_db(&db).expect("reload proxy");
+        assert_eq!(
+            get_current_proxy_url().as_deref(),
+            Some("http://127.0.0.1:7890")
+        );
+
+        db.set_global_proxy_url(None).expect("clear proxy");
+        reload_global_proxy_from_db(&db).expect("reload direct");
+        assert_eq!(get_current_proxy_url(), None);
+
+        apply_proxy(Some("http://127.0.0.1:7890")).expect("apply old proxy");
+        db.set_global_proxy_url(Some("://bad-proxy"))
+            .expect("store invalid proxy");
+        assert!(reload_global_proxy_from_db(&db).is_err());
+        assert_eq!(get_current_proxy_url(), None);
+
+        apply_proxy(previous.as_deref()).expect("restore proxy");
+    }
 }

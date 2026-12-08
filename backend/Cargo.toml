@@ -76,6 +76,8 @@ hmac = "0.12"
 rmcp = { version = "0.8.5", features = ["client", "transport-async-rw", "transport-sse-client-reqwest", "transport-streamable-http-client-reqwest"] }
 process-wrap = { version = "10.0.2", features = ["tokio1"] }
 subtle = "2.6"
+# WebDAV 同步的客户端加密（AES-256-GCM + PBKDF2）；rustls 已经通过它间接依赖
+ring = "0.17"
 json5 = "0.4"
 json-five = "0.3.1"
 include_dir = "0.7"

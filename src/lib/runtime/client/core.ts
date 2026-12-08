@@ -338,13 +338,16 @@ export async function invoke<T>(
         (args?.preserveEmptyPassword as boolean | undefined) ?? true,
       )) as T;
     case "webdav_sync_upload":
-      return (await uploadWebdavSync()) as T;
+      return (await uploadWebdavSync(
+        args?.allowPlaintextOverwrite === true,
+      )) as T;
     case "webdav_sync_download":
       return (await downloadWebdavSync()) as T;
     case "webdav_sync_save_settings":
       return (await saveWebdavSyncSettings(
         args?.settings as any,
         (args?.passwordTouched as boolean | undefined) ?? false,
+        args?.encryptionKeyTouched === true,
       )) as T;
     case "webdav_sync_clear_settings":
       return (await clearWebdavSyncSettings()) as T;

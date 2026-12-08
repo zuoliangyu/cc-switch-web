@@ -47,8 +47,15 @@ pub async fn restore_db_backup_internal(
     db: std::sync::Arc<Database>,
     filename: String,
 ) -> Result<String, String> {
-    spawn_blocking(move || db.restore_from_backup(&filename))
-        .await
-        .map_err(|e| format!("Restore failed: {e}"))?
-        .map_err(|e: AppError| e.to_string())
+    spawn_blocking(move || {
+        let restored = db.restore_from_backup(&filename)?;
+        // 恢复整表替换了 settings：全局出站代理跟着新库走，无效时已退回直连。
+        if let Err(error) = super::global_proxy::reload_global_proxy_from_db(&db) {
+            log::warn!("[Restore] reload global proxy failed: {error}");
+        }
+        Ok(restored)
+    })
+    .await
+    .map_err(|e| format!("Restore failed: {e}"))?
+    .map_err(|e: AppError| e.to_string())
 }

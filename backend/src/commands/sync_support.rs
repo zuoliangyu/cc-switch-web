@@ -9,16 +9,28 @@ use crate::store::AppState;
 
 pub(crate) fn run_post_import_sync(db: Arc<Database>) -> Result<(), AppError> {
     let app_state = AppState::new(db);
+    // 代理重载不依赖 live 同步，先做：后面哪步失败都不能让运行态停在导入前的代理上。
+    let proxy = reload_global_proxy(&app_state);
     ProviderService::sync_current_to_live(&app_state)?;
     settings::reload_settings()?;
-    Ok(())
+    proxy
 }
 
 pub(crate) fn post_import_sync_warning_for_state(state: &AppState) -> Option<String> {
+    let proxy = reload_global_proxy(state);
     match ProviderService::sync_current_to_live(state) {
-        Ok(()) => settings::reload_settings().err().map(post_sync_warning),
+        Ok(()) => settings::reload_settings()
+            .and(proxy)
+            .err()
+            .map(post_sync_warning),
         Err(error) => Some(post_sync_warning(error)),
     }
+}
+
+/// 导入 / 恢复整表替换了 settings，全局出站代理按新库重建；无效时已退回直连，错误作为警告。
+fn reload_global_proxy(state: &AppState) -> Result<(), AppError> {
+    super::global_proxy::reload_global_proxy_from_db(&state.db)
+        .map_err(|error| AppError::Message(format!("global proxy: {error}")))
 }
 
 fn post_sync_warning<E: std::fmt::Display>(err: E) -> String {

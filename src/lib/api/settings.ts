@@ -148,21 +148,29 @@ export const settingsApi = {
     });
   },
 
-  async webdavSyncUpload(): Promise<WebDavSyncResult> {
-    return await invoke("webdav_sync_upload");
+  async webdavSyncUpload(
+    allowPlaintextOverwrite = false,
+  ): Promise<WebDavSyncResult> {
+    return await invoke("webdav_sync_upload", { allowPlaintextOverwrite });
   },
 
   async webdavSyncDownload(): Promise<WebDavSyncResult> {
     return await invoke("webdav_sync_download");
   },
 
+  /**
+   * 加密口令不会从服务端读回：`encryptionKeyTouched` 为 false 时沿用服务端已存的口令，
+   * 为 true 时用 `settings.encryptionKey`（空串即关闭加密）。
+   */
   async webdavSyncSaveSettings(
     settings: WebDavSyncSettings,
     passwordTouched = false,
+    encryptionKeyTouched = false,
   ): Promise<{ success: boolean }> {
     return await invoke("webdav_sync_save_settings", {
       settings,
       passwordTouched,
+      encryptionKeyTouched,
     });
   },
 

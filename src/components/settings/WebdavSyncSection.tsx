@@ -181,6 +181,8 @@ export function WebdavSyncSection({
   const [actionState, setActionState] = useState<ActionState>("idle");
   const [dirty, setDirty] = useState(false);
   const [passwordTouched, setPasswordTouched] = useState(false);
+  // 加密口令从不由服务端读回，只记用户这次有没有改过它（改过且留空 = 关闭加密）
+  const [encryptionKeyTouched, setEncryptionKeyTouched] = useState(false);
   const [justSaved, setJustSaved] = useState(false);
   const justSavedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingPasswordPreservationRef = useRef<{
@@ -196,6 +198,7 @@ export function WebdavSyncSection({
     remoteRoot: config?.remoteRoot ?? "cc-switch-sync",
     profile: config?.profile ?? "default",
     autoSync: config?.autoSync ?? false,
+    encryptionKey: "",
   }));
 
   // Preset selector — derived from initial URL, updated on user selection
@@ -208,6 +211,8 @@ export function WebdavSyncSection({
   // Confirmation dialog state
   const [dialogType, setDialogType] = useState<DialogType>(null);
   const [remoteInfo, setRemoteInfo] = useState<RemoteSnapshotInfo | null>(null);
+  const [confirmPlaintextOverwrite, setConfirmPlaintextOverwrite] =
+    useState(false);
   const [showAutoSyncConfirm, setShowAutoSyncConfirm] = useState(false);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   // Set while a cleared config is still on its way down from the parent, so
@@ -217,6 +222,7 @@ export function WebdavSyncSection({
   const closeDialog = useCallback(() => {
     setDialogType(null);
     setRemoteInfo(null);
+    setConfirmPlaintextOverwrite(false);
   }, []);
 
   // Cleanup justSaved timer on unmount
@@ -262,9 +268,11 @@ export function WebdavSyncSection({
         remoteRoot: nextRemoteRoot,
         profile: nextProfile,
         autoSync: config.autoSync ?? false,
+        encryptionKey: "",
       };
     });
     setPasswordTouched(false);
+    setEncryptionKeyTouched(false);
     setPresetId(detectPreset(config.baseUrl ?? ""));
   }, [config, dirty]);
 
@@ -272,6 +280,9 @@ export function WebdavSyncSection({
     setForm((prev) => ({ ...prev, [field]: value }));
     if (field === "password") {
       setPasswordTouched(true);
+    }
+    if (field === "encryptionKey") {
+      setEncryptionKeyTouched(true);
     }
     setDirty(true);
     setJustSaved(false);
@@ -345,8 +356,10 @@ export function WebdavSyncSection({
       remoteRoot: form.remoteRoot.trim() || "cc-switch-sync",
       profile: form.profile.trim() || "default",
       autoSync: form.autoSync,
+      // 没动过口令框就提交空串，后端沿用本机已存的口令
+      encryptionKey: encryptionKeyTouched ? form.encryptionKey : "",
     };
-  }, [form, passwordTouched]);
+  }, [form, passwordTouched, encryptionKeyTouched]);
 
   // ─── Handlers ───────────────────────────────────────────
 
@@ -386,9 +399,15 @@ export function WebdavSyncSection({
         }
       : null;
     try {
-      await settingsApi.webdavSyncSaveSettings(settings, passwordTouched);
+      await settingsApi.webdavSyncSaveSettings(
+        settings,
+        passwordTouched,
+        encryptionKeyTouched,
+      );
       setDirty(false);
       setPasswordTouched(false);
+      setEncryptionKeyTouched(false);
+      setForm((prev) => ({ ...prev, encryptionKey: "" }));
       // Show "saved" indicator for 2 seconds
       setJustSaved(true);
       if (justSavedTimerRef.current) clearTimeout(justSavedTimerRef.current);
@@ -422,7 +441,14 @@ export function WebdavSyncSection({
     } finally {
       setActionState("idle");
     }
-  }, [buildSettings, form.password, passwordTouched, queryClient, t]);
+  }, [
+    buildSettings,
+    encryptionKeyTouched,
+    form.password,
+    passwordTouched,
+    queryClient,
+    t,
+  ]);
 
   /** Forget the saved WebDAV config on this device; remote data is kept. */
   const handleClearConfirm = useCallback(async () => {
@@ -439,10 +465,12 @@ export function WebdavSyncSection({
         remoteRoot: "cc-switch-sync",
         profile: "default",
         autoSync: false,
+        encryptionKey: "",
       });
       setPresetId(detectPreset(""));
       setDirty(false);
       setPasswordTouched(false);
+      setEncryptionKeyTouched(false);
       setJustSaved(false);
       await queryClient.invalidateQueries();
       toast.success(t("settings.webdavSync.clearSuccess"));
@@ -469,8 +497,24 @@ export function WebdavSyncSection({
       if ("empty" in info) {
         setRemoteInfo(null);
       } else {
+        if (info.layout !== "legacy") {
+          if (info.encryptionStatus === "key_mismatch") {
+            toast.error(t("settings.webdavSync.encryptionKeyMismatch"));
+            setActionState("idle");
+            return;
+          }
+          if (
+            info.encryptionStatus === "unsupported_version" ||
+            info.encryptionStatus === "malformed"
+          ) {
+            toast.error(t("settings.webdavSync.encryptionUnsupported"));
+            setActionState("idle");
+            return;
+          }
+        }
         setRemoteInfo(info);
       }
+      setConfirmPlaintextOverwrite(false);
       setDialogType("upload");
     } catch {
       setRemoteInfo(null);
@@ -487,10 +531,18 @@ export function WebdavSyncSection({
       toast.error(t("settings.webdavSync.unsavedChanges"));
       return;
     }
+    const allowPlaintext =
+      remoteInfo?.layout !== "legacy" &&
+      remoteInfo?.encryptionStatus === "missing_key" &&
+      confirmPlaintextOverwrite;
     closeDialog();
     setActionState("uploading");
     try {
-      await settingsApi.webdavSyncUpload();
+      if (allowPlaintext) {
+        await settingsApi.webdavSyncUpload(true);
+      } else {
+        await settingsApi.webdavSyncUpload();
+      }
       toast.success(t("settings.webdavSync.uploadSuccess"));
       await queryClient.invalidateQueries();
     } catch (error) {
@@ -502,7 +554,14 @@ export function WebdavSyncSection({
     } finally {
       setActionState("idle");
     }
-  }, [closeDialog, dirty, queryClient, t]);
+  }, [
+    closeDialog,
+    confirmPlaintextOverwrite,
+    dirty,
+    queryClient,
+    remoteInfo,
+    t,
+  ]);
 
   /** Fetch remote info, then open download confirmation dialog. */
   const handleDownloadClick = useCallback(async () => {
@@ -526,6 +585,21 @@ export function WebdavSyncSection({
               t("common.unknown"),
           }),
         );
+        return;
+      }
+      if (info.encryptionStatus === "missing_key") {
+        toast.error(t("settings.webdavSync.encryptionMissingKey"));
+        return;
+      }
+      if (info.encryptionStatus === "key_mismatch") {
+        toast.error(t("settings.webdavSync.encryptionKeyMismatch"));
+        return;
+      }
+      if (
+        info.encryptionStatus === "unsupported_version" ||
+        info.encryptionStatus === "malformed"
+      ) {
+        toast.error(t("settings.webdavSync.encryptionUnsupported"));
         return;
       }
       setRemoteInfo(info);
@@ -583,6 +657,15 @@ export function WebdavSyncSection({
     remoteInfo?.dbCompatVersion,
   );
   const remoteIsLegacy = remoteInfo?.layout === "legacy";
+  const remoteRequiresPlaintextConfirm = Boolean(
+    remoteInfo &&
+    !remoteIsLegacy &&
+    remoteInfo.encryptionStatus === "missing_key",
+  );
+  const encryptionKeySaved = Boolean(config?.encryptionKeySet);
+  // 已存的口令被这次编辑清空：保存后关闭加密
+  const encryptionKeyWillBeRemoved =
+    encryptionKeySaved && encryptionKeyTouched && !form.encryptionKey;
 
   // ─── Render ─────────────────────────────────────────────
 
@@ -699,6 +782,54 @@ export function WebdavSyncSection({
               className="text-xs flex-1"
               disabled={isLoading}
             />
+          </div>
+
+          {/* Cloud Data Encryption Key */}
+          <div className="flex items-start gap-4">
+            <label
+              htmlFor="webdav-encryption-key"
+              className="w-40 text-xs font-medium text-foreground shrink-0"
+            >
+              {t("settings.webdavSync.encryptionKey")}
+              <span className="block text-[10px] font-normal text-muted-foreground">
+                {t("settings.webdavSync.encryptionKeyHint")}
+              </span>
+            </label>
+            <div className="flex flex-1 flex-col gap-1">
+              <div className="flex items-center gap-2">
+                <Input
+                  id="webdav-encryption-key"
+                  type="password"
+                  value={form.encryptionKey}
+                  onChange={(e) => updateField("encryptionKey", e.target.value)}
+                  placeholder={
+                    encryptionKeySaved && !encryptionKeyTouched
+                      ? t("settings.webdavSync.encryptionKeySavedPlaceholder")
+                      : t("settings.webdavSync.encryptionKeyPlaceholder")
+                  }
+                  className="text-xs flex-1"
+                  autoComplete="new-password"
+                  disabled={isLoading}
+                />
+                {encryptionKeySaved && !encryptionKeyWillBeRemoved && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-8 shrink-0 text-xs"
+                    onClick={() => updateField("encryptionKey", "")}
+                    disabled={isLoading}
+                  >
+                    {t("settings.webdavSync.encryptionKeyRemove")}
+                  </Button>
+                )}
+              </div>
+              {encryptionKeyWillBeRemoved && (
+                <span className="text-[11px] text-amber-700 dark:text-amber-300">
+                  {t("settings.webdavSync.encryptionKeyWillBeRemoved")}
+                </span>
+              )}
+            </div>
           </div>
 
           <div className="flex items-start gap-4">
@@ -907,6 +1038,30 @@ export function WebdavSyncSection({
                     {t("settings.webdavSync.confirmUpload.legacyNotice")}
                   </p>
                 )}
+                {remoteRequiresPlaintextConfirm && (
+                  <div className="rounded-lg border border-destructive/40 bg-destructive/5 p-3 space-y-2">
+                    <p className="text-xs font-medium text-destructive">
+                      {t(
+                        "settings.webdavSync.confirmUpload.plaintextDowngradeWarning",
+                      )}
+                    </p>
+                    <label className="flex items-start gap-2 cursor-pointer text-xs text-foreground">
+                      <input
+                        type="checkbox"
+                        checked={confirmPlaintextOverwrite}
+                        onChange={(e) =>
+                          setConfirmPlaintextOverwrite(e.target.checked)
+                        }
+                        className="mt-0.5 shrink-0"
+                      />
+                      <span>
+                        {t(
+                          "settings.webdavSync.confirmUpload.plaintextDowngradeCheckbox",
+                        )}
+                      </span>
+                    </label>
+                  </div>
+                )}
               </div>
             </DialogDescription>
           </DialogHeader>
@@ -914,7 +1069,13 @@ export function WebdavSyncSection({
             <Button variant="outline" onClick={closeDialog}>
               {t("common.cancel")}
             </Button>
-            <Button variant="destructive" onClick={handleUploadConfirm}>
+            <Button
+              variant="destructive"
+              onClick={handleUploadConfirm}
+              disabled={
+                remoteRequiresPlaintextConfirm && !confirmPlaintextOverwrite
+              }
+            >
               {t("settings.webdavSync.confirmUpload.confirm")}
             </Button>
           </DialogFooter>

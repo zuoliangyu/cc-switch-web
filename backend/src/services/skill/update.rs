@@ -78,6 +78,55 @@ impl SkillService {
         Ok(())
     }
 
+    /// Pi copy 部署的破坏性操作需要比较完整目录树，不能沿用更新检测哈希：
+    /// 隐藏文件、空目录或文件类型变化都意味着用户已修改原生目录。
+    pub(super) fn compute_pi_deployment_hash(dir: &Path) -> Result<String> {
+        use sha2::{Digest, Sha256};
+
+        let mut entries = Vec::new();
+        Self::collect_tree_entries(dir, &mut entries)?;
+        entries.sort();
+
+        let mut hasher = Sha256::new();
+        for path in entries {
+            let relative = path.strip_prefix(dir).unwrap_or(&path);
+            hasher.update(relative.to_string_lossy().replace('\\', "/").as_bytes());
+            hasher.update(b"\0");
+
+            let metadata = fs::symlink_metadata(&path)?;
+            let file_type = metadata.file_type();
+            if file_type.is_symlink() {
+                hasher.update(b"link\0");
+                hasher.update(fs::read_link(&path)?.to_string_lossy().as_bytes());
+            } else if file_type.is_dir() {
+                hasher.update(b"dir\0");
+            } else if file_type.is_file() {
+                hasher.update(b"file\0");
+                hasher.update(fs::read(&path)?);
+            } else {
+                hasher.update(b"other\0");
+            }
+            hasher.update(b"\0");
+        }
+
+        Ok(format!("{:x}", hasher.finalize()))
+    }
+
+    pub(super) fn collect_tree_entries(current: &Path, entries: &mut Vec<PathBuf>) -> Result<()> {
+        for entry in
+            fs::read_dir(current).with_context(|| format!("读取目录失败: {}", current.display()))?
+        {
+            let entry = entry?;
+            let path = entry.path();
+            let file_type = entry.file_type()?;
+            entries.push(path.clone());
+            if file_type.is_dir() {
+                Self::collect_tree_entries(&path, entries)?;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn local_hash_for_update_check(
         ssot_dir: &Path,
         raw_directory: &str,
@@ -344,13 +393,41 @@ impl SkillService {
                 "Skill installation changed while update was downloading; please retry"
             ));
         }
+        // Pi、Oh My Pi 没有数据库列，按原生目录是否存在现算。
+        let mut skill = current_skill;
+        skill.apps.pi = Self::skill_exists_in_app(&skill.directory, &AppType::Pi);
+        skill.apps.omp = Self::skill_exists_in_app(&skill.directory, &AppType::Omp);
+
+        // 改动 SSOT 之前核对 Pi 一类应用目录里的同名条目：受管副本的哈希要和替换前的
+        // SSOT 比，替换之后就分不清是旧副本还是用户改过的目录了。
+        let dest = ssot_dir.join(&skill.directory);
+        let mut deployments = Vec::new();
+        for app in [
+            AppType::Pi,
+            AppType::Mcode,
+            AppType::Agy,
+            AppType::Kimi,
+            AppType::Dsh,
+            AppType::Omp,
+            AppType::Copilot,
+            AppType::WorkBuddy,
+            AppType::Codebuddy,
+        ] {
+            if skill.apps.is_enabled_for(&app) {
+                let destination = Self::get_app_skills_dir(&app)?.join(&skill.directory);
+                if let Some(deployment) =
+                    Self::inspect_update_destination(&app, &dest, &destination, &skill.directory)?
+                {
+                    deployments.push((destination, deployment, app));
+                }
+            }
+        }
 
         // 备份旧文件
         if let Err(e) = Self::create_uninstall_backup(&skill) {
             log::warn!("更新前备份 Skill {} 失败: {e}", skill.directory);
         }
 
-        let dest = ssot_dir.join(&skill.directory);
         Self::replace_dir_staged(&source, &dest)?;
 
         let new_hash = Self::compute_dir_hash(&dest).ok();
@@ -389,7 +466,28 @@ impl SkillService {
 
         db.save_skill(&updated_skill)?;
 
+        for (destination, deployment, app) in &deployments {
+            if let Err(err) = Self::refresh_pi_skill_destination(
+                &dest,
+                destination,
+                &updated_skill.directory,
+                deployment,
+                app,
+            ) {
+                log::warn!("刷新 {:?} 中更新后的 Skill 失败: {err}", app);
+            }
+        }
+
         for app in updated_skill.apps.enabled_apps() {
+            // Pi / Omp 只刷新上面核对过的受管条目；其余 Pi 一类应用核对过的也已刷新，
+            // 只有目录里还没有这个 Skill 的才走普通同步。
+            if matches!(app, AppType::Pi | AppType::Omp)
+                || deployments
+                    .iter()
+                    .any(|(_, _, refreshed)| *refreshed == app)
+            {
+                continue;
+            }
             if let Err(err) = Self::sync_to_app_dir(&updated_skill.directory, &app) {
                 log::warn!("同步更新后的 Skill 到 {:?} 失败: {err}", app);
             }
@@ -397,6 +495,29 @@ impl SkillService {
 
         log::info!("Skill {} 更新成功", updated_skill.name);
         Ok(updated_skill)
+    }
+
+    /// 更新时检查一个应用目录里的同名条目。Pi / Omp 的技能目录常由 Pi 自己管理，同名
+    /// 条目可能是指向别处（如 `~/.agents/skills/`）的软链或用户自己的目录：这类条目不归
+    /// CC Switch，跳过不刷新，其余应用照常更新，而不是让整个更新失败（#6675）。其他应用
+    /// 仍按原规则拒绝。
+    pub(super) fn inspect_update_destination(
+        app: &AppType,
+        source: &Path,
+        destination: &Path,
+        directory: &str,
+    ) -> Result<Option<PiSkillDeployment>> {
+        match Self::inspect_pi_skill_destination(source, destination, directory, app) {
+            Err(error) if matches!(app, AppType::Pi | AppType::Omp) => {
+                log::warn!(
+                    "跳过更新 {:?} 中不受 CC Switch 管理的同名 Skill {}: {error}",
+                    app,
+                    destination.display()
+                );
+                Ok(None)
+            }
+            other => other,
+        }
     }
 
     /// Copy `source` into a sibling staging directory first and only then swap it

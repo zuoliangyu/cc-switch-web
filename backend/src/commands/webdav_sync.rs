@@ -119,10 +119,16 @@ pub async fn webdav_test_connection_internal(
 
 pub async fn webdav_sync_upload_internal(
     db: std::sync::Arc<crate::database::Database>,
+    allow_plaintext_overwrite: bool,
 ) -> Result<Value, String> {
     let mut settings = require_enabled_webdav_settings()?;
 
-    let result = run_with_webdav_lock(webdav_sync_service::upload(&db, &mut settings)).await;
+    let result = run_with_webdav_lock(webdav_sync_service::upload(
+        &db,
+        &mut settings,
+        allow_plaintext_overwrite,
+    ))
+    .await;
     map_sync_result(result, |error| {
         persist_sync_error(&mut settings, error, "manual")
     })
@@ -161,6 +167,7 @@ pub async fn webdav_sync_download_internal(
 pub async fn webdav_sync_save_settings_internal(
     settings: WebDavSyncSettings,
     #[allow(non_snake_case)] passwordTouched: Option<bool>,
+    encryption_key_touched: Option<bool>,
 ) -> Result<Value, String> {
     let password_touched = passwordTouched.unwrap_or(false);
     let existing = settings::get_webdav_sync_settings();
@@ -170,6 +177,10 @@ pub async fn webdav_sync_save_settings_internal(
     // Preserve server-owned fields that the frontend does not manage
     if let Some(existing_settings) = existing {
         sync_settings.status = existing_settings.status;
+        // 加密口令从不回传给前端：没动过口令框就沿用本机已存的；动过且留空即关闭加密。
+        if !encryption_key_touched.unwrap_or(false) {
+            sync_settings.encryption_key = existing_settings.encryption_key;
+        }
     }
 
     sync_settings.normalize();

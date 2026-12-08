@@ -2852,3 +2852,119 @@ fn add_skill_repo_lowercases_host_and_rejects_bad_coordinates() {
     assert!(crate::commands::add_skill_repo_internal(&state, gitlab).is_err());
     assert_eq!(db.get_skill_repos().unwrap().len(), 1);
 }
+
+/// 没开开发者模式时 `create_symlink` 退回目录联接；检测、校验和删除都按 std 把 junction
+/// 当符号链接的语义写，这里直接建一个 junction 锁住这些前提。
+#[cfg(windows)]
+#[test]
+fn junction_fallback_is_treated_as_a_managed_link() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let ssot_dir = temp.path().join("ssot");
+    let source = ssot_dir.join("demo");
+    write_skill(&source, "demo");
+    let app_dir = temp.path().join("app-skills");
+    fs::create_dir_all(&app_dir).unwrap();
+    let native = app_dir.join("demo");
+
+    SkillService::create_junction(&source, &native).expect("create junction");
+
+    assert!(SkillService::is_symlink(&native));
+    assert!(native.join("SKILL.md").is_file());
+    assert!(SkillService::is_symlink_to_ssot(&native, &ssot_dir));
+    assert!(matches!(
+        SkillService::inspect_pi_skill_destination(&source, &native, "demo", &AppType::Pi),
+        Ok(Some(PiSkillDeployment::Symlink { .. }))
+    ));
+
+    SkillService::remove_path(&native).expect("remove junction");
+    assert!(!native.exists() && !SkillService::is_symlink(&native));
+    assert!(
+        source.join("SKILL.md").is_file(),
+        "removing the junction must not touch the managed copy"
+    );
+
+    // 目录名来自技能仓库：cmd 元字符必须按字面落成路径，不能拆出第二条命令；`%` 直接拒绝。
+    let probe = "ccswitch-junction-injection-probe";
+    let odd_name = format!("a&md {probe}&(1)^");
+    let odd_source = ssot_dir.join(&odd_name);
+    write_skill(&odd_source, "odd");
+    let odd_native = app_dir.join(&odd_name);
+    SkillService::create_junction(&odd_source, &odd_native).expect("metacharacters stay literal");
+    assert!(SkillService::is_symlink(&odd_native));
+    assert!(odd_native.join("SKILL.md").is_file());
+    assert!(!std::env::current_dir().unwrap().join(probe).exists());
+
+    let percent_source = ssot_dir.join("%PATH%");
+    write_skill(&percent_source, "percent");
+    assert!(SkillService::create_junction(&percent_source, &app_dir.join("%PATH%")).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn update_skips_external_pi_symlink_instead_of_failing() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let source = temp.path().join("source");
+    let external = temp.path().join("agents-skills").join("test-skill");
+    let destination = temp.path().join("pi-skills").join("test-skill");
+    write_skill(&source, "managed");
+    write_skill(&external, "external");
+    fs::create_dir_all(destination.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&external, &destination).unwrap();
+
+    let pi =
+        SkillService::inspect_update_destination(&AppType::Pi, &source, &destination, "test-skill")
+            .expect("Pi conflict is skipped, not fatal");
+    assert!(pi.is_none());
+    // 外部软链原样保留
+    assert_eq!(fs::read_link(&destination).unwrap(), external);
+
+    assert!(SkillService::inspect_update_destination(
+        &AppType::Mcode,
+        &source,
+        &destination,
+        "test-skill",
+    )
+    .is_err());
+}
+
+/// Web 版：Pi 一类应用目录里的同名真实目录，只有内容与受管副本完全一致才算 CC Switch 的
+/// 副本；用户自己的目录更新时 Pi / Omp 跳过，其他应用拒绝，刷新前被改动也拒绝覆盖。
+#[test]
+fn pi_family_copy_ownership_is_verified_before_overwrite() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let source = temp.path().join("ssot").join("demo");
+    write_skill(&source, "managed");
+    let app_dir = temp.path().join("app-skills");
+
+    let managed_copy = app_dir.join("demo");
+    SkillService::copy_dir_recursive(&source, &managed_copy).expect("copy");
+    let deployment =
+        SkillService::inspect_pi_skill_destination(&source, &managed_copy, "demo", &AppType::Omp)
+            .expect("managed copy")
+            .expect("deployment");
+    assert!(matches!(deployment, PiSkillDeployment::Copy { .. }));
+
+    // 用户在核对之后改了副本：刷新拒绝覆盖，用户的内容原样保留。
+    fs::write(managed_copy.join("notes.md"), "mine").unwrap();
+    assert!(SkillService::refresh_pi_skill_destination(
+        &source,
+        &managed_copy,
+        "demo",
+        &deployment,
+        &AppType::Omp,
+    )
+    .is_err());
+    assert!(managed_copy.join("notes.md").is_file());
+
+    let own = temp.path().join("user-skills").join("demo");
+    write_skill(&own, "user");
+    assert!(
+        SkillService::inspect_update_destination(&AppType::Omp, &source, &own, "demo")
+            .expect("skipped")
+            .is_none()
+    );
+    assert!(
+        SkillService::inspect_update_destination(&AppType::Kimi, &source, &own, "demo").is_err()
+    );
+    assert!(own.join("SKILL.md").is_file());
+}

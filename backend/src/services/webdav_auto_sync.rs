@@ -112,7 +112,8 @@ async fn run_auto_sync_upload(db: &crate::database::Database) -> Result<(), AppE
         if !should_run_auto_sync(Some(&sync_settings)) {
             return Ok(None);
         }
-        let result = webdav_sync_service::upload(db, &mut sync_settings).await;
+        // Auto-sync never downgrades an encrypted remote snapshot to plaintext.
+        let result = webdav_sync_service::upload(db, &mut sync_settings, false).await;
         Ok(Some((sync_settings, result)))
     })
     .await?;

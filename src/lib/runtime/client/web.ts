@@ -1540,13 +1540,16 @@ export async function testWebdavConnection(
   );
 }
 
-export async function uploadWebdavSync(): Promise<{
+export async function uploadWebdavSync(
+  allowPlaintextOverwrite = false,
+): Promise<{
   status: string;
   warning?: string;
 }> {
   return requestWithBody<{ status: string; warning?: string }>(
     "/api/webdav/upload",
     "POST",
+    { allowPlaintextOverwrite },
   );
 }
 
@@ -1563,10 +1566,12 @@ export async function downloadWebdavSync(): Promise<{
 export async function saveWebdavSyncSettings(
   settings: WebDavSyncSettings,
   passwordTouched = false,
+  encryptionKeyTouched = false,
 ): Promise<{ success: boolean }> {
   return requestWithBody<{ success: boolean }>("/api/webdav/settings", "POST", {
     settings,
     passwordTouched,
+    encryptionKeyTouched,
   });
 }
 

@@ -296,6 +296,7 @@ describe("WebdavSyncSection", () => {
         autoSync: false,
       }),
       false,
+      false,
     );
     await waitFor(() => {
       expect(settingsApiMock.webdavTestConnection).toHaveBeenCalledWith(
@@ -446,6 +447,7 @@ describe("WebdavSyncSection", () => {
         expect.objectContaining({
           autoSync: true,
         }),
+        false,
         false,
       );
     });
@@ -664,6 +666,142 @@ describe("WebdavSyncSection", () => {
       expect(toastErrorMock).toHaveBeenCalledWith(
         "settings.webdavSync.downloadFailed",
       );
+    });
+  });
+
+  describe("Cloud Data Encryption Key", () => {
+    const encryptedRemote = (encryptionStatus: string) => ({
+      deviceName: "Device A",
+      createdAt: "2026-11-30T00:00:00Z",
+      snapshotId: "snap-enc",
+      version: 2,
+      protocolVersion: 2,
+      dbCompatVersion: 6,
+      compatible: true,
+      artifacts: ["db.sql", "skills.zip"],
+      layout: "current",
+      remotePath: "/cc-switch-sync/v2/db-v6/default",
+      encrypted: true,
+      encryptionStatus,
+    });
+
+    it("saves the WebDAV encryption key only when it was edited", async () => {
+      renderSection(baseConfig);
+
+      const input = screen.getByPlaceholderText(
+        "settings.webdavSync.encryptionKeyPlaceholder",
+      ) as HTMLInputElement;
+      expect(input.value).toBe("");
+
+      fireEvent.change(input, { target: { value: "my-cloud-passphrase" } });
+      fireEvent.click(
+        screen.getByRole("button", { name: "settings.webdavSync.save" }),
+      );
+
+      await waitFor(() => {
+        expect(settingsApiMock.webdavSyncSaveSettings).toHaveBeenCalledWith(
+          expect.objectContaining({ encryptionKey: "my-cloud-passphrase" }),
+          false,
+          true,
+        );
+      });
+      // 保存后输入框清空，口令不留在页面上
+      await waitFor(() => expect(input.value).toBe(""));
+    });
+
+    it("keeps the saved key on the server and can remove it explicitly", async () => {
+      renderSection({ ...baseConfig, encryptionKeySet: true });
+
+      // 服务端已存口令：只显示「已设置」，不回填口令
+      const input = screen.getByPlaceholderText(
+        "settings.webdavSync.encryptionKeySavedPlaceholder",
+      ) as HTMLInputElement;
+      expect(input.value).toBe("");
+
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "settings.webdavSync.encryptionKeyRemove",
+        }),
+      );
+      expect(
+        screen.getByText("settings.webdavSync.encryptionKeyWillBeRemoved"),
+      ).toBeInTheDocument();
+      fireEvent.click(
+        screen.getByRole("button", { name: "settings.webdavSync.save" }),
+      );
+
+      await waitFor(() => {
+        expect(settingsApiMock.webdavSyncSaveSettings).toHaveBeenCalledWith(
+          expect.objectContaining({ encryptionKey: "" }),
+          false,
+          true,
+        );
+      });
+    });
+
+    it("refuses WebDAV upload when local encryption key mismatches remote", async () => {
+      settingsApiMock.webdavSyncFetchRemoteInfo.mockResolvedValueOnce(
+        encryptedRemote("key_mismatch"),
+      );
+      renderSection({ ...baseConfig, encryptionKeySet: true });
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "settings.webdavSync.upload" }),
+      );
+
+      await waitFor(() => {
+        expect(toastErrorMock).toHaveBeenCalledWith(
+          "settings.webdavSync.encryptionKeyMismatch",
+        );
+      });
+      expect(
+        screen.queryByRole("button", {
+          name: "settings.webdavSync.confirmUpload.confirm",
+        }),
+      ).not.toBeInTheDocument();
+      expect(settingsApiMock.webdavSyncUpload).not.toHaveBeenCalled();
+    });
+
+    it("requires explicit confirmation before overwriting encrypted WebDAV remote with plaintext", async () => {
+      settingsApiMock.webdavSyncFetchRemoteInfo.mockResolvedValueOnce(
+        encryptedRemote("missing_key"),
+      );
+      renderSection(baseConfig);
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "settings.webdavSync.upload" }),
+      );
+
+      const confirmBtn = await screen.findByRole("button", {
+        name: "settings.webdavSync.confirmUpload.confirm",
+      });
+      expect(confirmBtn).toBeDisabled();
+
+      fireEvent.click(screen.getByRole("checkbox"));
+      expect(confirmBtn).not.toBeDisabled();
+
+      fireEvent.click(confirmBtn);
+      await waitFor(() => {
+        expect(settingsApiMock.webdavSyncUpload).toHaveBeenCalledWith(true);
+      });
+    });
+
+    it("blocks WebDAV download early when remote is encrypted and key is missing", async () => {
+      settingsApiMock.webdavSyncFetchRemoteInfo.mockResolvedValueOnce(
+        encryptedRemote("missing_key"),
+      );
+      renderSection(baseConfig);
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "settings.webdavSync.download" }),
+      );
+
+      await waitFor(() => {
+        expect(toastErrorMock).toHaveBeenCalledWith(
+          "settings.webdavSync.encryptionMissingKey",
+        );
+      });
+      expect(settingsApiMock.webdavSyncDownload).not.toHaveBeenCalled();
     });
   });
 });

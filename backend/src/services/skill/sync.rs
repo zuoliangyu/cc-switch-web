@@ -8,7 +8,10 @@ impl SkillService {
     /// 创建符号链接（跨平台）
     ///
     /// - Unix: 使用 std::os::unix::fs::symlink
-    /// - Windows: 使用 std::os::windows::fs::symlink_dir
+    /// - Windows: 先用 std::os::windows::fs::symlink_dir；没开开发者模式、也不是管理员时
+    ///   它报缺权限，这时退回目录联接（junction），普通用户也能建。std 把 junction 也当
+    ///   符号链接（`is_symlink` 为真、`read_link` 读得出目标、`remove_dir` 只删链接），
+    ///   所以检测、校验和删除不用另写分支。
     ///
     /// 命令层用 `to_string()` 把错误交给前端，只显示最外层 context，所以系统错误
     /// （如 Windows 的 `os error 5`）必须写进消息本身，否则用户只看到「失败」。
@@ -16,7 +19,26 @@ impl SkillService {
         #[cfg(unix)]
         let result = std::os::unix::fs::symlink(src, dest);
         #[cfg(windows)]
-        let result = std::os::windows::fs::symlink_dir(src, dest);
+        let result = match std::os::windows::fs::symlink_dir(src, dest) {
+            Ok(()) => Ok(()),
+            // 1314 = ERROR_PRIVILEGE_NOT_HELD：缺建符号链接的权限。其他错误（目标已存在、
+            // WSL 共享拒绝等）junction 一样建不成，原样报出。
+            Err(error) if error.raw_os_error() != Some(1314) => Err(error),
+            Err(error) => match Self::create_junction(src, dest) {
+                Ok(()) => {
+                    log::info!(
+                        "目录符号链接创建失败（{error}），已改用目录联接: {} -> {}",
+                        src.display(),
+                        dest.display()
+                    );
+                    Ok(())
+                }
+                Err(junction_error) => {
+                    log::warn!("目录联接也创建失败: {junction_error}");
+                    Err(error)
+                }
+            },
+        };
         result.map_err(|error| {
             anyhow!(
                 "创建符号链接失败: {} -> {}: {error}",
@@ -26,11 +48,184 @@ impl SkillService {
         })
     }
 
+    /// 用 `mklink /J` 建目录联接。junction 只认绝对路径，目标先转成绝对路径。
+    ///
+    /// 路径里有来自技能仓库的目录名，而 `cmd` 会解释 `&`、`|` 等元字符，`Command::arg`
+    /// 的转义防不住它，所以两个路径都自己加双引号、经 `raw_arg` 原样交给 cmd：引号里的
+    /// 元字符按字面处理；`/V:OFF` 关掉 `!` 延迟展开，`/D` 不跑注册表里的 AutoRun。引号里
+    /// 仍会展开的 `%` 直接拒绝（Windows 路径本来就不能含 `"`）。
+    #[cfg(windows)]
+    pub(super) fn create_junction(src: &Path, dest: &Path) -> std::io::Result<()> {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+        fn quoted(path: &Path) -> std::io::Result<String> {
+            match path.to_str() {
+                Some(text) if !text.contains(['"', '%']) => Ok(format!("\"{text}\"")),
+                _ => Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!("路径不能交给 mklink: {}", path.display()),
+                )),
+            }
+        }
+
+        let link = std::path::absolute(dest)?;
+        let target = std::path::absolute(src)?;
+        let output = std::process::Command::new("cmd")
+            .raw_arg(format!(
+                "/D /V:OFF /C mklink /J {} {}",
+                quoted(&link)?,
+                quoted(&target)?
+            ))
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(std::process::Stdio::null())
+            .output()?;
+        if output.status.success() {
+            Ok(())
+        } else {
+            Err(std::io::Error::other(format!(
+                "mklink /J 失败（{}）: {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr).trim()
+            )))
+        }
+    }
+
     /// 检查路径是否为符号链接
     pub(super) fn is_symlink(path: &Path) -> bool {
         path.symlink_metadata()
             .map(|m| m.file_type().is_symlink())
             .unwrap_or(false)
+    }
+
+    /// 技能目录可能放着不归 CC Switch 的同名条目、覆盖或删除前要先核对归属的应用。
+    pub(super) fn is_pi_family_app(app: &AppType) -> bool {
+        matches!(
+            app,
+            AppType::Pi
+                | AppType::Mcode
+                | AppType::Agy
+                | AppType::Kimi
+                | AppType::Dsh
+                | AppType::Omp
+                | AppType::Copilot
+                | AppType::WorkBuddy
+                | AppType::Codebuddy
+        )
+    }
+
+    pub(super) fn skill_exists_in_app(directory: &str, app: &AppType) -> bool {
+        let Ok(directory) = Self::require_valid_directory(directory) else {
+            return false;
+        };
+        let Ok(app_dir) = Self::get_app_skills_dir(app) else {
+            return false;
+        };
+        app_dir.join(directory).is_dir()
+    }
+
+    pub(super) fn ensure_pi_skill_destination_matches(
+        source: &Path,
+        destination: &Path,
+        directory: &str,
+        app: &AppType,
+    ) -> Result<()> {
+        Self::inspect_pi_skill_destination(source, destination, directory, app).map(|_| ())
+    }
+
+    pub(super) fn link_points_to_managed_copy(resolved: &Path, source: &Path) -> bool {
+        matches!(
+            (resolved.canonicalize(), source.canonicalize()),
+            (Ok(resolved), Ok(source)) if resolved == source
+        ) || (!source.exists() && resolved == source)
+    }
+
+    fn resolve_link_target(destination: &Path) -> Result<PathBuf> {
+        let target = fs::read_link(destination)?;
+        Ok(if target.is_absolute() {
+            target
+        } else {
+            destination
+                .parent()
+                .map(|parent| parent.join(&target))
+                .unwrap_or(target)
+        })
+    }
+
+    /// 核对应用目录里的同名条目是否归 CC Switch：指向受管副本的软链，或内容与受管副本
+    /// 完全相同的目录。不存在返回 `None`；归属不明返回错误，调用方不得覆盖或删除它。
+    pub(super) fn inspect_pi_skill_destination(
+        source: &Path,
+        destination: &Path,
+        directory: &str,
+        app: &AppType,
+    ) -> Result<Option<PiSkillDeployment>> {
+        if !destination.exists() && !Self::is_symlink(destination) {
+            return Ok(None);
+        }
+
+        if Self::is_symlink(destination) {
+            let resolved = Self::resolve_link_target(destination)?;
+            if Self::link_points_to_managed_copy(&resolved, source) {
+                return Ok(Some(PiSkillDeployment::Symlink {
+                    expected_target: resolved,
+                }));
+            }
+        } else if destination.is_dir() {
+            if let (Ok(destination_hash), Ok(source_hash)) = (
+                Self::compute_pi_deployment_hash(destination),
+                Self::compute_pi_deployment_hash(source),
+            ) {
+                if destination_hash == source_hash {
+                    return Ok(Some(PiSkillDeployment::Copy {
+                        expected_hash: destination_hash,
+                    }));
+                }
+            }
+        }
+
+        Err(anyhow!(
+            "{} 中已存在同名但内容不同的 Skill，拒绝覆盖或删除: {directory}",
+            app.as_str()
+        ))
+    }
+
+    /// 按更新前核对过的部署方式刷新应用目录里的条目；期间被改动过就拒绝覆盖。
+    pub(super) fn refresh_pi_skill_destination(
+        source: &Path,
+        destination: &Path,
+        directory: &str,
+        deployment: &PiSkillDeployment,
+        app: &AppType,
+    ) -> Result<()> {
+        let label = app.as_str();
+        let changed = || anyhow!("{label} 中的 Skill 已在操作期间发生变化，拒绝覆盖: {directory}");
+
+        match deployment {
+            PiSkillDeployment::Symlink { expected_target } => {
+                if !Self::is_symlink(destination)
+                    || &Self::resolve_link_target(destination)? != expected_target
+                {
+                    return Err(changed());
+                }
+                Self::remove_path(destination)?;
+                Self::create_symlink(source, destination)?;
+            }
+            PiSkillDeployment::Copy { expected_hash } => {
+                if Self::is_symlink(destination)
+                    || !destination.is_dir()
+                    || !matches!(
+                        Self::compute_pi_deployment_hash(destination),
+                        Ok(current_hash) if &current_hash == expected_hash
+                    )
+                {
+                    return Err(changed());
+                }
+                Self::replace_dir_staged(source, destination)?;
+            }
+        }
+
+        Ok(())
     }
 
     /// 获取当前同步方式配置
@@ -51,6 +246,12 @@ impl SkillService {
         fs::create_dir_all(&app_dir)?;
 
         let dest = app_dir.join(&directory);
+
+        // Pi 一类应用的技能目录里可能有用户自己（或应用自己）放的同名条目：只有确认是
+        // CC Switch 的软链或内容一致的副本才删掉重建，否则拒绝，不碰用户的条目。
+        if Self::is_pi_family_app(app) && (dest.exists() || Self::is_symlink(&dest)) {
+            Self::ensure_pi_skill_destination_matches(&source, &dest, &directory, app)?;
+        }
 
         // 如果已存在则先删除（无论是 symlink 还是真实目录）
         if dest.exists() || Self::is_symlink(&dest) {
@@ -152,6 +353,10 @@ impl SkillService {
         let skill_path = app_dir.join(&directory);
 
         if skill_path.exists() || Self::is_symlink(&skill_path) {
+            if Self::is_pi_family_app(app) {
+                let source = Self::get_ssot_dir()?.join(&directory);
+                Self::ensure_pi_skill_destination_matches(&source, &skill_path, &directory, app)?;
+            }
             Self::remove_path(&skill_path)?;
             log::debug!("Skill {directory} 已从 {app:?} 删除");
         }

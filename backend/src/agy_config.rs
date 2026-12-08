@@ -2476,7 +2476,9 @@ mod integration_tests {
             fs::write(bin, &script).unwrap();
             fs::set_permissions(bin, fs::Permissions::from_mode(0o755)).unwrap();
         }
-        assert_eq!(login_shell_agy_in(&zsh.to_string_lossy()), Some(agy));
+        // 刚写好的脚本马上执行：并行用例 fork 时偶发 ETXTBSY，满核时 2 秒探测也可能超时，重试几次
+        let found = (0..3).find_map(|_| login_shell_agy_in(&zsh.to_string_lossy()));
+        assert_eq!(found, Some(agy));
         assert_eq!(login_shell_agy_in(&sh.to_string_lossy()), None);
     }
 

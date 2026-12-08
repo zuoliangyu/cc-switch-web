@@ -5,7 +5,10 @@ import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import type { AppId } from "@/lib/api";
 import { invalidatePiProviderCaches } from "@/lib/query/pi";
 import { proxyKeys } from "@/lib/query/proxy";
-import { invalidateGrokCliLoginCaches } from "@/lib/query/subscription";
+import {
+  invalidateClaudeOfficialLoginCaches,
+  invalidateGrokCliLoginCaches,
+} from "@/lib/query/subscription";
 import { SERVER_EVENT_RESYNC } from "@/lib/runtime/client/serverEvents";
 import type { SubscriptionQuota } from "@/types/subscription";
 import {
@@ -49,10 +52,8 @@ export function useAppServerEvents() {
       await invalidatePiProviderCaches(queryClient, event.appType);
     }
     if (event.appType === "claude") {
-      // 应用项目同样可能把默认登录收成新账号
-      await queryClient.invalidateQueries({
-        queryKey: ["managed-auth-status", "claude_official"],
-      });
+      // 应用项目同样可能把默认登录收成新账号：授权中心、默认套餐与额度一起重读
+      await invalidateClaudeOfficialLoginCaches(queryClient);
     }
     if (event.appType === "grokbuild") {
       // 别的页面切卡、应用项目、故障转移同样可能把 Grok CLI 原登录收成新账号、换成绑定的号

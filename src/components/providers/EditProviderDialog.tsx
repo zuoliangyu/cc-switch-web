@@ -52,8 +52,6 @@ export function EditProviderDialog({
   modeView,
 }: EditProviderDialogProps) {
   const { t } = useTranslation();
-  // 表单用了聚合的简化布局：页头标「聚合模式」
-  const [stackLayout, setStackLayout] = useState(false);
   // 编辑会话令牌：宿主（EditProviderHost）在两次编辑之间一直挂着，每次打开 / 换供应商算一次
   // 新会话。上一次没保存完的请求既不能禁用下一次的保存按钮，也不能关掉下一次的编辑页，
   // 冲突提示只属于发起它的那次会话（上游 49e82664）。
@@ -64,6 +62,21 @@ export function EditProviderDialog({
   );
   const currentFormSessionToken = useRef(formSessionToken);
   currentFormSessionToken.current = formSessionToken;
+  // 表单用了聚合的简化布局：页头标「聚合模式」；只认当前会话（上游 9b6a9a0b）
+  const [stackLayoutState, setStackLayoutState] = useState({
+    token: formSessionToken,
+    stackLayout: false,
+  });
+  const stackLayout =
+    stackLayoutState.token === formSessionToken && stackLayoutState.stackLayout;
+  const handleStackLayoutChange = useCallback(
+    (next: boolean) => {
+      if (currentFormSessionToken.current === formSessionToken) {
+        setStackLayoutState({ token: formSessionToken, stackLayout: next });
+      }
+    },
+    [formSessionToken],
+  );
   const [formSubmittingState, setFormSubmittingState] = useState({
     token: formSessionToken,
     submitting: false,
@@ -125,21 +138,37 @@ export function EditProviderDialog({
     onOpenChange(false);
   }, [authSettingsTarget, onOpenChange]);
 
-  // 默认使用传入的 provider.settingsConfig，若当前编辑对象是"当前生效供应商"，则尝试读取实时配置替换初始值
-  const [liveSettings, setLiveSettings] = useState<Record<
-    string,
-    unknown
-  > | null>(null);
-
-  // 使用 ref 标记是否已经加载过，防止重复读取覆盖用户编辑
-  const [hasLoadedLive, setHasLoadedLive] = useState(false);
+  // 默认使用传入的 provider.settingsConfig，若当前编辑对象是"当前生效供应商"，则尝试读取实时配置替换初始值。
+  // 与 formSessionToken 绑定：同一宿主里换供应商或换应用时，不残留上一个供应商的 liveSettings
+  // （上游 9b6a9a0b；Claude / Codex / Gemini / Grok Build / agy 的编辑视图由 useProviderEditorView 按身份隔离）
+  const [liveState, setLiveState] = useState<{
+    token: number;
+    settings: Record<string, unknown> | null;
+  }>({ token: formSessionToken, settings: null });
+  const liveSettings =
+    liveState.token === formSessionToken ? liveState.settings : null;
+  // 同一编辑会话只加载一次，避免编辑期间重渲染覆盖表单
+  const loadedSessionTokenRef = useRef<number | null>(null);
+  const isProxyTakeoverRef = useRef(isProxyTakeover);
+  isProxyTakeoverRef.current = isProxyTakeover;
 
   useEffect(() => {
     let cancelled = false;
+    const commitLiveState = (
+      loaded: boolean,
+      settings: Record<string, unknown> | null,
+    ) => {
+      if (!cancelled && currentFormSessionToken.current === formSessionToken) {
+        if (loaded) {
+          loadedSessionTokenRef.current = formSessionToken;
+        }
+        setLiveState({ token: formSessionToken, settings });
+      }
+    };
     const load = async () => {
       if (!open || !provider) {
-        setLiveSettings(null);
-        setHasLoadedLive(false);
+        loadedSessionTokenRef.current = null;
+        commitLiveState(false, null);
         return;
       }
 
@@ -152,18 +181,15 @@ export function EditProviderDialog({
       )
         return;
 
-      // 关键修复：只在首次打开时加载一次
-      if (hasLoadedLive) {
+      // 关键修复：同一编辑会话只加载一次
+      if (loadedSessionTokenRef.current === formSessionToken) {
         return;
       }
 
       // 代理接管模式：Live 配置已被代理改写，读取 live 会导致编辑界面展示代理地址/占位符等内容
       // 因此直接回退到 SSOT（数据库）配置，避免用户困惑与误保存
-      if (isProxyTakeover) {
-        if (!cancelled) {
-          setLiveSettings(null);
-          setHasLoadedLive(true);
-        }
+      if (isProxyTakeoverRef.current) {
+        commitLiveState(true, null);
         return;
       }
 
@@ -184,29 +210,16 @@ export function EditProviderDialog({
         appId === "codebuddy" ||
         appId === "zcode"
       ) {
-        if (!cancelled) {
-          setLiveSettings(null);
-          setHasLoadedLive(true);
-        }
+        commitLiveState(true, null);
         return;
       }
 
       if (appId === "openclaw") {
         try {
           const live = await openclawApi.getLiveProvider(provider.id);
-          if (!cancelled && live && typeof live === "object") {
-            setLiveSettings(live);
-          } else if (!cancelled) {
-            setLiveSettings(null);
-          }
+          commitLiveState(true, live && typeof live === "object" ? live : null);
         } catch {
-          if (!cancelled) {
-            setLiveSettings(null);
-          }
-        } finally {
-          if (!cancelled) {
-            setHasLoadedLive(true);
-          }
+          commitLiveState(true, null);
         }
         return;
       }
@@ -218,32 +231,26 @@ export function EditProviderDialog({
             const live = (await providerRuntimeApi.getLiveProviderSettings(
               appId,
             )) as Record<string, unknown>;
-            if (!cancelled && live && typeof live === "object") {
-              setLiveSettings(live);
-              setHasLoadedLive(true);
-            }
+            commitLiveState(
+              true,
+              live && typeof live === "object" ? live : null,
+            );
           } catch {
             // 读取实时配置失败则回退到 SSOT（不打断编辑流程）
-            if (!cancelled) {
-              setLiveSettings(null);
-              setHasLoadedLive(true);
-            }
+            commitLiveState(true, null);
           }
         } else {
-          if (!cancelled) {
-            setLiveSettings(null);
-            setHasLoadedLive(true);
-          }
+          commitLiveState(true, null);
         }
-      } finally {
-        // no-op
+      } catch {
+        commitLiveState(true, null);
       }
     };
     void load();
     return () => {
       cancelled = true;
     };
-  }, [open, provider?.id, appId, hasLoadedLive, isProxyTakeover]); // 只依赖 provider.id，不依赖整个 provider 对象
+  }, [open, provider?.id, appId, formSessionToken]); // 只依赖 provider.id，不依赖整个 provider 对象
 
   const initialSettingsConfig = useMemo(() => {
     if (
@@ -414,7 +421,7 @@ export function EditProviderDialog({
               providerId={provider.id}
               submitLabel={t("common.save")}
               modeView={modeView}
-              onStackLayoutChange={setStackLayout}
+              onStackLayoutChange={handleStackLayoutChange}
               onSubmit={handleSubmit}
               onCancel={() => onOpenChange(false)}
               onSubmittingChange={handleSubmittingChange}

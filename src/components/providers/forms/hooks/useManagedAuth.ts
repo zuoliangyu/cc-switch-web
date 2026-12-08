@@ -8,6 +8,7 @@ import { copyText } from "@/lib/clipboard";
 import {
   invalidateAgyLoginCaches,
   invalidateAgyQuotaCaches,
+  invalidateManagedAuthQuotaCaches,
   subscriptionKeys,
   syncAgyLoginOnWindowFocus,
 } from "@/lib/query/subscription";
@@ -353,6 +354,10 @@ export function useManagedAuth(
           queryKey: subscriptionKeys.quota("grokbuild"),
         });
       }
+      // 全部登出：这一类账号的额度快照都清掉（上游 9b6a9a0b）
+      await invalidateManagedAuthQuotaCaches(queryClient, authProvider, {
+        allAccounts: true,
+      });
     },
   });
 
@@ -380,7 +385,7 @@ export function useManagedAuth(
       // Account removal can succeed before provider unbinding fails.
       if (authProvider === "codex_oauth") await refetchStatus();
     },
-    onSettled: async () => {
+    onSettled: async (_, __, accountId) => {
       if (authProvider === "codex_oauth") {
         await queryClient.invalidateQueries({
           queryKey: ["providers", "codex"],
@@ -393,6 +398,10 @@ export function useManagedAuth(
           queryKey: subscriptionKeys.quota("grokbuild"),
         });
       }
+      // 清掉被移除账号与默认号的额度快照（上游 9b6a9a0b）
+      await invalidateManagedAuthQuotaCaches(queryClient, authProvider, {
+        accountId,
+      });
     },
   });
 
@@ -420,10 +429,9 @@ export function useManagedAuth(
       }
     },
     onSettled: async () => {
-      // 切号失败也可能已写了一半：成败都重读 agy 的实际登录，以及没绑账号、跟着它的卡片额度
-      if (authProvider === "agy_oauth") {
-        await invalidateAgyLoginCaches(queryClient);
-      }
+      // 切号失败也可能已写了一半：成败都重读。Antigravity 重读 agy 的实际登录与跟着它的卡片额度；
+      // 其余重置默认号的额度快照，Claude 另外重读默认套餐（上游 9b6a9a0b）
+      await invalidateManagedAuthQuotaCaches(queryClient, authProvider);
     },
   });
 

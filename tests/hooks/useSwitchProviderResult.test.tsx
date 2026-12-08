@@ -4,10 +4,12 @@ import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it, vi } from "vitest";
 import { useSwitchProviderMutation } from "@/lib/query/mutations";
+import { CLAUDE_DESKTOP_STATUS_QUERY_KEY } from "@/lib/query/queries";
 import {
   agyAuthStatusQuery,
   subscriptionKeys,
   useAgyAccountQuota,
+  useSubscriptionQuota,
 } from "@/lib/query/subscription";
 import { server } from "../msw/server";
 import { createTestQueryClient } from "../utils/testQueryClient";
@@ -247,6 +249,90 @@ describe("provider switch result transport", () => {
     });
 
     expect(resetSpy).toHaveBeenCalled();
+    client.clear();
+  });
+
+  // 供应商页、应用页共用一个 Claude Desktop 状态键：切换后两边一起重读（上游 9b6a9a0b）
+  it("invalidates the shared Claude Desktop status after a claude-desktop switch", async () => {
+    server.use(
+      http.post("http://runtime.local/switch_provider", () =>
+        HttpResponse.json({ warnings: [] }),
+      ),
+    );
+    const client = createTestQueryClient();
+    client.setQueryData(CLAUDE_DESKTOP_STATUS_QUERY_KEY, { supported: true });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(
+      () => useSwitchProviderMutation("claude-desktop"),
+      { wrapper },
+    );
+    await act(async () => {
+      await result.current.mutateAsync("provider-b");
+    });
+    expect(
+      client.getQueryState(CLAUDE_DESKTOP_STATUS_QUERY_KEY)?.isInvalidated,
+    ).toBe(true);
+    client.clear();
+  });
+
+  // 上游 9b6a9a0b：额度重查放到后台，一次卡住的额度请求不能拖住切换（Web 没有托盘，不数托盘刷新）
+  it("does not block Claude provider switch while an active quota query is hanging", async () => {
+    let quotaCalls = 0;
+    server.use(
+      http.post("http://runtime.local/get_settings", () =>
+        HttpResponse.json({ officialQuotaManualOnly: false }),
+      ),
+      http.post("http://runtime.local/get_subscription_quota", () => {
+        quotaCalls += 1;
+        if (quotaCalls === 1) {
+          return HttpResponse.json({
+            tool: "claude",
+            credentialStatus: "valid",
+            credentialMessage: null,
+            success: true,
+            tiers: [],
+            extraUsage: null,
+            error: null,
+            queriedAt: 1,
+          });
+        }
+        return new Promise(() => {});
+      }),
+      http.post("http://runtime.local/switch_provider", () =>
+        HttpResponse.json({ warnings: [] }),
+      ),
+    );
+
+    const client = createTestQueryClient();
+    const statusKey = ["managed-auth-status", "claude_official"];
+    const defaultPlanKey = ["claude_official", "default_plan"];
+    const quotaKey = ["subscription", "quota", "claude"];
+    client.setQueryData(statusKey, { accounts: [] });
+    client.setQueryData(defaultPlanKey, { subscriptionType: "pro" });
+
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(
+      () => ({
+        quota: useSubscriptionQuota("claude", true),
+        switchMutation: useSwitchProviderMutation("claude"),
+      }),
+      { wrapper },
+    );
+
+    await waitFor(() => expect(result.current.quota.isSuccess).toBe(true));
+
+    await act(async () => {
+      await result.current.switchMutation.mutateAsync("provider-b");
+    });
+
+    expect(quotaCalls).toBe(2);
+    expect(client.getQueryState(statusKey)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(defaultPlanKey)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(quotaKey)?.isInvalidated).toBe(true);
     client.clear();
   });
 });

@@ -22,6 +22,12 @@ const sortProviders = (
   return Object.fromEntries(sortedEntries);
 };
 
+/**
+ * Claude Desktop 配置状态（后端 `get_claude_desktop_status`）的缓存键：供应商页提示、
+ * 应用页状态列与切换 / 导入后的失效共用一个键（上游 9b6a9a0b）。
+ */
+export const CLAUDE_DESKTOP_STATUS_QUERY_KEY = ["claudeDesktopStatus"] as const;
+
 export interface ProvidersQueryData {
   providers: Record<string, Provider>;
   currentProviderId: string;

@@ -62,6 +62,10 @@ export function UniversalProviderFormModal({
 
   // 绘制前填好：打开面板时不会先露出空的或上一次的字段
   useLayoutEffect(() => {
+    // 重新打开或换了供应商：密钥回到隐藏，上一次没确认的同步提示一并丢掉（上游 9b6a9a0b）
+    setShowApiKey(false);
+    setSyncConfirmOpen(false);
+    setPendingProvider(null);
     if (editingProvider) {
       // 编辑模式：加载现有数据
       setName(editingProvider.name);

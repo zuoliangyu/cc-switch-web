@@ -25,8 +25,10 @@ import {
   GROKBUILD_OFFICIAL_PROVIDER_ID,
 } from "@/utils/providerCapabilities";
 import { invalidatePiProviderCaches } from "./pi";
+import { CLAUDE_DESKTOP_STATUS_QUERY_KEY } from "./queries";
 import {
   invalidateAgyLoginCaches,
+  invalidateClaudeOfficialLoginCaches,
   invalidateGrokCliLoginCaches,
 } from "./subscription";
 
@@ -220,10 +222,23 @@ export const useAddProviderMutation = (appId: AppId) => {
         }),
       );
     },
-    onSettled: async () => {
+    onSettled: async (_data, _error, variables) => {
       if (appId === "agy") {
         // 添加绑了账号的官方卡会切 agy 的全局登录（失败时也可能已写了一半）
         await invalidateAgyLoginCaches(queryClient);
+      } else if (
+        appId === "claude" &&
+        (variables.category === "official" ||
+          variables.meta?.authBinding?.authProvider === "claude_official")
+      ) {
+        // 加入生效的 Claude 官方卡可能把默认登录收成新账号（上游 9b6a9a0b）
+        await invalidateClaudeOfficialLoginCaches(queryClient);
+      } else if (
+        appId === "grokbuild" &&
+        (variables.category === "official" ||
+          variables.ensureGrokBuildOfficialSeed)
+      ) {
+        await invalidateGrokCliLoginCaches(queryClient);
       }
     },
   });
@@ -291,7 +306,7 @@ export const useUpdateProviderMutation = (appId: AppId) => {
         }),
       );
     },
-    onSettled: async () => {
+    onSettled: async (_data, _error, variables) => {
       if (appId === "agy") {
         // 保存官方卡的新绑定会切 agy 的全局登录（失败时也可能已写了一半）
         await invalidateAgyLoginCaches(queryClient);
@@ -304,6 +319,14 @@ export const useUpdateProviderMutation = (appId: AppId) => {
         await queryClient.invalidateQueries({
           queryKey: ["providers", appId],
         });
+      } else if (
+        appId === "claude" &&
+        (variables.provider.category === "official" ||
+          variables.provider.meta?.authBinding?.authProvider ===
+            "claude_official")
+      ) {
+        // 保存生效的 Claude 官方卡（改了绑定的号）同样可能换掉默认登录（上游 9b6a9a0b）
+        await invalidateClaudeOfficialLoginCaches(queryClient);
       }
     },
   });
@@ -400,9 +423,13 @@ export const useSwitchProviderMutation = (appId: AppId) => {
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["providers", appId] });
       if (appId === "claude") {
-        // 切到绑了账号的官方卡时，后端可能把原来的默认登录收成了新账号：授权中心要重读
+        // 切到绑了账号的官方卡时，后端可能把原来的默认登录收成了新账号：授权中心和套餐缓存要重读
+        // （额度在后台重查，不拖住切换）
+        await invalidateClaudeOfficialLoginCaches(queryClient);
+      }
+      if (appId === "claude-desktop") {
         await queryClient.invalidateQueries({
-          queryKey: ["managed-auth-status", "claude_official"],
+          queryKey: CLAUDE_DESKTOP_STATUS_QUERY_KEY,
         });
       }
 

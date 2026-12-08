@@ -9,6 +9,7 @@ import type { OpenClawProviderConfig, Provider } from "@/types";
 import type { AppId } from "@/lib/api";
 import { providersApi } from "@/lib/api/providers";
 import { claudeDesktopApi } from "@/lib/api/claudeDesktop";
+import { CLAUDE_DESKTOP_STATUS_QUERY_KEY } from "@/lib/query/queries";
 import { settingsApi } from "@/lib/api/settings";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { extractProviderBaseUrl } from "@/utils/codexConfigUtils";
@@ -252,7 +253,7 @@ export function ProviderList({
     input.scrollIntoView?.({ block: "nearest" });
   }, []);
   const { data: claudeDesktopStatus } = useQuery({
-    queryKey: ["claudeDesktopStatus"],
+    queryKey: CLAUDE_DESKTOP_STATUS_QUERY_KEY,
     queryFn: () => claudeDesktopApi.getStatus(),
     enabled: appId === "claude-desktop",
     refetchInterval: appId === "claude-desktop" ? 5000 : false,
@@ -326,7 +327,9 @@ export function ProviderList({
       if (imported) {
         queryClient.invalidateQueries({ queryKey: ["providers", appId] });
         if (appId === "claude-desktop") {
-          queryClient.invalidateQueries({ queryKey: ["claudeDesktopStatus"] });
+          queryClient.invalidateQueries({
+            queryKey: CLAUDE_DESKTOP_STATUS_QUERY_KEY,
+          });
         }
         if (appId === "pi" || appId === "omp") {
           void invalidatePiProviderCaches(queryClient, appId);
@@ -697,7 +700,8 @@ export function ProviderList({
 
   const renderCard = (provider: Provider, presentation: CardPresentation) => (
     <ProviderCard
-      key={provider.id}
+      // 带上应用：切应用时不复用上一个应用同 id 卡片的状态（上游 9b6a9a0b）
+      key={`${appId}:${provider.id}`}
       provider={provider}
       appId={appId}
       presentation={presentation}

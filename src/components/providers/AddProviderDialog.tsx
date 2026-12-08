@@ -61,9 +61,34 @@ export function AddProviderDialog({
   modeView,
 }: AddProviderDialogProps) {
   const { t } = useTranslation();
+  // 表单会话令牌：每次打开 / 换应用算一次新会话。上一次没保存完的请求不能关掉、也不能禁用
+  // 下一次的表单；表单回报的状态（提交中、聚合布局、账号登录）只认当前会话（上游 9b6a9a0b）
+  const formSessionSequence = useRef(0);
+  const formSessionToken = useMemo(
+    () => ++formSessionSequence.current,
+    [appId, open],
+  );
+  const currentFormSessionToken = useRef(formSessionToken);
+  currentFormSessionToken.current = formSessionToken;
   // 表单用了聚合的简化布局：页头标「聚合模式」
-  const [stackLayout, setStackLayout] = useState(false);
-  const editorConflict = useProviderEditorConflict(open, appId);
+  const [stackLayoutState, setStackLayoutState] = useState({
+    token: formSessionToken,
+    stackLayout: false,
+  });
+  const stackLayout =
+    stackLayoutState.token === formSessionToken && stackLayoutState.stackLayout;
+  const handleStackLayoutChange = useCallback(
+    (next: boolean) => {
+      if (currentFormSessionToken.current === formSessionToken) {
+        setStackLayoutState({ token: formSessionToken, stackLayout: next });
+      }
+    },
+    [formSessionToken],
+  );
+  const editorConflict = useProviderEditorConflict(
+    open,
+    `${appId}:${formSessionToken}`,
+  );
   const providerEditor = useProviderEditorView(
     open &&
       (appId === "claude" ||
@@ -128,15 +153,46 @@ export function AddProviderDialog({
   const [universalFormOpen, setUniversalFormOpen] = useState(false);
   const [selectedUniversalPreset, setSelectedUniversalPreset] =
     useState<UniversalProviderPreset | null>(null);
-  const [isFormSubmitting, setIsFormSubmitting] = useState(false);
+  const [formSubmittingState, setFormSubmittingState] = useState({
+    token: formSessionToken,
+    submitting: false,
+  });
+  const isFormSubmitting =
+    formSubmittingState.token === formSessionToken &&
+    formSubmittingState.submitting;
+  const handleSubmittingChange = useCallback(
+    (submitting: boolean) => {
+      if (currentFormSessionToken.current === formSessionToken) {
+        setFormSubmittingState({ token: formSessionToken, submitting });
+      }
+    },
+    [formSessionToken],
+  );
   // Kimi 的官方账号预设在表单里直接登录，没有「添加」这一步，底栏只留取消
-  const [accountLogin, setAccountLogin] = useState(false);
+  const [accountLoginState, setAccountLoginState] = useState({
+    token: formSessionToken,
+    accountLogin: false,
+  });
+  const accountLogin =
+    accountLoginState.token === formSessionToken &&
+    accountLoginState.accountLogin;
+  const handleAccountLoginChange = useCallback(
+    (next: boolean) => {
+      if (currentFormSessionToken.current === formSessionToken) {
+        setAccountLoginState({ token: formSessionToken, accountLogin: next });
+      }
+    },
+    [formSessionToken],
+  );
   // 表单里「添加或管理账号」打开的授权中心（盖在表单上，关掉回到表单）
   const [authSettingsTarget, setAuthSettingsTarget] =
     useState<AuthCenterTarget | null>(null);
   useEffect(() => {
     setAuthSettingsTarget(null);
-    if (open) setAccountLogin(false);
+    // 统一供应商的弹窗属于上一次会话，换应用 / 重新打开时一并关掉
+    setManageUniversalOpen(false);
+    setUniversalFormOpen(false);
+    setSelectedUniversalPreset(null);
   }, [open, appId]);
 
   const handleUniversalProviderSave = useCallback(
@@ -148,9 +204,12 @@ export function AddProviderDialog({
             defaultValue: "统一供应商添加成功",
           }),
         );
-        setUniversalFormOpen(false);
-        setSelectedUniversalPreset(null);
-        onOpenChange(false);
+        // 保存期间关掉又打开（或换了应用）：不关新会话的面板
+        if (currentFormSessionToken.current === formSessionToken) {
+          setUniversalFormOpen(false);
+          setSelectedUniversalPreset(null);
+          onOpenChange(false);
+        }
       } catch (error) {
         console.error(
           "[AddProviderDialog] Failed to save universal provider",
@@ -163,7 +222,7 @@ export function AddProviderDialog({
         );
       }
     },
-    [t, onOpenChange],
+    [t, onOpenChange, formSessionToken],
   );
 
   const handleUniversalFormClose = useCallback(() => {
@@ -380,9 +439,18 @@ export function AddProviderDialog({
             : {}),
         }),
       );
-      if (saved) onOpenChange(false);
+      if (saved && currentFormSessionToken.current === formSessionToken) {
+        onOpenChange(false);
+      }
     },
-    [appId, onSubmit, onOpenChange, providerEditor.view, editorConflict.run],
+    [
+      appId,
+      onSubmit,
+      onOpenChange,
+      providerEditor.view,
+      editorConflict.run,
+      formSessionToken,
+    ],
   );
 
   // 表单已经挂上、却没有预设选择器（没有预设可选的表单）：直接进第 2 步。
@@ -474,15 +542,16 @@ export function AddProviderDialog({
               </div>
             ) : (
               <ProviderForm
+                key={formSessionToken}
                 providerLiveBase={providerEditor.view?.settings}
                 appId={appId}
                 submitLabel={t("common.add")}
                 modeView={modeView}
-                onStackLayoutChange={setStackLayout}
+                onStackLayoutChange={handleStackLayoutChange}
                 onSubmit={handleSubmit}
                 onCancel={() => onOpenChange(false)}
-                onSubmittingChange={setIsFormSubmitting}
-                onAccountLoginChange={setAccountLogin}
+                onSubmittingChange={handleSubmittingChange}
+                onAccountLoginChange={handleAccountLoginChange}
                 onManageAuthAccounts={setAuthSettingsTarget}
                 showButtons={false}
                 onUniversalPresetSelect={

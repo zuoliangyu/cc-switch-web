@@ -36,15 +36,18 @@ vi.mock("@/hooks/useProviderEditorView", () => ({
 vi.mock("@/components/common/FullScreenPanel", () => ({
   FullScreenPanel: ({
     isOpen,
+    subtitle,
     children,
     footer,
   }: {
     isOpen: boolean;
+    subtitle?: React.ReactNode;
     children: React.ReactNode;
     footer?: React.ReactNode;
   }) =>
     isOpen ? (
       <div>
+        {subtitle ? <p data-testid="panel-subtitle">{subtitle}</p> : null}
         <div>{children}</div>
         <div>{footer}</div>
       </div>
@@ -60,6 +63,7 @@ vi.mock("@/components/providers/forms/ProviderForm", () => ({
     initialData,
     onSubmit,
     onSubmittingChange,
+    onStackLayoutChange,
   }: {
     initialData: {
       name?: string;
@@ -73,6 +77,7 @@ vi.mock("@/components/providers/forms/ProviderForm", () => ({
       meta?: Record<string, unknown>;
     }) => Promise<void>;
     onSubmittingChange?: (isSubmitting: boolean) => void;
+    onStackLayoutChange?: (stackLayout: boolean) => void;
   }) => {
     const [submitting, setSubmitting] = useState(false);
     useEffect(() => {
@@ -95,6 +100,12 @@ vi.mock("@/components/providers/forms/ProviderForm", () => ({
         }}
       >
         <output data-testid="form-name">{initialData.name}</output>
+        <output data-testid="form-settings">
+          {JSON.stringify(initialData.settingsConfig ?? {})}
+        </output>
+        <button type="button" onClick={() => onStackLayoutChange?.(true)}>
+          stack-on
+        </button>
       </form>
     );
   },
@@ -267,5 +278,88 @@ describe("EditProviderDialog 编辑会话隔离（上游 49e82664）", () => {
     );
     expect(saveButton()).toBeEnabled();
     expect(props.onSubmit).toHaveBeenCalledTimes(1);
+  });
+});
+
+// 上游 9b6a9a0b：聚合布局与读到的实时配置绑定编辑会话，宿主不卸载时换卡 / 换应用也不残留
+describe("EditProviderDialog 会话状态隔离（上游 9b6a9a0b）", () => {
+  it("换到另一张卡时不沿用上一张卡的聚合布局标记", async () => {
+    const props = {
+      appId: "opencode" as const,
+      provider,
+      onSubmit: vi.fn(),
+      onOpenChange: vi.fn(),
+    };
+    const { rerender } = render(<EditProviderDialog open {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "stack-on" }));
+    expect(screen.getByTestId("panel-subtitle")).toHaveTextContent(
+      "provider.formSubtitleStack",
+    );
+
+    rerender(
+      <EditProviderDialog
+        open
+        {...props}
+        provider={{ ...provider, id: "other-provider", name: "Other provider" }}
+      />,
+    );
+    expect(screen.queryByTestId("panel-subtitle")).not.toBeInTheDocument();
+  });
+
+  it("换到另一张卡时重新读实时配置，不显示上一张卡的", async () => {
+    const { openclawApi } = await import("@/lib/api");
+    const getLiveProvider = vi.mocked(openclawApi.getLiveProvider);
+    getLiveProvider.mockReset().mockImplementation(async (id: string) => ({
+      live: id,
+    }));
+    const props = {
+      appId: "openclaw" as const,
+      provider: { id: "first", name: "First", settingsConfig: {} },
+      onSubmit: vi.fn(),
+      onOpenChange: vi.fn(),
+    };
+    const { rerender } = render(<EditProviderDialog open {...props} />);
+    await waitFor(() =>
+      expect(screen.getByTestId("form-settings")).toHaveTextContent(
+        '{"live":"first"}',
+      ),
+    );
+
+    rerender(
+      <EditProviderDialog
+        open
+        {...props}
+        provider={{ id: "second", name: "Second", settingsConfig: {} }}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("form-settings")).toHaveTextContent(
+        '{"live":"second"}',
+      ),
+    );
+    expect(getLiveProvider).toHaveBeenCalledTimes(2);
+  });
+
+  it("编辑中代理接管状态变化不重读实时配置", async () => {
+    const { openclawApi } = await import("@/lib/api");
+    const getLiveProvider = vi.mocked(openclawApi.getLiveProvider);
+    getLiveProvider.mockReset().mockResolvedValue({ live: "first" });
+    const props = {
+      appId: "openclaw" as const,
+      provider: { id: "first", name: "First", settingsConfig: {} },
+      onSubmit: vi.fn(),
+      onOpenChange: vi.fn(),
+    };
+    const { rerender } = render(
+      <EditProviderDialog open {...props} isProxyTakeover={false} />,
+    );
+    await waitFor(() => expect(getLiveProvider).toHaveBeenCalledTimes(1));
+
+    rerender(<EditProviderDialog open {...props} isProxyTakeover />);
+    await act(async () => {});
+    expect(getLiveProvider).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("form-settings")).toHaveTextContent(
+      '{"live":"first"}',
+    );
   });
 });

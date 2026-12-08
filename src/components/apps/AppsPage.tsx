@@ -48,6 +48,7 @@ import { settingsApi, type AppId } from "@/lib/api";
 import { isDirectoryApp } from "@/config/directoryApps";
 import { claudeDesktopApi } from "@/lib/api/claudeDesktop";
 import { providersApi } from "@/lib/api/providers";
+import { CLAUDE_DESKTOP_STATUS_QUERY_KEY } from "@/lib/query/queries";
 import type { ToolInstallationOverview } from "@/lib/api/settings";
 import type { VisibleApps } from "@/types";
 import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
@@ -290,7 +291,7 @@ export function AppsPage({ onOpenAppConfig }: AppsPageProps = {}) {
   );
   const tableRef = useRef<HTMLDivElement>(null);
   const { data: desktopStatus, isPending: isDesktopStatusPending } = useQuery({
-    queryKey: ["claude-desktop-status"],
+    queryKey: CLAUDE_DESKTOP_STATUS_QUERY_KEY,
     queryFn: () => claudeDesktopApi.getStatus(),
     staleTime: 30_000,
   });

@@ -16,7 +16,7 @@ import type {
   ClaudeAccountPlan,
   SubscriptionQuota,
 } from "@/types/subscription";
-import type { ManagedAuthStatus } from "@/lib/api/auth";
+import type { ManagedAuthProvider, ManagedAuthStatus } from "@/lib/api/auth";
 import { authApi } from "@/lib/api";
 import { resolveManagedAccountId } from "@/lib/authBinding";
 import { PROVIDER_TYPES } from "@/config/constants";
@@ -193,6 +193,119 @@ export async function syncAgyLoginOnWindowFocus(queryClient: QueryClient) {
 }
 
 /**
+ * Claude Code 默认登录可能被后端换掉（切到 / 保存绑号的官方卡、回到直连、服务端推送的切换）之后
+ * 要重读的缓存：授权中心的 Claude 账号列表、没绑号官方卡的默认套餐，以及 Claude 官方额度。
+ * 额度重查放到后台，不让一次卡住的额度请求拖住切换（上游 9b6a9a0b）。
+ */
+export async function invalidateClaudeOfficialLoginCaches(
+  queryClient: QueryClient,
+) {
+  void queryClient
+    .invalidateQueries({
+      queryKey: subscriptionKeys.quota("claude"),
+    })
+    .catch(() => undefined);
+  await Promise.all([
+    queryClient.invalidateQueries({
+      queryKey: managedAuthStatusQueryKey("claude_official"),
+    }),
+    queryClient.invalidateQueries({
+      queryKey: ["claude_official", "default_plan"],
+    }),
+  ]);
+}
+
+/**
+ * 授权中心移除账号、全部登出、设默认之后，重置受影响的额度缓存（清掉旧号的快照，只手动查询时
+ * 也不再显示上一个号的额度和套餐），并重读默认套餐等状态。额度重置在后台进行，不阻塞操作。
+ * `accountId`：只重置这个号；`allAccounts`：重置这一类的全部账号。Antigravity 交给
+ * agy 登录刷新，同时清掉切走前的额度快照（上游 9b6a9a0b）。
+ */
+export async function invalidateManagedAuthQuotaCaches(
+  queryClient: QueryClient,
+  authProvider: ManagedAuthProvider,
+  options?: { accountId?: string; allAccounts?: boolean },
+) {
+  const statusKeys: Array<readonly unknown[]> = [];
+  const quotaKeys: Array<readonly unknown[]> = [];
+  const accountId = options?.accountId?.trim();
+  const allAccounts = options?.allAccounts === true;
+
+  if (authProvider === "agy_oauth") {
+    const resetKeys: Array<readonly unknown[]> = [
+      subscriptionKeys.quota("agy"),
+    ];
+    if (allAccounts) {
+      resetKeys.push(["agy_oauth", "quota"], ["agy_oauth", "last_quota"]);
+    } else if (accountId) {
+      resetKeys.push(
+        ["agy_oauth", "quota", accountId],
+        ["agy_oauth", "last_quota", accountId],
+      );
+    }
+    void Promise.all(
+      resetKeys.map((queryKey) =>
+        queryClient.resetQueries({ queryKey }).catch(() => undefined),
+      ),
+    );
+    if (allAccounts) {
+      await queryClient.invalidateQueries({
+        queryKey: agyAuthStatusQuery.queryKey,
+      });
+    } else {
+      await invalidateAgyLoginCaches(queryClient);
+    }
+    return;
+  }
+
+  if (authProvider === "codex_oauth") {
+    quotaKeys.push(["codex_oauth", "quota", "default"]);
+    if (allAccounts) {
+      quotaKeys.push(["codex_oauth", "quota"]);
+    } else if (accountId) {
+      quotaKeys.push(["codex_oauth", "quota", accountId]);
+    }
+  } else if (authProvider === "github_copilot") {
+    quotaKeys.push(["copilot", "quota", "default"]);
+    if (allAccounts) {
+      quotaKeys.push(["copilot", "quota"]);
+    } else if (accountId) {
+      quotaKeys.push(["copilot", "quota", accountId]);
+    }
+  } else if (authProvider === "xai_oauth") {
+    quotaKeys.push(["xai_oauth", "quota", "default"]);
+    if (allAccounts) {
+      quotaKeys.push(["xai_oauth", "quota"]);
+    } else if (accountId) {
+      quotaKeys.push(["xai_oauth", "quota", accountId]);
+    }
+  } else if (authProvider === "claude_official") {
+    statusKeys.push(["claude_official", "default_plan"]);
+    quotaKeys.push(subscriptionKeys.quota("claude"));
+    if (allAccounts) {
+      quotaKeys.push(["claude_official", "quota"]);
+    } else if (accountId) {
+      quotaKeys.push(["claude_official", "quota", accountId]);
+    }
+  } else if (authProvider === "codebuddy_oauth") {
+    if (allAccounts) {
+      quotaKeys.push(["codebuddy_oauth", "quota"]);
+    } else if (accountId) {
+      quotaKeys.push(["codebuddy_oauth", "quota", accountId]);
+    }
+  }
+
+  void Promise.all(
+    quotaKeys.map((queryKey) =>
+      queryClient.resetQueries({ queryKey }).catch(() => undefined),
+    ),
+  );
+  await Promise.all(
+    statusKeys.map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+  );
+}
+
+/**
  * reject 且无可展示值时的失败占位：首次查询就失败（data 为 undefined），或
  * react-query 保留的旧成功已超出 keep-last-good 窗口——合成一个失败结果，让
  * 订阅视图仍渲染「查询失败」+ 刷新按钮，而不是 footer 整体消失、无从手动重查。
@@ -231,6 +344,10 @@ function useQuotaKeepLastGood<T extends SubscriptionQuota>(
   }>({ key: scopeKey, snap: null });
   if (lastGoodRef.current.key !== scopeKey) {
     lastGoodRef.current = { key: scopeKey, snap: null };
+  }
+  // 查询被重置（换号、移除 / 登出账号后 resetQueries）：丢掉旧快照，只手动查询时也不再显示上一个号
+  if (query.data === undefined && query.dataUpdatedAt === 0 && !query.isError) {
+    lastGoodRef.current.snap = null;
   }
   const { data, lastGood } = resolveDisplayUsage(
     query.data,

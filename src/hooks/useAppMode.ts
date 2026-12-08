@@ -5,6 +5,7 @@ import type { AppMode, RouteSwitchResult } from "@/types/proxy";
 import { proxyApi } from "@/lib/api/proxy";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { appModeQueryKey } from "@/lib/query/appModeKeys";
+import { invalidateClaudeOfficialLoginCaches } from "@/lib/query/subscription";
 import { appHas } from "@/config/appSpecs";
 
 export const supportsAppMode = (app: AppId) => appHas(app, "routeMode");
@@ -60,7 +61,7 @@ export function useAppMode(app: AppId) {
       if (action.kind === "mode" && action.quiet) return;
       toast.error(extractErrorMessage(error));
     },
-    onSettled: async () => {
+    onSettled: async (_data, _error, action) => {
       await Promise.all(
         [
           "providers",
@@ -69,6 +70,15 @@ export function useAppMode(app: AppId) {
           "globalProxyConfig",
         ].map((key) => client.invalidateQueries({ queryKey: [key] })),
       );
+      // Claude 回到直连会把直连那张卡写回 settings.json，绑号的官方卡可能换掉默认登录：
+      // 成败都重读授权中心、默认套餐与额度（上游 9b6a9a0b 的 useModeActions.exitToDirect）
+      if (
+        app === "claude" &&
+        action.kind === "mode" &&
+        action.mode === "direct"
+      ) {
+        await invalidateClaudeOfficialLoginCaches(client);
+      }
     },
   });
   return {

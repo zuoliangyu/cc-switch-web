@@ -1,6 +1,12 @@
 import { useEffect } from "react";
 import { createPortal } from "react-dom";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { hasUnsavedChanges } from "@/lib/unsavedChanges";
 import { AddProviderDialog } from "@/components/providers/AddProviderDialog";
@@ -30,6 +36,8 @@ vi.mock("@/components/ui/dialog", () => ({
 
 let mockFormValues: ProviderFormValues;
 let mockHasPresetSelector = false;
+let submittingCallbacks: Array<(submitting: boolean) => void> = [];
+let stackLayoutCallbacks: Array<(stackLayout: boolean) => void> = [];
 let universalProps: {
   onUniversalPresetSelect?: unknown;
   onManageUniversalProviders?: unknown;
@@ -38,11 +46,15 @@ let universalProps: {
 vi.mock("@/components/providers/forms/ProviderForm", () => ({
   ProviderForm: ({
     onSubmit,
+    onSubmittingChange,
+    onStackLayoutChange,
     onManageAuthAccounts,
     onUniversalPresetSelect,
     onManageUniversalProviders,
   }: {
     onSubmit: (values: ProviderFormValues) => void;
+    onSubmittingChange?: (submitting: boolean) => void;
+    onStackLayoutChange?: (stackLayout: boolean) => void;
     onManageAuthAccounts?: (target: "codex_oauth") => void;
     onUniversalPresetSelect?: unknown;
     onManageUniversalProviders?: unknown;
@@ -53,6 +65,16 @@ vi.mock("@/components/providers/forms/ProviderForm", () => ({
     useEffect(() => {
       if (mockHasPresetSelector) return registerSelector?.();
     }, [registerSelector]);
+    useEffect(() => {
+      if (onSubmittingChange) {
+        submittingCallbacks.push(onSubmittingChange);
+      }
+    }, [onSubmittingChange]);
+    useEffect(() => {
+      if (onStackLayoutChange) {
+        stackLayoutCallbacks.push(onStackLayoutChange);
+      }
+    }, [onStackLayoutChange]);
     return (
       <form
         id="provider-form"
@@ -95,6 +117,8 @@ vi.mock("@/components/providers/AuthSettingsPanel", () => ({
 describe("AddProviderDialog", () => {
   beforeEach(() => {
     mockHasPresetSelector = false;
+    submittingCallbacks = [];
+    stackLayoutCallbacks = [];
     universalProps = {};
     mockFormValues = {
       name: "Test Provider",
@@ -420,5 +444,94 @@ context_window = 500000
       expect(universalProps.onUniversalPresetSelect).toBeTypeOf("function"),
     );
     expect(universalProps.onManageUniversalProviders).toBeTypeOf("function");
+  });
+
+  // 上游 9b6a9a0b：表单回报的聚合布局 / 提交中只属于当前会话，换应用或重新打开不残留
+  it("resets stackLayout and submitting state when switching appId or reopening", async () => {
+    const props = {
+      onOpenChange: vi.fn(),
+      onSubmit: vi.fn(),
+    };
+    const { rerender } = render(
+      <AddProviderDialog open appId="codex" {...props} />,
+    );
+
+    const addButton = await screen.findByRole("button", { name: "common.add" });
+    await waitFor(() => expect(stackLayoutCallbacks.length).toBeGreaterThan(0));
+
+    act(() => {
+      stackLayoutCallbacks.at(-1)?.(true);
+      submittingCallbacks.at(-1)?.(true);
+    });
+    expect(screen.getByText("provider.formSubtitleStack")).toBeInTheDocument();
+    expect(addButton).toBeDisabled();
+
+    rerender(<AddProviderDialog open appId="gemini" {...props} />);
+    await waitFor(() =>
+      expect(
+        screen.queryByText("provider.formSubtitleStack"),
+      ).not.toBeInTheDocument(),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "common.add" })).toBeEnabled(),
+    );
+
+    act(() => submittingCallbacks.at(-1)?.(true));
+    expect(screen.getByRole("button", { name: "common.add" })).toBeDisabled();
+
+    rerender(<AddProviderDialog open={false} appId="gemini" {...props} />);
+    rerender(<AddProviderDialog open appId="gemini" {...props} />);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "common.add" })).toBeEnabled(),
+    );
+  });
+
+  it("does not close a newly opened dialog when a previous app save resolves late", async () => {
+    let resolveSave!: () => void;
+    const handleSubmit = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveSave = resolve;
+        }),
+    );
+    const handleOpenChange = vi.fn();
+
+    const { rerender } = render(
+      <AddProviderDialog
+        open
+        onOpenChange={handleOpenChange}
+        appId="codex"
+        onSubmit={handleSubmit}
+      />,
+    );
+
+    const addButton = await screen.findByRole("button", { name: "common.add" });
+    await waitFor(() => expect(addButton).toBeEnabled());
+    fireEvent.click(addButton);
+    await waitFor(() => expect(handleSubmit).toHaveBeenCalledTimes(1));
+
+    rerender(
+      <AddProviderDialog
+        open={false}
+        onOpenChange={handleOpenChange}
+        appId="codex"
+        onSubmit={handleSubmit}
+      />,
+    );
+    rerender(
+      <AddProviderDialog
+        open
+        onOpenChange={handleOpenChange}
+        appId="gemini"
+        onSubmit={handleSubmit}
+      />,
+    );
+    handleOpenChange.mockClear();
+
+    await act(async () => {
+      resolveSave();
+    });
+
+    expect(handleOpenChange).not.toHaveBeenCalled();
   });
 });

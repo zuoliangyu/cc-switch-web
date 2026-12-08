@@ -9,6 +9,8 @@ import {
 } from "@/components/providers/forms/AgyGatewayFields";
 import { fillAgyModel } from "@/components/providers/forms/modelMetadataFill";
 
+const LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
+
 const row = (fields: Partial<AgyModelRow>): AgyModelRow => ({
   rowId: "r",
   id: "m",
@@ -69,9 +71,9 @@ describe("Antigravity gateway draft", () => {
             maxTokens: 200000,
             maxOutputTokens: 32000,
             supportsThinking: true,
-            supportsImages: false,
+            futureFlag: false,
           },
-          c: { supportsThinking: true },
+          c: { supportsThinking: true, supportsImages: true },
           gone: { displayName: "dropped with its model" },
         },
       },
@@ -79,11 +81,19 @@ describe("Antigravity gateway draft", () => {
     // supportsThinking 表单不提供开关，和其他不认识的键一样原样保留
     expect(
       draft.models.map(
-        ({ id, displayName, maxTokens, maxOutputTokens, extra }) => [
+        ({
           id,
           displayName,
           maxTokens,
           maxOutputTokens,
+          supportsImages,
+          extra,
+        }) => [
+          id,
+          displayName,
+          maxTokens,
+          maxOutputTokens,
+          supportsImages,
           extra,
         ],
       ),
@@ -93,24 +103,60 @@ describe("Antigravity gateway draft", () => {
         "Model A",
         "200000",
         "32000",
-        { supportsThinking: true, supportsImages: false },
+        undefined,
+        { supportsThinking: true, futureFlag: false },
       ],
-      ["b", undefined, undefined, undefined, undefined],
-      ["c", undefined, undefined, undefined, { supportsThinking: true }],
+      ["b", undefined, undefined, undefined, undefined, undefined],
+      ["c", undefined, undefined, undefined, true, { supportsThinking: true }],
     ]);
     expect(agyGatewayToSettings(draft)).toEqual({
       models: ["a", "b", "c"],
       defaultModel: "a",
       modelOptions: {
         a: {
-          supportsImages: false,
+          futureFlag: false,
           displayName: "Model A",
           maxTokens: 200000,
           maxOutputTokens: 32000,
           supportsThinking: true,
         },
-        c: { supportsThinking: true },
+        c: { supportsThinking: true, supportsImages: true },
       },
+    });
+  });
+
+  it("round-trips effort variants in level order and drops unknown levels", () => {
+    const draft = agyGatewayFromSettings({
+      gateway: {
+        models: ["m"],
+        modelOptions: { m: { effortVariants: ["max", "ultra", "low"] } },
+      },
+    });
+    expect(draft.models[0].effortVariants).toEqual(["low", "max"]);
+    expect(draft.models[0].extra).toBeUndefined();
+    expect(agyGatewayToSettings(draft)?.modelOptions).toEqual({
+      m: { effortVariants: ["low", "max"] },
+    });
+    draft.models[0].effortVariants = [];
+    expect(agyGatewayToSettings(draft)?.modelOptions).toBeUndefined();
+  });
+
+  it("keeps the default effort only while it is one of the chosen levels", () => {
+    const draft = agyGatewayFromSettings({
+      gateway: {
+        models: ["m"],
+        modelOptions: {
+          m: { effortVariants: ["low", "high"], defaultEffort: "high" },
+        },
+      },
+    });
+    expect(draft.models[0].defaultEffort).toBe("high");
+    expect(agyGatewayToSettings(draft)?.modelOptions).toEqual({
+      m: { effortVariants: ["low", "high"], defaultEffort: "high" },
+    });
+    draft.models[0].effortVariants = ["low"];
+    expect(agyGatewayToSettings(draft)?.modelOptions).toEqual({
+      m: { effortVariants: ["low"] },
     });
   });
 
@@ -160,11 +206,15 @@ describe("Antigravity model limits", () => {
 
   it("fills limits from metadata and caps output at half the context", () => {
     expect(
-      fillAgyModel(row({}), {
-        contextWindow: 128000,
-        maxOutputTokens: 128000,
-        reasoning: true,
-      }),
+      fillAgyModel(
+        row({}),
+        {
+          contextWindow: 128000,
+          maxOutputTokens: 128000,
+          reasoning: true,
+        },
+        LEVELS,
+      ),
     ).toEqual({
       rowId: "r",
       id: "m",
@@ -173,10 +223,66 @@ describe("Antigravity model limits", () => {
     });
     // 用户填过的不动
     expect(
-      fillAgyModel(row({ maxTokens: "400000", maxOutputTokens: "1000" }), {
-        contextWindow: 200000,
-        maxOutputTokens: 64000,
-      }),
+      fillAgyModel(
+        row({ maxTokens: "400000", maxOutputTokens: "1000" }),
+        {
+          contextWindow: 200000,
+          maxOutputTokens: 64000,
+        },
+        LEVELS,
+      ),
     ).toMatchObject({ maxTokens: "400000", maxOutputTokens: "1000" });
+  });
+
+  it("fills thinking levels agy knows, in canonical order", () => {
+    // Gemini 的 minimal agy 不认，丢掉
+    expect(
+      fillAgyModel(
+        row({}),
+        {
+          reasoningEfforts: ["high", "minimal", "low", "medium"],
+        },
+        LEVELS,
+      ).effortVariants,
+    ).toEqual(["low", "medium", "high"]);
+    // genai 用不到的 max 照存，后端发布时跳过
+    expect(
+      fillAgyModel(
+        row({}),
+        { reasoningEfforts: ["low", "high", "max"] },
+        LEVELS,
+      ).effortVariants,
+    ).toEqual(["low", "high", "max"]);
+    // 用户选过的不动；一个都对不上不写
+    expect(
+      fillAgyModel(
+        row({ effortVariants: ["high"] }),
+        {
+          reasoningEfforts: ["low", "medium", "high"],
+        },
+        LEVELS,
+      ).effortVariants,
+    ).toEqual(["high"]);
+    expect(
+      fillAgyModel(row({}), { reasoningEfforts: ["none"] }, LEVELS),
+    ).not.toHaveProperty("effortVariants");
+  });
+
+  it("turns image input on only when the metadata lists images (#10219)", () => {
+    expect(
+      fillAgyModel(row({}), { inputModalities: ["text", "image"] }, LEVELS)
+        .supportsImages,
+    ).toBe(true);
+    expect(
+      fillAgyModel(row({}), { inputModalities: ["text"] }, LEVELS),
+    ).not.toHaveProperty("supportsImages");
+    // 只往「支持」补，不替用户关掉
+    expect(
+      fillAgyModel(
+        row({ supportsImages: true }),
+        { inputModalities: ["text"] },
+        LEVELS,
+      ).supportsImages,
+    ).toBe(true);
   });
 });

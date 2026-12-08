@@ -11,6 +11,7 @@
 //! - `transform`: 格式转换
 
 mod adapter;
+pub mod agy;
 mod auth;
 mod claude;
 mod claude_reasoning;
@@ -127,7 +128,8 @@ pub fn get_adapter(app_type: &AppType) -> Box<dyn ProviderAdapter> {
     match app_type {
         AppType::Claude | AppType::ClaudeDesktop => Box::new(ClaudeAdapter::new()),
         AppType::Codex => Box::new(CodexAdapter::new()),
-        AppType::Gemini | AppType::Agy => Box::new(GeminiAdapter::new()),
+        AppType::Gemini => Box::new(GeminiAdapter::new()),
+        AppType::Agy => Box::new(agy::AgyAdapter::new()),
         AppType::GrokBuild => Box::new(CodexAdapter::new()),
         AppType::OpenCode => {
             // OpenCode doesn't support proxy, fallback to Codex adapter

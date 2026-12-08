@@ -153,7 +153,11 @@ impl<'a> UsageLogger<'a> {
         let existing = Self::load_existing_semantic(&conn, &log.request_id)?;
         let (request_id, replace_session_log, collision) = match existing {
             None => (log.request_id.clone(), false, false),
-            Some((data_source, _)) if data_source.as_deref() == Some("session_log") => {
+            // 会话日志先导入了同一个请求（Antigravity 的 genai 请求和会话导入共用
+            // `agy:<会话>:<步骤>`）：以代理这份为准，带着真实的供应商替换掉。
+            Some((data_source, _))
+                if matches!(data_source.as_deref(), Some("session_log" | "agy_session")) =>
+            {
                 (log.request_id.clone(), true, false)
             }
             Some((data_source, existing_semantic))

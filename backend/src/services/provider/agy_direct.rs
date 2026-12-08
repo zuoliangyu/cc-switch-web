@@ -13,7 +13,9 @@ use crate::database::Database;
 use crate::error::AppError;
 use crate::live::engine::LiveFile;
 use crate::live::patch::LivePatch;
-use crate::live::project::agy::{direct_patch, AgyProjection, WIRE_GENAI, WIRE_OPENAI};
+use crate::live::project::agy::{
+    direct_patch, AgyProjection, EFFORT_LEVELS, WIRE_GENAI, WIRE_OPENAI,
+};
 use crate::mode::operation::{AppWrite, FileChange, OperationReport};
 use crate::mode::state::{op, PendingTarget};
 use crate::provider::Provider;
@@ -94,6 +96,26 @@ pub(crate) fn save_from_editor(
     let current =
         crate::mode::current::provider_for(&state.db, &app, crate::mode::current::Purpose::Direct)?;
     let is_current = current.as_deref() == Some(provider.id.as_str());
+    // 路由模式下 config.json 是代理契约：直连投影不能写进去。只存行、写全局设置；这张卡是路由
+    // 那家时按新行重算契约（契约没变就不碰文件）。直连那张官方卡换了绑定账号照样换登录：
+    // 网关在用时登录不生效，退出路由后就是它。
+    // 上面的原生锁就是切换锁，这里只补完上一次没做完的写入。
+    crate::mode::controller::settle_locked(state, &app)?;
+    if crate::mode::current::is_proxy(&app) {
+        state.db.save_provider(&app, &provider)?;
+        let written = (|| {
+            if binding_changed && is_current {
+                futures::executor::block_on(switch_to_bound_account(accounts, &provider))?;
+            }
+            write_edits(&state.db, &edits)?;
+            // 按新行重算契约（路由那家或聚合成员改了才会变；契约没变不碰文件）
+            futures::executor::block_on(crate::mode::controller::reapply_after_save_locked(
+                state, &app, None,
+            ))
+            .map(|_| ())
+        })();
+        return keep_row_if_written(state, &provider.id, previous.as_ref(), written);
+    }
     if !is_current && current.is_some() {
         state.db.save_provider(&app, &provider)?;
         let written = write_edits(&state.db, &edits);
@@ -151,6 +173,12 @@ pub(crate) fn switch(
         .get_provider_by_id(id, &app)?
         .ok_or_else(|| AppError::Message(format!("供应商 {id} 不存在")))?;
     projection(&target)?;
+    // 切换和进入 / 退出路由都会改 config.json 和指针：调用方持有的原生锁就是这个应用的切换锁
+    // （不可重入，不能再拿），补完上一次没做完的写入之后再读模式（同 `ProviderService::switch`）。
+    crate::mode::controller::settle_locked(state, &app)?;
+    if crate::mode::current::is_proxy(&app) {
+        return switch_route(state, &target);
+    }
     if let Some(accounts) = accounts {
         futures::executor::block_on(switch_to_bound_account(accounts, &target))?;
     }
@@ -179,6 +207,35 @@ pub(crate) fn switch_without_login(state: &AppState, id: &str) -> Result<SwitchR
     switch(state, None, id)
 }
 
+/// 路由模式下的「切换」：只换路由，直连指针和登录都不动。契约没变（同协议，openai 下模型表
+/// 也一样）就不碰 config.json，CLI 和正在跑的桌面版下一个请求就发往新的那家。调用方持有
+/// 这个应用的切换锁。
+fn switch_route(state: &AppState, target: &Provider) -> Result<SwitchResult, AppError> {
+    let app = AppType::Agy;
+    if is_official(target) {
+        return Err(AppError::localized(
+            "switch.official_blocked_by_proxy",
+            "路由模式下不能切换到官方供应商，使用代理访问官方 API 可能导致账号被封禁。请先退出路由模式，或选择第三方供应商。",
+            "Cannot switch to an official provider in routing mode. Using a proxy with official APIs may cause account bans.",
+        ));
+    }
+    log::info!(
+        "[SWITCH] agy 路由模式：路由 {} → {}",
+        crate::mode::current::mode_state(&app)
+            .proxy_route
+            .as_deref()
+            .unwrap_or("（无）"),
+        target.id
+    );
+    let route = futures::executor::block_on(crate::mode::controller::switch_route_locked(
+        state, &app, target,
+    ))?;
+    Ok(SwitchResult {
+        route: Some(route),
+        ..Default::default()
+    })
+}
+
 /// 命令层的切换：拿着 agy 的切换锁，官方卡先换授权中心绑定的账号。
 pub(crate) fn switch_with_login(
     state: &AppState,
@@ -187,6 +244,46 @@ pub(crate) fn switch_with_login(
 ) -> Result<SwitchResult, AppError> {
     let _guard = lock_operations(state);
     switch(state, Some(accounts), id)
+}
+
+/// 授权中心切号时，若当前直连官方卡绑了另一个号，就启用目标账号对应的官方卡。
+pub(crate) fn switch_account(
+    state: &AppState,
+    accounts: &AgyAccountManager,
+    account_id: &str,
+) -> Result<bool, AppError> {
+    let app = AppType::Agy;
+    let _guard = lock_operations(state);
+    crate::mode::controller::settle_locked(state, &app)?;
+    if !crate::mode::current::is_proxy(&app) {
+        let current_binding = crate::mode::current::direct_provider(&state.db, &app)?
+            .as_ref()
+            .and_then(bound_account_id);
+        if current_binding.is_some_and(|id| id != account_id) {
+            let providers = state
+                .db
+                .get_provider_rows(&app)?
+                .into_readable("切换 Antigravity 登录");
+            if let Some(target) = providers
+                .values()
+                .find(|provider| bound_account_id(provider).as_deref() == Some(account_id))
+            {
+                switch(state, Some(accounts), &target.id)?;
+                return Ok(true);
+            }
+        }
+    }
+    futures::executor::block_on(accounts.switch_to(account_id))?;
+    Ok(false)
+}
+
+/// 这张卡能不能当路由目标：官方登录、没填 Key、用了自定义 CA 证书的都只能直连（代理连上游
+/// 不带用户的 CA；拒绝的原因见 `mode::controller::agy_contract`）。托盘据此把卡置灰。
+pub(crate) fn can_route(provider: &Provider) -> bool {
+    !is_official(provider)
+        && projection(provider).is_ok_and(|projection| {
+            !projection.is_login() && !projection.exclusive.contains_key("caCertPath")
+        })
 }
 
 /// 供应商行投影成要写的网关设置。写之前校验，校验不过什么都不写。
@@ -536,6 +633,40 @@ fn validate_model_options(value: Option<&Value>) -> Result<(), AppError> {
                 ))
             }
         }
+        match options.get("supportsImages") {
+            None | Some(Value::Null) | Some(Value::Bool(_)) => {}
+            Some(_) => {
+                return Err(invalid(
+                    model,
+                    "图片输入开关格式不对",
+                    "supportsImages must be a boolean",
+                ))
+            }
+        }
+        // 推理强度变体只在路由模式下发布；genai 协议用不到的档位（xhigh、max）发布时跳过，
+        // 不在这里拦，换协议不会让已存的卡存不进去。
+        let levels_ok = match options.get("effortVariants") {
+            None | Some(Value::Null) => true,
+            Some(Value::Array(levels)) => levels.iter().all(|level| {
+                level
+                    .as_str()
+                    .is_some_and(|level| EFFORT_LEVELS.contains(&level))
+            }),
+            Some(_) => false,
+        };
+        let default_ok = match options.get("defaultEffort") {
+            None | Some(Value::Null) => true,
+            Some(level) => level
+                .as_str()
+                .is_some_and(|level| EFFORT_LEVELS.contains(&level)),
+        };
+        if !levels_ok || !default_ok {
+            return Err(invalid(
+                model,
+                "推理强度档位只能是 low、medium、high、xhigh、max",
+                "effort variants must be low, medium, high, xhigh or max",
+            ));
+        }
     }
     Ok(())
 }
@@ -675,6 +806,15 @@ mod tests {
         assert!(!check(json!({"maxTokens": "200000"})));
         assert!(!check(json!({"displayName": "a\nb"})));
         assert!(!check(json!({"supportsThinking": "yes"})));
+        assert!(check(json!({"supportsImages": true})));
+        assert!(!check(json!({"supportsImages": "yes"})));
+        assert!(check(json!({"effortVariants": ["low", "max"]})));
+        assert!(!check(json!({"effortVariants": ["ultra"]})));
+        assert!(check(
+            json!({"effortVariants": ["low"], "defaultEffort": "low"})
+        ));
+        assert!(!check(json!({"defaultEffort": "ultra"})));
+        assert!(!check(json!({"effortVariants": "high"})));
         assert!(!check(json!("m")));
     }
 

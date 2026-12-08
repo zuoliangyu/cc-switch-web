@@ -756,6 +756,7 @@ pub(crate) async fn auth_remove_account_internal(
 }
 
 pub(crate) async fn auth_set_default_account_internal(
+    app_state: &Arc<crate::store::AppState>,
     auth_provider: &str,
     account_id: &str,
     copilot_state: &Arc<RwLock<crate::proxy::providers::copilot_auth::CopilotAuthManager>>,
@@ -785,11 +786,24 @@ pub(crate) async fn auth_set_default_account_internal(
                 .await
                 .map_err(|e| e.to_string())
         }
-        // 切 agy 的全局登录（写钥匙串）
-        AUTH_PROVIDER_AGY_OAUTH => crate::commands::agy_account_manager()
-            .switch_to(account_id)
+        // 切 agy 的全局登录（写钥匙串）。直连的当前卡是绑了别的号的官方卡时，改切到目标
+        // 账号对应的官方卡（上游 867a7f7c，`agy_direct::switch_account`）。
+        AUTH_PROVIDER_AGY_OAUTH => {
+            let state = app_state.clone();
+            let accounts = crate::commands::agy_account_manager();
+            let account_id = account_id.to_string();
+            tokio::task::spawn_blocking(move || {
+                crate::services::provider::agy_direct::switch_account(
+                    &state,
+                    &accounts,
+                    &account_id,
+                )
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+            })
             .await
-            .map_err(|e| e.to_string()),
+            .map_err(|e| e.to_string())?
+        }
         // 还原这个账号的那组凭据文件（要求 WorkBuddy 已退出）
         AUTH_PROVIDER_WORKBUDDY_ACCOUNT => {
             let account_id = account_id.to_string();

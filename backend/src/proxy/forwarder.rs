@@ -146,7 +146,7 @@ impl Drop for ActiveConnectionGuard {
 /// The provider and client request one failover attempt sends; the attempt
 /// and its rectifier retries differ only in the body.
 ///
-/// Web 的转发只发 POST，比上游少 `method`。
+/// Web 的转发默认发 POST，方法放在转发器上（[`RequestForwarder::method`]），比上游少 `method`。
 #[derive(Clone, Copy)]
 struct Attempt<'a> {
     app_type: &'a AppType,
@@ -159,6 +159,10 @@ struct Attempt<'a> {
 
 pub struct RequestForwarder {
     stack_request: bool,
+    /// 发往上游的 HTTP 方法。Web 的 `forward_with_retry` 不带 `method`，默认 POST；
+    /// Antigravity 路由模式要原样转 GET（`/v1beta/models` 等），由 handler 用
+    /// [`Self::method`] 设置。
+    method: http::Method,
     /// 这个请求走故障转移队列（故障转移开着）。Codex 换家时据此按目标家改模型名，见
     /// [`super::model_mapper::map_codex_failover_model`]。
     failover_chain: bool,
@@ -245,6 +249,12 @@ impl RequestForwarder {
 
     pub fn stack_request(mut self, value: bool) -> Self {
         self.stack_request = value;
+        self
+    }
+
+    /// 发往上游的 HTTP 方法（默认 POST）。
+    pub fn method(mut self, method: http::Method) -> Self {
+        self.method = method;
         self
     }
 
@@ -414,6 +424,7 @@ impl RequestForwarder {
     ) -> Self {
         Self {
             stack_request: false,
+            method: http::Method::POST,
             failover_chain: false,
             router,
             status,
@@ -2203,6 +2214,13 @@ impl RequestForwarder {
                 .and_then(|meta| meta.local_proxy_request_overrides.as_ref()),
             is_copilot,
         );
+
+        if matches!(app_type, AppType::Agy) {
+            apply_agy_row_headers(
+                &mut ordered_headers,
+                crate::proxy::providers::agy::upstream_headers(provider),
+            );
+        }
 
         // 托管 OAuth 的 workspace 由账号绑定决定，覆盖客户端或本地代理配置的旧值。
         if let Some(ref account_id) = codex_oauth_account_id {

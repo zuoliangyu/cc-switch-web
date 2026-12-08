@@ -197,6 +197,53 @@ fn schema_migration_accepts_latest_previous_version_on_current_schema() {
     );
 }
 
+/// Web v28 -> v29（上游 80bbfbc0 的 v29 -> v30）：重建 `proxy_config` 让 CHECK 收下 agy，
+/// 补上 agy 这一行，已有的行原样保留。
+#[test]
+fn migrate_v28_to_v29_adds_agy_proxy_row_and_preserves_values() -> Result<(), AppError> {
+    // 造一个 v28 的表：CHECK 里没有 agy，没有 agy 这一行。
+    let conn = Connection::open_in_memory()?;
+    Database::create_tables_on_conn(&conn)?;
+    let ddl: String = conn.query_row(
+        "SELECT sql FROM sqlite_master WHERE name = 'proxy_config'",
+        [],
+        |row| row.get(0),
+    )?;
+    conn.execute("DELETE FROM proxy_config WHERE app_type = 'agy'", [])?;
+    conn.execute("ALTER TABLE proxy_config RENAME TO proxy_config_old", [])?;
+    conn.execute(&ddl.replace(",'agy'", ""), [])?;
+    conn.execute(
+        "INSERT INTO proxy_config SELECT * FROM proxy_config_old",
+        [],
+    )?;
+    conn.execute("DROP TABLE proxy_config_old", [])?;
+    assert!(conn
+        .execute("INSERT INTO proxy_config (app_type) VALUES ('agy')", [])
+        .is_err());
+    conn.execute(
+        "UPDATE proxy_config SET auto_failover_enabled = 1, max_retries = 7 WHERE app_type = 'gemini'",
+        [],
+    )?;
+    Database::set_user_version(&conn, 28)?;
+
+    Database::apply_schema_migrations_on_conn(&conn)?;
+
+    assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
+    let agy: (i64, i64) = conn.query_row(
+        "SELECT enabled, auto_failover_enabled FROM proxy_config WHERE app_type = 'agy'",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    assert_eq!(agy, (0, 0));
+    let gemini: (i64, i64) = conn.query_row(
+        "SELECT auto_failover_enabled, max_retries FROM proxy_config WHERE app_type = 'gemini'",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    assert_eq!(gemini, (1, 7));
+    Ok(())
+}
+
 #[test]
 fn schema_v12_adds_grokbuild_skill_and_mcp_flags() {
     let conn = Connection::open_in_memory().expect("open memory db");
@@ -717,11 +764,11 @@ fn migration_from_v3_8_schema_v1_to_current_schema_v3() {
         "skills migration snapshot should preserve legacy app mapping"
     );
 
-    // 当前支持的四个代理应用 seed 必须存在（否则 UI 会查不到默认值）
+    // 当前支持的五个代理应用 seed 必须存在（否则 UI 会查不到默认值）
     let proxy_rows: i64 = conn
         .query_row("SELECT COUNT(*) FROM proxy_config", [], |r| r.get(0))
         .expect("count proxy_config rows");
-    assert_eq!(proxy_rows, 4);
+    assert_eq!(proxy_rows, 5);
 
     // model_pricing 应具备默认数据（迁移时会 seed）
     let pricing_rows: i64 = conn
@@ -2053,9 +2100,9 @@ fn migration_from_v22_adds_copilot_and_workbuddy_flags_without_changing_dsh_stat
     Database::set_user_version(&conn, 22).expect("set user_version=22");
 
     Database::apply_schema_migrations_on_conn(&conn).expect("upgrade v22 database");
-    // v22 → … → v26（ZCode）→ v27（技能仓库主机）→ v28（Qoder）
+    // v22 → … → v26（ZCode）→ v27（技能仓库主机）→ v28（Qoder）→ v29（agy 代理配置）
     assert_eq!(Database::get_user_version(&conn).unwrap(), SCHEMA_VERSION);
-    assert_eq!(SCHEMA_VERSION, 28);
+    assert_eq!(SCHEMA_VERSION, 29);
     for table in ["mcp_servers", "skills"] {
         let flags: (bool, bool, bool, bool, bool) = conn
             .query_row(

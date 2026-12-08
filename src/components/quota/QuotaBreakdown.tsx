@@ -54,7 +54,7 @@ export function QuotaBreakdownRow({
         align={align}
         sideOffset={6}
         aria-label={breakdown.title}
-        className="w-[236px] rounded-xl border-border bg-card p-3 shadow-md"
+        className="w-max min-w-[236px] max-w-[320px] rounded-xl border-border bg-card p-3 shadow-md"
       >
         <div className="mb-2 flex items-baseline justify-between gap-3 text-xs">
           <span className="font-medium text-foreground">{breakdown.title}</span>
@@ -95,9 +95,17 @@ function BreakdownItems({
   className?: string;
 }) {
   return (
-    <ul className={cn("flex flex-col gap-1 text-xs", className)}>
+    <ul
+      className={cn(
+        "grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3 gap-y-1 text-xs",
+        className,
+      )}
+    >
       {items.map((item) => (
-        <li key={item.key} className="flex items-center gap-2">
+        <li
+          key={item.key}
+          className="col-span-3 grid grid-cols-subgrid items-center"
+        >
           <span
             className={cn(
               "whitespace-nowrap",
@@ -106,7 +114,7 @@ function BreakdownItems({
           >
             {item.label}
           </span>
-          <span className="min-w-0 flex-1 truncate text-muted-foreground">
+          <span className="min-w-0 truncate whitespace-nowrap text-end font-mono tabular-nums text-muted-foreground/70">
             {item.hint}
           </span>
           <span className="whitespace-nowrap text-end tabular-nums text-muted-foreground">

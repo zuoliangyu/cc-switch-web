@@ -8,13 +8,16 @@ use crate::app_config::AppType;
 use crate::claude_desktop_config::{self, DesktopTarget};
 use crate::error::AppError;
 use crate::live::engine::DeviceStore;
+use crate::live::project::agy::{self as agy_project, AgyProjection};
 use crate::live::project::claude::{
     direct_patch, proxy_projection, ClaudeProjection, ProxyAuth, PROXY_TOKEN_PLACEHOLDER,
 };
 use crate::live::project::gemini::GeminiProjection;
 use crate::live::project::grok::GrokProjection;
 use crate::provider::Provider;
-use crate::services::provider::{claude_direct, codex_direct, gemini_direct, grok_direct};
+use crate::services::provider::{
+    agy_direct, claude_direct, codex_direct, gemini_direct, grok_direct,
+};
 use crate::store::AppState;
 
 static SERVICE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -34,7 +37,7 @@ pub(crate) enum EditorEdits<'a> {
 }
 
 /// 有路由模式的应用（[`AppSpec::route_mode`](crate::app_config::AppSpec::route_mode)）：本地路由的
-/// 在前，Claude Desktop 在最后（它经同一个路由服务转发，只是没有故障转移）。
+/// 在前，Claude Desktop、Antigravity 在后（它们经同一个路由服务转发，只是没有故障转移）。
 pub(crate) fn route_mode_apps() -> impl Iterator<Item = AppType> {
     let apps = || AppType::ALL.into_iter().filter(|app| app.spec().route_mode);
     apps()
@@ -61,13 +64,47 @@ fn stored_mode(app: &AppType) -> Result<ModeState, AppError> {
     state::mode_state(&DeviceStore::for_device(), app.as_str())
 }
 fn reject_official(app: &AppType, row: &Provider) -> Result<(), AppError> {
-    if row.has_official_category()
-        && !crate::services::provider::official_provider_supports_proxy_takeover(app, row)
-    {
+    // agy 的官方卡按登录方式认（`agy_direct::is_official`），不只看分类
+    let official = match app {
+        AppType::Agy => agy_direct::is_official(row),
+        _ => row.has_official_category(),
+    };
+    if official && !crate::services::provider::official_provider_supports_proxy_takeover(app, row) {
         Err(AppError::Message("该官方供应商不支持本地路由".into()))
     } else {
         Ok(())
     }
+}
+
+/// agy 路由那家的代理契约。不能路由的卡在这里拒绝：
+/// - 官方登录卡：Google 登录走 agy 自己的内部接口，代理接不了，也不冒充客户端；
+/// - 没有 Key 的卡：投影出来就是官方登录；
+/// - 带自定义 CA 证书的卡：代理的上游客户端是共用的，没有按供应商加证书的口子，只能直连。
+fn agy_contract(route: &Provider, proxy_url: &str) -> Result<AgyProjection, AppError> {
+    if agy_direct::is_official(route) {
+        return Err(AppError::Message(
+            "Antigravity 的官方登录不能走路由 (An Antigravity official login cannot be routed)"
+                .to_string(),
+        ));
+    }
+    let projection = agy_direct::projection(route)?;
+    if projection.is_login() {
+        return Err(AppError::Message(format!(
+            "「{}」没有 API Key，不能走路由 (\"{}\" has no API key and cannot be routed)",
+            route.name, route.name
+        )));
+    }
+    if projection.exclusive.contains_key("caCertPath") {
+        return Err(AppError::Message(format!(
+            "「{}」用了自定义 CA 证书，只能直连 (\"{}\" uses a custom CA certificate and can only connect directly)",
+            route.name, route.name
+        )));
+    }
+    Ok(AgyProjection::proxy_contract(
+        &projection,
+        proxy_url,
+        PROXY_TOKEN_PLACEHOLDER,
+    ))
 }
 /// 写给客户端的代理地址（客户端地址优先，见 [`crate::services::proxy::client_origin`]）。
 fn origin(address: &str, port: u16) -> String {
@@ -384,6 +421,32 @@ async fn write_proxy_with_edits(
             )?;
             return Ok(!unchanged);
         }
+        AppType::Agy => {
+            // 契约是网关块（代理地址、占位 Key、协议）和 openai 协议下的模型表；聚合模式下 openai
+            // 契约再接上其余成员发布的模型（genai 的由代理现场返回）。同协议换路由契约不变，不碰
+            // 文件。直连那家带进来的独有字段（`caCertPath`）在接上路由时删掉。
+            let route_protocol = agy_project::row_wire_protocol(&row.settings_config);
+            let stack_models = stack::agy_published(&members, Some(route_protocol));
+            let mut projection = agy_contract(row, url)?;
+            projection.append_stack_models(&stack_models);
+            after.contract = Some(contract::agy(&projection));
+            let unchanged = before.attached && before.contract == after.contract;
+            let previous = if before.attached {
+                None
+            } else {
+                owner
+                    .as_ref()
+                    .and_then(|row| agy_direct::projection(row).ok())
+            };
+            let patch = agy_project::direct_patch(previous.as_ref(), &projection);
+            agy_direct::run(
+                &state.db,
+                op_name,
+                (!unchanged).then_some(&patch as &dyn crate::live::patch::LivePatch),
+                pending_mode(after),
+            )?;
+            return Ok(!unchanged);
+        }
         _ => require_app(app)?,
     }
     Ok(true)
@@ -525,6 +588,26 @@ fn write_direct(state: &AppState, app: &AppType, detach: bool) -> Result<(), App
                 PendingTarget::mode(after),
             )?;
         }
+        AppType::Agy => {
+            // 官方卡（或写不出来的卡）投影为空：清掉网关，agy 回到自己的 Google 登录。路由期间
+            // 改过直连官方卡绑的号时，这里不换登录，下次在直连下切换时再换。
+            let target = direct
+                .as_ref()
+                .map(agy_direct::projection)
+                .transpose()
+                .unwrap_or_else(|error| {
+                    log::warn!("Antigravity 直连配置不可用，改为官方登录: {error}");
+                    None
+                })
+                .unwrap_or_default();
+            let patch = agy_project::direct_patch(None, &target);
+            agy_direct::run(
+                &state.db,
+                op_name,
+                Some(&patch as &dyn crate::live::patch::LivePatch),
+                PendingTarget::mode(after),
+            )?;
+        }
         _ => require_app(app)?,
     }
     Ok(())
@@ -536,6 +619,14 @@ pub(crate) async fn lock_settled(
     app: &AppType,
 ) -> Result<tokio::sync::OwnedMutexGuard<()>, AppError> {
     let guard = state.proxy_service.lock_switch_for_app(app.as_str()).await;
+    settle_locked(state, app)?;
+    Ok(guard)
+}
+
+/// [`lock_settled`] 的后半段：调用方已经持有这个应用的切换锁，只补完上一次没做完的写入。
+/// Antigravity 的供应商操作锁（`agy_direct::lock_operations`）就是这把切换锁，持有它的路径
+/// 用这个，不能再调 [`lock_settled`]（锁不可重入）。
+pub(crate) fn settle_locked(state: &AppState, app: &AppType) -> Result<(), AppError> {
     operation::settle(&state.db, app.as_str()).map_err(|error| {
         AppError::localized(
             "mode.unsettled",
@@ -549,7 +640,7 @@ pub(crate) async fn lock_settled(
             ),
         )
     })?;
-    Ok(guard)
+    Ok(())
 }
 
 pub async fn set_route(
@@ -572,7 +663,20 @@ pub(crate) async fn set_route_locked(
     let _app = state.proxy_service.lock_switch_for_app(app.as_str()).await;
     operation::settle(&state.db, app.as_str())?;
     let row = provider(state, app, id)?;
-    reject_official(app, &row)?;
+    switch_route_locked(state, app, &row).await
+}
+
+/// [`set_route_locked`] 的后半段：调用方已经持有这个应用的切换锁并补完了上一次的写入。
+/// Antigravity 的供应商操作锁就是切换锁（`agy_direct::lock_operations`），持有它的切换路径
+/// 用这个，不能再拿一次（锁不可重入）。
+pub(crate) async fn switch_route_locked(
+    state: &AppState,
+    app: &AppType,
+    row: &Provider,
+) -> Result<RouteSwitchResult, AppError> {
+    require_app(app)?;
+    let id = row.id.as_str();
+    reject_official(app, row)?;
     let mut mode = stored_mode(app)?;
     let previous = mode.proxy_route.clone();
     if mode.is_proxy() && mode.attached {
@@ -588,7 +692,7 @@ pub(crate) async fn set_route_locked(
         let rewritten = write_proxy(
             state,
             app,
-            &row,
+            row,
             &origin(&status.address, status.port),
             op::ROUTE,
         )
@@ -970,11 +1074,36 @@ fn check_desktop_member(row: &Provider) -> Result<(), AppError> {
     Ok(())
 }
 
+/// Antigravity 的聚合成员：只能直连的卡（没 Key、自定义 CA）不收；协议要和默认那家相同（一个
+/// 网关只讲一种协议，代理不转格式）。`route` 是默认那家的 id。
+fn check_agy_member(
+    row: &Provider,
+    route: Option<&str>,
+    read: impl Fn(&str) -> Option<Provider>,
+) -> Result<(), AppError> {
+    if !agy_direct::can_route(row) {
+        return Err(AppError::Message(format!(
+            "「{}」只能直连（没有 API Key 或用了自定义 CA 证书），不能加入聚合 (\"{}\" can only connect directly — it has no API key or uses a custom CA certificate — and cannot join the aggregation)",
+            row.name, row.name
+        )));
+    }
+    if let Some(route) = route.filter(|route| *route != row.id).and_then(read) {
+        if !crate::proxy::provider_router::same_wire_protocol(&AppType::Agy, &route, row) {
+            return Err(AppError::Message(format!(
+                "「{}」的协议和默认供应商「{}」不同，不能加入聚合 (\"{}\" speaks a different protocol from the default provider \"{}\" and cannot join the aggregation)",
+                row.name, route.name, row.name, route.name
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn add_default(app: &AppType, roster: &mut StackState, row: &Provider) {
     if !app.spec().stack
         || (matches!(app, AppType::Codex) && codex_direct::is_official(row))
         || (matches!(app, AppType::ClaudeDesktop)
             && (row.has_official_category() || check_desktop_member(row).is_err()))
+        || (matches!(app, AppType::Agy) && !agy_direct::can_route(row))
     {
         return;
     }
@@ -1003,6 +1132,7 @@ pub async fn set_stack_member(
         let row = provider(state, app, id)?;
         if row.has_official_category()
             || (matches!(app, AppType::Codex) && codex_direct::is_official(&row))
+            || (matches!(app, AppType::Agy) && agy_direct::is_official(&row))
         {
             return Err(AppError::Message(
                 "官方账号可作为默认路由，不能作为聚合成员".into(),
@@ -1011,6 +1141,9 @@ pub async fn set_stack_member(
         match app {
             AppType::Codex => codex_direct::check_stack_member(&row)?,
             AppType::ClaudeDesktop => check_desktop_member(&row)?,
+            AppType::Agy => check_agy_member(&row, mode.proxy_route.as_deref(), |id| {
+                provider(state, app, id).ok()
+            })?,
             _ => {}
         }
         add_default(app, &mut roster, &row);

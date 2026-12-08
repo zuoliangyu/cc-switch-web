@@ -69,6 +69,9 @@ pub struct RequestContext {
     pub is_stack: bool,
     /// 请求开始时（读路由策略之前）的应用路由版本号
     pub route_revision: u64,
+    /// 用量记录用这个 ID，不按响应现算。Antigravity 的 genai 请求由 `labels` 拼出
+    /// `agy:<会话>:<步骤>`，和会话日志导入的 ID 一样，两边才不会各记一份。
+    pub usage_request_id: Option<String>,
 }
 
 impl RequestContext {
@@ -222,6 +225,7 @@ impl RequestContext {
             privacy_filter_config,
             is_stack,
             route_revision,
+            usage_request_id: None,
         })
     }
 

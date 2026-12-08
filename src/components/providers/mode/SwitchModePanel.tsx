@@ -84,6 +84,7 @@ const RESTART_TO_APPLY = new Set<AppId>([
   "gemini",
   "grokbuild",
   "claude-desktop",
+  "agy",
 ]);
 
 /** Gemini CLI、Grok Build 没有聚合模式：那一格隐藏，前两格位置不变。 */
@@ -300,15 +301,17 @@ export function SwitchModePanel({
     });
     toast.success(
       target === "route"
-        ? // Desktop 的模型列表也换成了路由那家的，要重启才看得到
+        ? // Desktop 的模型列表也换成了路由那家的，要重启才看得到；Antigravity 的网关
+          // 设置 CLI 和桌面版都只在启动时读
           t("mode.toast.enteredRoute", {
             app: appName,
             provider: nameOf(pick),
-          }) + (app === "claude-desktop" ? restartHint : "")
+          }) + (app === "claude-desktop" || app === "agy" ? restartHint : "")
         : t(
             app === "codex"
               ? "mode.toast.enteredStack"
-              : app === "claude-desktop"
+              : // Antigravity 也只在启动时读模型列表
+                app === "claude-desktop" || app === "agy"
                 ? "mode.toast.enteredStackDesktop"
                 : "mode.toast.enteredStackLive",
             { app: appName },

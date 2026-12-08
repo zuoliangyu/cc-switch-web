@@ -6,7 +6,8 @@ use serde_json::{json, Value};
 use serial_test::serial;
 use std::{ffi::OsString, sync::Arc};
 
-/// 启动、退出、重写路由按这个顺序处理各应用，Claude Desktop 在最后。
+/// 启动、退出、重写路由按这个顺序处理各应用：本地路由的在前（含 Antigravity），Claude Desktop
+/// 在最后。
 #[test]
 fn route_mode_apps_keep_desktop_last() {
     assert_eq!(
@@ -16,9 +17,121 @@ fn route_mode_apps_keep_desktop_last() {
             AppType::Codex,
             AppType::Gemini,
             AppType::GrokBuild,
+            AppType::Agy,
             AppType::ClaudeDesktop,
         ]
     );
+}
+
+/// 按用户协议官方订阅不能加入路由；没 Key、自定义 CA 的卡只能直连（上游 620a5488）。
+#[test]
+fn agy_contract_rejects_cards_that_can_only_connect_directly() {
+    let mut official =
+        Provider::with_id("google".into(), "Google".into(), json!({"env": {}}), None);
+    official.category = Some("official".into());
+    let keyless = Provider::with_id(
+        "keyless".into(),
+        "Keyless".into(),
+        json!({"env": {"GOOGLE_GEMINI_BASE_URL": "https://relay.test"}}),
+        None,
+    );
+    let custom_ca = Provider::with_id(
+        "ca".into(),
+        "CA".into(),
+        json!({"env": {"GEMINI_API_KEY": "k"}, "gateway": {"caCertPath": "/etc/ca.pem"}}),
+        None,
+    );
+    let relay = Provider::with_id(
+        "relay".into(),
+        "Relay".into(),
+        json!({"env": {"GEMINI_API_KEY": "k", "GOOGLE_GEMINI_BASE_URL": "https://relay.test"}}),
+        None,
+    );
+    for card in [&official, &keyless, &custom_ca] {
+        assert!(
+            agy_contract(card, "http://127.0.0.1:1").is_err(),
+            "{}",
+            card.id
+        );
+        assert!(!agy_direct::can_route(card), "{}", card.id);
+        assert!(
+            check_agy_member(card, None, |_| None).is_err(),
+            "{}",
+            card.id
+        );
+    }
+    let contract = agy_contract(&relay, "http://127.0.0.1:1").unwrap();
+    assert_eq!(contract.top["gateway"]["apiKey"], PROXY_TOKEN_PLACEHOLDER);
+    assert!(agy_direct::can_route(&relay));
+    // 聚合成员要和默认那家同协议
+    let openai = Provider::with_id(
+        "deepseek".into(),
+        "DeepSeek".into(),
+        json!({"env": {"GEMINI_API_KEY": "k"}, "gateway": {"wireProtocol": "openai"}}),
+        None,
+    );
+    assert!(check_agy_member(&relay, Some("relay"), |_| None).is_ok());
+    assert!(check_agy_member(&openai, Some("relay"), |_| Some(relay.clone())).is_err());
+}
+
+/// agy 路由模式（上游 620a5488 的集成用例按 Web 改写）：进入后网关指向本地路由、Key 是占位符、
+/// genai 不写模型表；同协议换路由不碰文件、直连指针不动；不能路由的卡进不去；退出写回直连那家。
+#[tokio::test]
+#[serial]
+async fn agy_route_mode_points_the_gateway_at_the_router_and_back() {
+    use crate::services::provider::ProviderService;
+    let f = Fixture::new();
+    let state = &f.state;
+    let mut global = state.db.get_global_proxy_config().await.unwrap();
+    global.listen_port = 0;
+    state.db.update_global_proxy_config(global).await.unwrap();
+    let app = AppType::Agy;
+    let card = |id: &str, settings: Value| Provider::with_id(id.into(), id.into(), settings, None);
+    for (id, settings) in [
+        (
+            "a",
+            json!({"env": {"GEMINI_API_KEY": "a-key", "GOOGLE_GEMINI_BASE_URL": "https://a.example"}}),
+        ),
+        (
+            "b",
+            json!({"env": {"GEMINI_API_KEY": "b-key", "GOOGLE_GEMINI_BASE_URL": "https://b.example"}}),
+        ),
+        (
+            "keyless",
+            json!({"env": {"GOOGLE_GEMINI_BASE_URL": "https://k.example"}}),
+        ),
+    ] {
+        state.db.save_provider(&app, &card(id, settings)).unwrap();
+    }
+    ProviderService::switch(state, app.clone(), "a").unwrap();
+    let path = crate::agy_config::gateway_config_path();
+    let read = || -> Value { crate::config::read_json_file(&path).unwrap() };
+    assert_eq!(read()["gateway"]["apiKey"], "a-key");
+
+    assert!(enter(state, &app, Some("keyless")).await.is_err());
+    enter(state, &app, Some("b")).await.unwrap();
+    let live = read();
+    assert_eq!(live["gateway"]["apiKey"], PROXY_TOKEN_PLACEHOLDER);
+    assert!(live["gateway"]["url"].as_str().unwrap().ends_with("/agy"));
+    assert_eq!(live["gateway"]["wireProtocol"], "genai");
+    assert!(live.get("models").is_none());
+
+    // 同协议换路由：契约没变，文件不动，直连指针仍是 a
+    let before = std::fs::read(&path).unwrap();
+    let switched = ProviderService::switch(state, app.clone(), "a").unwrap();
+    assert_eq!(
+        switched.route.map(|route| route.client_config_changed),
+        Some(false)
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    assert_eq!(current::mode_state(&app).proxy_route.as_deref(), Some("a"));
+    assert!(ProviderService::switch(state, app.clone(), "keyless").is_err());
+
+    exit(state, &app).await.unwrap();
+    let live = read();
+    assert_eq!(live["gateway"]["apiKey"], "a-key");
+    assert_eq!(live["gateway"]["url"], "https://a.example");
+    assert!(!current::is_proxy(&app));
 }
 
 pub(crate) struct Fixture {

@@ -57,6 +57,40 @@ pub fn provider_in_use(db: &Database, app: &AppType) -> Result<Option<Provider>,
     }
 }
 
+/// 路由用的「正在用的那家」和故障转移队列。故障转移开着时两者在同一个读快照里取（上游
+/// #10185）：外部改过的当前那家（比如换成 Codex 官方账号）和队列不会一新一旧。
+pub(crate) fn routing_providers(
+    db: &Database,
+    app: &AppType,
+    auto_failover_enabled: bool,
+) -> Result<(Option<Provider>, Vec<Provider>), AppError> {
+    if !auto_failover_enabled {
+        // 读当前指针出错时退回库里的 `is_current`（Web 原有行为）
+        let current_id = provider_for(db, app, Purpose::InUse)
+            .ok()
+            .flatten()
+            .or_else(|| db.get_current_provider(app).ok().flatten());
+        let current = match current_id {
+            Some(id) => db.get_provider_by_id(&id, app)?,
+            None => None,
+        };
+        return Ok((current, Vec::new()));
+    }
+
+    let mode = mode_state(app);
+    let proxy_id = if mode.is_proxy() {
+        mode.proxy_route
+    } else {
+        None
+    };
+    db.get_failover_route(app, proxy_id, local_direct_pointer(app))
+}
+
+/// 设备本地记录的直连指针。路由在数据库快照内校验它（不存在时回落到库里的 `is_current`）。
+pub fn local_direct_pointer(app: &AppType) -> Option<String> {
+    crate::settings::get_current_provider(app)
+}
+
 /// 代理模式下代理路由那一家的 id；不在代理模式、或者路由那家在库里不存在（按直连处理）
 /// 时为 `None`。只看在不在、不解析那一行：它读不出来时指针照样指着它。
 fn proxy_route_id(db: &Database, app: &AppType) -> Result<Option<String>, AppError> {

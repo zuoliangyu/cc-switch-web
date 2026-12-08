@@ -310,11 +310,11 @@
         "accountMissing": "このコンピューターにないアカウント",
         "accountHelp": "新しいアカウントの紐付けを保存すると、サーバー上で以降に起動する agy はそのアカウントを使います。このカードからターミナルを開くときも、紐付けたアカウントに切り替わります。アカウントは認証センターで追加します。",
         "configJson": "設定ファイル（config.json）",
-        "configJsonHint": "agy CLI と Antigravity デスクトップ版（CC Switch を実行しているマシン上）の両方がこのファイルを読みます。デスクトップ版は起動時にしか読まないため、保存後に再起動してください。MCP は MCP パネルで管理します。",
+        "configJsonHelp": "このカードに切り替えた後の ~/.gemini/config/config.json です。agy CLI と Antigravity デスクトップ版（CC Switch を実行しているマシン上）の両方がこのファイルを読みます。MCP は MCP パネルで管理します。",
         "configJsonInvalid": "config.json は JSON オブジェクトである必要があります",
         "endpointHelp": "空欄なら Google の既定の API を使います。ドメインかパスのプレフィックスまでを入力してください。/v1beta や /v1 は agy が付け足します。",
         "modelHelp": "モデル一覧の表示名を入力してください（「モデル一覧を取得」から選べます）。そのセッションにのみ適用されます。",
-        "keyFieldsHint": "以下は、このカードに切り替えた後の ~/.gemini/config/config.json です。gateway、models、caCertPath はカードと一緒に切り替わり、上のオプションで決まります。ここで変更しても保存されません。それ以外（プラグイン、ユーザー設定など）は agy のグローバル設定で、保存するとすべてのカードに適用されます。",
+        "keyFieldsHint": "gateway、models、caCertPath は上のオプションで決まり、ここで変更しても保存されません。それ以外は agy のグローバル設定で、保存するとすべてのカードに適用されます。デスクトップ版は再起動後に反映されます。",
         "protocol": "プロトコル",
         "protocolGenai": "Gemini ネイティブ（genai）",
         "protocolOpenai": "OpenAI 互換（Chat Completions）",
@@ -329,13 +329,19 @@
         "contextWindow": "コンテキストウィンドウ",
         "maxOutputTokens": "最大出力",
         "limitsHelp": "agy がコンテキストを把握しているのは Gemini・GPT・Claude 系のモデルだけです。それ以外のモデル（DeepSeek、Kimi、Qwen など）はコンテキストウィンドウを設定しないと、会話のたびにエラーになります。コンテキストだけを設定した場合、出力は 4096 トークンです。出力上限はコンテキストウィンドウと一緒に設定し、コンテキストは出力の 2 倍以上にしてください。一覧からモデルを選ぶと models.dev から自動入力されます。",
+        "effortVariants": "思考レベル",
+        "effortVariantsHelp": "選んだ段階が、agy のモデルメニューで切り替えられる思考レベルになります。ルーティングまたは集約モードでのみ有効で、直接接続ではまだ反映されません。一覧からモデルを選ぶと自動で入力されます。",
+        "imageInput": "画像入力に対応",
+        "imageInputHelp": "agy はモデル ID に gemini・claude・gpt を含むモデルにしか画像を読ませず、それ以外は「not supported by the current model」で失敗します。上流モデルが画像を扱えるならオンにしてください。一覧からモデルを選ぶと models.dev に従って自動でオンになります。",
+        "imageInputGenaiOnly": "OpenAI 互換プロトコルでは agy が画像を上流に送らないため、このスイッチは Gemini ネイティブプロトコルでのみ有効です。",
         "limitInvalid": "コンテキストウィンドウと出力上限は正の整数で入力してください",
         "outputNeedsContext": "出力上限を設定する場合はコンテキストウィンドウも必要です。出力上限だけだと agy がエラーになります",
         "contextTooSmall": "コンテキストウィンドウは出力上限の 2 倍以上にしてください。そうしないと agy の会話が毎回失敗します",
         "contextRequired": "agy はこのモデルを認識しません。コンテキストウィンドウを設定しないと、会話のたびにエラーになります",
         "modelIssue": "モデル {{model}}：{{reason}}",
         "caCertPath": "CA 証明書（任意）",
-        "caCertPathHelp": "エンドポイントが自己署名証明書や社内証明書を使う場合は、サーバー上の PEM ファイルのパスを入力します。"
+        "caCertPathHelp": "エンドポイントが自己署名証明書や社内証明書を使う場合は、サーバー上の PEM ファイルのパスを入力します。",
+        "caCertDirectOnly": "設定すると、このカードは直接接続のみになり、ルートにも集約にも使えません。"
       }
     },
     "openTerminalDialog": {
@@ -4212,12 +4218,12 @@
     "geminiFlash": "Flash",
     "geminiFlashLite": "Flash Lite",
     "agyGemini": "Gemini",
-    "agyThirdParty": "Claude/GPT",
+    "agyThirdParty": "Claude",
     "agyGeminiFiveHour": "Gemini 5時間",
     "agyGeminiWeekly": "Gemini 週間",
     "agyGeminiArgonWeekly": "Argon 週間",
-    "agyThirdPartyFiveHour": "Claude/GPT 5時間",
-    "agyThirdPartyWeekly": "Claude/GPT 週間",
+    "agyThirdPartyFiveHour": "Claude 5時間",
+    "agyThirdPartyWeekly": "Claude 週間",
     "copilotPremium": "Credits",
     "weeklyLimit": "週間",
     "monthly": "月間",
@@ -4247,6 +4253,11 @@
       "geminiPro": "Pro",
       "geminiFlash": "Flash",
       "geminiFlashLite": "Lite",
+      "agyGeminiFiveHour": "Gemini 5h",
+      "agyGeminiWeekly": "Gemini 週",
+      "agyGeminiArgonWeekly": "Argon 週",
+      "agyThirdPartyFiveHour": "Claude 5h",
+      "agyThirdPartyWeekly": "Claude 週",
       "monthly": "月",
       "kimiMonthlyTotal": "月合計",
       "kimiMonthlyCode": "月コード",
@@ -4338,7 +4349,8 @@
       "routeTargetChanged": "ルーティング先を {{provider}} に設定しました。",
       "routeSwitched": "ルーティング先を {{provider}} に切り替えました。以降の新しいリクエストはこのプロバイダーを使用します。",
       "stackDefaultChanged": "集約の既定プロバイダーを {{provider}} に設定しました。選択済みの集約モデルはそれぞれのプロバイダーを使用します。",
-      "clientConfigChanged": "クライアント設定も更新されました。{{app}} を再起動して更新後の設定を読み込んでください。"
+      "clientConfigChanged": "クライアント設定も更新されました。{{app}} を再起動して更新後の設定を読み込んでください。",
+      "agyDesktopModelList": "Antigravity デスクトップ版で新しいモデル一覧を見るには再起動が必要です。"
     }
   },
   "quota": {
@@ -5162,12 +5174,18 @@
       "defaultCannotRemove": "既定のプロバイダーは削除できません。先にほかを既定にしてください。",
       "inUseCannotDelete": "使用中のプロバイダーは削除できません。先にほかへ切り替えてください。",
       "noRoute": "公式サブスクリプションはルーティングを通りません。直接接続に戻すと使えます。",
+      "noRouteNoKey": "API キーを入れていないカードは直接接続のみです。",
+      "noRouteCaCert": "カスタム CA 証明書を使うカードは直接接続のみです。ルーティングは上流への接続にその証明書を使いません。",
       "noStack": "公式サブスクリプションは集約では使えません。",
       "officialStack": "公式アカウントは既定にだけでき、集約には追加できません。",
       "defaultWhileRouting": "ルーティング中は、転送先のプロバイダーがそのまま既定になります。集約に切り替えるときに別のプロバイダーを選べます。",
       "needsRoute": "ルーティングが必要：{{reason}}。直接接続はできません。",
       "directDefaultCannotDelete": "ルーティングを終了するとこのプロバイダーに戻るため、削除できません。先に直接接続ページでほかのプロバイダーの「直接接続に戻して使う」を選んでください。",
-      "noFailover": "公式アカウントはフェイルオーバーキューに入れられません。クライアント自身のログインを使うため、ほかと交代できません。"
+      "noFailover": "公式アカウントはフェイルオーバーキューに入れられません。クライアント自身のログインを使うため、ほかと交代できません。",
+      "noFailoverProtocol": "ルーティング中のプロバイダーとプロトコルが異なるため、キューに追加できません。Antigravity のゲートウェイは 1 つのプロトコルしか使えません。",
+      "otherProtocolSkipped": "ルーティング中のプロバイダーとプロトコルが異なるため、フェイルオーバーでは飛ばされます。Antigravity のゲートウェイは 1 つのプロトコルしか使えません。",
+      "noStackProtocol": "デフォルトのプロバイダーとプロトコルが異なるため、集約に追加できません。Antigravity のゲートウェイは 1 つのプロトコルしか使えません。",
+      "stackProtocolUnpublished": "デフォルトのプロバイダーとプロトコルが異なるため、このモデルは今は公開されません。同じプロトコルのプロバイダーをデフォルトに戻すと復活します。"
     },
     "status": {
       "inUse": "使用中",
@@ -5184,7 +5202,8 @@
       "models": "{{count}} モデル",
       "noModels": "モデルなし",
       "hermesManaged": "Hermes 管理",
-      "defaultModel": "既定モデル {{model}}"
+      "defaultModel": "既定モデル {{model}}",
+      "otherProtocol": "プロトコルが異なる"
     },
     "section": {
       "queue": "キュー · 優先順（{{count}}）",
@@ -5202,7 +5221,8 @@
       "addedHelp": "追加したプロバイダーはすべて {{app}} の設定に書き込まれます。モデルは {{app}} の中で選びます。",
       "addedEmpty": "まだプロバイダーを追加していません。",
       "available": "追加できるもの · {{count}}",
-      "stackNoDefault": "既定のプロバイダーはまだありません。集約に切り替えるときに選びます。"
+      "stackNoDefault": "既定のプロバイダーはまだありません。集約に切り替えるときに選びます。",
+      "stackDefaultHelpAgy": "プレフィックスのないモデルはすべてここに送られます。追加した他のプロバイダーは ccs- プレフィックス付きで Antigravity のモデル選択に表示され、同じプロトコルのものだけが対象です。Antigravity はモデル一覧を起動時にしか読まないため、追加・削除後は再起動してください。"
     }
   },
   "mode": {
@@ -5270,6 +5290,10 @@
       "needsRouteLead": "{{provider}}：{{reason}}。直接接続で切り替えると {{app}} では使えません。",
       "switchAnyway": "それでも直接切り替える",
       "routeAndUse": "ルーティングを開始して使う",
+      "agyRouteNoteSwitch": "以後、同じプロトコルのプロバイダーに切り替えても設定ファイルは書き換えず、次のリクエストから新しいプロバイダーに送ります。Antigravity デスクトップ版で新しいモデル一覧を見るには再起動が必要です。",
+      "agyStackNoteMembers": "{{names}} の計 {{count}} 個のモデルが、ccs- プレフィックス付きで Antigravity のモデル選択に表示されます。",
+      "agyStackNoteOtherProtocol": "{{names}} はデフォルトとプロトコルが異なるため、モデルは公開されません。リストには残ります。",
+      "agyLeaveStackNote": "ccs- で始まる集約モデルは Antigravity のモデル選択から消えます。集約リストは削除されず、集約モードに戻すと復活します。そのいずれかを使用中なら、通常のモデルに切り替えてください。",
       "stackSubagentLead": "サブエージェントは既定でメインモデルに従います。集約内のモデルを選ぶこともできます（あとから「集約設定」でいつでも変更できます）。"
     },
     "help": {

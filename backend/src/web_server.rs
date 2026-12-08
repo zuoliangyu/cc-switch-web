@@ -1322,7 +1322,7 @@ struct AgyAccountQuery {
 
 async fn agy_account_quota(
     Query(query): Query<AgyAccountQuery>,
-) -> Result<Json<crate::services::subscription::SubscriptionQuota>, ApiError> {
+) -> Result<Json<crate::commands::AgyAccountQuota>, ApiError> {
     crate::commands::agy_account_quota_internal(&query.account_id)
         .await
         .map(Json)
@@ -4063,6 +4063,7 @@ async fn auth_set_default_account(
     Json(payload): Json<AuthAccountRequest>,
 ) -> Result<StatusCode, ApiError> {
     crate::commands::auth_set_default_account_internal(
+        &state.app_state,
         &payload.auth_provider,
         &payload.account_id,
         &state.copilot_auth_state,
@@ -5230,6 +5231,12 @@ async fn add_to_failover_queue(
     Json(payload): Json<ProviderIdRequest>,
 ) -> Result<StatusCode, ApiError> {
     let app_type = AppType::from_str(&app).map_err(|e| ApiError::bad_request(e.to_string()))?;
+    crate::proxy::provider_router::require_failover_provider(
+        state.app_state.db.as_ref(),
+        &app_type,
+        &payload.provider_id,
+    )
+    .map_err(ApiError::bad_request)?;
     state
         .app_state
         .db

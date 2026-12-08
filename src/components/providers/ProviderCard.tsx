@@ -629,8 +629,8 @@ export function ProviderCard({
         </div>
 
         <div className="ms-auto flex shrink-0 items-center gap-3">
-          {/* 额度列最宽 208：带重置倒计时时也不挤占操作位 */}
-          <div className="max-w-[208px] text-end">
+          {/* 额度列宽度随密度变化（见 QuotaLines 与 --w-quota-*） */}
+          <div className="max-w-[calc(var(--w-quota-text,136px)+var(--w-quota-reset,52px)+20px)] text-end">
             <div className="flex items-center justify-end gap-1">
               {isCopilotCliOfficial ? (
                 copilotCliQuotaEnabled ? (

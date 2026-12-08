@@ -414,17 +414,27 @@ export function piPresetThinkingFor(
 interface AgyFillableModel {
   maxTokens?: string;
   maxOutputTokens?: string;
+  effortVariants?: string[];
+  supportsImages?: boolean;
 }
 
 /**
  * agy 的上下文至少要是输出上限的 2 倍（否则每次对话都报错，见后端 `agy_direct`），
- * 查到的输出上限超过一半时按一半补。
+ * 查到的输出上限超过一半时按一半补。思考等级和 Codex 一样按 `knownLevels` 的顺序补、
+ * 丢掉 agy 不认的档位（minimal、none）；当前协议用不到的档位照存，后端发布时跳过。
  */
 export function fillAgyModel<T extends AgyFillableModel>(
   row: T,
   metadata: KnownModelMetadata,
+  knownLevels: readonly string[],
 ): T {
   const next = { ...row };
+  if (!row.effortVariants?.length && metadata.reasoningEfforts) {
+    const levels = knownLevels.filter((level) =>
+      metadata.reasoningEfforts?.includes(level),
+    );
+    if (levels.length > 0) next.effortVariants = levels;
+  }
   const context = isBlank(row.maxTokens)
     ? metadata.contextWindow
     : Number(row.maxTokens);
@@ -436,5 +446,7 @@ export function fillAgyModel<T extends AgyFillableModel>(
       Math.min(metadata.maxOutputTokens, Math.floor(context / 2)),
     );
   }
+  // 图片输入只往「支持」补；openai 协议下后端不投影，照存不影响
+  if (metadata.inputModalities?.includes("image")) next.supportsImages = true;
   return next;
 }

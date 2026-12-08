@@ -9,6 +9,7 @@ const RESTART_TO_APPLY = new Set<AppId>([
   "gemini",
   "grokbuild",
   "claude-desktop",
+  "agy",
 ]);
 
 /**
@@ -43,6 +44,9 @@ export function routeSwitchNotification(
     message += t("webMode.toast.clientConfigChanged", {
       app: APP_DISPLAY_NAME[app],
     });
+  } else if (result.kind === "route" && app === "agy") {
+    // genai 的模型表由路由现场给出，CLI 每次启动都会重取；桌面版只在启动时取一次
+    message += t("webMode.toast.agyDesktopModelList");
   }
   return message;
 }

@@ -11,8 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, path::Path, time::Duration};
 
 // Use a separate WAL reader so routing never needs the writer mutex to check for commits.
-// 上游 #10185 同时在这个快照里读「正在用的那家」；Web 的故障转移开启时只按队列路由
-// （不把正在用的那家排在前面），这里只缓存队列。
+// 正在用的那家（路由快照里的指针）和队列在同一个读事务里读出（上游 #10185）。
 pub(in crate::database) struct FailoverReader {
     conn: Connection,
     queues: HashMap<String, FailoverSnapshot>,
@@ -21,6 +20,25 @@ pub(in crate::database) struct FailoverReader {
 struct FailoverSnapshot {
     data_version: i64,
     providers: Vec<Provider>,
+    current: Option<Provider>,
+    pointers: Option<RoutePointers>,
+}
+
+#[derive(PartialEq, Eq)]
+struct RoutePointers {
+    proxy_id: Option<String>,
+    local_id: Option<String>,
+}
+
+impl RoutePointers {
+    fn read(&self, conn: &Connection, app_type: &AppType) -> Result<Option<Provider>, AppError> {
+        Database::routing_current_on_conn(
+            conn,
+            app_type,
+            self.proxy_id.as_deref(),
+            self.local_id.as_deref(),
+        )
+    }
 }
 
 impl FailoverReader {
@@ -33,23 +51,30 @@ impl FailoverReader {
         })
     }
 
-    fn get(&mut self, app_type: &AppType) -> Result<Vec<Provider>, AppError> {
+    fn get(
+        &mut self,
+        app_type: &AppType,
+        pointers: Option<RoutePointers>,
+    ) -> Result<(Option<Provider>, Vec<Provider>), AppError> {
         // `data_version` 在别的连接（包括本进程的写连接和外部进程）提交后变化。
         let data_version = self
             .conn
             .prepare_cached("PRAGMA main.data_version")?
             .query_row([], |row| row.get(0))?;
         let key = app_type.as_str();
-        if let Some(entry) = self
-            .queues
-            .get(key)
-            .filter(|entry| entry.data_version == data_version)
-        {
-            return Ok(entry.providers.clone());
+        if let Some(entry) = self.queues.get(key).filter(|entry| {
+            entry.data_version == data_version && (pointers.is_none() || entry.pointers == pointers)
+        }) {
+            let current = pointers.is_some().then(|| entry.current.clone()).flatten();
+            return Ok((current, entry.providers.clone()));
         }
 
-        // 队列成员与端点在同一个 SQLite 读快照里读出。
+        // 正在用的那家、队列成员与端点在同一个 SQLite 读快照里读出。
         let tx = self.conn.transaction()?;
+        let current = match &pointers {
+            Some(pointers) => pointers.read(&tx, app_type)?,
+            None => None,
+        };
         let providers = load_failover_providers(&tx, app_type)?;
         tx.commit()?;
         self.queues.insert(
@@ -57,9 +82,11 @@ impl FailoverReader {
             FailoverSnapshot {
                 data_version,
                 providers: providers.clone(),
+                current: current.clone(),
+                pointers,
             },
         );
-        Ok(providers)
+        Ok((current, providers))
     }
 }
 
@@ -123,15 +150,39 @@ impl Database {
     }
 
     /// 获取故障转移队列中的供应商（完整 Provider 信息，与队列的排序一致）
+    #[cfg_attr(not(test), allow(dead_code))] // 路由改走 `get_failover_route`；与上游对等保留，用例覆盖
     pub fn get_failover_providers(&self, app_type: &AppType) -> Result<Vec<Provider>, AppError> {
         if let Some(reader) = &self.read_cache.failover_reader {
-            return lock_conn!(reader).get(app_type);
+            return lock_conn!(reader)
+                .get(app_type, None)
+                .map(|(_, queue)| queue);
         }
 
         self.read_cache.failover.get_or_load(app_type.as_str(), || {
             let conn = lock_conn!(self.conn);
             load_failover_providers(&conn, app_type)
         })
+    }
+
+    /// 路由用：正在用的那家（代理路由 > 设备本地直连指针 > `is_current`）和故障转移队列，
+    /// 在同一个读快照里读出（上游 #10185）。
+    pub(crate) fn get_failover_route(
+        &self,
+        app_type: &AppType,
+        proxy_id: Option<String>,
+        local_id: Option<String>,
+    ) -> Result<(Option<Provider>, Vec<Provider>), AppError> {
+        let pointers = RoutePointers { proxy_id, local_id };
+        if let Some(reader) = &self.read_cache.failover_reader {
+            return lock_conn!(reader).get(app_type, Some(pointers));
+        }
+
+        let mut conn = lock_conn!(self.conn);
+        let tx = conn.transaction()?;
+        let current = pointers.read(&tx, app_type)?;
+        let queue = load_failover_providers(&tx, app_type)?;
+        tx.commit()?;
+        Ok((current, queue))
     }
 
     /// 添加供应商到故障转移队列

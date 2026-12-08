@@ -296,6 +296,8 @@ impl ProxyService {
             claude_desktop: crate::mode::current::is_proxy(
                 &crate::app_config::AppType::ClaudeDesktop,
             ),
+            // agy 同 Desktop：路由模式读设备本地的模式状态
+            agy: crate::mode::current::is_proxy(&crate::app_config::AppType::Agy),
         })
     }
 
@@ -1788,6 +1790,8 @@ impl ProxyService {
             }
             AppType::Gemini => Self::is_gemini_live_taken_over(config),
             AppType::GrokBuild => Self::is_grok_live_taken_over(config),
+            // agy 的行和 Gemini CLI 同形（`env.GEMINI_API_KEY`）
+            AppType::Agy => Self::is_gemini_live_taken_over(config),
             _ => false,
         }
     }

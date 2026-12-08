@@ -1,9 +1,14 @@
 import type { ReactNode } from "react";
-import { act, renderHook } from "@testing-library/react";
-import { QueryClientProvider } from "@tanstack/react-query";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { http, HttpResponse } from "msw";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { useSwitchProviderMutation } from "@/lib/query/mutations";
+import {
+  agyAuthStatusQuery,
+  subscriptionKeys,
+  useAgyAccountQuota,
+} from "@/lib/query/subscription";
 import { server } from "../msw/server";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
@@ -101,4 +106,147 @@ describe("provider switch result transport", () => {
       client.clear();
     },
   );
+
+  // 上游 05d9386c：切 agy 卡只等登录状态，额度在后台刷新，挂住的额度请求不阻塞切卡
+  it("does not block agy provider switch while active quota queries are hanging", async () => {
+    let accountQuotaCalls = 0;
+    let subscriptionQuotaCalls = 0;
+    let authStatusCalls = 0;
+    const validAgyQuota = {
+      tool: "agy",
+      credentialStatus: "valid",
+      credentialMessage: null,
+      success: true,
+      tiers: [],
+      extraUsage: null,
+      error: null,
+      queriedAt: 1,
+    };
+    server.use(
+      http.post("http://runtime.local/get_settings", () =>
+        HttpResponse.json({ officialQuotaManualOnly: false }),
+      ),
+      http.post("http://runtime.local/auth_get_status", async ({ request }) => {
+        const body = (await request.json()) as { authProvider?: string };
+        if (body.authProvider === "agy_oauth") {
+          authStatusCalls += 1;
+          return HttpResponse.json({
+            provider: "agy_oauth",
+            authenticated: true,
+            default_account_id: authStatusCalls === 1 ? "a" : "b",
+            accounts: [],
+          });
+        }
+        return HttpResponse.json({
+          provider: body.authProvider ?? "",
+          authenticated: false,
+          default_account_id: null,
+          accounts: [],
+        });
+      }),
+      http.post("http://runtime.local/agy_account_quota", () => {
+        accountQuotaCalls += 1;
+        if (accountQuotaCalls === 1) {
+          return HttpResponse.json(validAgyQuota);
+        }
+        return new Promise(() => {});
+      }),
+      http.post("http://runtime.local/get_subscription_quota", () => {
+        subscriptionQuotaCalls += 1;
+        if (subscriptionQuotaCalls === 1) {
+          return HttpResponse.json(validAgyQuota);
+        }
+        return new Promise(() => {});
+      }),
+      http.post("http://runtime.local/switch_provider", () =>
+        HttpResponse.json({ warnings: [] }),
+      ),
+    );
+
+    const client = createTestQueryClient();
+    const lastQuotaKey = ["agy_oauth", "last_quota", "b"];
+    const accountQuotaKey = ["agy_oauth", "quota", "b"];
+    const subQuotaKey = subscriptionKeys.quota("agy");
+    client.setQueryData(lastQuotaKey, null);
+    // Web 的 agy 规格 officialSubscription 为 false，不挂通用额度查询；只预置缓存，校验仍被失效
+    client.setQueryData(subQuotaKey, validAgyQuota);
+
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(
+      () => ({
+        authStatus: useQuery(agyAuthStatusQuery),
+        accountQuota: useAgyAccountQuota("b"),
+        switchMutation: useSwitchProviderMutation("agy"),
+      }),
+      { wrapper },
+    );
+
+    await waitFor(() => {
+      expect(result.current.authStatus.isSuccess).toBe(true);
+      expect(result.current.accountQuota.isSuccess).toBe(true);
+    });
+
+    await act(async () => {
+      await result.current.switchMutation.mutateAsync("provider-b");
+    });
+
+    expect(authStatusCalls).toBe(2);
+    expect(
+      client.getQueryData<{ default_account_id: string | null }>(
+        agyAuthStatusQuery.queryKey,
+      )?.default_account_id,
+    ).toBe("b");
+    await waitFor(() => {
+      expect(accountQuotaCalls).toBe(2);
+    });
+    expect(subscriptionQuotaCalls).toBe(0);
+    expect(client.getQueryState(lastQuotaKey)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(accountQuotaKey)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(subQuotaKey)?.isInvalidated).toBe(true);
+    client.clear();
+  });
+
+  it("swallows background agy quota invalidation failures without unhandled rejections", async () => {
+    server.use(
+      http.post("http://runtime.local/auth_get_status", () =>
+        HttpResponse.json({
+          provider: "agy_oauth",
+          authenticated: true,
+          default_account_id: "b",
+          accounts: [],
+        }),
+      ),
+      http.post("http://runtime.local/switch_provider", () =>
+        HttpResponse.json({ warnings: [] }),
+      ),
+    );
+
+    const client = createTestQueryClient();
+    client.setQueryData(agyAuthStatusQuery.queryKey, {
+      provider: "agy_oauth",
+      authenticated: true,
+      default_account_id: "a",
+      accounts: [],
+    });
+    const resetSpy = vi
+      .spyOn(client, "resetQueries")
+      .mockRejectedValueOnce(new Error("reset failed"));
+
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useSwitchProviderMutation("agy"), {
+      wrapper,
+    });
+
+    await act(async () => {
+      await result.current.mutateAsync("provider-b");
+      await Promise.resolve();
+    });
+
+    expect(resetSpy).toHaveBeenCalled();
+    client.clear();
+  });
 });

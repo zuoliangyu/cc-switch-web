@@ -1,12 +1,18 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowUp, ChevronRight, Plus, Trash2 } from "lucide-react";
+import { ArrowUp, ChevronDown, ChevronRight, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 import { FormLabel } from "@/components/ui/form";
 import { HelpTip } from "@/components/ui/help-tip";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import {
   Select,
   SelectContent,
@@ -31,6 +37,7 @@ import { fillAgyModel, metadataFilledAnything } from "./modelMetadataFill";
 import { RequestHeadersEditor } from "./RequestHeadersEditor";
 import { normalizeRequestHeaders } from "./helpers/requestHeaders";
 import { ModelDropdown } from "./shared";
+import { ReasoningLevelsPicker } from "./shared/ReasoningLevelsPicker";
 
 /** 没填地址的 Key 卡走 Google 自己的 Gemini API（同后端 `GOOGLE_GEMINI_API_URL`） */
 const GOOGLE_GEMINI_API_URL = "https://generativelanguage.googleapis.com";
@@ -39,6 +46,15 @@ const GOOGLE_GEMINI_API_URL = "https://generativelanguage.googleapis.com";
 const MIN_CONTEXT_TO_OUTPUT_RATIO = 2;
 
 export type AgyWireProtocol = "genai" | "openai";
+
+/** 推理强度变体的档位（同后端 `EFFORT_LEVELS`）；genai 只有前三档 */
+const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
+const GENAI_EFFORT_LEVELS = ["low", "medium", "high"] as const;
+type EffortLevel = (typeof EFFORT_LEVELS)[number];
+
+const isEffortLevel = (value: unknown): value is EffortLevel =>
+  typeof value === "string" &&
+  (EFFORT_LEVELS as readonly string[]).includes(value);
 
 /**
  * 模型列表的一行：多一个只在前端用的行 id，删行时输入框不串位。可选项写进行的
@@ -54,9 +70,22 @@ export interface AgyModelRow {
   /** `maxOutputTokens`：输出上限；agy 不认识的模型族不填只有 4096 */
   maxOutputTokens?: string;
   /**
+   * `effortVariants`：路由模式下发布成 `<模型>@<档位>` 的档位（有档位时不再发布原模型），
+   * 代理去掉标记、覆盖强度。
+   * 换成 genai 后用不到的 xhigh / max 照旧保留（后端发布时跳过），换回 openai 还在。
+   */
+  effortVariants?: EffortLevel[];
+  /** `defaultEffort`：这个模型是默认模型时，路由下默认选的档位；没选后端按 medium、high、第一个取 */
+  defaultEffort?: EffortLevel;
+  /**
+   * `supportsImages`：agy 才让 ID 里不含 gemini / claude / gpt 的模型读图片（#10219）。
+   * 只有 genai 协议真把图片发给上游，openai 协议下后端不投影，这里照存。
+   */
+  supportsImages?: boolean;
+  /**
    * 这个模型选项里表单不管的键，原样写回。`supportsThinking` 也在这里：
    * agy 1.5.20 打开它只是默认发 low、运行中（/effort、桌面版）调不了，
-   * 表单不提供开关，手写的值照旧保留。
+   * 表单不提供开关，手写的值照旧保留；要固定强度用路由模式的 `effortVariants`。
    */
   extra?: Record<string, unknown>;
 }
@@ -90,13 +119,26 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 function rowFields(options: unknown): Omit<AgyModelRow, "rowId" | "id"> {
   if (!isRecord(options)) return {};
-  const { displayName, maxTokens, maxOutputTokens, ...extra } = options;
+  const {
+    displayName,
+    maxTokens,
+    maxOutputTokens,
+    effortVariants,
+    defaultEffort,
+    supportsImages,
+    ...extra
+  } = options;
   const limit = (value: unknown) =>
     typeof value === "number" && value > 0 ? String(value) : undefined;
   return {
     displayName: typeof displayName === "string" ? displayName : undefined,
     maxTokens: limit(maxTokens),
     maxOutputTokens: limit(maxOutputTokens),
+    effortVariants: Array.isArray(effortVariants)
+      ? EFFORT_LEVELS.filter((level) => effortVariants.includes(level))
+      : undefined,
+    defaultEffort: isEffortLevel(defaultEffort) ? defaultEffort : undefined,
+    supportsImages: supportsImages === true ? true : undefined,
     extra: Object.keys(extra).length > 0 ? extra : undefined,
   };
 }
@@ -215,6 +257,12 @@ function rowOptions(row: AgyModelRow): Record<string, unknown> | undefined {
     const value = parseLimit(text);
     if (value !== undefined && !Number.isNaN(value)) options[key] = value;
   }
+  const levels = row.effortVariants?.filter(isEffortLevel) ?? [];
+  if (levels.length > 0) options.effortVariants = levels;
+  if (row.defaultEffort && levels.includes(row.defaultEffort)) {
+    options.defaultEffort = row.defaultEffort;
+  }
+  if (row.supportsImages) options.supportsImages = true;
   return Object.keys(options).length > 0 ? options : undefined;
 }
 
@@ -267,6 +315,13 @@ export function AgyGatewayFields({
   const [fetchedModels, setFetchedModels] = useState<FetchedModel[]>([]);
   const [isFetching, setIsFetching] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  // 请求头和 CA 证书极少用到，收在「高级选项」里；填过的打开时直接展开（只展开，不自动收起）
+  const hasAdvancedValue =
+    Object.keys(value.headers).length > 0 || value.caCertPath.trim() !== "";
+  const [advancedExpanded, setAdvancedExpanded] = useState(hasAdvancedValue);
+  useEffect(() => {
+    if (hasAdvancedValue) setAdvancedExpanded(true);
+  }, [hasAdvancedValue]);
   // 元数据补全可能晚到，补的时候按最新的草稿改；commit 先写 ref 再通知父组件
   const [valueRef, commit] = useCommittableRef(value, onChange);
   const metadataBaseUrl = baseUrl.trim() || GOOGLE_GEMINI_API_URL;
@@ -317,7 +372,7 @@ export function AgyGatewayFields({
         const row = current.models.find((other) => other.rowId === rowId);
         // 补全晚到时这一行可能已经删了或改成别的模型
         if (!row || row.id.trim() !== id) return false;
-        const filled = fillAgyModel(row, metadata);
+        const filled = fillAgyModel(row, metadata, EFFORT_LEVELS);
         if (!metadataFilledAnything(row, filled)) return false;
         const next = {
           ...current,
@@ -331,13 +386,32 @@ export function AgyGatewayFields({
       { silent },
     );
 
-  const setRows = (models: AgyModelRow[]) => commit({ ...value, models });
+  // 按 ref 里最新的草稿改：同一次点击连着改两次（改档位、清默认档位）时后一次不覆盖前一次。
+  const setRows = (models: AgyModelRow[]) =>
+    commit({ ...valueRef.current, models });
   const updateRow = (rowId: string, patch: Partial<AgyModelRow>) =>
     setRows(
-      value.models.map((row) =>
+      valueRef.current.models.map((row) =>
         row.rowId === rowId ? { ...row, ...patch } : row,
       ),
     );
+  const effortLevels: readonly EffortLevel[] =
+    value.wireProtocol === "openai" ? EFFORT_LEVELS : GENAI_EFFORT_LEVELS;
+  // 当前协议用不到的档位（genai 下的 xhigh / max）不在下拉里，改选时照旧保留。
+  const setEffortVariants = (
+    row: AgyModelRow,
+    picked: string[] | undefined,
+  ) => {
+    const chosen = new Set<string>([
+      ...(row.effortVariants ?? []).filter(
+        (level) => !effortLevels.includes(level),
+      ),
+      ...(picked ?? []),
+    ]);
+    updateRow(row.rowId, {
+      effortVariants: EFFORT_LEVELS.filter((level) => chosen.has(level)),
+    });
+  };
   const toggleExpanded = (rowId: string) =>
     setExpanded((prev) => {
       const next = new Set(prev);
@@ -361,9 +435,14 @@ export function AgyGatewayFields({
   return (
     <>
       <div className="space-y-2">
-        <Label htmlFor="agy-wire-protocol">
-          {t("provider.form.agy.protocol")}
-        </Label>
+        <div className="flex items-center gap-0.5">
+          <Label htmlFor="agy-wire-protocol">
+            {t("provider.form.agy.protocol")}
+          </Label>
+          <HelpTip title={t("provider.form.agy.protocol")}>
+            {t("provider.form.agy.protocolHelp")}
+          </HelpTip>
+        </div>
         <Select
           value={value.wireProtocol}
           onValueChange={(next) => {
@@ -384,9 +463,6 @@ export function AgyGatewayFields({
             </SelectItem>
           </SelectContent>
         </Select>
-        <p className="text-xs text-muted-foreground">
-          {t("provider.form.agy.protocolHelp")}
-        </p>
       </div>
 
       <div className="space-y-3">
@@ -520,7 +596,25 @@ export function AgyGatewayFields({
 
                   {isExpanded && (
                     <div className="ml-10 space-y-2 border-l border-border pl-3">
-                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                      <div className="hidden grid-cols-4 gap-2 px-1 text-xs font-medium text-muted-foreground sm:grid">
+                        <span>{t("provider.form.agy.displayName")}</span>
+                        <span className="flex items-center gap-0.5">
+                          {t("provider.form.agy.contextWindow")}
+                          <HelpTip title={t("provider.form.agy.contextWindow")}>
+                            {t("provider.form.agy.limitsHelp")}
+                          </HelpTip>
+                        </span>
+                        <span>{t("provider.form.agy.maxOutputTokens")}</span>
+                        <span className="flex items-center gap-0.5">
+                          {t("provider.form.agy.effortVariants")}
+                          <HelpTip
+                            title={t("provider.form.agy.effortVariants")}
+                          >
+                            {t("provider.form.agy.effortVariantsHelp")}
+                          </HelpTip>
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
                         <Input
                           value={row.displayName ?? ""}
                           onChange={(event) =>
@@ -540,7 +634,7 @@ export function AgyGatewayFields({
                             })
                           }
                           inputMode="numeric"
-                          placeholder={t("provider.form.agy.contextWindow")}
+                          placeholder="1048576"
                           aria-label={t("provider.form.agy.contextWindow")}
                           autoComplete="off"
                         />
@@ -552,21 +646,68 @@ export function AgyGatewayFields({
                             })
                           }
                           inputMode="numeric"
-                          placeholder={t("provider.form.agy.maxOutputTokens")}
+                          placeholder="65536"
                           aria-label={t("provider.form.agy.maxOutputTokens")}
                           autoComplete="off"
                         />
+                        <ReasoningLevelsPicker
+                          options={effortLevels}
+                          levels={row.effortVariants}
+                          defaultLevel={row.defaultEffort}
+                          // 默认档位只对默认模型（第一行）有用
+                          onDefaultLevelChange={
+                            index === 0
+                              ? (level) =>
+                                  updateRow(row.rowId, {
+                                    defaultEffort: isEffortLevel(level)
+                                      ? level
+                                      : undefined,
+                                  })
+                              : undefined
+                          }
+                          onLevelsChange={(levels) =>
+                            setEffortVariants(row, levels)
+                          }
+                          ariaLabel={t("provider.form.agy.effortVariants")}
+                        />
                       </div>
-                      <p
-                        className={cn(
-                          "text-xs",
-                          issue ? "text-destructive" : "text-muted-foreground",
+                      <div className="space-y-1 px-1">
+                        <div className="flex items-center gap-2.5">
+                          <Switch
+                            id={`agy-images-${row.rowId}`}
+                            checked={
+                              value.wireProtocol === "genai" &&
+                              row.supportsImages === true
+                            }
+                            disabled={value.wireProtocol !== "genai"}
+                            onCheckedChange={(checked) =>
+                              updateRow(row.rowId, {
+                                supportsImages: checked ? true : undefined,
+                              })
+                            }
+                          />
+                          <Label
+                            htmlFor={`agy-images-${row.rowId}`}
+                            className="cursor-pointer text-xs font-medium text-muted-foreground"
+                          >
+                            {t("provider.form.agy.imageInput")}
+                          </Label>
+                          <HelpTip title={t("provider.form.agy.imageInput")}>
+                            {t("provider.form.agy.imageInputHelp")}
+                          </HelpTip>
+                        </div>
+                        {/* 后果留在页面上：openai 协议下 agy 不把图片发给上游 */}
+                        {value.wireProtocol !== "genai" && (
+                          <p className="text-xs text-muted-foreground">
+                            {t("provider.form.agy.imageInputGenaiOnly")}
+                          </p>
                         )}
-                      >
-                        {issue
-                          ? t(AGY_MODEL_ISSUE_KEYS[issue])
-                          : t("provider.form.agy.limitsHelp")}
-                      </p>
+                      </div>
+                      {issue && (
+                        <p className="text-xs text-destructive">
+                          {t(AGY_MODEL_ISSUE_KEYS[issue])}
+                        </p>
+                      )}
                     </div>
                   )}
                 </div>
@@ -576,25 +717,56 @@ export function AgyGatewayFields({
         )}
       </div>
 
-      <RequestHeadersEditor
-        headers={value.headers}
-        onHeadersChange={(headers) => commit({ ...value, headers })}
-      />
+      <Collapsible
+        open={advancedExpanded}
+        onOpenChange={setAdvancedExpanded}
+        className="rounded-lg border border-border p-4"
+      >
+        <CollapsibleTrigger asChild>
+          <Button
+            type="button"
+            variant={null}
+            size="sm"
+            className="h-8 w-full justify-start gap-1.5 px-0 text-sm font-medium text-foreground hover:opacity-70"
+          >
+            {advancedExpanded ? (
+              <ChevronDown className="h-4 w-4" />
+            ) : (
+              <ChevronRight className="h-4 w-4" />
+            )}
+            {t("providerForm.advancedOptionsToggle")}
+          </Button>
+        </CollapsibleTrigger>
+        <CollapsibleContent className="space-y-4 pt-2">
+          <RequestHeadersEditor
+            headers={value.headers}
+            onHeadersChange={(headers) => commit({ ...value, headers })}
+          />
 
-      <div className="space-y-2">
-        <Label htmlFor="agy-ca-cert">{t("provider.form.agy.caCertPath")}</Label>
-        <Input
-          id="agy-ca-cert"
-          type="text"
-          value={value.caCertPath}
-          onChange={(e) => commit({ ...value, caCertPath: e.target.value })}
-          placeholder="/path/to/ca.pem"
-          autoComplete="off"
-        />
-        <p className="text-xs text-muted-foreground">
-          {t("provider.form.agy.caCertPathHelp")}
-        </p>
-      </div>
+          <div className="space-y-2">
+            <div className="flex items-center gap-0.5">
+              <Label htmlFor="agy-ca-cert">
+                {t("provider.form.agy.caCertPath")}
+              </Label>
+              <HelpTip title={t("provider.form.agy.caCertPath")}>
+                {t("provider.form.agy.caCertPathHelp")}
+              </HelpTip>
+            </div>
+            <Input
+              id="agy-ca-cert"
+              type="text"
+              value={value.caCertPath}
+              onChange={(e) => commit({ ...value, caCertPath: e.target.value })}
+              placeholder="/path/to/ca.pem"
+              autoComplete="off"
+            />
+            {/* 后果留在页面上：代理连上游不带用户的 CA，填了就只能直连 */}
+            <p className="text-xs text-muted-foreground">
+              {t("provider.form.agy.caCertDirectOnly")}
+            </p>
+          </div>
+        </CollapsibleContent>
+      </Collapsible>
     </>
   );
 }

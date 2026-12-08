@@ -41,7 +41,7 @@ impl RequestForwarder {
     /// response headers (first-byte timeout); the body is left to the stream
     /// processor's idle timeout.
     ///
-    /// 与上游的差异：Web 的转发只发 POST；上游代理按「供应商单独代理 > 全局代理 > 无」取
+    /// 与上游的差异：Web 的 HTTP 方法取转发器上的 `method`（默认 POST）；上游代理按「供应商单独代理 > 全局代理 > 无」取
     /// （`provider.meta.proxy_config`）；`preserve_exact_header_case` 由调用方按 xAI OAuth
     /// 判断（xAI 用标准 header 编码，其余走 hyper 保持大小写）。
     #[allow(clippy::too_many_arguments)]
@@ -126,7 +126,7 @@ impl RequestForwarder {
             // 重试用的是候选客户端时，记下它新建时看到的全局代际，成功后据此判断能否替换全局客户端
             let mut candidate_generation = None;
             let response = loop {
-                let mut request = client.post(url);
+                let mut request = client.request(self.method.clone(), url);
                 if request_is_streaming {
                     // reqwest 的 timeout 是整请求超时；流式请求交给 response_processor
                     // 的首包/静默期超时控制，避免长流被总时长误杀。
@@ -191,7 +191,7 @@ impl RequestForwarder {
             // 如果有 HTTP 代理，hyper_client 会用 CONNECT 隧道穿过代理
             let send = crate::proxy::hyper_client::send_request(
                 uri,
-                http::Method::POST,
+                self.method.clone(),
                 headers,
                 extensions.clone(),
                 body_bytes,

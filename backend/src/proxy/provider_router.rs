@@ -19,6 +19,71 @@ pub struct ProviderPermit {
     _guard: Option<HalfOpenPermitGuard>,
 }
 
+/// Codex Official requests carry the selected account's native Authorization
+/// header. Reusing that request against another account card would cross the
+/// account boundary, so these cards must never participate in provider retry.
+///
+/// Antigravity 的官方卡、没填 Key 或用了自定义 CA 的卡只能直连（`agy_direct::can_route`），
+/// 当不了路由，也就进不了队列。
+pub(crate) fn provider_supports_failover(app_type: &AppType, provider: &Provider) -> bool {
+    match app_type {
+        AppType::Codex => !crate::proxy::providers::is_codex_official_provider(provider),
+        AppType::Agy => crate::services::provider::agy_direct::can_route(provider),
+        _ => true,
+    }
+}
+
+/// 队列里的 `provider` 能不能接 `route`（路由那家）的请求。Antigravity 一个网关只讲一种协议
+/// （genai 或 OpenAI Chat，写在客户端的契约里），代理不转格式，协议不同的卡收到的请求体根本
+/// 不对，所以跳过。别的应用不受限。
+pub(crate) fn same_wire_protocol(
+    app_type: &AppType,
+    route: &Provider,
+    provider: &Provider,
+) -> bool {
+    use crate::live::project::agy::row_wire_protocol;
+    *app_type != AppType::Agy
+        || row_wire_protocol(&route.settings_config) == row_wire_protocol(&provider.settings_config)
+}
+
+/// 加进故障转移队列前的检查（上游 `commands::failover::require_failover_provider`，Web 的
+/// 队列接口在 `web_server.rs`）：只能直连 / 只能自己走的卡、和 agy 路由那家协议不同的卡都不收。
+pub(crate) fn require_failover_provider(
+    db: &Database,
+    app_type: &AppType,
+    provider_id: &str,
+) -> Result<Provider, String> {
+    let provider = db
+        .get_provider_by_id(provider_id, app_type)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| format!("供应商不存在: {provider_id}"))?;
+    if !provider_supports_failover(app_type, &provider) {
+        return Err(match app_type {
+            AppType::Agy => {
+                "这张卡只能直连（官方订阅、没填 Key 或用了自定义 CA 证书），不能加入故障转移队列"
+                    .to_string()
+            }
+            _ => "Codex Official 账号卡不支持自动故障转移".to_string(),
+        });
+    }
+    // Antigravity 的队列只收和路由那家同协议的卡（选家时也会跳过，防止之后换了路由留下的）。
+    if *app_type == AppType::Agy {
+        let route =
+            crate::mode::current::provider_for(db, app_type, crate::mode::current::Purpose::InUse)
+                .map_err(|error| error.to_string())?
+                .filter(|id| id != provider_id)
+                .and_then(|id| db.get_provider_by_id(&id, app_type).ok().flatten())
+                .filter(crate::services::provider::agy_direct::can_route);
+        if route.is_some_and(|route| !same_wire_protocol(app_type, &route, &provider)) {
+            return Err(
+                "这张卡的协议和路由那家不同：Antigravity 一个网关只能用一种协议，不能加入故障转移队列"
+                    .to_string(),
+            );
+        }
+    }
+    Ok(provider)
+}
+
 /// 供应商路由器
 pub struct ProviderRouter {
     /// 数据库连接
@@ -47,10 +112,6 @@ impl ProviderRouter {
     /// - 故障转移关闭时：仅返回当前供应商
     /// - 故障转移开启时：仅使用故障转移队列，按队列顺序依次尝试（P1 → P2 → ...）
     pub async fn select_providers(&self, app_type: &AppType) -> Result<Vec<Provider>, AppError> {
-        let mut result = Vec::new();
-        let mut total_providers = 0usize;
-        let mut circuit_open_count = 0usize;
-
         // 检查该应用的自动故障转移开关是否开启（从 proxy_config 表读取）
         let auto_failover_enabled = match self.db.get_proxy_config_for_app(app_type).await {
             Ok(config) => config.auto_failover_enabled,
@@ -59,19 +120,54 @@ impl ProviderRouter {
                 false
             }
         };
+        // 代理模式下路由到代理路由那家，和直连指针无关；故障转移开着时当前那家和队列在同一个
+        // 读快照里取（上游 #10185）。
+        let app = app_type.clone();
+        let (current, queue) = self
+            .db
+            .run_blocking(move |db| {
+                crate::mode::current::routing_providers(db, &app, auto_failover_enabled)
+            })
+            .await?;
+        self.select_providers_from_snapshot(app_type, current, queue, auto_failover_enabled)
+            .await
+    }
 
-        if auto_failover_enabled {
+    /// The current provider and retry queue come from one routing snapshot.
+    pub(crate) async fn select_providers_from_snapshot(
+        &self,
+        app_type: &AppType,
+        current_provider: Option<Provider>,
+        queue: Vec<Provider>,
+        auto_failover_enabled: bool,
+    ) -> Result<Vec<Provider>, AppError> {
+        let mut result = Vec::new();
+        let mut total_providers = 0usize;
+        let mut circuit_open_count = 0usize;
+
+        if auto_failover_enabled
+            && current_provider
+                .as_ref()
+                .is_some_and(|provider| !provider_supports_failover(app_type, provider))
+        {
+            // A selected Codex Official account is an explicit account choice.
+            // Keep it as a single route even if an old failover setting remains
+            // enabled; retrying would reuse its inbound token for another card.
+            total_providers = 1;
+            result.extend(current_provider);
+        } else if auto_failover_enabled {
             // 故障转移开启：仅按队列顺序依次尝试（P1 → P2 → ...）
             // 使用 DAO 返回的排序结果，确保和前端展示一致；只加载队列内的供应商
-            let app = app_type.clone();
-            let queued = self
-                .db
-                .run_blocking(move |db| db.get_failover_providers(&app))
-                .await?;
+            for provider in queue {
+                if !provider_supports_failover(app_type, &provider)
+                    || current_provider
+                        .as_ref()
+                        .is_some_and(|route| !same_wire_protocol(app_type, route, &provider))
+                {
+                    continue;
+                }
+                total_providers += 1;
 
-            total_providers = queued.len();
-
-            for provider in queued {
                 let breaker = self
                     .get_or_create_circuit_breaker(app_type, &provider.id)
                     .await;
@@ -84,26 +180,7 @@ impl ProviderRouter {
             }
         } else {
             // 故障转移关闭：仅使用当前供应商，跳过熔断器检查
-            let app = app_type.clone();
-            let current = self
-                .db
-                .run_blocking(move |db| {
-                    let current_id = crate::mode::current::provider_for(
-                        db,
-                        &app,
-                        crate::mode::current::Purpose::InUse,
-                    )
-                    .ok()
-                    .flatten()
-                    .or_else(|| db.get_current_provider(&app).ok().flatten());
-                    match current_id {
-                        Some(current_id) => db.get_provider_by_id(&current_id, &app),
-                        None => Ok(None),
-                    }
-                })
-                .await?;
-
-            if let Some(current) = current {
+            if let Some(current) = current_provider {
                 total_providers = 1;
                 result.push(current);
             }
@@ -403,6 +480,292 @@ mod tests {
 
         assert_eq!(providers.len(), 1);
         assert_eq!(providers[0].id, "b");
+    }
+
+    fn managed_codex_official(id: &str, account_id: &str) -> Provider {
+        use crate::provider::{AuthBinding, AuthBindingSource, ProviderMeta};
+        let mut provider = Provider::with_id(
+            id.to_string(),
+            "OpenAI Official".to_string(),
+            json!({ "auth": {}, "config": "" }),
+            None,
+        );
+        provider.category = Some("official".to_string());
+        provider.meta = Some(ProviderMeta {
+            provider_type: Some("codex_oauth".to_string()),
+            auth_binding: Some(AuthBinding {
+                source: AuthBindingSource::ManagedAccount,
+                auth_provider: Some("codex_oauth".to_string()),
+                account_id: Some(account_id.to_string()),
+            }),
+            ..Default::default()
+        });
+        provider
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn codex_official_current_stays_single_route_when_failover_is_stale() {
+        let _home = temp_home();
+        let db = Arc::new(Database::memory().unwrap());
+        let official = managed_codex_official("official-a", "account-a");
+        let fallback = Provider::with_id(
+            "fallback".to_string(),
+            "Fallback".to_string(),
+            json!({}),
+            None,
+        );
+        db.save_provider(&AppType::Codex, &official).unwrap();
+        db.save_provider(&AppType::Codex, &fallback).unwrap();
+        db.set_current_provider(&AppType::Codex, &official.id)
+            .unwrap();
+        db.add_to_failover_queue(&AppType::Codex, &fallback.id)
+            .unwrap();
+
+        let mut config = db.get_proxy_config_for_app(&AppType::Codex).await.unwrap();
+        config.auto_failover_enabled = true;
+        db.update_proxy_config_for_app(config).await.unwrap();
+
+        let providers = ProviderRouter::new(db)
+            .select_providers(&AppType::Codex)
+            .await
+            .unwrap();
+        assert_eq!(providers.len(), 1);
+        assert_eq!(providers[0].id, official.id);
+    }
+
+    /// 外部进程提交的改动（这里把当前那家改成 Codex 官方账号）在下一次选路时就看得到：当前
+    /// 那家和队列在同一个读快照里读出（上游 #10185 的 `committed_codex_account_change_…`，
+    /// Web 只验证路由器这一层）。
+    #[tokio::test]
+    #[serial]
+    async fn committed_codex_account_change_is_visible_to_failover_selection() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let _home = temp_home();
+        let db = Arc::new(Database::init().unwrap());
+        let app = AppType::Codex;
+        let mut current = Provider::with_id(
+            "account".into(),
+            "OpenAI".into(),
+            json!({"auth": {"OPENAI_API_KEY": "fixture-key"}, "config": ""}),
+            None,
+        );
+        current.category = Some("official".into());
+        current.in_failover_queue = true;
+        current.sort_index = Some(0);
+        let mut fallback = Provider::with_id("fallback".into(), "Fallback".into(), json!({}), None);
+        fallback.in_failover_queue = true;
+        fallback.sort_index = Some(1);
+        db.save_provider(&app, &current).unwrap();
+        db.save_provider(&app, &fallback).unwrap();
+        db.set_current_provider(&app, &current.id).unwrap();
+        let mut config = db.get_proxy_config_for_app(&app).await.unwrap();
+        config.auto_failover_enabled = true;
+        db.update_proxy_config_for_app(config).await.unwrap();
+        let router = ProviderRouter::new(db);
+        let ids = |providers: Vec<Provider>| {
+            providers
+                .into_iter()
+                .map(|provider| provider.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            ids(router.select_providers(&app).await.unwrap()),
+            ["account", "fallback"]
+        );
+
+        let writer =
+            rusqlite::Connection::open(crate::config::get_app_config_dir().join("cc-switch.db"))
+                .unwrap();
+        writer.execute(
+            "UPDATE providers SET settings_config = json_remove(settings_config, '$.auth.OPENAI_API_KEY')
+             WHERE app_type = 'codex' AND id = 'account'",
+            [],
+        ).unwrap();
+        assert_eq!(
+            ids(router.select_providers(&app).await.unwrap()),
+            ["account"]
+        );
+
+        // An explicit account still routes to itself when it is outside the retry queue.
+        writer.execute(
+            "UPDATE providers SET in_failover_queue = 0 WHERE app_type = 'codex' AND id = 'account'",
+            [],
+        ).unwrap();
+        assert_eq!(
+            ids(router.select_providers(&app).await.unwrap()),
+            ["account"]
+        );
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn stale_codex_official_queue_entries_are_not_retry_targets() {
+        let _home = temp_home();
+        let db = Arc::new(Database::memory().unwrap());
+        let current = Provider::with_id(
+            "third-party".to_string(),
+            "Third Party".to_string(),
+            json!({}),
+            None,
+        );
+        let official = managed_codex_official("official-a", "account-a");
+        let fallback = Provider::with_id(
+            "fallback".to_string(),
+            "Fallback".to_string(),
+            json!({}),
+            None,
+        );
+        db.save_provider(&AppType::Codex, &current).unwrap();
+        db.save_provider(&AppType::Codex, &official).unwrap();
+        db.save_provider(&AppType::Codex, &fallback).unwrap();
+        db.set_current_provider(&AppType::Codex, &current.id)
+            .unwrap();
+        db.add_to_failover_queue(&AppType::Codex, &official.id)
+            .unwrap();
+        db.add_to_failover_queue(&AppType::Codex, &fallback.id)
+            .unwrap();
+
+        let mut config = db.get_proxy_config_for_app(&AppType::Codex).await.unwrap();
+        config.auto_failover_enabled = true;
+        db.update_proxy_config_for_app(config).await.unwrap();
+
+        let providers = ProviderRouter::new(db)
+            .select_providers(&AppType::Codex)
+            .await
+            .unwrap();
+        assert_eq!(
+            providers
+                .iter()
+                .map(|provider| provider.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["fallback"]
+        );
+    }
+
+    fn agy_card(id: &str, sort: usize, settings: serde_json::Value) -> Provider {
+        let mut provider = Provider::with_id(id.to_string(), id.to_string(), settings, None);
+        provider.sort_index = Some(sort);
+        provider
+    }
+
+    /// agy 一个网关一种协议：队列里只有和路由那家同协议、能当路由的卡接请求。
+    #[tokio::test]
+    #[serial]
+    async fn agy_failover_keeps_only_routable_cards_of_the_route_protocol() {
+        let _home = temp_home();
+        let db = Arc::new(Database::memory().unwrap());
+        let genai =
+            |url: &str| json!({"env": {"GEMINI_API_KEY": "k", "GOOGLE_GEMINI_BASE_URL": url}});
+        let mut official = agy_card("google", 0, json!({"env": {}}));
+        official.category = Some("official".into());
+        let cards = [
+            agy_card(
+                "deepseek",
+                1,
+                json!({"env": {"GEMINI_API_KEY": "k",
+                    "GOOGLE_GEMINI_BASE_URL": "https://api.deepseek.com/v1"},
+                    "gateway": {"wireProtocol": "openai"}}),
+            ),
+            official,
+            agy_card(
+                "keyless",
+                2,
+                json!({"env": {"GOOGLE_GEMINI_BASE_URL": "https://k.test"}}),
+            ),
+            agy_card("rc", 3, genai("https://rc.test")),
+            agy_card("packy", 4, genai("https://packy.test")),
+        ];
+        for card in &cards {
+            db.save_provider(&AppType::Agy, card).unwrap();
+            db.add_to_failover_queue(&AppType::Agy, &card.id).unwrap();
+        }
+        db.set_current_provider(&AppType::Agy, "packy").unwrap();
+        let mut config = db.get_proxy_config_for_app(&AppType::Agy).await.unwrap();
+        config.auto_failover_enabled = true;
+        db.update_proxy_config_for_app(config).await.unwrap();
+
+        let router = ProviderRouter::new(db.clone());
+        let ids = |providers: Vec<Provider>| {
+            providers
+                .into_iter()
+                .map(|provider| provider.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            ids(router.select_providers(&AppType::Agy).await.unwrap()),
+            ["rc", "packy"]
+        );
+
+        // 路由换到 openai 那家：只剩它自己
+        db.set_current_provider(&AppType::Agy, "deepseek").unwrap();
+        assert_eq!(
+            ids(router.select_providers(&AppType::Agy).await.unwrap()),
+            ["deepseek"]
+        );
+    }
+
+    /// agy：只能直连的卡、和路由那家协议不同的卡都进不了队列（上游 commands::failover 的用例）。
+    #[test]
+    #[serial]
+    fn failover_rejects_agy_direct_only_and_other_protocol_cards() {
+        let _home = temp_home();
+        let db = Database::memory().expect("memory db");
+        let card = |id: &str, settings: serde_json::Value| {
+            Provider::with_id(id.to_string(), id.to_string(), settings, None)
+        };
+        let mut official = card("google", json!({"env": {}}));
+        official.category = Some("official".to_string());
+        let cards = [
+            official,
+            card(
+                "keyless",
+                json!({"env": {"GOOGLE_GEMINI_BASE_URL": "https://k.test"}}),
+            ),
+            card(
+                "ca",
+                json!({"env": {"GEMINI_API_KEY": "k"}, "gateway": {"caCertPath": "/etc/ca.pem"}}),
+            ),
+            card(
+                "deepseek",
+                json!({"env": {"GEMINI_API_KEY": "k",
+                    "GOOGLE_GEMINI_BASE_URL": "https://api.deepseek.com/v1"},
+                    "gateway": {"wireProtocol": "openai"}}),
+            ),
+            card("rc", json!({"env": {"GEMINI_API_KEY": "k"}})),
+            card("packy", json!({"env": {"GEMINI_API_KEY": "k"}})),
+        ];
+        for card in &cards {
+            db.save_provider(&AppType::Agy, card).expect("save card");
+        }
+        db.set_current_provider(&AppType::Agy, "packy")
+            .expect("set current");
+
+        for id in ["google", "keyless", "ca", "deepseek"] {
+            assert!(
+                require_failover_provider(&db, &AppType::Agy, id).is_err(),
+                "{id}"
+            );
+        }
+        let deepseek = db
+            .get_provider_by_id("deepseek", &AppType::Agy)
+            .expect("read card")
+            .expect("card exists");
+        assert!(crate::services::provider::agy_direct::can_route(&deepseek));
+        assert!(require_failover_provider(&db, &AppType::Agy, "rc").is_ok());
+        // 路由那家自己（开故障转移时队列为空会自动加进来）
+        assert!(require_failover_provider(&db, &AppType::Agy, "packy").is_ok());
+        // 路由是 openai 那家时，genai 的卡反过来进不去
+        db.set_current_provider(&AppType::Agy, "deepseek")
+            .expect("set current");
+        assert!(require_failover_provider(&db, &AppType::Agy, "deepseek").is_ok());
+        assert!(require_failover_provider(&db, &AppType::Agy, "rc").is_err());
+        // Codex 官方账号卡同样不收
+        let official = managed_codex_official("official-a", "account-a");
+        db.save_provider(&AppType::Codex, &official).unwrap();
+        assert!(require_failover_provider(&db, &AppType::Codex, "official-a").is_err());
     }
 
     #[tokio::test]

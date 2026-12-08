@@ -98,6 +98,7 @@ export function PricingConfigPanel() {
     codex: { source: "response" },
     gemini: { source: "response" },
     grokbuild: { source: "response" },
+    agy: { source: "response" },
   });
   const [originalConfigs, setOriginalConfigs] = useState<AppConfigState | null>(
     null,
@@ -138,6 +139,7 @@ export function PricingConfigPanel() {
           codex: { source: "response" },
           gemini: { source: "response" },
           grokbuild: { source: "response" },
+          agy: { source: "response" },
         };
         for (const result of results) {
           newState[result.app] = {

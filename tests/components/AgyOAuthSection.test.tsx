@@ -132,7 +132,10 @@ describe("AgyOAuthSection", () => {
     ];
     auth.defaultAccountId = "a";
     mocks.useManagedAuth.mockReturnValue(auth);
-    renderSection();
+    const client = createTestQueryClient();
+    const providersKey = ["providers", "agy"];
+    client.setQueryData(providersKey, { currentProviderId: "provider-a" });
+    renderSection(client);
 
     expect(mocks.useManagedAuth).toHaveBeenCalledWith("agy_oauth");
     const current = screen.getByText("a@example.com").parentElement!;
@@ -154,6 +157,9 @@ describe("AgyOAuthSection", () => {
       );
     });
     expect(mocks.toastSuccess).toHaveBeenCalledTimes(1);
+    await waitFor(() => {
+      expect(client.getQueryState(providersKey)?.isInvalidated).toBe(true);
+    });
   });
 
   it("allows adding and switching accounts without a quit-first warning banner", async () => {

@@ -2441,7 +2441,8 @@ impl ProviderService {
                 &app_type,
                 crate::mode::current::Purpose::Direct,
             )?;
-            if current.is_none() {
+            // 路由模式下 config.json 归路由那家：只存行（上游 620a5488）。
+            if current.is_none() && !crate::mode::current::is_proxy(&app_type) {
                 agy_direct::switch_to(state.db.as_ref(), None, &provider)?;
             }
             return Ok(true);

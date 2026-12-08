@@ -310,11 +310,11 @@
         "accountMissing": "An account not on this computer",
         "accountHelp": "Saving a new account binding switches the sign-in for new agy sessions on the server. Opening a terminal from this card also switches to its bound account. Add accounts in the Auth Center.",
         "configJson": "Config file (config.json)",
-        "configJsonHint": "Both the agy CLI and the Antigravity desktop app (on the machine running CC Switch) read this file; the desktop app reads it only at startup, so restart it after saving. MCP servers are managed in the MCP panel.",
+        "configJsonHelp": "~/.gemini/config/config.json as it will look after switching to this card. Both the agy CLI and the Antigravity desktop app (on the machine running CC Switch) read this file; MCP servers are managed in the MCP panel.",
         "configJsonInvalid": "config.json must be a JSON object",
         "endpointHelp": "Leave empty to use Google's default API. Enter the domain or path prefix only; agy appends /v1beta or /v1 itself.",
         "modelHelp": "Use the display name from the model list (Fetch Models). Applies to that session only.",
-        "keyFieldsHint": "Below is ~/.gemini/config/config.json as it will look after switching to this card. gateway, models and caCertPath switch with the card and come from the options above; edits to them here are not saved. Everything else (plugins, user settings, …) is agy's global configuration and applies to every card once saved.",
+        "keyFieldsHint": "gateway, models and caCertPath come from the options above; edits to them here are not saved. Everything else is agy's global configuration and applies to every card once saved; the desktop app picks it up after a restart.",
         "protocol": "Protocol",
         "protocolGenai": "Gemini native (genai)",
         "protocolOpenai": "OpenAI-compatible (Chat Completions)",
@@ -329,13 +329,19 @@
         "contextWindow": "Context window",
         "maxOutputTokens": "Max output",
         "limitsHelp": "agy only knows the context window of Gemini, GPT and Claude models. Other models (such as DeepSeek, Kimi or Qwen) need a context window, or every agy turn fails; with a context window alone they get 4096 output tokens. Set the context window together with the output limit, at least twice as large. Picking a model from the list fills these from models.dev.",
+        "effortVariants": "Reasoning Levels",
+        "effortVariantsHelp": "The levels you pick become thinking options you can switch between in agy's model menu. They only take effect in Routing or Aggregation mode, not yet when connecting directly. Picking a model from the list fills them in.",
+        "imageInput": "Supports image input",
+        "imageInputHelp": "agy only lets models whose ID contains gemini, claude or gpt read images; other models fail with \"not supported by the current model\". Turn this on if the upstream model can see images. It is turned on from models.dev when you pick a model from the list.",
+        "imageInputGenaiOnly": "With the OpenAI-compatible protocol agy does not send images upstream, so this switch only works with the Gemini native protocol.",
         "limitInvalid": "The context window and output limit must be positive integers",
         "outputNeedsContext": "Set the context window too; agy fails with an output limit alone",
         "contextTooSmall": "The context window must be at least twice the output limit, or every agy turn fails",
         "contextRequired": "agy doesn't recognize this model: set a context window, or every agy turn fails",
         "modelIssue": "Model {{model}}: {{reason}}",
         "caCertPath": "CA certificate (optional)",
-        "caCertPathHelp": "If the endpoint uses a self-signed or internal certificate, enter the path to its PEM file on the server."
+        "caCertPathHelp": "If the endpoint uses a self-signed or internal certificate, enter the path to its PEM file on the server.",
+        "caCertDirectOnly": "With a CA certificate set, this card can only connect directly; it can't be the route or join Aggregation."
       }
     },
     "openTerminalDialog": {
@@ -4212,12 +4218,12 @@
     "geminiFlash": "Flash",
     "geminiFlashLite": "Flash Lite",
     "agyGemini": "Gemini",
-    "agyThirdParty": "Claude/GPT",
+    "agyThirdParty": "Claude",
     "agyGeminiFiveHour": "Gemini 5-hour",
     "agyGeminiWeekly": "Gemini weekly",
     "agyGeminiArgonWeekly": "Argon weekly",
-    "agyThirdPartyFiveHour": "Claude/GPT 5-hour",
-    "agyThirdPartyWeekly": "Claude/GPT weekly",
+    "agyThirdPartyFiveHour": "Claude 5-hour",
+    "agyThirdPartyWeekly": "Claude weekly",
     "copilotPremium": "Credits",
     "weeklyLimit": "Weekly",
     "monthly": "Monthly",
@@ -4247,6 +4253,11 @@
       "geminiPro": "Pro",
       "geminiFlash": "Flash",
       "geminiFlashLite": "Lite",
+      "agyGeminiFiveHour": "Gemini 5h",
+      "agyGeminiWeekly": "Gemini Wk",
+      "agyGeminiArgonWeekly": "Argon Wk",
+      "agyThirdPartyFiveHour": "Claude 5h",
+      "agyThirdPartyWeekly": "Claude Wk",
       "monthly": "Mo",
       "kimiMonthlyTotal": "Mo total",
       "kimiMonthlyCode": "Mo code",
@@ -4338,7 +4349,8 @@
       "routeTargetChanged": "Route target set to {{provider}}.",
       "routeSwitched": "Route switched to {{provider}}. New requests will use this provider.",
       "stackDefaultChanged": "Aggregation default set to {{provider}}. Selected aggregated models still use their respective providers.",
-      "clientConfigChanged": " Client configuration also changed. Restart {{app}} to load the updated configuration."
+      "clientConfigChanged": " Client configuration also changed. Restart {{app}} to load the updated configuration.",
+      "agyDesktopModelList": " The Antigravity desktop app needs a restart to show the new model list."
     }
   },
   "quota": {
@@ -5162,12 +5174,18 @@
       "defaultCannotRemove": "The default can't be removed. Make another provider the default first.",
       "inUseCannotDelete": "The provider in use can't be deleted. Switch to another one first.",
       "noRoute": "Official subscriptions don't go through routing; available again in direct mode.",
+      "noRouteNoKey": "Cards without an API key can only connect directly.",
+      "noRouteCaCert": "Cards with a custom CA certificate can only connect directly: routing doesn't use your certificate upstream.",
       "noStack": "Official subscriptions can't be used in Aggregation.",
       "officialStack": "Official accounts can only be the default; they can't join the aggregation.",
       "defaultWhileRouting": "While routing, the default is the provider you route to. You can pick another one when switching to Aggregation.",
       "needsRoute": "Needs routing: {{reason}}; can't connect directly.",
       "directDefaultCannotDelete": "Leaving routing switches back to this provider, so it can't be deleted. On the direct page, choose \"Back to direct and use\" on another provider first.",
-      "noFailover": "Official accounts can't join the failover queue: they use the client's own login and can't rotate with other providers."
+      "noFailover": "Official accounts can't join the failover queue: they use the client's own login and can't rotate with other providers.",
+      "noFailoverProtocol": "Uses a different protocol than the provider being routed to, so it can't join the queue: an Antigravity gateway speaks only one protocol.",
+      "otherProtocolSkipped": "Uses a different protocol than the provider being routed to, so failover skips it: an Antigravity gateway speaks only one protocol.",
+      "noStackProtocol": "Uses a different protocol than the default provider, so it can't join the aggregation: an Antigravity gateway speaks only one protocol.",
+      "stackProtocolUnpublished": "Uses a different protocol than the default provider, so its models aren't published for now. They come back once the default is a provider with the same protocol."
     },
     "status": {
       "inUse": "In use",
@@ -5184,7 +5202,8 @@
       "models": "{{count}} models",
       "noModels": "No models",
       "hermesManaged": "Managed by Hermes",
-      "defaultModel": "Default model {{model}}"
+      "defaultModel": "Default model {{model}}",
+      "otherProtocol": "Other protocol"
     },
     "section": {
       "queue": "Queue · by priority ({{count}})",
@@ -5202,7 +5221,8 @@
       "addedHelp": "Added providers are all written into {{app}}'s config; pick the model inside {{app}}.",
       "addedEmpty": "No providers added yet.",
       "available": "Available · {{count}}",
-      "stackNoDefault": "No default provider yet. You pick one when switching to Aggregation."
+      "stackNoDefault": "No default provider yet. You pick one when switching to Aggregation.",
+      "stackDefaultHelpAgy": "Models without a prefix go to it; other added providers appear in the Antigravity model picker with the ccs- prefix, and only those with the same protocol are included. Antigravity reads the model list only at launch, so restart it to see added or removed providers."
     }
   },
   "mode": {
@@ -5270,6 +5290,10 @@
       "needsRouteLead": "{{provider}}: {{reason}}. If you switch to it directly, {{app}} won't be able to use it.",
       "switchAnyway": "Switch directly anyway",
       "routeAndUse": "Start routing and use it",
+      "agyRouteNoteSwitch": "Switching later to a provider with the same protocol won't rewrite the config file; the next request goes to the new provider. The Antigravity desktop app needs a restart to show the new model list.",
+      "agyStackNoteMembers": "{{names}} add {{count}} models, shown in the Antigravity model picker with the ccs- prefix.",
+      "agyStackNoteOtherProtocol": "{{names}} use a different protocol than the default, so their models aren't published; they stay on the list.",
+      "agyLeaveStackNote": "The ccs- aggregated models disappear from the Antigravity model picker. The aggregation list is kept and they come back when you switch to aggregation again. If you're using one of them, pick a regular model.",
       "stackSubagentLead": "Sub-agents follow the main model by default; you can also pick an aggregated model (change it any time later in Aggregation settings)."
     },
     "help": {

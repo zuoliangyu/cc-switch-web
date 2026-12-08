@@ -14,6 +14,7 @@ pub(crate) async fn get_subscription_quota_internal(
             &crate::commands::agy_account_manager(),
             None,
             crate::commands::QUOTA_REUSE_INTERACTIVE,
+            false,
         )
         .await;
     }

@@ -62,8 +62,9 @@ pub struct ManagedAuthDeviceCodeResponse {
     pub verification_uri: String,
     pub expires_in: u64,
     pub interval: u64,
-    /// agy 专用：这次登录的入口——`terminal`（服务端终端里跑 agy）或 `desktop`（服务端上的
-    /// Antigravity 桌面端登录）。前端按它切换提示文案和「重新打开」按钮。
+    /// agy 专用：这次登录的入口——`acp`（服务端后台跑 `agy acp --login`，授权链接回给浏览器、
+    /// 授权码由用户粘贴回来）、`terminal`（服务端终端里跑 agy）或 `desktop`（服务端上的
+    /// Antigravity 桌面端登录）。前端按它切换提示文案与操作按钮。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub login_surface: Option<String>,
 }
@@ -131,7 +132,7 @@ pub(crate) fn map_agy_account(
     ManagedAuthAccount {
         is_default: current_account_id == Some(account.id.as_str()),
         login: account.label(),
-        avatar_url: account.picture,
+        avatar_url: None,
         authenticated_at: account.authenticated_at,
         github_domain: "google.com".to_string(),
         reauth_required: false,
@@ -282,38 +283,56 @@ pub(crate) async fn auth_start_login_internal(
                 .map_err(|e| e.to_string())?;
             Ok(map_device_code_response(auth_provider, response))
         }
-        // 在 agy 里登录：服务端这台机器上找到 agy 就打开终端跑 `agy`，钥匙串里的登录换了就收录
-        // （不用 agy 的 OAuth 客户端，上游 9f387c2e）；没装 agy 但装了 Antigravity 桌面端时，
-        // 登录交给桌面端自己完成（桌面端 Sign in 与 CLI 共用同一把钥匙串），这里只观察收录；
-        // 桌面端已有没收录过的登录时直接收录，不用重新登（上游 700ff619）。重新登录也是这样：
-        // 同一个号登录后按账号覆盖旧副本，所以不需要 target_account_id。既没有用户码也没有授权页，
-        // device_code 放这次登录的 id。
+        // 在 agy 里登录（上游 137f5f7c）：服务端这台机器上找到支持 ACP 的新版 agy 时，后台跑
+        // `agy acp --login`，把 Google 授权链接回给浏览器；用户在自己的浏览器里授权后把回调地址
+        // 或授权码粘贴回页面（`agy_account_submit_paste`），令牌由 agy 自己写进钥匙串——全程交给
+        // 官方 agy，不冒充客户端，浏览器不在服务端那台机器上也能完成。旧版 agy 退回服务端终端跑
+        // `agy`，钥匙串里的登录换了就收录（上游 9f387c2e）；没装 agy 但装了 Antigravity 桌面端
+        // 时，登录交给桌面端自己完成，这里只观察收录；桌面端已有没收录过的登录时直接收录，不用
+        // 重新登（上游 700ff619）。重新登录也是这样：同一个号登录后按账号覆盖旧副本，所以不需要
+        // target_account_id。device_code 放这次登录的 id。
         AUTH_PROVIDER_AGY_OAUTH => {
             use crate::commands::agy_account::{
-                LoginSurface, LOGIN_SURFACE_DESKTOP, LOGIN_SURFACE_TERMINAL,
+                LoginSurface, LOGIN_SURFACE_ACP, LOGIN_SURFACE_DESKTOP, LOGIN_SURFACE_TERMINAL,
             };
             let manager = crate::commands::agy_account_manager();
             match crate::commands::agy_account::resolve_login_surface().await {
                 LoginSurface::Terminal(bin) => {
-                    let start = manager.start_login().await.map_err(|e| e.to_string())?;
-                    if let Err(error) = crate::commands::agy_account::open_terminal_with_bin(
-                        Some(bin),
-                        start.exit_status_file.clone(),
-                    )
-                    .await
-                    {
-                        manager.cancel_login(&start.flow_id).await;
-                        return Err(error);
+                    if crate::services::agy_account::acp_login::supports_acp_login(&bin).await {
+                        let start = manager
+                            .start_login_acp(&bin)
+                            .await
+                            .map_err(|e| e.to_string())?;
+                        Ok(ManagedAuthDeviceCodeResponse {
+                            provider: auth_provider.to_string(),
+                            device_code: start.flow_id,
+                            user_code: String::new(),
+                            verification_uri: start.auth_url.unwrap_or_default(),
+                            expires_in: start.expires_in,
+                            interval: 1,
+                            login_surface: Some(LOGIN_SURFACE_ACP.into()),
+                        })
+                    } else {
+                        let start = manager.start_login().await.map_err(|e| e.to_string())?;
+                        if let Err(error) = crate::commands::agy_account::open_terminal_with_bin(
+                            Some(bin),
+                            start.exit_status_file.clone(),
+                        )
+                        .await
+                        {
+                            manager.cancel_login(&start.flow_id).await;
+                            return Err(error);
+                        }
+                        Ok(ManagedAuthDeviceCodeResponse {
+                            provider: auth_provider.to_string(),
+                            device_code: start.flow_id,
+                            user_code: String::new(),
+                            verification_uri: String::new(),
+                            expires_in: start.expires_in,
+                            interval: 2,
+                            login_surface: Some(LOGIN_SURFACE_TERMINAL.into()),
+                        })
                     }
-                    Ok(ManagedAuthDeviceCodeResponse {
-                        provider: auth_provider.to_string(),
-                        device_code: start.flow_id,
-                        user_code: String::new(),
-                        verification_uri: String::new(),
-                        expires_in: start.expires_in,
-                        interval: 2,
-                        login_surface: Some(LOGIN_SURFACE_TERMINAL.into()),
-                    })
                 }
                 LoginSurface::Desktop(launchable) => {
                     let start = manager

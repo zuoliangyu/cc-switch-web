@@ -1,9 +1,11 @@
 //! The DeepSeek account login shared by DSH Web and Desktop.
 
 /// The DeepSeek account (OAuth) login shared by DSH Web and Desktop, with profile and balance.
+/// `remote` 为 false 时只读本机登录，不去平台查资料和余额（只手动查询额度）。
 pub(crate) async fn dsh_account_status_internal(
+    remote: bool,
 ) -> Result<crate::services::dsh_account::DshAccountStatus, String> {
-    crate::services::dsh_account::status().await
+    crate::services::dsh_account::status(remote).await
 }
 
 /// Sign out of the DeepSeek account for both DSH Web and Desktop.

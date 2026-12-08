@@ -170,8 +170,6 @@ describe("provider switch result transport", () => {
     const accountQuotaKey = ["agy_oauth", "quota", "b"];
     const subQuotaKey = subscriptionKeys.quota("agy");
     client.setQueryData(lastQuotaKey, null);
-    // Web 的 agy 规格 officialSubscription 为 false，不挂通用额度查询；只预置缓存，校验仍被失效
-    client.setQueryData(subQuotaKey, validAgyQuota);
 
     const wrapper = ({ children }: { children: ReactNode }) => (
       <QueryClientProvider client={client}>{children}</QueryClientProvider>
@@ -180,6 +178,8 @@ describe("provider switch result transport", () => {
       () => ({
         authStatus: useQuery(agyAuthStatusQuery),
         accountQuota: useAgyAccountQuota("b"),
+        // agy 规格 officialSubscription 同上游为 true（D4a），通用额度查询照常挂上
+        subQuota: useSubscriptionQuota("agy", true),
         switchMutation: useSwitchProviderMutation("agy"),
       }),
       { wrapper },
@@ -188,6 +188,7 @@ describe("provider switch result transport", () => {
     await waitFor(() => {
       expect(result.current.authStatus.isSuccess).toBe(true);
       expect(result.current.accountQuota.isSuccess).toBe(true);
+      expect(result.current.subQuota.isSuccess).toBe(true);
     });
 
     await act(async () => {
@@ -202,8 +203,8 @@ describe("provider switch result transport", () => {
     ).toBe("b");
     await waitFor(() => {
       expect(accountQuotaCalls).toBe(2);
+      expect(subscriptionQuotaCalls).toBe(2);
     });
-    expect(subscriptionQuotaCalls).toBe(0);
     expect(client.getQueryState(lastQuotaKey)?.isInvalidated).toBe(true);
     expect(client.getQueryState(accountQuotaKey)?.isInvalidated).toBe(true);
     expect(client.getQueryState(subQuotaKey)?.isInvalidated).toBe(true);

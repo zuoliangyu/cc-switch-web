@@ -192,7 +192,7 @@ describe("AgyAccountQuota", () => {
     );
 
     expect(await screen.findByText(/剩余 85%/)).toBeInTheDocument();
-    expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("a");
+    expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("a", false);
     expect(refreshButton("a@example.com")).toHaveAttribute(
       "aria-disabled",
       "false",
@@ -288,7 +288,8 @@ describe("AgyAccountQuota", () => {
     await vi.waitFor(() =>
       expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(3),
     );
-    expect(mocks.getAgyAccountQuota).toHaveBeenLastCalledWith("a");
+    // 「全部刷新」让当前号跳过后端短时缓存（上游 d1ccdfc4 的 force）
+    expect(mocks.getAgyAccountQuota).toHaveBeenLastCalledWith("a", true);
   });
 
   // 以下几条是上游 manual-idle 用例（D4 时 Web 还没有「自动查询额度」开关，D5 随 9d464634 补上）
@@ -317,7 +318,7 @@ describe("AgyAccountQuota", () => {
     );
     fireEvent.click(refreshButton("a@example.com"));
     expect(await screen.findByText(/剩余 90%/)).toBeInTheDocument();
-    expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("a");
+    expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("a", true);
   });
 
   it("recovers to manual-idle instead of hiding the column when a newly current account had cached not_found", async () => {
@@ -467,7 +468,7 @@ describe("AgyAccountQuota", () => {
 
     expect(await screen.findByText(/剩余 60%/)).toBeInTheDocument();
     expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(1);
-    expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("a");
+    expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("a", true);
   });
 
   it("deduplicates concurrent window-focus sync across multiple AgyAccountQuotaFooter cards", async () => {
@@ -529,17 +530,16 @@ describe("AgyAccountQuota", () => {
     mocks.authGetStatus.mockClear();
     mocks.getAgyAccountQuota.mockClear();
 
-    // Web 的卡片还没有自己订阅回焦（上游 d1ccdfc4，D4）；这里直接模拟两处订阅同时回焦
+    // 两张卡各自订阅回焦（上游 d1ccdfc4），一次 focus 事件只查一次登录状态
     act(() => {
-      void syncAgyLoginOnWindowFocus(client);
-      void syncAgyLoginOnWindowFocus(client);
+      window.dispatchEvent(new Event("focus"));
     });
 
     await waitFor(() =>
       expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(1),
     );
     expect(mocks.authGetStatus).toHaveBeenCalledTimes(1);
-    expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("b");
+    expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("b", false);
 
     // 等待一轮微任务后再校验，确保没有被 cancelRefetch 取消重发第二次查询
     await act(async () => {
@@ -643,7 +643,7 @@ describe("AgyAccountQuota", () => {
     });
 
     await waitFor(() =>
-      expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("b"),
+      expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("b", false),
     );
     expect(mocks.authGetStatus).toHaveBeenCalledTimes(1);
     expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(1);
@@ -655,7 +655,7 @@ describe("AgyAccountQuota", () => {
 
     expect(mocks.authGetStatus).toHaveBeenCalledTimes(2);
     expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(2);
-    expect(mocks.getAgyAccountQuota).toHaveBeenLastCalledWith("c");
+    expect(mocks.getAgyAccountQuota).toHaveBeenLastCalledWith("c", false);
     expect(await screen.findByText("50/10")).toBeInTheDocument();
 
     await act(async () => {
@@ -671,8 +671,127 @@ describe("AgyAccountQuota", () => {
     expect(await screen.findByText("25/10")).toBeInTheDocument();
   });
 
-  // Web 还没有上游 d1ccdfc4 的「当前号 not_found 显示重试」（D4），not_found 本来就隐藏整列；
-  // 这里守住网关在用时不显示刷新按钮，D4 迁入重试后仍须如此。
+  // 以下三条是上游 d1ccdfc4 的用例（当前号 not_found 重试、force 参数、卡片自己订阅回焦）
+  it("shows failed state with retry button for current account not_found and recovers with force refresh", async () => {
+    mocks.getSettings.mockResolvedValue({});
+    let resolveRetry!: (quota: SubscriptionQuota) => void;
+    mocks.getAgyAccountQuota
+      .mockResolvedValueOnce(NOT_FOUND_QUOTA)
+      .mockImplementationOnce(
+        () =>
+          new Promise<SubscriptionQuota>((resolve) => {
+            resolveRetry = resolve;
+          }),
+      );
+
+    render(<AgyAccountQuota accountId="a" login="a@example.com" isCurrent />, {
+      wrapper: wrapperFor(newClient()),
+    });
+
+    expect(
+      await screen.findByText(zh.authCenter.agy.quotaNotFound),
+    ).toBeInTheDocument();
+    expect(screen.getByText(zh.quota.failed)).toBeInTheDocument();
+    expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("a", false);
+
+    const button = refreshButton("a@example.com");
+    expect(button).toHaveAttribute("aria-disabled", "false");
+
+    fireEvent.click(button);
+    await waitFor(() => expect(button).toHaveAttribute("aria-busy", "true"));
+    expect(screen.getByText(zh.authCenter.quota.loading)).toBeInTheDocument();
+    expect(mocks.getAgyAccountQuota).toHaveBeenNthCalledWith(2, "a", true);
+
+    resolveRetry(
+      makeQuota({
+        tiers: [
+          { name: "agy_gemini_five_hour", utilization: 25, resetsAt: null },
+        ],
+      }),
+    );
+    expect(await screen.findByText(/剩余 75%/)).toBeInTheDocument();
+  });
+
+  it("passes force=false on automatic queries and force=true only on manual refetch", async () => {
+    mocks.getSettings.mockResolvedValue({});
+    mocks.getAgyAccountQuota.mockResolvedValue(makeQuota());
+
+    let latestRefetch!: () => Promise<unknown>;
+    function Observer() {
+      const q = useAgyAccountQuota("a");
+      latestRefetch = q.refetch;
+      return <span>{q.data?.success ? "ok" : "idle"}</span>;
+    }
+
+    const client = newClient();
+    render(<Observer />, { wrapper: wrapperFor(client) });
+
+    expect(await screen.findByText("ok")).toBeInTheDocument();
+    expect(mocks.getAgyAccountQuota).toHaveBeenNthCalledWith(1, "a", false);
+
+    await act(async () => {
+      await latestRefetch();
+    });
+    expect(mocks.getAgyAccountQuota).toHaveBeenNthCalledWith(2, "a", true);
+
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ["agy_oauth", "quota", "a"] });
+    });
+    await waitFor(() =>
+      expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(3),
+    );
+    expect(mocks.getAgyAccountQuota).toHaveBeenNthCalledWith(3, "a", false);
+  });
+
+  it("syncs AgyAccountQuotaFooter auth status and quota on window focus", async () => {
+    mocks.getSettings.mockResolvedValue({});
+    mocks.authGetStatus
+      .mockResolvedValueOnce({
+        provider: "agy_oauth",
+        authenticated: true,
+        default_account_id: "a",
+        accounts: [],
+      })
+      .mockResolvedValueOnce({
+        provider: "agy_oauth",
+        authenticated: true,
+        default_account_id: "b",
+        accounts: [],
+      });
+    mocks.getAgyAccountQuota
+      .mockResolvedValueOnce(NOT_FOUND_QUOTA)
+      .mockResolvedValueOnce(
+        makeQuota({
+          tiers: [
+            { name: "agy_gemini_five_hour", utilization: 20, resetsAt: null },
+          ],
+        }),
+      );
+
+    const client = newClient();
+    render(<AgyAccountQuotaFooter accountId="b" isCurrent />, {
+      wrapper: wrapperFor(client),
+    });
+
+    await waitFor(() =>
+      expect(mocks.authGetStatus).toHaveBeenCalledWith("agy_oauth"),
+    );
+    await waitFor(() =>
+      expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("b", false),
+    );
+    expect(screen.queryByText("剩余 80%")).not.toBeInTheDocument();
+
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+
+    expect(await screen.findByText("剩余 80%")).toBeInTheDocument();
+    expect(mocks.authGetStatus).toHaveBeenCalledTimes(2);
+    expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(2);
+    expect(mocks.getAgyAccountQuota).toHaveBeenLastCalledWith("b", false);
+  });
+
+  // 当前号 not_found 显示重试（上游 d1ccdfc4）；网关在用且没有快照时重试也查不到，仍隐藏整列。
   it("hides current account quota column instead of showing not_found retry when Enterprise Gateway is in use without a snapshot", async () => {
     mocks.getSettings.mockResolvedValue({});
     mocks.getAgyAccountQuota.mockResolvedValue({
@@ -686,7 +805,7 @@ describe("AgyAccountQuota", () => {
     );
 
     await waitFor(() =>
-      expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("a"),
+      expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("a", false),
     );
     await waitFor(() => expect(container).toBeEmptyDOMElement());
     expect(

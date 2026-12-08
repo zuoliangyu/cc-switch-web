@@ -38,8 +38,9 @@ export interface AppCaps {
   /** Pi 一族：Oh My Pi 是 Pi 的分支，供应商表单、启用状态和用量脚本命令与 Pi 共用 */
   piFamily: boolean;
   /**
-   * 官方卡用 `useSubscriptionQuota` 查订阅额度（后端 `get_subscription_quota`）。
-   * 与上游不同：Web 的 Antigravity 额度走自己的账号额度查询，这里不算。
+   * 官方卡用 `useSubscriptionQuota` 查订阅额度（后端 `get_subscription_quota`），可在「配置用量
+   * 查询」里开关、设自动查询间隔。Antigravity 同上游为 true：没绑号或服务端不能切号时走这条，
+   * 绑了授权中心账号时按账号查（`AgyAccountQuotaFooter`）。
    */
   officialSubscription: boolean;
 }
@@ -200,7 +201,8 @@ export const APP_SPECS = {
     plugins: true,
     managedAccount: true,
     piFamily: false,
-    officialSubscription: false,
+    // 同上游：官方卡的额度走「配置用量查询」里的官方订阅额度（没配置过时默认开）
+    officialSubscription: true,
   },
   omp: {
     localProxy: false,

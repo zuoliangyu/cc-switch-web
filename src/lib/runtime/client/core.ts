@@ -635,7 +635,7 @@ export async function invoke<T>(
         args?.id as string,
       )) as T;
     case "agy_account_quota":
-      return agyWeb.quota<T>(args?.accountId as string);
+      return agyWeb.quota<T>(args?.accountId as string, args?.force === true);
     case "agy_account_last_quota":
       return agyWeb.lastQuota<T>(args?.accountId as string);
     case "agy_account_open_login_terminal":
@@ -644,6 +644,11 @@ export async function invoke<T>(
       return agyWeb.openDesktop<T>();
     case "agy_account_import_current":
       return agyWeb.importCurrent<T>();
+    case "agy_account_submit_paste":
+      return agyWeb.submitPaste<T>(
+        args?.flowId as string,
+        args?.value as string,
+      );
     case "claude_account_submit_paste":
       return claudeAccountWeb.submitPaste<T>(
         args?.flowId as string,
@@ -724,7 +729,7 @@ export async function invoke<T>(
     case "get_agy_models":
       return agyWeb.models<T>(args ?? {});
     case "dsh_account_status":
-      return dshWeb.status<T>();
+      return dshWeb.status<T>(args?.remote !== false);
     case "dsh_account_sign_out":
       return dshWeb.signOut<T>();
     case "dsh_account_login_start":
@@ -734,7 +739,7 @@ export async function invoke<T>(
     case "dsh_account_login_cancel":
       return dshWeb.loginCancel<T>(args?.flowId as string);
     case "kimi_oauth_status":
-      return kimiOAuthWeb.status<T>();
+      return kimiOAuthWeb.status<T>(args?.identify !== false);
     case "kimi_oauth_start":
       return kimiOAuthWeb.start<T>(args ?? {});
     case "kimi_oauth_poll":

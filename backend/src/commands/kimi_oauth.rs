@@ -6,10 +6,12 @@ use crate::services::kimi_oauth::{
 use crate::services::subscription::SubscriptionQuota;
 use crate::store::AppState;
 
+/// `identify` 为 false 时不联网查昵称（只手动查询额度）。
 pub(crate) async fn kimi_oauth_status_internal(
+    identify: bool,
     manager: &KimiOAuthManager,
 ) -> Result<KimiOAuthStatus, String> {
-    manager.status().await
+    manager.status(identify).await
 }
 
 pub(crate) async fn kimi_oauth_start_internal(

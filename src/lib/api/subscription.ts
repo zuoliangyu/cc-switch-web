@@ -26,10 +26,17 @@ export const subscriptionApi = {
   },
   /**
    * Antigravity 某个账号的剩余额度：agy 正登着这个号时问 agy 的 `/usage`，
-   * 别的号返回切走前最后一次查到的
+   * 别的号返回切走前最后一次查到的。`force` 为 true 时跳过后端短时缓存（行内 ↻、「全部刷新」、
+   * not_found 重试）。
    */
-  getAgyAccountQuota(accountId: string): Promise<AgyAccountQuota> {
-    return invoke("agy_account_quota", { accountId });
+  getAgyAccountQuota(
+    accountId: string,
+    force = false,
+  ): Promise<AgyAccountQuota> {
+    return invoke(
+      "agy_account_quota",
+      force ? { accountId, force: true } : { accountId },
+    );
   },
   /** 只读本地保存的 Antigravity 额度快照，不读钥匙串、不启动 `agy`。 */
   getAgyAccountLastQuota(accountId: string): Promise<SubscriptionQuota | null> {

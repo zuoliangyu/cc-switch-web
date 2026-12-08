@@ -56,12 +56,14 @@ const signedOut: DshAccountStatus = {
   signedIn: false,
   expired: false,
   issuer: null,
+  grantFingerprint: null,
   profile: null,
   wallets: [],
   bonusWallets: [],
   usageUrl: null,
   topUpUrl: null,
   error: null,
+  queried: false,
 };
 
 // Web 的预设按钮带图标（无障碍名里多出图标名）：按按钮里的名称那一格找

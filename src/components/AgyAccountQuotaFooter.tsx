@@ -1,11 +1,13 @@
-import React from "react";
-import { useQuery } from "@tanstack/react-query";
+import React, { useEffect } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import {
   agyAuthStatusQuery,
+  syncAgyLoginOnWindowFocus,
   useAgyAccountQuota,
 } from "@/lib/query/subscription";
+import { subscribeWindowFocus } from "@/lib/windowActivity";
 import { SubscriptionQuotaView } from "@/components/SubscriptionQuotaFooter";
 
 interface AgyAccountQuotaFooterProps {
@@ -28,8 +30,15 @@ const AgyAccountQuotaFooter: React.FC<AgyAccountQuotaFooterProps> = ({
   autoQueryInterval = 5,
 }) => {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   // 和授权中心共用同一份账号状态缓存：default_account_id 就是 agy 现在登着的号
   const { data: authStatus } = useQuery(agyAuthStatusQuery);
+  // 在服务端终端 / 桌面端换了号再切回页面时，重读登录状态（同一 QueryClient 并发回焦只查一次）
+  useEffect(
+    () =>
+      subscribeWindowFocus(() => void syncAgyLoginOnWindowFocus(queryClient)),
+    [queryClient],
+  );
   const notCurrent =
     authStatus != null && authStatus.default_account_id !== accountId;
   const {
@@ -48,7 +57,7 @@ const AgyAccountQuotaFooter: React.FC<AgyAccountQuotaFooterProps> = ({
       quota={quota}
       loading={loading}
       refetch={() => {
-        // 照常查、原样返回（后端返回切走前的结果），只是另外说明
+        // 手动查询模式下第一次点仍要读回切走前的结果，所以照常查、原样返回（额度列靠它判断成败），只是另外说明
         const result = refetch();
         if (notCurrent) {
           toast.info(

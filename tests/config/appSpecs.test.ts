@@ -39,6 +39,18 @@ it("orders route-mode apps with local-proxy apps first", () => {
   ]);
 });
 
+// 同上游：Antigravity 官方卡也查官方订阅额度（D4a 起与上游一致为 true）
+it("lists the official-subscription apps like upstream", () => {
+  expect(appHas("agy", "officialSubscription")).toBe(true);
+  expect(APP_IDS_WITH.officialSubscription).toEqual([
+    "claude",
+    "codex",
+    "gemini",
+    "grokbuild",
+    "agy",
+  ]);
+});
+
 it("treats unknown app ids as lacking every capability", () => {
   expect(appHas("open-code", "mcp")).toBe(false);
   expect(appHas("toString", "mcp")).toBe(false);

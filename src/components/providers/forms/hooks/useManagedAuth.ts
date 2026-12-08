@@ -186,8 +186,9 @@ export function useManagedAuth(
       setPollingState("polling");
       setError(null);
 
-      // 按授权中心的偏好在用户的浏览器里打开登录页，或只复制登录链接。Antigravity 在服务端
-      // 终端里的 agy 登录，没有登录页地址，什么都不做
+      // 按授权中心的偏好在用户的浏览器里打开登录页，或只复制登录链接。Antigravity 的 ACP 登录
+      // 回的是服务端 agy 给出的 Google 授权链接，同样交给浏览器；服务端终端 / 桌面端登录没有
+      // 登录页地址，什么都不做
       const { linkOnly } = response.verification_uri
         ? await deliverLoginLink(response.verification_uri, t)
         : { linkOnly: false };

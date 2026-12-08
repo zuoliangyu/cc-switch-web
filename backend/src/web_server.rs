@@ -1109,9 +1109,16 @@ async fn get_pi_state() -> Result<Json<crate::services::pi_state::PiCurrentState
         .map_err(|error| ApiError::internal(format!("failed to load Pi state: {error}")))
 }
 
+#[derive(Debug, Deserialize)]
+struct DshAccountStatusQuery {
+    /// false：只读本机登录，不去平台查资料和余额（只手动查询额度）。缺省按 true。
+    remote: Option<bool>,
+}
+
 async fn get_dsh_account_status(
+    Query(query): Query<DshAccountStatusQuery>,
 ) -> Result<Json<crate::services::dsh_account::DshAccountStatus>, ApiError> {
-    crate::commands::dsh_account_status_internal()
+    crate::commands::dsh_account_status_internal(query.remote.unwrap_or(true))
         .await
         .map(Json)
         .map_err(ApiError::internal)
@@ -1320,10 +1327,19 @@ struct AgyAccountQuery {
     account_id: String,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AgyAccountQuotaQuery {
+    account_id: String,
+    /// 行内 ↻、「全部刷新」、not_found 重试时为 true：跳过短时缓存（上游 d1ccdfc4）。
+    #[serde(default)]
+    force: bool,
+}
+
 async fn agy_account_quota(
-    Query(query): Query<AgyAccountQuery>,
+    Query(query): Query<AgyAccountQuotaQuery>,
 ) -> Result<Json<crate::commands::AgyAccountQuota>, ApiError> {
-    crate::commands::agy_account_quota_internal(&query.account_id)
+    crate::commands::agy_account_quota_internal(&query.account_id, query.force)
         .await
         .map(Json)
         .map_err(ApiError::internal)
@@ -1356,6 +1372,24 @@ async fn agy_account_open_desktop() -> Result<Json<()>, ApiError> {
 async fn agy_account_import_current() -> Result<Json<crate::commands::ManagedAuthAccount>, ApiError>
 {
     crate::commands::agy_account_import_current_internal()
+        .await
+        .map(Json)
+        .map_err(ApiError::bad_request)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AgyAccountPasteRequest {
+    flow_id: String,
+    value: String,
+}
+
+/// ACP 登录（`agy acp --login`，上游 137f5f7c）：用户在自己的浏览器里授权后，把授权码或回调地址
+/// 交给服务端正在等待的 agy 子进程。
+async fn agy_account_submit_paste(
+    Json(payload): Json<AgyAccountPasteRequest>,
+) -> Result<Json<()>, ApiError> {
+    crate::commands::agy_account_submit_paste_internal(&payload.flow_id, &payload.value)
         .await
         .map(Json)
         .map_err(ApiError::bad_request)
@@ -1736,9 +1770,16 @@ struct KimiOAuthAccountRequest {
     account_id: String,
 }
 
-async fn kimi_oauth_status() -> Result<Json<crate::services::kimi_oauth::KimiOAuthStatus>, ApiError>
-{
-    crate::commands::kimi_oauth_status_internal(&KIMI_OAUTH)
+#[derive(Debug, Deserialize)]
+struct KimiOAuthStatusQuery {
+    /// false：不联网查昵称（只手动查询额度）。缺省按 true。
+    identify: Option<bool>,
+}
+
+async fn kimi_oauth_status(
+    Query(query): Query<KimiOAuthStatusQuery>,
+) -> Result<Json<crate::services::kimi_oauth::KimiOAuthStatus>, ApiError> {
+    crate::commands::kimi_oauth_status_internal(query.identify.unwrap_or(true), &KIMI_OAUTH)
         .await
         .map(Json)
         .map_err(ApiError::internal)
@@ -5941,6 +5982,7 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
             "/api/auth/agy/import-current",
             post(agy_account_import_current),
         )
+        .route("/api/auth/agy/paste", post(agy_account_submit_paste))
         .route("/api/auth/claude/paste", post(claude_account_submit_paste))
         .route("/api/auth/claude/quota", get(claude_account_quota))
         .route("/api/auth/claude/default-plan", get(claude_default_plan))

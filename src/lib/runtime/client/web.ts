@@ -1066,9 +1066,12 @@ export async function fetchWebModelsDev(): Promise<unknown> {
 
 /** Antigravity 官方账号（只有服务端是 macOS 时能用）与模型列表 */
 export const agyWeb = {
-  quota: <T>(accountId: string) =>
+  /** `force` 时跳过后端短时缓存（上游 d1ccdfc4） */
+  quota: <T>(accountId: string, force = false) =>
     requestJson<T>(
-      `/api/auth/agy/quota?accountId=${encodeURIComponent(accountId)}`,
+      `/api/auth/agy/quota?accountId=${encodeURIComponent(accountId)}${
+        force ? "&force=true" : ""
+      }`,
     ),
   lastQuota: <T>(accountId: string) =>
     requestJson<T>(
@@ -1082,6 +1085,9 @@ export const agyWeb = {
   /** 收录 agy 当前登着、还没收录的号（上游 30f54adc） */
   importCurrent: <T>() =>
     requestWithBody<T>("/api/auth/agy/import-current", "POST"),
+  /** ACP 登录：把用户粘贴的授权码或回调地址交给服务端等待中的 `agy acp --login`（上游 137f5f7c） */
+  submitPaste: <T>(flowId: string, value: string) =>
+    requestWithBody<T>("/api/auth/agy/paste", "POST", { flowId, value }),
   supported: <T>() => requestJson<T>("/api/auth/agy/supported"),
   /** 服务端这台机器上 Antigravity 桌面端的安装状态（上游 `get_agy_desktop_status`） */
   desktopStatus: <T>() => requestJson<T>("/api/agy/desktop-status"),
@@ -1188,7 +1194,9 @@ export const claudeAccountWeb = {
 
 /** DeepSeek Harness 的 DeepSeek 账号（`/api/dsh/account*`）：浏览器登录，Web 与 Desktop 共用 */
 export const dshWeb = {
-  status: <T>() => requestJson<T>("/api/dsh/account"),
+  /** `remote` 为 false 时后端只读本机登录，不去平台查资料和余额 */
+  status: <T>(remote: boolean) =>
+    requestJson<T>(`/api/dsh/account?remote=${remote ? "true" : "false"}`),
   signOut: <T>() => requestWithBody<T>("/api/dsh/account", "DELETE"),
   loginStart: <T>() => requestWithBody<T>("/api/dsh/account/login", "POST"),
   loginPoll: <T>(flowId: string) =>
@@ -1202,7 +1210,11 @@ export const dshWeb = {
 
 /** Kimi Code 官方账号设备登录（`/api/auth/kimi/*`） */
 export const kimiOAuthWeb = {
-  status: <T>() => requestJson<T>("/api/auth/kimi/status"),
+  /** `identify` 为 false 时后端不联网查账号昵称 */
+  status: <T>(identify: boolean) =>
+    requestJson<T>(
+      `/api/auth/kimi/status?identify=${identify ? "true" : "false"}`,
+    ),
   start: <T>(payload: Record<string, unknown>) =>
     requestWithBody<T>("/api/auth/kimi/start", "POST", payload),
   poll: <T>(payload: Record<string, unknown>) =>

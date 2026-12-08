@@ -48,6 +48,10 @@ export const handlers = [
   http.post(`${RUNTIME_ENDPOINT}/claude_account_submit_paste`, () =>
     success(null),
   ),
+  // Antigravity ACP 登录：粘贴的授权码交给服务端等待中的 `agy acp --login`，成功
+  http.post(`${RUNTIME_ENDPOINT}/agy_account_submit_paste`, () =>
+    success(null),
+  ),
   http.post(`${RUNTIME_ENDPOINT}/get_claude_login_switch`, () =>
     success({ active: true, blocked: null, live: null }),
   ),

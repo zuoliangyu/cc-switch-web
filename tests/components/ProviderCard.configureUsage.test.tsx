@@ -149,6 +149,8 @@ describe("ProviderCard 官方卡的配置用量查询入口", () => {
         "grokbuild",
       ),
     ).toBe(true);
+    // 同上游：Antigravity 官方卡也算官方订阅额度应用（D4a 起）
+    expect(hasConfigure(official("agy", { env: {} }), "agy")).toBe(true);
   });
 
   it("Copilot CLI 官方卡能配置（Credits 额度开关）", () => {
@@ -158,8 +160,6 @@ describe("ProviderCard 官方卡的配置用量查询入口", () => {
   });
 
   it("没有官方订阅额度能力的官方卡、反代卡不开", () => {
-    // Web 的 agy 不算官方订阅额度应用（额度走账号查询），与上游不同
-    expect(hasConfigure(official("agy", { env: {} }), "agy")).toBe(false);
     expect(
       hasConfigure(
         {

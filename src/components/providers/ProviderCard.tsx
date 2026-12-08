@@ -189,9 +189,12 @@ const copilotPlan = (data: unknown) => (data as CopilotQuota).plan;
 function AgyOfficialQuotaFooter({
   provider,
   isCurrent,
+  autoQueryInterval,
 }: {
   provider: Provider;
   isCurrent: boolean;
+  /** 「配置用量查询」里的自动查询间隔（分钟），没配置过为 0（同上游） */
+  autoQueryInterval: number;
 }) {
   const supported = useAgyAccountSupported();
   const boundAccountId = supported
@@ -202,9 +205,15 @@ function AgyOfficialQuotaFooter({
       accountId={boundAccountId}
       inline={true}
       isCurrent={isCurrent}
+      autoQueryInterval={autoQueryInterval}
     />
   ) : (
-    <SubscriptionQuotaFooter appId="agy" inline={true} isCurrent={isCurrent} />
+    <SubscriptionQuotaFooter
+      appId="agy"
+      inline={true}
+      isCurrent={isCurrent}
+      autoQueryInterval={autoQueryInterval}
+    />
   );
 }
 
@@ -282,20 +291,27 @@ export function ProviderCard({
           PROVIDER_TYPES.XAI_OAUTH,
         )?.trim() || null
       : null;
+  // Antigravity 官方卡（绑号或跟随 agy 当前登录）没存过用量配置时默认查官方额度（上游 agy 规格
+  // officialSubscription 为 true 时的写法）
+  const agyOfficialDefaultsOn =
+    appId === "agy" && isOfficial && !provider.meta?.usage_script;
   // 绑了账号的官方卡（Codex / Claude / Grok）默认查额度，和 Kimi、agy 的账号卡一样
   const usageEnabled =
     provider.meta?.usage_script?.enabled ??
     (isBoundCodexOfficial ||
       Boolean(claudeBoundAccountId) ||
-      Boolean(grokBoundAccountId));
-  // 带官方订阅额度能力的官方卡（Claude / Codex / Gemini / Grok Build）可在「配置用量查询」里
+      Boolean(grokBoundAccountId) ||
+      agyOfficialDefaultsOn);
+  // 带官方订阅额度能力的官方卡（Claude / Codex / Gemini / Grok Build / Antigravity）可在「配置用量查询」里
   // 开关额度、设自动查询间隔（上游 473f2197 / D5 起的统一入口）。没绑号的卡同上游：只有存了
-  // 官方订阅模板且开着才查官方额度，没配置过或存的是别的模板都不查（用户 2026-12-03 定下，C8）。
+  // 官方订阅模板且开着才查官方额度，没配置过或存的是别的模板都不查（用户 2026-12-03 定下，C8）；
+  // Antigravity 官方卡没配置过时默认查（同上游）。
   const supportsOfficialSubscription =
     isOfficial && appHas(appId, "officialSubscription");
   const isOfficialSubscriptionUsage =
+    agyOfficialDefaultsOn ||
     provider.meta?.usage_script?.templateType ===
-    TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION;
+      TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION;
   const officialSubscriptionEnabled =
     supportsOfficialSubscription && usageEnabled && isOfficialSubscriptionUsage;
   const officialSubscriptionInterval = isOfficialSubscriptionUsage
@@ -409,9 +425,11 @@ export function ProviderCard({
               ]
             : null
           : appId === "agy" && isOfficial
-            ? agyBoundAccountId
-              ? ["agy_oauth", "quota", agyBoundAccountId]
-              : subscriptionKeys.quota(appId)
+            ? officialSubscriptionEnabled
+              ? agyBoundAccountId
+                ? ["agy_oauth", "quota", agyBoundAccountId]
+                : subscriptionKeys.quota(appId)
+              : null
             : appId === "kimi" && isOfficial
               ? ["kimi_oauth", "quota", provider.id]
               : isOfficial &&
@@ -672,10 +690,15 @@ export function ProviderCard({
                   />
                 ) : null
               ) : appId === "agy" && isOfficial ? (
-                <AgyOfficialQuotaFooter
-                  provider={provider}
-                  isCurrent={isCurrent}
-                />
+                officialSubscriptionEnabled ? (
+                  <AgyOfficialQuotaFooter
+                    provider={provider}
+                    isCurrent={isCurrent}
+                    autoQueryInterval={
+                      provider.meta?.usage_script?.autoQueryInterval ?? 0
+                    }
+                  />
+                ) : null
               ) : claudeBoundAccountId ? (
                 usageEnabled ? (
                   <ClaudeAccountQuotaFooter
@@ -777,9 +800,9 @@ export function ProviderCard({
             }
             isTesting={isTesting}
             onConfigureUsage={
-              // 同上游：带官方订阅额度能力的官方卡（含 Claude 官方卡、绑号卡）与 Copilot CLI 官方卡
-              // 可配置；其余官方卡、Copilot 反代卡、没绑号的 Codex OAuth / xAI OAuth 卡不开。
-              // Web 的 agy 不算官方订阅额度应用（额度走账号查询），官方卡照旧不开。
+              // 同上游：带官方订阅额度能力的官方卡（含 Claude 官方卡、绑号卡、Antigravity 官方卡）
+              // 与 Copilot CLI 官方卡可配置；其余官方卡、Copilot 反代卡、没绑号的 Codex OAuth /
+              // xAI OAuth 卡不开。
               (isOfficial &&
                 !supportsOfficialSubscription &&
                 !isCopilotCliOfficial) ||

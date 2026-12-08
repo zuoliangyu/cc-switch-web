@@ -9,13 +9,17 @@ import {
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { ManagedAuthStatus } from "@/lib/api/auth";
-import { DSH_ACCOUNT_STATUS_KEY } from "@/components/providers/DshAccount";
+import {
+  DSH_ACCOUNT_STATUS_KEY,
+  markDshForceRefresh,
+} from "@/components/providers/DshAccount";
 import {
   WORKBUDDY_QUOTA_KEY,
   markWorkBuddyQuotaForceRefresh,
 } from "@/components/providers/workbuddyQuota";
 import {
   agyAuthStatusQuery,
+  markAgyQuotaForceRefresh,
   markCodebuddyQuotaForceRefresh,
 } from "@/lib/query/subscription";
 
@@ -88,7 +92,9 @@ export function RefreshAllQuotaButton() {
       className="hover:bg-black/5 dark:hover:bg-white/5"
       onClick={() => {
         // CodeBuddy / WorkBuddy 额度后端缓存 5 分钟：全部刷新时让下一次查询跳过缓存
+        markAgyQuotaForceRefresh();
         markCodebuddyQuotaForceRefresh();
+        markDshForceRefresh();
         markWorkBuddyQuotaForceRefresh();
         void Promise.all(
           queryClient

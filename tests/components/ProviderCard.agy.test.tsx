@@ -114,10 +114,27 @@ describe("ProviderCard Antigravity official quota", () => {
     },
   };
 
-  // Web 的官方卡一律显示额度（上游按用量开关隐藏的行为随批次 5a/5b 的卡片改版）
+  // agy 规格 officialSubscription 同上游为 true（D4a）：没配置过用量查询时默认显示额度，
+  // 在「配置用量查询」里关掉后不显示
   it("shows the signed-in quota on the official card", () => {
     renderCard(official);
     expect(screen.getByTestId("subscription-quota")).toHaveTextContent("agy");
+  });
+
+  it("shows the quota by default when usage was never configured", () => {
+    renderCard({ ...official, meta: {} });
+    expect(screen.getByTestId("subscription-quota")).toHaveTextContent("agy");
+  });
+
+  it("hides the quota when the usage query is turned off", () => {
+    renderCard({
+      ...official,
+      meta: {
+        usage_script: { ...official.meta!.usage_script!, enabled: false },
+      },
+    });
+    expect(screen.queryByTestId("subscription-quota")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("agy-account-quota")).not.toBeInTheDocument();
   });
 
   const bound: Provider = {

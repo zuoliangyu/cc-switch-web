@@ -2188,7 +2188,8 @@ mod integration_tests {
         let db = Arc::new(Database::memory().unwrap());
         let state = AppState::new(db.clone());
         assert!(
-            crate::services::ProviderService::import_default_config(&state, AppType::Agy).unwrap()
+            crate::services::provider::ProviderService::import_default_config(&state, AppType::Agy)
+                .unwrap()
         );
         let row = db
             .get_provider_by_id("default", &AppType::Agy)
@@ -2213,7 +2214,7 @@ mod integration_tests {
         );
         // Re-projecting the imported card leaves the file as it was.
         let before = fs::read(gateway_config_path()).unwrap();
-        crate::services::ProviderService::sync_current_to_live(&state).unwrap();
+        crate::services::provider::ProviderService::sync_current_to_live(&state).unwrap();
         assert_eq!(
             read_json(&gateway_config_path()),
             serde_json::from_slice::<Value>(&before).unwrap()

@@ -3199,7 +3199,7 @@ mod stale_system_proxy_refusal {
 #[cfg(unix)]
 mod system_proxy_quit {
     use super::super::RequestForwarder;
-    use super::test_forwarder;
+    use super::timeout_test_forwarder;
     use crate::proxy::error::ProxyError;
     use crate::proxy::http_client::test_support::{self, SystemProxyEnv};
     use crate::proxy::http_client::{self, is_loopback_url};
@@ -3253,7 +3253,7 @@ mod system_proxy_quit {
             env.set(None);
             let generation = http_client::generation();
 
-            let forwarder = test_forwarder(Duration::from_secs(10), Duration::from_secs(10));
+            let forwarder = timeout_test_forwarder(10, 10);
             let response = send(&forwarder, &url, streaming)
                 .await
                 .unwrap_or_else(|error| panic!("streaming={streaming}: {error}"));
@@ -3279,7 +3279,7 @@ mod system_proxy_quit {
         let _env = SystemProxyEnv::enter();
         http_client::apply_proxy(None).expect("apply system proxy");
         let generation = http_client::generation();
-        let forwarder = test_forwarder(Duration::from_secs(10), Duration::from_secs(10));
+        let forwarder = timeout_test_forwarder(10, 10);
 
         // 端口 1 要 root 才能监听，连接一定被拒
         let error = send(&forwarder, "http://0.0.0.0:1/v1/messages", false)
@@ -3303,7 +3303,7 @@ mod system_proxy_quit {
         env.set(Some("http://127.0.0.1:1"));
         http_client::apply_proxy(None).expect("build global client behind the proxy");
         let generation = http_client::generation();
-        let forwarder = test_forwarder(Duration::from_secs(10), Duration::from_secs(10));
+        let forwarder = timeout_test_forwarder(10, 10);
 
         let error = send(&forwarder, &url, false)
             .await
@@ -3324,7 +3324,7 @@ mod system_proxy_quit {
         let url = non_loopback_url(&test_support::spawn_ok_server());
         http_client::apply_proxy(Some("http://127.0.0.1:1")).expect("apply explicit proxy");
         let generation = http_client::generation();
-        let forwarder = test_forwarder(Duration::from_secs(10), Duration::from_secs(10));
+        let forwarder = timeout_test_forwarder(10, 10);
 
         let error = send(&forwarder, &url, false)
             .await

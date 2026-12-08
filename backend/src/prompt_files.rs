@@ -102,7 +102,9 @@ mod tests {
         assert!(validate_prompt_content(&AppType::OpenCode, &"中".repeat(10923)).is_ok());
     }
 
+    // 前后两次读主目录：与改 `CC_SWITCH_TEST_HOME` 的串行用例并发时会读到两个值，所以也串行
     #[test]
+    #[serial_test::serial]
     fn get_base_dir_with_fallback_uses_parent_or_home_fallback() {
         let primary = std::path::Path::new("custom").join("settings.json");
         assert_eq!(

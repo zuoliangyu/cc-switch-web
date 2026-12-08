@@ -25,6 +25,7 @@ pub(crate) mod proxy;
 pub(crate) mod session_usage;
 pub mod session_usage_agy;
 pub mod session_usage_codebuddy;
+pub mod session_usage_codebuddy_ide;
 pub(crate) mod session_usage_codex;
 pub mod session_usage_copilot;
 pub mod session_usage_dsh;

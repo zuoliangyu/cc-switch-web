@@ -1192,12 +1192,17 @@ fn has_provider_column(conn: &Connection) -> Result<bool, AppError> {
 
 fn state_db_paths(codex_dir: &Path, config_text: &str) -> Vec<PathBuf> {
     let mut paths = vec![codex_dir.join(STATE_DB_FILENAME)];
+    // Codex Desktop 没写 sqlite_home 时也会把状态库放在 `<CODEX_HOME>/sqlite/` 下（上游 #4289），
+    // 只认根目录那份时迁不到真正在用的库；显式配置的库放最后（同 codex_state_db_paths）。
+    let sqlite_subdir = codex_dir.join("sqlite").join(STATE_DB_FILENAME);
+    if !paths.contains(&sqlite_subdir) {
+        paths.push(sqlite_subdir);
+    }
     let sqlite_home = sqlite_home_from_config(config_text).or_else(sqlite_home_from_env);
     if let Some(home) = sqlite_home {
         let path = home.join(STATE_DB_FILENAME);
-        if !paths.contains(&path) {
-            paths.push(path);
-        }
+        paths.retain(|existing| existing != &path);
+        paths.push(path);
     }
     // Windows 经 9P 访问 WSL 里的库拿不到字节范围锁，每次打开都会等满忙等超时再失败：
     // 跳过这类库（迁移按零行计、照常写完成标记），见 codex_state_db_is_lockable。
@@ -1579,6 +1584,7 @@ model_provider = "my-private-relay"
             state_db_paths(&codex_dir, ""),
             vec![
                 codex_dir.join(STATE_DB_FILENAME),
+                codex_dir.join("sqlite").join(STATE_DB_FILENAME),
                 env_home.join(STATE_DB_FILENAME),
             ]
         );
@@ -1587,6 +1593,7 @@ model_provider = "my-private-relay"
             state_db_paths(&codex_dir, &config),
             vec![
                 codex_dir.join(STATE_DB_FILENAME),
+                codex_dir.join("sqlite").join(STATE_DB_FILENAME),
                 config_home.join(STATE_DB_FILENAME),
             ]
         );

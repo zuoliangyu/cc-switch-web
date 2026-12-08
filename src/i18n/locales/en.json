@@ -1216,6 +1216,10 @@
     "bucketEarlier": "Earlier",
     "lastPrefix": "Last: {{text}}",
     "archived": "Archived",
+    "archiveStatus": "Archive status",
+    "allArchiveStates": "All statuses",
+    "unarchived": "Unarchived",
+    "noArchiveMatches": "No sessions match this archive status.",
     "rowTimes": "Last active {{last}} · Created {{created}}",
     "resumeIn": "Resume in {{terminal}}",
     "resumeInFor": "Resume {{title}} in {{terminal}}",
@@ -2286,7 +2290,14 @@
       "showMore": "Show more",
       "showLess": "Show less",
       "less": "Less",
-      "more": "More"
+      "more": "More",
+      "rangeHint": "Shift+click to select a range",
+      "dayCount": "{{count}} days",
+      "applyRange": "Apply to filter",
+      "closeDetail": "Close details",
+      "archivedTitle": "Daily rollup only",
+      "archivedBody": "Raw requests older than {{days}} days are rolled up into daily totals, so hourly trends are unavailable. Shift+click another day to inspect multi-day trends.",
+      "cellAriaSingle": "{{date}}: {{tokens}} tokens, {{requests}} requests, {{cost}}"
     },
     "trend": {
       "title": "Usage trend · {{range}}",

@@ -308,12 +308,7 @@ fn sync_file(
             continue;
         }
         let usage = &entry.usage;
-        let amounts = cost_columns(
-            "codebuddy",
-            usage,
-            find_model_pricing(&tx, &entry.model).as_ref(),
-            Decimal::ONE,
-        );
+        let amounts = costs(&tx, &entry.model, usage);
         tx.execute(
             "INSERT OR IGNORE INTO proxy_request_logs (
                 request_id, provider_id, app_type, model, request_model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
@@ -342,6 +337,16 @@ fn sync_file(
     update_sync_state_on_conn(&tx, key, modified, bytes)?;
     tx.commit()?;
     Ok(result)
+}
+
+/// 按 CodeBuddy 口径算五列成本（CLI 与 IDE 插件用量导入共用）。
+pub(crate) fn costs(conn: &rusqlite::Connection, model: &str, usage: &TokenUsage) -> [String; 5] {
+    cost_columns(
+        "codebuddy",
+        usage,
+        find_model_pricing(conn, model).as_ref(),
+        Decimal::ONE,
+    )
 }
 
 #[cfg(test)]

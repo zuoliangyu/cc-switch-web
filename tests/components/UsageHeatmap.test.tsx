@@ -61,15 +61,26 @@ describe("全部时间热力图", () => {
       expect.objectContaining({ appType: "codex" }),
       expect.objectContaining({ enabled: true }),
     );
-    const day = document.querySelector('[aria-label$=": 180"]')!;
-    expect(day).toHaveAttribute("tabindex", "0");
+    // 日格是原生按钮（上游 b00a3efb），键盘可聚焦，聚焦时显示同一张提示卡
+    const todayKey = `${today.getFullYear()}-${today.getMonth() + 1}-${today.getDate()}`;
+    const day = document.querySelector<HTMLElement>(
+      `[data-day-key="${todayKey}"]`,
+    )!;
+    expect(day.tagName).toBe("BUTTON");
+    expect(day).not.toHaveAttribute("tabindex", "-1");
     fireEvent.focus(day);
     expect(screen.getByRole("tooltip")).toHaveTextContent("180");
     fireEvent.blur(day);
     expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    const tokensStyle = day.getAttribute("style");
     rerender(
       <UsageHeatmap metric="requests" appType="codex" refreshIntervalMs={0} />,
     );
-    expect(document.querySelector('[aria-label$=": 3"]')).toBeInTheDocument();
+    const dayByRequests = document.querySelector<HTMLElement>(
+      `[data-day-key="${todayKey}"]`,
+    )!;
+    expect(dayByRequests).toBeInTheDocument();
+    // 只有一天有数据：换指标后它仍是最深一档
+    expect(dayByRequests.getAttribute("style")).toBe(tokensStyle);
   });
 });

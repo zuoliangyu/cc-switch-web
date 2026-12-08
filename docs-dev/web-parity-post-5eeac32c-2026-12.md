@@ -69,7 +69,7 @@
 | D4a | agy ACP 登录 / 额度修正（D4 拆分；另带 D3 交来的 `d1ccdfc4` 前端余项与 agy `officialSubscription`） | 10 | `137f5f7c` `80113bfd` `8213acfd` `d1ccdfc4` `38e762af` `fb94dedd` `f5cf2112` `a09b5418` `12f4b6aa` `62c1fce7` | 4 | 进行中 |
 | D4b | agy Gemini 4 / 思考档位 / 深链 / 系统网关提示（D4 拆分；另带 G2 跳过的 agy 自定义目录） | 8 | `28773ef6` `e002265c` `0c5b3514` `759ceebe` `2bd5e0be` `9c4e1751` `0dab2c55` `06ff9e44` | 4 | 待做 |
 | C2 | 预设 / 模型列表 / 前端状态隔离 / WorkBuddy | 14 | `52b18b9f` `e3fa54d0` `7c67cd13` `386cf9d6` `0db20b46` `73462cbc` `c981ef3a` `d8e69af2` `e10cda45` `9b6a9a0b` `1ca69056` `2bb8fc00` `cf77d52f` `365f7749` | 3 | 已合入（`1beba09fb`）：已迁移 13，`9b6a9a0b` 推迟转 C3；另做协调者追加 3 项（Qoder 生效版本、深链 MCP 开关、OpenCode 缺 npm / options 报错）。执行中用了一次 `git show <hash>:<路径> > 文件` 取上游整份文件（不在允许的机械操作内，已告知用户，派活说明已补禁止） |
-| C3 | C2 推迟的切应用状态隔离与额度缓存失效（前端，约 1000 行，等 G1 合入后做） | 1 | `9b6a9a0b` | 4 之后 | 待做 |
+| C3 | C2 推迟的切应用状态隔离与额度缓存失效（前端，约 1000 行，等 G1 合入后做） | 1 | `9b6a9a0b` | 4 之后 | 已合入（`908f0aadb`，与 D3 的 `useSwitchProviderResult.test.tsx` 冲突两边用例都保留）：已迁移 1 |
 | E1 | Skills / MCP / 同步加密 / 依赖安全 | 9 | `27b0a387` `52ef598b` `103ed399` `5637b12e` `f7e1274d` `021eaa54` `f52aeb1b` `07309687` `07b166d9` | 3 | 已合入（`febf4ea06`）：已迁移 8，`5637b12e`（Skills 页统一布局）推迟转 O |
 | D4 | agy ACP 登录 / 额度修正 / Gemini 4 / 深链（执行时拆成 D4a / D4b，见上） | 18 | `137f5f7c` `80113bfd` `8213acfd` `d1ccdfc4` `38e762af` `fb94dedd` `f5cf2112` `a09b5418` `12f4b6aa` `62c1fce7` `28773ef6` `e002265c` `0c5b3514` `759ceebe` `2bd5e0be` `9c4e1751` `0dab2c55` `06ff9e44` | 4 | 拆分 |
 | G1 | 应用页 / 终端 / WSL / 设置目录 / 插件 | 15 | `67070d27` `7c3d3f81` `54d0faae` `0663c0da` `60a302b6` `7b1c88c2` `ec997c4c` `14507cba` `750a85ab` `d1ef3bf6` `9ec7219d` `2c2249fc` `6e02dfff` `922faa60` `7ada0cc6` | 4 | 已合入（`2a42fc239`）：已迁移 14，`14507cba` 推迟转 G2；`826dcec1` 随 `0663c0da` 改判已迁移 |
@@ -757,3 +757,47 @@
   - 改动的前端文件 `npx prettier --check` 通过；三份语言文件 JSON 解析正常；台账与语言文件无 U+FFFD。
   - 台账 `ledger_check.py`：bad rows: 0。
 - 未做：全量 `cargo test --lib`、全量 vitest、clippy、Docker；`agy_config::integration_tests`（`cfg(unix)`）在 Windows 上编译不到；没有在浏览器里走 agy 进入路由 / 聚合 / 故障转移，没有真实 agy CLI 或桌面版经本地路由的冒烟（尤其 genai `GET /v1beta/models` 经转发器原样转 GET 的真机路径）。
+
+### 2026-12-08 批次 C3（C2 推迟的切应用状态隔离与额度缓存失效，1 项）
+
+- worktree：`E:/zuolan_lib/AI_Hub/cc-switch-web/.claude/worktrees/agent-a0046ac833f3c4875`，分支 `worktree-agent-a0046ac833f3c4875`。分支建在 `5994b4c7f`，开工时 `git merge --ff-only main` 快进到 `904f525aa`（只移动本分支指针，没动 main）。
+
+**处置统计**：已迁移 1（`9b6a9a0b`）。
+
+**做法**
+
+- 查询键核对：额度键（`codex_oauth` / `xai_oauth` / `copilot` / `claude_official` / `codebuddy_oauth` / `agy_oauth` 的 `[..., "quota", id]`、`["agy_oauth","last_quota",id]`、`["subscription","quota",app]`）与默认套餐 `["claude_official","default_plan"]` 与上游一致，`invalidateManagedAuthQuotaCaches` 照上游键表迁入；授权中心状态键用 Web 已有的 `managedAuthStatusQueryKey`。Claude Desktop 状态键 Web 原来分成两个（供应商页 `["claudeDesktopStatus"]`、应用页 `["claude-desktop-status"]`），统一为 `queries.ts` 新增的 `CLAUDE_DESKTOP_STATUS_QUERY_KEY`。
+- `src/lib/query/subscription.ts`：新增 `invalidateClaudeOfficialLoginCaches`（额度后台重查，授权中心与默认套餐等待）、`invalidateManagedAuthQuotaCaches`（额度后台 `resetQueries`，agy 交给 `invalidateAgyLoginCaches` / 全部登出时只重读状态，并清 `last_quota`）；`useQuotaKeepLastGood` 遇到被重置的查询丢掉旧快照。
+- `src/lib/query/accountPlans.ts`：快照区分「无缓存 / 已重置」（清空）与「查失败」（沿用上次）。
+- `src/lib/query/mutations.ts`：新增卡后 Claude 官方 / 绑 Claude 账号的卡重读 Claude 登录缓存、Grok 官方卡（含种子）重读 Grok CLI 登录缓存；保存 Claude 官方卡同样重读；切换 Claude 改用 `invalidateClaudeOfficialLoginCaches`，切换 Claude Desktop 失效统一后的状态键（上游此处原有，Web 之前缺）。
+- `useManagedAuth.ts`：登出（全部账号）、移除（该账号）、设默认（默认号，Claude 加默认套餐；agy 维持原来的登录刷新）重置额度缓存。
+- Web 没有的三个上游文件：`useModeActions.exitToDirect` 的行为放进 `src/hooks/useAppMode.ts` 的 `change` mutation `onSettled`（Claude 切回直连，成败都调用 `invalidateClaudeOfficialLoginCaches`；回直连后改用另一家走 `onSwitch` → 切换 mutation，已覆盖）；`mode/useDesktopConfigMessages` 在 Web 对应 `ProviderList` 里的 Desktop 状态查询（改用统一键）；`EditProviderDialog.test.tsx` 对应 Web 的 `EditProviderDialog.session.test.tsx`。
+- 上游 `App.tsx` 的 `provider-switched` 监听在 Web 是 `src/hooks/useAppServerEvents.ts`，Claude 分支改用新函数；`App.tsx` 加用量脚本弹窗会话计数，弹窗 key 带应用与打开次数；`ProviderList` 卡片 key 带应用。
+- `AddProviderDialog`：新增会话令牌（`appId`、`open`），提交中 / 聚合布局 / 账号登录按令牌隔离，`ProviderForm` 按令牌加 key，冲突提示身份带令牌，提交与统一供应商保存晚到不关新会话，换应用 / 重开时关掉统一供应商的两个弹窗。上游的 `draftEditorBase`（投影底）在 Web 由 `useProviderEditorView` 按身份 + 设置做键，本来就不串；`formReady`（Pi 家族准备好才能提交）Web 没有，不迁。
+- `EditProviderDialog`：聚合布局按令牌隔离；live 配置（openclaw、其余直读 live 的应用）改成按令牌的 `liveState` + `loadedSessionTokenRef`，同一会话只读一次，换卡 / 换应用重读，代理接管状态改走 ref 不触发重读。上游的 `editorView` 部分在 Web 由 `useProviderEditorView` 负责，不迁。
+- `UniversalProviderFormModal`：重开 / 换供应商时复位密钥显示与同步确认状态。
+
+**命令行机械操作**
+
+- `git merge --ff-only main`（起点快进）；PowerShell `New-Item -ItemType Junction` 建 `node_modules` 联接（`cmd //c mklink /J` 这次没建成；联接未提交）。
+- `git show 9b6a9a0b -- <路径> | git apply`：`tests/components/UniversalProviderFormModal.test.tsx`（上游新建，原样可用）、`tests/lib/accountPlans.test.tsx`、`tests/hooks/useSwitchProviderResult.test.tsx`（后者带入后用 Edit 改成 Web 的 runtime 端点、去掉托盘计数）。没有用重定向取文件。
+- `prettier --write`：`EditProviderDialog.tsx`、`useAppMode.ts`、`subscription.ts`、`AddProviderDialog.test.tsx`、`useAppMode.claudeLogin.test.tsx`。其余全部用 Edit / Write。
+
+**与上游的差异**
+
+- 没有托盘：切换用例不数 `update_tray_menu`。
+- `useModeActions` 不存在：Claude 回直连的重读挂在 `useAppMode.change`（Web 进出模式统一走后端 `set_app_mode`），只在 `mode === "direct"` 时触发；用例改写为 `tests/hooks/useAppMode.claudeLogin.test.tsx`（回直连成功 / 失败都重读且不等卡住的额度、Codex 回直连与 Claude 进路由不动）。
+- `accountPlans` 保留对 `null` 数据的保护（上游去掉了 `!data` 判断，`null` 时会读空对象属性）。
+- 新增用例另补：切换 Claude Desktop 失效统一状态键、Edit 换卡重读 live、Edit 代理接管变化不重读 live、Edit 换卡不残留聚合布局。
+- agy 额度缓存：只新增 `invalidateManagedAuthQuotaCaches` 的 agy 分支（调用现有 `invalidateAgyLoginCaches` / `agyAuthStatusQuery`，重置 `["subscription","quota","agy"]` 与 `agy_oauth` 的 `quota` / `last_quota`），没有改动 `invalidateAgyLoginCaches`、`invalidateAgyQuotaCaches`、`syncAgyLoginOnWindowFocus`、`useAgyAccountQuota`（上游之后 `05d9386c` / `d1ccdfc4` 对这些的改动归 D3 / D4）。
+
+**验证（快检查）**
+
+- `pnpm typecheck` 通过。
+- `npx vitest run`：本批新增 / 改动的 8 个文件（useAppMode.claudeLogin、useSwitchProviderResult、useManagedAuth、accountPlans、quotaManualOnly、UniversalProviderFormModal、AddProviderDialog、EditProviderDialog.session）89 条全过；直接相关的 20 个文件（AgyAccountQuota、AppsPage、AuthCenterGroups、AuthCenterPanel、EditProviderDialog.codexAuth、ProviderList、SwitchModePanel ×3、UsageScriptModal、useAddProviderMutation、useAppServerEvents、useClaudeAccountQuota、useProviderActions、useUpdateProviderMutation、useAppModeQueryKey、App 集成、providersQueryFreshness、ProviderCard.claudeAccount、ProviderCard.configureUsage）258 条全过。
+- 改动的 22 个前端文件 `prettier --check` 通过；台账 `ledger_check.py`：`bad rows: 0`；含中文的改动文件无 U+FFFD。
+- 没动后端，未跑 cargo。
+
+**未做的检查**
+
+- 全量 `vitest run`（按约定由协调者在 main 上跑）。

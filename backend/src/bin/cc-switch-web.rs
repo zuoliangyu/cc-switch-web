@@ -10,12 +10,16 @@ fn print_usage() {
         "      --port-scan-count <N>   Number of ports to try starting from the preferred port"
     );
     println!("  -h, --help                  Show this help message");
+    #[cfg(any(windows, target_os = "macos"))]
+    println!("      --no-tray               Run without the system tray icon");
     println!();
     println!("Environment variables:");
     println!("  CC_SWITCH_WEB_HOST");
     println!("  CC_SWITCH_WEB_PORT");
     println!("  CC_SWITCH_WEB_PORT_SCAN_COUNT");
     println!("  CC_SWITCH_WEB_ACCESS_KEY    Optional Web API access key (minimum 16 characters)");
+    #[cfg(any(windows, target_os = "macos"))]
+    println!("  CC_SWITCH_WEB_TRAY          Set to 0 to run without the system tray icon");
 }
 
 fn parse_u16_arg(flag: &str, value: &str) -> Result<u16, String> {
@@ -58,8 +62,15 @@ fn apply_long_option(options: &mut WebServerOptions, arg: &str) -> Result<(), St
     }
 }
 
-fn parse_options() -> Result<Option<WebServerOptions>, String> {
+struct CliOptions {
+    server: WebServerOptions,
+    /// `--no-tray`：不显示托盘图标（只对 Windows / macOS 有意义）
+    no_tray: bool,
+}
+
+fn parse_options() -> Result<Option<CliOptions>, String> {
     let mut options = WebServerOptions::from_env();
+    let mut no_tray = false;
     let mut args = std::env::args().skip(1);
 
     while let Some(arg) = args.next() {
@@ -68,6 +79,7 @@ fn parse_options() -> Result<Option<WebServerOptions>, String> {
                 print_usage();
                 return Ok(None);
             }
+            "--no-tray" => no_tray = true,
             "--host" => {
                 let value = args
                     .next()
@@ -97,18 +109,71 @@ fn parse_options() -> Result<Option<WebServerOptions>, String> {
         }
     }
 
-    Ok(Some(options))
+    Ok(Some(CliOptions {
+        server: options,
+        no_tray,
+    }))
 }
 
-#[tokio::main]
-async fn main() {
-    let env = env_logger::Env::default().default_filter_or("info");
-    let _ = env_logger::Builder::from_env(env)
-        .format_timestamp_millis()
-        .try_init();
+/// 托盘默认开；`--no-tray` 或 `CC_SWITCH_WEB_TRAY=0`（也认 false / off / no）关闭。
+/// Linux 与 Docker 构建里没有托盘代码，恒为关。
+fn tray_enabled(cli: &CliOptions) -> bool {
+    if !cfg!(any(windows, target_os = "macos")) || cli.no_tray {
+        return false;
+    }
+    !matches!(
+        std::env::var("CC_SWITCH_WEB_TRAY")
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase()
+            .as_str(),
+        "0" | "false" | "off" | "no"
+    )
+}
 
-    let options = match parse_options() {
-        Ok(Some(options)) => options,
+/// Windows 双击启动时，系统给本进程单独开了一个控制台窗口：有托盘时把它释放掉，只留托盘图标。
+/// 从已有的终端里启动（控制台还挂着终端自己的进程）时保留，命令行里照样看日志。
+/// 返回是否释放了控制台（释放了就把日志改写到文件）。
+#[cfg(windows)]
+fn release_owned_console() -> bool {
+    use windows_sys::Win32::System::Console::{FreeConsole, GetConsoleProcessList};
+    let mut pids = [0u32; 2];
+    // SAFETY: 缓冲区长度与传入的个数一致；返回值是挂在本控制台上的进程数
+    let attached = unsafe { GetConsoleProcessList(pids.as_mut_ptr(), pids.len() as u32) };
+    // SAFETY: 释放本进程自己的控制台，之后标准输出写入会被 Rust 运行时当作成功丢弃
+    attached == 1 && unsafe { FreeConsole() } != 0
+}
+
+/// 控制台被释放后的日志文件：数据目录下的 `logs/cc-switch-web.log`，超过 5 MB 时把旧的改名为 `.old`。
+#[cfg(windows)]
+fn open_log_file() -> Option<std::fs::File> {
+    const MAX_LOG_BYTES: u64 = 5 * 1024 * 1024;
+    let dir = cc_switch_lib::app_data_dir().join("logs");
+    std::fs::create_dir_all(&dir).ok()?;
+    let path = dir.join("cc-switch-web.log");
+    if std::fs::metadata(&path).is_ok_and(|meta| meta.len() > MAX_LOG_BYTES) {
+        let _ = std::fs::rename(&path, dir.join("cc-switch-web.log.old"));
+    }
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .ok()
+}
+
+fn init_logger(log_file: Option<std::fs::File>) {
+    let env = env_logger::Env::default().default_filter_or("info");
+    let mut builder = env_logger::Builder::from_env(env);
+    builder.format_timestamp_millis();
+    if let Some(file) = log_file {
+        builder.target(env_logger::Target::Pipe(Box::new(file)));
+    }
+    let _ = builder.try_init();
+}
+
+fn main() {
+    let cli = match parse_options() {
+        Ok(Some(cli)) => cli,
         Ok(None) => return,
         Err(error) => {
             eprintln!("{error}");
@@ -116,8 +181,34 @@ async fn main() {
             std::process::exit(1);
         }
     };
+    let tray = tray_enabled(&cli);
 
-    if let Err(error) = cc_switch_lib::run_web_server_with_options(options).await {
+    #[cfg(windows)]
+    let log_file = if tray && release_owned_console() {
+        open_log_file()
+    } else {
+        None
+    };
+    #[cfg(not(windows))]
+    let log_file = None;
+    init_logger(log_file);
+
+    #[cfg(any(windows, target_os = "macos"))]
+    if tray {
+        cc_switch_lib::tray::run(cli.server);
+    }
+
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("tokio runtime init failed: {error}");
+            std::process::exit(1);
+        }
+    };
+    if let Err(error) = runtime.block_on(cc_switch_lib::run_web_server_with_options(cli.server)) {
         eprintln!("{error}");
         std::process::exit(1);
     }

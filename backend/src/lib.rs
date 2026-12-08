@@ -64,7 +64,19 @@ mod workbuddy_config;
 mod zcode_config;
 
 pub(crate) use commands::*;
-pub use web_server::{run_web_server, run_web_server_with_options, WebServerOptions};
+pub use web_server::{
+    local_browser_url, request_shutdown, run_web_server, run_web_server_with_options,
+    WebServerOptions,
+};
+
+/// 系统托盘（只在 Windows / macOS 编译）。
+#[cfg(any(windows, target_os = "macos"))]
+pub mod tray;
+
+/// 数据目录（`settings.json`、数据库等所在位置）；托盘模式下 Windows 的日志文件也放这里。
+pub fn app_data_dir() -> std::path::PathBuf {
+    config::get_app_config_dir()
+}
 
 /// Exact-value redaction for user-visible error text. A short known credential
 /// must still be hidden, so every non-empty known value is replaced.

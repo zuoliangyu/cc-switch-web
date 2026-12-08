@@ -5631,7 +5631,35 @@ pub async fn run_web_server() -> Result<(), String> {
     run_web_server_with_options(WebServerOptions::from_env()).await
 }
 
+/// 服务实际监听的地址（端口可能因占用顺延）；绑定成功后写入，托盘「在浏览器中打开」用它。
+static LISTEN_ADDR: std::sync::OnceLock<SocketAddr> = std::sync::OnceLock::new();
+
+/// 托盘「退出」等进程内的关闭请求：与 Ctrl+C / SIGTERM 走同一条优雅关闭路径。
+/// 用 `notify_one` 留一个许可，请求早于服务开始等待时也不会丢。
+fn shutdown_request() -> &'static tokio::sync::Notify {
+    static NOTIFY: std::sync::OnceLock<tokio::sync::Notify> = std::sync::OnceLock::new();
+    NOTIFY.get_or_init(tokio::sync::Notify::new)
+}
+
+/// 请求优雅关闭服务（撤回客户端、停代理、收尾后 `run_web_server_with_options` 返回）。
+pub fn request_shutdown() {
+    shutdown_request().notify_one();
+}
+
+/// 给本机浏览器打开的地址：监听在通配地址（`0.0.0.0` / `::`）时用回环地址。还没绑定好时为 `None`。
+pub fn local_browser_url() -> Option<String> {
+    let addr = LISTEN_ADDR.get()?;
+    let ip = match addr.ip() {
+        ip if ip.is_unspecified() && ip.is_ipv4() => "127.0.0.1".to_string(),
+        ip if ip.is_unspecified() => "[::1]".to_string(),
+        std::net::IpAddr::V6(ip) => format!("[{ip}]"),
+        std::net::IpAddr::V4(ip) => ip.to_string(),
+    };
+    Some(format!("http://{ip}:{}/", addr.port()))
+}
+
 async fn shutdown_signal() {
+    let requested = shutdown_request().notified();
     let ctrl_c = async {
         if let Err(error) = tokio::signal::ctrl_c().await {
             log::error!("监听 Ctrl+C 失败: {error}");
@@ -5652,7 +5680,7 @@ async fn shutdown_signal() {
     };
     #[cfg(not(unix))]
     let terminate = std::future::pending::<()>();
-    tokio::select! { _ = ctrl_c => {}, _ = terminate => {} }
+    tokio::select! { _ = ctrl_c => {}, _ = terminate => {}, _ = requested => {} }
 }
 
 /// 本进程打开文件描述符的软上限目标。macOS 的 `setrlimit` 不接受超过 `OPEN_MAX`（10240）的值。
@@ -6578,6 +6606,7 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
     }
 
     let (listener, bind_addr) = bind_listener(&bind_options).await?;
+    let _ = LISTEN_ADDR.set(bind_addr);
     if bind_addr.port() != bind_options.preferred_port {
         println!(
             "preferred cc-switch web port {} unavailable, switched to {}",

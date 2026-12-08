@@ -86,7 +86,18 @@ semver = "1.0"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.52"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Security_Credentials", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Security_Credentials", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_IO", "Win32_System_Threading"] }
+
+# 系统托盘：只给 Windows / macOS 发布包里的后端程序做（Linux 包与 Docker 不带，见 docs-dev/web-tray-design-2026-12.md）
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+tray-icon = "0.28"
+tao = "0.38"
+open = "5.4"
+png = "0.18"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# 托盘图标建好后唤醒主线程 RunLoop，菜单栏图标才会显示（tray-icon 的 tao 示例同款）
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFRunLoop"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # 切 Antigravity 账号：读写 D-Bus Secret Service 里 agy 的登录（没有会话总线的容器里不启用）

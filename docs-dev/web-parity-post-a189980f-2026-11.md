@@ -391,7 +391,7 @@
 | `ea1ab809` | v4.0.10 | docs(deeplink): show site owners how to wire the import button | — | 上游用户手册/指南/贡献说明；Web 文档树独立维护 | 不适用 |
 | `502d681b` | v4.0.10 | docs: point the deep link generator to ccswitch.io and link the site owner guide | — | 上游用户手册/指南/贡献说明；Web 文档树独立维护 | 不适用 |
 | `1a8c1ea3` | v4.0.10 | feat(i18n): lead the connection mode help with each mode's strengths | 5a 供应商与全局 UI | 5a4b：模式说明（直连 / 路由 / 聚合）改为先讲各自优点，聚合沿用 Web 原有的成员操作说明 | 已迁移 |
-| `a0dd3b39` | v4.0.10 | feat(usage): show first-token time in stats and estimate it without routing | 5b 用量/额度 UI | 5b2b：统计表与请求日志、详情加首字时间（路由精确值优先，会话日志推算值带 ≈）；详情「性能」分节显示首字、耗时、速度及不计算的原因；框架 1（2026-11-10）补上 pricing_model 列后详情按上游单列「计价模型」 | 已迁移 |
+| `a0dd3b39` | v4.0.10 | feat(usage): show first-token time in stats and estimate it without routing | 5b 用量/额度 UI | 5b2b：统计表与请求日志、详情加首字时间（路由精确值优先，会话日志推算值带 ≈）；详情「性能」分节显示首字、耗时、速度及不计算的原因；框架 1（2026-11-10）补上 pricing_model 列后详情按上游单列「计价模型」；补记（2026-12-08，第五轮 BF）：Claude 会话导入的首字估算当时漏迁，随上游 `cd3ed037` 补齐，见 [第五轮台账](web-parity-post-5eeac32c-2026-12.md) | 已迁移 |
 | `3d5f8471` | v4.0.10 | docs(deeplink): note that New API and Sub2API ship an import button | — | 上游用户手册/指南/贡献说明；Web 文档树独立维护 | 不适用 |
 | `9d4aff88` | v4.0.10 | fix(codex): move sessions from the retired cc-switch-official bucket back to openai | 5a 供应商与全局 UI | 5a4a：启动时把记在 cc-switch-official 桶下的会话（state DB 与 rollout 的 session_meta，含压缩 rollout）迁回 openai，排在统一迁移之前；config.toml 或 profile 仍选着它、state DB 锁不住时跳过且不写标记；按 Codex 目录记完成标记；备份放会话分组迁移备份目录，提示文案去掉「第三方」 | 已迁移 |
 | `0962337b` | v4.0.10 | docs(deeplink): add English and Japanese site owner guides | — | 上游用户手册/指南/贡献说明；Web 文档树独立维护 | 不适用 |

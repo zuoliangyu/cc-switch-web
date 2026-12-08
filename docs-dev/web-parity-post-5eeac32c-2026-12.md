@@ -63,8 +63,8 @@
 | D1b | agy 终端登录一组（D1 推迟，Web 对应在 `commands/misc.rs`，结构与上游 `terminal_launch.rs` 不同） | 6 | `700ff619` `cd18ab35` `9d6692b1` `3261fecd` `64c9fb44` `30f54adc` | 1–2 之间（D2 之前） | 已合入（`7b93dabef`）：6 项全部已迁移 |
 | A1 | 代理 / 协议转换 | 17 | `50473613` `0afb1f26` `6e53984c` `afdaf61e` `36ccf3a2` `91b0e34b` `45ed2818` `96baeb6e` `33c4b65e` `fa00460c` `4fb54085` `51944049` `39f1059d` `193fd501` `f2ad41d9` `76df83e3` `4b7dd4a6` | 1 | 已合入（`7f91a7030`）：已迁移 16、部分迁移 1（`91b0e34b` 余项交 D3） |
 | D2 | agy Enterprise Gateway 切换与表单 | 13 | `37ddb153` `28a4dfc4` `292e9481` `402d8ec3` `64f98719` `840b3b25` `73b12d52` `e45576b8` `8a5c5886` `9802d7c0` `beed6dbd` `82fc176f` `38c96047` | 2 | 待做 |
-| C1 | Codex / OpenCode / OMO / DSH / Claude 配置写入 | 17 | `e8bfa2ab` `166d6e81` `2ef23b3f` `efe1dd2a` `4c3aab4c` `31654e79` `ac987877` `f1e7762d` `0de95ced` `84dd0638` `3002f088` `9d2914ee` `09850601` `cd42262a` `c22aea21` `029e6f0e` `d236c5a2` | 2 | 待做 |
-| BF | 用量 / 价格 / 会话（含 CodeBuddy IDE 用量） | 12 | `f625bd49` `cd3ed037` `b00a3efb` `007e9f03` `f19c65c9` `3cb4f67e` `874110d9` `2ac55f7b` `4fb27701` `1de9b4ad` `8fb0f4bc` `9bdb7973` | 2 | 待做 |
+| C1 | Codex / OpenCode / OMO / DSH / Claude 配置写入 | 17 | `e8bfa2ab` `166d6e81` `2ef23b3f` `efe1dd2a` `4c3aab4c` `31654e79` `ac987877` `f1e7762d` `0de95ced` `84dd0638` `3002f088` `9d2914ee` `09850601` `cd42262a` `c22aea21` `029e6f0e` `d236c5a2` | 2 | 已合入（`36871aaa7`）：已迁移 16、部分迁移 1（`31654e79`） |
+| BF | 用量 / 价格 / 会话（含 CodeBuddy IDE 用量） | 12 | `f625bd49` `cd3ed037` `b00a3efb` `007e9f03` `f19c65c9` `3cb4f67e` `874110d9` `2ac55f7b` `4fb27701` `1de9b4ad` `8fb0f4bc` `9bdb7973` | 2 | 已合入（`4802937ba`）：12 项全部已迁移（另补上一轮漏迁的 Claude 首字估算） |
 | D3 | agy 路由 / 聚合 / 思考档位（Schema 接 Q 之后） | 14 | `620a5488` `b75884af` `80bbfbc0` `f4ac2da7` `75dcec66` `283c92a3` `7062fb70` `6bdcfd5b` `237ffb74` `d068b654` `9de1dccc` `05d9386c` `867a7f7c` `f40122a2` | 3 | 待做 |
 | C2 | 预设 / 模型列表 / 前端状态隔离 / WorkBuddy | 14 | `52b18b9f` `e3fa54d0` `7c67cd13` `386cf9d6` `0db20b46` `73462cbc` `c981ef3a` `d8e69af2` `e10cda45` `9b6a9a0b` `1ca69056` `2bb8fc00` `cf77d52f` `365f7749` | 3 | 待做 |
 | E1 | Skills / MCP / 同步加密 / 依赖安全 | 9 | `27b0a387` `52ef598b` `103ed399` `5637b12e` `f7e1274d` `021eaa54` `f52aeb1b` `07309687` `07b166d9` | 3 | 待做 |
@@ -441,3 +441,91 @@
   - 前端：`pnpm typecheck` 通过；`npx vitest run` AgyOAuthSection / useManagedAuth / AuthCenterPanel / CodebuddyAccountSection / ProviderList.agySwitch 5 个文件 72 通过；改动的 14 个前端文件 `npx prettier --check` 通过。
   - 台账 `ledger_check.py`：bad rows: 0；改过的中日文文件无 U+FFFD 替换字符。
 - 未做：全量 `cargo test --lib`、全量 vitest、Docker；macOS / Linux 专属分支（`launch_terminal_running_with_exit_file`、`write_shell_launcher_script`、两条 `cfg(unix)` 用例、agy_config 的 Unix 集成用例）在 Windows 上编译不到，留待本轮最后的 Linux 检查；真机 Windows 终端 / 命名管道只跑了用例里的 `cmd /C start /B /WAIT` 模拟，没有开真实终端窗口走一遍加号。
+
+### 2026-12-08 批次 BF（用量 / 价格 / 会话，含 CodeBuddy IDE 用量，12 项）
+
+- worktree：`E:/zuolan_lib/AI_Hub/cc-switch-web/.claude/worktrees/agent-a9aa5d6035aeb29b8`，分支 `worktree-agent-a9aa5d6035aeb29b8`。分支原在 `5994b4c7f`，开工时 `git merge --ff-only main` 快进到 `68d06cb87`（只移动本分支指针，未动 main）。
+
+**处置统计**：已迁移 12（`f625bd49` `cd3ed037` `b00a3efb` `007e9f03` `f19c65c9` `3cb4f67e` `874110d9` `2ac55f7b` `4fb27701` `1de9b4ad` `8fb0f4bc` `9bdb7973`），推迟 0。
+
+**做法**
+
+- 先看终态：`git log 5eeac32c..b0950d3d -- <各上游路径>`，本批涉及的文件在本批提交之后只有 G1（`0663c0da`）、D3（`80bbfbc0`）与 Q 再动过，本批各项直接按提交迁即终态。
+- 干净套上（`git apply -p3 --directory=backend/src`）：`3cb4f67e`、`9bdb7973`、`874110d9`、`007e9f03`、`f19c65c9`；前端 `4fb27701`（`git apply`）。
+- `f19c65c9` 价格：照上游 seed + repair 双写。种子改回挂牌价、加 glm-5.4（已有库靠启动时 `INSERT OR IGNORE` 补行）；已有行靠 `repair_current_model_pricing` 的修复表（只改仍等于旧价的行，用户改过的不动）——删掉原「gpt-5.6-sol 挂牌 → 促销」条目换成反向条目（否则每次启动来回改），加 gemini-4-argon / carbon 恢复挂牌、gemini-2.5-pro 跟随 3.8 Flash 的条目。没有 Schema 变更。
+- `cd3ed037`：`--3way` 后手工解两处冲突。Web 的 Claude 会话导入一直没有首字估算（`a0dd3b39` 在上一轮只迁了 Codex 半边，Web 用例里还注明「首字断言不迁」），上游新用例要断言首字，所以把 Claude 半边按上游补齐：`MessageTiming.first_output_ms`、`thinking_block_start_ms`、`StoredSessionRow.first_token_ms`、补全已入库行时补首字、插入写 `first_token_ms`，`upsert_session_log_entry_on_conn` / `refresh_session_log_entry_on_conn` 改收 `Option<EstimatedTiming>`；恢复上游 `test_latency_starts_at_the_request_that_produced_the_reply` 的思考块与首字断言，补 `a0dd3b39` 的两条 Claude 首字用例与 `thinking_block` / `first_token_of` 辅助函数。Web 自有部分（后台扫描线程、`LAST_SCAN_FINISHED`、扫描清单顺序、`crate::events`）未动。
+- `8fb0f4bc`：`codex_state_db.rs` 三方合并干净；`codex_history_migration.rs` 三方合并把用例错位拼接，`git checkout --ours` 退回后手工改 Web 自己的 `state_db_paths`（上游历史迁移直接调 `codex_state_db_paths`，Web 是独立函数）：加 `<CODEX_HOME>/sqlite/state_5.sqlite`，显式 `sqlite_home` 挪到最后，用例期望同步。
+- `2ac55f7b`：`git apply --include` 带入新文件 `session_usage_codebuddy_ide.rs`（未改）；`services/mod.rs` 登记、扫描清单加「CodeBuddy IDE」；Web 的 CodeBuddy CLI 导入原本内联 `cost_columns`，补一个 `pub(crate) fn costs`（内部仍走 `cost_columns`）给两边共用。
+- `f625bd49`：补丁上下文含 KRW（Web 随 `5a3d7f92` 韩语判不适用，没有 KRW），手工加 THB（后端 `TARGET_CURRENCIES` 5 → 6、前端币种 / 预置汇率 33.5 / 符号 `฿`、两处用例）；Web 的 `tests/config/backendConstants.json` 没有币种清单。
+- `1de9b4ad`：`--3way`（只取 zh / en / ja）后两处冲突都保留 Web 原样（筛选行换行注释、搜索框 `min-w-[12rem]`）；其余与上游一致。
+- `b00a3efb`：`--3way`（组件与用例）+ 直接套 zh / en / ja 文案；冲突处取上游新结构（日格改按钮、Shift 区间选择、行内抽屉、`UsageTrendChart embedded`），上游 v7 主题类名全部换成 Web 的（`text-fg-*` → `text-foreground` / `text-muted-foreground(/70)`，`text-body` / `text-caption` / `text-badge` → `text-sm` / `text-xs` / `text-[11px] font-medium`，`bg-subtle` → `bg-muted`，`border-action` / `text-action-text` → `border-primary` / `text-primary`，`rounded-control` → `rounded-md`，按钮 `neutral` / `quiet` → `outline` / `ghost`）；日格保留 Web 原有的聚焦环。
+
+**命令行机械操作**
+
+- `git merge --ff-only main`（起点快进）。
+- `git format-patch -1 <hash> -o %TEMP%/ccparity5/bf/<短哈希>` 导出 12 个补丁。
+- `git apply -p3 --directory=backend/src`：`3cb4f67e`、`9bdb7973`、`874110d9`、`007e9f03`、`f19c65c9`；`--3way`：`cd3ed037`、`8fb0f4bc`；`--include=backend/src/services/session_usage_codebuddy_ide.rs`：`2ac55f7b` 新文件。
+- 前端：`git apply`（`4fb27701`）；`git apply --3way --exclude=<de/ko/ru/tr/zh-TW>`（`1de9b4ad`）；`git apply --3way --include='src/components/*' --include='tests/*'` + `git apply --include=<zh/en/ja>`（`b00a3efb`）。
+- 解冲突后 `git add <文件>` + `git reset -q` 清合并状态；`git checkout --ours backend/src/codex_history_migration.rs`（退回错位的三方合并）。
+- `npx prettier --write src/components/usage/UsageHeatmap.tsx tests/components/UsageHeatmap.test.tsx`。
+- 建 `node_modules` 联接（`mklink /J`，未提交）。
+- 其余改动全部用 Edit / Write。
+
+**与上游的差异**
+
+- 币种没有 KRW（韩语判不适用时一并没迁）。
+- 热力图：主题类名按 Web 主题改写；聚焦环保留。会话页搜索框保底宽度保留 Web 的 12rem。
+- CodeBuddy：`costs` 包 Web 的 `cost_columns`；IDE 插件数据目录按服务端机器的系统取，Docker / Linux 下是 `~/.local/share/CodeBuddyExtension/Data`（容器里通常没有，扫描为空）。
+- `codex_history_migration` 仍用 Web 自己的路径函数，行为与上游 `codex_state_db_paths` 一致（另保留 Web 的 WSL 不可锁库过滤）。
+- 额外补了 `a0dd3b39` 的 Claude 首字估算（旧缺口），见上。
+
+**验证（快检查）**
+
+- 后端（`-j 4`，PATH 去掉 `~/.bun/bin` 与 `Programs/OpenAI/Codex/bin`）：`cargo check --locked --lib --tests`、`cargo check --locked --bin cc-switch-web` 0 警告。`cargo test --locked --lib -- services::session_usage database:: services::usage_stats services::exchange_rates codex_state_db codex_history_migration session_manager::providers::claude`：首跑 597 通过 / 1 失败（Web 自有用例 `database::tests::schema_model_pricing_contains_current_models` 仍期望 gpt-5.6-sol 促销价，按 `f19c65c9` 改回挂牌价），重跑 598 通过 / 0 失败 / 7 忽略（原有 ignore）；`-- session_manager frontend_parity settings:: proxy::usage` 391 通过 / 0 失败 / 4 忽略。改动与新增的 16 个 Rust 文件 `rustfmt --check --edition 2021` 干净。
+- 前端：`pnpm typecheck` 通过。`npx vitest run --exclude '.claude/**'`：UsageHeatmap.selection / UsageHeatmap / UsageHeatmap.monthLabels / UsageDashboard / SessionManagerPage / SessionReader / UsageDisplaySection / usageFormat / useMoneyFormat / useAutoExchangeRates 10 个文件首跑 165 通过 / 1 失败（Web 自有 `UsageHeatmap.test.tsx` 按旧读屏文案 `日期: 数值` 与 `tabindex=0` 找日格；日格改成上游的原生按钮后改为按 `data-day-key` 找，断言是按钮、聚焦出提示卡、换指标后仍在），修后该文件 2 / 2 通过；UsageTrendChart.render / UsageTrendChart / i18n 3 个文件 23 通过。16 个改动的前端文件 `prettier --check` 通过（`UsageHeatmap.test.tsx` 也用 `prettier --write` 格式化过）；`ProviderForm.presetRows.golden` 快照未变化。含中文的改动文件无 U+FFFD。
+- 台账 `ledger_check.py`：`bad rows: 0`。
+
+**未做的检查**：全量 `cargo test --lib` / 全量 vitest；Linux / macOS 分支未编译；没有在浏览器里点热力图区间选择、会话页归档筛选；没有真实 CodeBuddy IDE 插件数据冒烟；Docker 未跑。
+
+### 2026-12-08 批次 C1（Codex / OpenCode / OMO / DSH / Claude 配置写入，17 项）
+
+- worktree：`E:/zuolan_lib/AI_Hub/cc-switch-web/.claude/worktrees/agent-ac472a80fffb8d8f6`，分支 `worktree-agent-ac472a80fffb8d8f6`。分支建在 `5994b4c7f`，开工时 `git merge --ff-only main` 快进到 `2fae1dda3`（只移动本分支指针，未动 main）。
+
+**处置统计**：已迁移 16（`e8bfa2ab` `166d6e81` `2ef23b3f` `efe1dd2a` `4c3aab4c` `ac987877` `f1e7762d` `0de95ced` `84dd0638` `3002f088` `9d2914ee` `09850601` `cd42262a` `c22aea21` `029e6f0e` `d236c5a2`），部分迁移 1（`31654e79`）。
+
+**做法**
+
+- 干净套用：`c22aea21`（DSH 读入去 BOM）、`029e6f0e`（JSONC 删成员不留空白行）、`efe1dd2a`（托管 ChatGPT 账号不再因 `tokens` 里的簿记键被拒），都带上游用例。
+- `ac987877`：`codex_config.rs` 干净，`codex_config/tests.rs` 一处插入位置冲突用 Edit 解。
+- `f1e7762d`：名单加 `gemini`，黑名单用例补两条；Web `proxy/forwarder/tests.rs` 没有上游 `codex_stack` 用例模块，那一行改动不适用，代理文件 `git checkout --ours` 还原，未改。
+- `4c3aab4c`：`codex_direct.rs` 的 `row_facts` 只收真指向第三方上游的行的 Key。**改过的代理文件（只动可见性，供 A1 合并时留意）**：`backend/src/proxy/providers/codex.rs`（`has_explicit_codex_third_party_upstream` 改 `pub(crate)`）、`backend/src/proxy/providers/mod.rs`（加一行 `pub(crate) use codex::has_explicit_codex_third_party_upstream;`）。上游 3 个集成用例改写进 `services/provider/codex_runtime_tests.rs`（`import_default_config` 导入 default 行、旧版 `openai_base_url` 残留）。
+- `31654e79`（部分）：Web 取 `codex debug models --bundled` 的流程与上游不同（先跑工具定位到的 `codex`，再试桌面版自带 CLI），按行为改写：`usable_version` / `compare_versions` 改 `pub(crate)`（补丁干净套上）；桌面版候选先取 MSIX 包（注册表 `PackageRootFolder`）里的 CLI、按包版本号排序；Windows 候选去重不分大小写；`load_codex_bundled_models` 改为候选枚举 `CodexCliCandidate { Detected, Program }`，多个候选时先探 `--version`、按版本从高到低试、最新的失败退回次新；原生 Responses 下 `gpt-` 行没匹配官方条目时记警告。PATH `.cmd` 识别不迁（Web 工具定位用 `where` + PATHEXT，已识别 `.cmd`、跳过应用执行别名目录）。迁 3 条用例（MSIX 排序、版本解析、按版本选候选），PATH `.cmd` 用例不迁。
+- OMO 三项（`3002f088` `9d2914ee` `09850601`）按终态一起手工迁：删除路径合并成变体分支、先删 live 再删记录，失败写回；`OmoService::disable_current` / `restore_config_after_db_failure`，`commands/omo.rs` 改调；`remove_from_live_config` 先删 live 再清指针；DAO `get_current_omo_provider_id`；`switch_normal` 合并成 `(enable, disable)` 变体对，写配置失败还原两类指针。3 条用例改写进 `opencode_tests.rs`（Web Fixture，坏 opencode.json 触发失败）。
+- `cd42262a`：手工加 `update_opencode` / `rollback_failed_update_row` / `provider_row_unchanged`（写 live 用 Web 的 `write_live_with_common_config`），在 `update` 的 additive 分支给 OpenCode 走它；用例 `git apply` 干净带入，`opencode_failed_update_keeps_previous_provider` 改写：Web 写 live 时对缺 `npm` / `options` 的配置只记日志不报错（上游报错，Web 未跟），改用坏 opencode.json 触发失败。
+- Fast / Lite 三项（`e8bfa2ab` `166d6e81` `2ef23b3f`）按终态一起迁：合并补丁 `git apply --3way` 冲突过碎，冲突文件 `git checkout --ours` 回 Web 版后用 Edit 补。后端 `CodexCatalogModelSpec.fast/lite`、`apply_codex_per_model_tiers`、`codex_fast_tiers_for`、目录顶层 `cc_switch_official_speed_tiers`、反向还原 `cc_switch_fast/lite`、聚合第三方行同样生效；上游测试改写进新文件 `codex_config/official_mirror_tests/per_model_tiers.rs`（Web 这组用例在 `official_mirror_tests` 下），已有 3 处 `assert_eq!(regenerated, catalog)` 改为比 `models` + 标记。前端：行内 Fast / Lite 下拉（原生 Responses、非 Copilot），删卡级开关（props、hook 状态、保存、三语 `officialSpeedTiers*`），`migrateLegacyOfficialSpeedTiers` 打开旧卡时转成 GPT 行 `fast: true`，`mapCodexCatalogModelForForm` 改导出供用例用；Web 原有两组开关用例换成逐行下拉用例。
+- `0de95ced`：`CodexFormFields.tsx` 思考支持开着时加「思考开关字段」下拉，三语三个键，新写持状态的 harness 用例 2 条。
+- `84dd0638`：`git apply --3way` 后解冲突（不加 `updateTrayMenu`），用例并入。
+- `d236c5a2`：三语两个键用 Edit 改（补丁上下文对不上）；手册部分不适用。
+
+**命令行机械操作**
+
+- `git merge --ff-only main`；`git format-patch -1` / `git diff e8bfa2ab^ 2ef23b3f` 导出上游补丁到 Temp。
+- `git apply -p3 --directory=backend/src`（`c22aea21` `029e6f0e` `efe1dd2a`、`cd42262a` 的 `opencode_tests.rs`）；`--3way`（`ac987877`、`f1e7762d`、`31654e79`、`84dd0638`、Fast/Lite 前端合并补丁）；`--reject` 试套 Fast/Lite 后端用例全被拒，`.rej` 已删；冲突文件按需 `git checkout --ours` 后 Edit。
+- `rustfmt --edition 2021 backend/src/codex_config.rs backend/src/services/provider/mod.rs`（只改了本批新增的两处）；`npx prettier --write tests/components/CodexFormFields.test.tsx`。
+- 只读脚本（Temp/ccparity5/c1scripts）：逐补丁 `git apply --check`、cargo 快检查包装。
+- **违规一次**：`opencode_tests.rs` 里一处 `crate::services::OmoService` → `crate::services::omo::OmoService` 误用了 `sed -i` 替换（单行），按规则应用 Edit；结果已核对无误。
+
+**与上游的差异**
+
+- `31654e79` 只迁行为可对上的部分（见上），PATH `.cmd` 部分 Web 已有等价能力。
+- `cd42262a` 一条用例改了触发方式；Web 写 OpenCode live 遇无效结构仍只记日志（上游 #1724 起报错），本批未改。
+- `f1e7762d` 的 forwarder 用例不适用。
+- Fast / Lite 前端用例用 i18n 键名断言（Web 测试的 `t` 返回键名）；上游 `catalogReorder` 用例文件 Web 没有，相关断言并入 `CodexFormFields.test.tsx`。
+
+**验证（快检查）**
+
+- 后端（`-j 4`，PATH 去掉 `~/.bun/bin` 与 `Programs/OpenAI/Codex/bin`）：`cargo check --locked --lib --tests`、`cargo check --locked --bin cc-switch-web` 0 警告；`cargo test --locked --lib` 过滤 `codex_config dsh_config jsonc_document services::provider services::omo commands::omo proxy::providers::codex database::dao` 676 通过 / 0 失败 / 1 忽略；`proxy:: services::stream_check commands::` 1918 通过 / 0 失败；改动的 16 个 Rust 文件 `rustfmt --check --edition 2021` 干净。
+- 前端：`pnpm typecheck` 通过；`npx vitest run` CodexFormFields / ProviderForm.codexCatalog / useProviderActions 及 `tests/components/ProviderForm*.test.tsx` 共 18 个文件 168 条全过；改动的 11 个前端文件 `prettier --check` 通过；`ProviderForm.presetRows.golden` 快照未变；含中文文件无 U+FFFD。
+- 台账 `ledger_check.py`：`bad rows: 0`。
+
+**未做的检查**：全量 `cargo test --lib` / 全量 vitest；Linux / macOS 分支未编译（MSIX 与注册表代码只在 Windows 编译，`cfg(any(windows, test))` 的纯函数在测试里跑过）；未在浏览器里点 Codex 表单的 Fast / Lite 与思考开关字段；未用真实 Codex CLI / MSIX 安装验证；Docker 未跑。

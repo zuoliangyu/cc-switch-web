@@ -91,7 +91,7 @@ docker run -d --name cc-switch-web \
 
 ## 当前版本
 
-当前仓库版本为 `3.4.0`，完成上游 `abf50589..5eeac32c`（v4.0.30–v4.0.44 及其后）的 Web 迁移：468 项提交中 353 项已迁移、4 项部分迁移（有意保留的 Web 差异）、11 项 Web 已有、100 项不适用（托盘、窗口、桌面更新器、多余语言文案、上游 README / CI、S3 同步等）。新增 WorkBuddy、CodeBuddy、ZCode 三个应用与 Plugins 页；Skills 仓库支持 GitLab、Gitea / Forgejo 与私有仓库访问令牌；Copilot 账号级 Fusion Auto 模型路由；主库改为 WAL 模式并缓存代理热路径读取；Antigravity 不再冒充官方客户端。数据库 schema 升到 v27（启动时自动迁移）；代理「总请求数」改按客户端请求计；累加式应用启动时自动导入原生配置。验证：Windows 前端 3636 项、Rust 4478 项通过；Linux（Docker 严格模式）Rust 4526 项通过，发布镜像冒烟通过；零编译警告。处置与验证见 [迁移台账](docs-dev/web-parity-post-abf50589-2026-11.md)，完整变更与升级注意见 [CHANGELOG](CHANGELOG.md)。
+当前仓库版本为 `3.5.0`，完成上游 `5eeac32c..b0950d3d`（v4.0.45–v4.0.50）的 Web 迁移：200 项提交中 146 项已迁移、6 项部分迁移（托盘部分或有意保留的 Web 差异）、2 项 Web 已有、46 项不适用（托盘、窗口、WebKitGTK、上游 README / 手册 / CI、跟踪短链等）。新增 Qoder CLI 应用（国际版 / 国内版）；Antigravity 改为经 `config.json` 的 Enterprise Gateway 切换供应商，新增路由与聚合模式、Gemini 4 思考档位与预设，添加账号可在浏览器里完成授权（`acp --login`）；新增新手引导教程，Skills 页改为平铺页签；WebDAV 同步可选客户端加密；其余应用也能自定义配置目录。数据库 schema 升到 v29（启动时自动迁移）。验证：Windows 前端 3987 项、Rust 4823 项通过；Linux（Docker 严格模式）前端 3987 项、Rust 4899 项通过，发布镜像冒烟通过；零编译警告。处置与验证见 [迁移台账](docs-dev/web-parity-post-5eeac32c-2026-12.md)，完整变更与升级注意见 [CHANGELOG](CHANGELOG.md)。
 
 上一版本 `3.2.0` 完成上游 `a3eafa40..5e9812e0`（v4.0.26–v4.0.28 及其后）的 Web 迁移：108 项提交中 80 项已迁移、4 项部分迁移、24 项不适用；新增 GitHub Copilot CLI、会话正文全文搜索与服务端事件推送，数据库升到 schema v23。处置与验证见 [迁移台账](docs-dev/web-parity-post-a3eafa40-2026-11.md)。
 

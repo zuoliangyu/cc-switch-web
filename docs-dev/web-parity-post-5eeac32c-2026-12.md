@@ -61,7 +61,7 @@
 | Q | Qoder 新应用（按终态整体移植，Schema 27 → 28） | 4 | `04f13831` `b1236a1b` `da3076f2` `d3e76590` | 1 | 已合入（`be44cb0d1`）：4 项全部已迁移 |
 | D1 | agy 账号 / 登录 / 桌面端（网关之前） | 16 | `e716d8d8` `4cecfaa3` `ec663402` `ab96ccbf` `5bef86ac` `0d13ec4c` `700ff619` `cd18ab35` `9d6692b1` `a5dd0c04` `3261fecd` `92d69a07` `30f54adc` `64c9fb44` `b2306621` `102611ea` | 1 | 已合入（`6d2d4d9e6`）：已迁移 9、部分迁移 1（`5bef86ac`）、推迟 6 转 D1b |
 | D1b | agy 终端登录一组（D1 推迟，Web 对应在 `commands/misc.rs`，结构与上游 `terminal_launch.rs` 不同） | 6 | `700ff619` `cd18ab35` `9d6692b1` `3261fecd` `64c9fb44` `30f54adc` | 1–2 之间（D2 之前） | 进行中 |
-| A1 | 代理 / 协议转换 | 17 | `50473613` `0afb1f26` `6e53984c` `afdaf61e` `36ccf3a2` `91b0e34b` `45ed2818` `96baeb6e` `33c4b65e` `fa00460c` `4fb54085` `51944049` `39f1059d` `193fd501` `f2ad41d9` `76df83e3` `4b7dd4a6` | 1 | 待做 |
+| A1 | 代理 / 协议转换 | 17 | `50473613` `0afb1f26` `6e53984c` `afdaf61e` `36ccf3a2` `91b0e34b` `45ed2818` `96baeb6e` `33c4b65e` `fa00460c` `4fb54085` `51944049` `39f1059d` `193fd501` `f2ad41d9` `76df83e3` `4b7dd4a6` | 1 | 已合入（`7f91a7030`）：已迁移 16、部分迁移 1（`91b0e34b` 余项交 D3） |
 | D2 | agy Enterprise Gateway 切换与表单 | 13 | `37ddb153` `28a4dfc4` `292e9481` `402d8ec3` `64f98719` `840b3b25` `73b12d52` `e45576b8` `8a5c5886` `9802d7c0` `beed6dbd` `82fc176f` `38c96047` | 2 | 待做 |
 | C1 | Codex / OpenCode / OMO / DSH / Claude 配置写入 | 17 | `e8bfa2ab` `166d6e81` `2ef23b3f` `efe1dd2a` `4c3aab4c` `31654e79` `ac987877` `f1e7762d` `0de95ced` `84dd0638` `3002f088` `9d2914ee` `09850601` `cd42262a` `c22aea21` `029e6f0e` `d236c5a2` | 2 | 待做 |
 | BF | 用量 / 价格 / 会话（含 CodeBuddy IDE 用量） | 12 | `f625bd49` `cd3ed037` `b00a3efb` `007e9f03` `f19c65c9` `3cb4f67e` `874110d9` `2ac55f7b` `4fb27701` `1de9b4ad` `8fb0f4bc` `9bdb7973` | 2 | 待做 |
@@ -95,6 +95,7 @@
   - `826dcec1` 判已有的前提是供应商列表查询没有 `staleTime`；G1 迁 `0663c0da` 若加了 30 秒 `staleTime`，要连同 `826dcec1` 一起迁。
   - Schema：Web 当前 27；Q 用 28，D3（`80bbfbc0`）接 29，其他批次需要升 Schema 时先报协调者，按合入顺序编号。
   - Q 合入后（2026-12-08）：Qoder 版本未选、界面语言也没存时，Web 后端按服务进程区域、前端按浏览器语言回落，两边可能不一致；改为后端把生效的版本回给前端、前端只用它（交 C2）。Q 的前端分身发现 Web 原有问题：`src/lib/deeplink/importer.ts` 导入已存在 id 的 MCP 链接会清掉 workbuddy / zcode / codebuddy（以及 qoder）开关，交 C2 一起修。
+  - A1 合入后（2026-12-08）：`91b0e34b` 余项（`mode::current::routing_providers` 同一读快照取当前那家与队列、`select_providers_from_snapshot`）连同早于本轮基线的缺口——上游 `provider_supports_failover`（开着故障转移时当前是 Codex 官方账号就只走这一家，避免拿它的入站令牌重试别的卡）——交 D3，与 `80bbfbc0` 的 agy 路由故障转移、`same_wire_protocol` 一起做，跟上游终态。
 
 ## 5. 提交矩阵
 
@@ -378,3 +379,40 @@
 - G1 迁 `14507cba` 时给 `qoder_config::data_dir` 接目录覆盖（`commands/config.rs` 两处 Qoder 分支已注明）。
 - O（引导教程）的 Qoder 锚点依赖本批。
 - 分身发现的 Web 原有问题（未改）：`src/lib/deeplink/importer.ts` 导入已存在 id 的 MCP 链接时重建 apps 漏了 workbuddy / zcode / codebuddy 三个开关，导入后会被清掉。
+
+### 2026-12-08 批次 A1（代理 / 协议转换，17 项）
+
+处置统计：已迁移 16，部分迁移 1（`91b0e34b`），推迟 0。
+
+做法：
+
+- 起点：worktree 分支原在 `5994b4c7f`，不含本轮台账；用 `git merge --ff-only main` 快进到 `f03d9d0d2`（只多台账一个文件，无合并提交），再开始迁移。
+- 按上游提交顺序逐项 `git format-patch -1 <hash>` 后 `git apply --3way -p3 --directory=backend/src` 套用（上游对象已在本地，三方合并可用）。干净套上的：`33c4b65e`、`f2ad41d9`、`4b7dd4a6` 全部文件；`4fb54085`、`36ccf3a2`、`afdaf61e`、`39f1059d`、`193fd501`、`51944049`、`50473613`、`91b0e34b` 的部分文件（见台账各行）。冲突文件小的就地用 Edit 手工合；冲突区过大或错位的（`forwarder/tests.rs`、`handlers.rs`、`handler_context.rs`、`provider_router.rs` 等）用 `git checkout --ours` 退回套用前的内容，再用 Edit 按行为手工迁。
+- 上游依赖模拟上游（`codex_stack` / `bookkeeping` 夹具）的 forwarder 用例，Web 没有同样设施：`6e53984c`、`afdaf61e` 改写为函数级用例；`96baeb6e` 改用 Web 已有的真实 axum 上游 + `forward_with_retry`（新增按序回放、记录请求体的小夹具）；`45ed2818` 的 Unix 专用模块按 Web `send_upstream` 签名改写。
+- 命令行机械操作：`git format-patch` / `git apply --3way`（上述各项）、`git checkout --ours <文件>`（退回三方合并失败的文件，等同不套该文件）、`git merge --ff-only main`（取台账）、`rustfmt --edition 2021` 格式化 `database/dao/failover.rs` 与 `proxy/forwarder.rs`。辅助脚本放在 `%TEMP%/ccparity5/a1-tools/`（只做补丁检查 / 套用 / cargo 调用，不改源码）。其余改动都用 Edit。
+
+与上游的差异（详见台账各行）：
+
+- `50473613`：Web `RequestContext` 补 `app_type` 字段；流式透传改为先剥 hop-by-hop 头（之前直接复制上游头）。
+- `6e53984c`：Web 原来的 `endpoint` 字段（对应上游 `effective_endpoint`）一并删除。
+- `36ccf3a2`：Web 非流式 Codex Chat→Responses 原本完全不记用量，现在按上游终态记（转换失败时同步写入）。
+- `91b0e34b`：只迁「故障转移队列按 SQLite 提交刷新」的只读 `FailoverReader`；「正在用的那家与队列同快照、Codex 官方账号走自己」依赖上游「当前那家优先 / `provider_supports_failover`」选择逻辑，Web 没有，未迁，处置记部分迁移。
+- `45ed2818`：Web 有供应商单独代理，只有用全局客户端时才换候选客户端重试。
+- `96baeb6e`：Web 发送后仍持有请求体，拒参重试时按需克隆。
+- `51944049`：Web 未配 `prompt_cache_key` 时回退为供应商 id（上游是会话 id），前缀哈希替换的是这个回退；用例相应改断言。`sha2` 已是后端依赖，未动 Cargo / 锁文件。
+- `193fd501`：Web `query_codex_quota` 返回值不是 `Result`，按 Web 签名接入。
+- `76df83e3`：抽 `tls_root_store()` + `tls_config()`，保留显式指定 ring。
+
+验证（Windows，worktree 内，PATH 已去掉 bun / Codex 目录）：
+
+- `cargo check --locked --lib --tests -j 4`：通过，无警告。
+- `cargo check --locked --bin cc-switch-web -j 4`：通过，无警告。
+- `cargo test --locked --lib -j 4 -- proxy:: services::subscription services::usage_stats services::session_usage database:: codex_config mode::`：2629 通过，0 失败，7 忽略（原有 ignore）。
+- 改动的 48 个 Rust 文件 `rustfmt --check --edition 2021`：干净（格式化后复查）。
+- 台账 `ledger_check.py`：`bad rows: 0`；台账与改动文件无 U+FFFD 替换字符。
+- 未动前端，未跑 `pnpm typecheck` / vitest / prettier。
+
+未做的检查：
+
+- `proxy/forwarder/tests.rs` 里 `#[cfg(unix)] mod system_proxy_quit`（4 条，来自 `45ed2818`）在 Windows 上不编译、未运行，需在 Linux 全量复核时确认。
+- 没跑全量 `cargo test --lib`、clippy、Docker 严格检查（按分工由协调者在 main 上跑）。

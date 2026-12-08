@@ -18,7 +18,7 @@ use toml::Value as TomlValue;
 /// Codex 适配器
 pub struct CodexAdapter;
 
-fn has_explicit_codex_third_party_upstream(provider: &Provider) -> bool {
+pub(crate) fn has_explicit_codex_third_party_upstream(provider: &Provider) -> bool {
     let non_empty_setting = |key: &str| {
         provider
             .settings_config

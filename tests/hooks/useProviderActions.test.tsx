@@ -55,6 +55,7 @@ const openclawApiGetModelCatalogMock = vi.fn();
 const openclawApiSetModelCatalogMock = vi.fn();
 const openclawApiGetDefaultModelMock = vi.fn();
 const openclawApiSetDefaultModelMock = vi.fn();
+const openclawApiGetLiveProviderMock = vi.fn();
 
 vi.mock("@/lib/api", () => ({
   providersApi: {
@@ -71,6 +72,8 @@ vi.mock("@/lib/api", () => ({
       openclawApiGetDefaultModelMock(...args),
     setDefaultModel: (...args: unknown[]) =>
       openclawApiSetDefaultModelMock(...args),
+    getLiveProvider: (...args: unknown[]) =>
+      openclawApiGetLiveProviderMock(...args),
   },
 }));
 
@@ -109,6 +112,7 @@ beforeEach(() => {
   openclawApiSetModelCatalogMock.mockReset();
   openclawApiGetDefaultModelMock.mockReset();
   openclawApiSetDefaultModelMock.mockReset();
+  openclawApiGetLiveProviderMock.mockReset();
   toastSuccessMock.mockReset();
   toastErrorMock.mockReset();
   toastInfoMock.mockReset();
@@ -546,6 +550,61 @@ describe("useProviderActions", () => {
       "my-or/new": {},
     });
   });
+
+  it("registers models added while editing an OpenClaw provider, keeping existing entries", async () => {
+    openclawApiGetLiveProviderMock.mockResolvedValueOnce({
+      models: [{ id: "kept" }, { id: "new" }],
+    });
+    openclawApiGetModelCatalogMock.mockResolvedValueOnce({
+      "my-or/kept": { alias: "Opus", custom: true },
+      "other/x": {},
+    });
+    const { wrapper } = createWrapper();
+    const { result } = renderHook(() => useProviderActions("openclaw"), {
+      wrapper,
+    });
+
+    await act(async () => {
+      await result.current.updateProvider(
+        createProvider({
+          id: "my-or",
+          settingsConfig: { models: [{ id: "kept" }, { id: "new" }] },
+        }),
+      );
+    });
+
+    expect(openclawApiSetModelCatalogMock).toHaveBeenCalledWith({
+      "my-or/kept": { alias: "Opus", custom: true },
+      "other/x": {},
+      "my-or/new": {},
+    });
+  });
+
+  it.each([
+    ["the provider is not in the live config", null, {}],
+    ["no model catalog is set", { models: [{ id: "new" }] }, null],
+  ])(
+    "leaves the OpenClaw catalog alone after an edit when %s",
+    async (_case, live, catalog) => {
+      openclawApiGetLiveProviderMock.mockResolvedValueOnce(live);
+      openclawApiGetModelCatalogMock.mockResolvedValueOnce(catalog);
+      const { wrapper } = createWrapper();
+      const { result } = renderHook(() => useProviderActions("openclaw"), {
+        wrapper,
+      });
+
+      await act(async () => {
+        await result.current.updateProvider(
+          createProvider({
+            id: "my-or",
+            settingsConfig: { models: [{ id: "kept" }, { id: "new" }] },
+          }),
+        );
+      });
+
+      expect(openclawApiSetModelCatalogMock).not.toHaveBeenCalled();
+    },
+  );
 
   it("does not show backup details when setting OpenClaw default model", async () => {
     openclawApiSetDefaultModelMock.mockResolvedValueOnce({

@@ -1,8 +1,10 @@
 import { renderWithQueryClient as render } from "../utils/testQueryClient";
 import { useState, type ReactNode } from "react";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CodexFormFields } from "@/components/providers/forms/CodexFormFields";
+import type { CodexChatReasoning } from "@/types";
 import { http, HttpResponse } from "msw";
 import { server } from "../msw/server";
 
@@ -84,11 +86,25 @@ function renderXaiOauthFields() {
 }
 
 describe("CodexFormFields", () => {
-  // 上游 62688ab3：「保留官方 Fast 档」只给原生 Responses，放在高级选项的上游格式下面
-  it("高级选项里只在原生 Responses 下显示「保留官方 Fast 档」", () => {
-    const onOfficialSpeedTiersChange = vi.fn();
-    const renderWith = (apiFormat: "openai_responses" | "openai_chat") =>
-      render(
+  // 上游 e8bfa2ab / 166d6e81 / 2ef23b3f：卡上的「保留官方 Fast 档」换成模型列表每行的
+  // Fast / Lite 下拉，只给原生 Responses，Copilot 不显示。
+  describe("per-model Fast and Lite", () => {
+    function renderTierForm({
+      apiFormat = "openai_responses",
+      catalogModels,
+      onCatalogModelsChange = vi.fn(),
+      isCopilotPreset = false,
+    }: {
+      apiFormat?: "openai_responses" | "openai_chat";
+      catalogModels: {
+        model: string;
+        fast?: boolean;
+        lite?: boolean;
+      }[];
+      onCatalogModelsChange?: ReturnType<typeof vi.fn>;
+      isCopilotPreset?: boolean;
+    }) {
+      return render(
         <CodexFormFields
           codexApiKey="sk-test"
           onApiKeyChange={vi.fn()}
@@ -106,83 +122,13 @@ describe("CodexFormFields", () => {
           onAutoSelectChange={vi.fn()}
           apiFormat={apiFormat}
           onApiFormatChange={vi.fn()}
-          promptCacheRouting="auto"
-          onPromptCacheRoutingChange={vi.fn()}
-          modelName="gpt-5.5"
-          onModelNameChange={vi.fn()}
-          catalogModels={[{ model: "gpt-5.5" }]}
-          onCatalogModelsChange={vi.fn()}
-          officialSpeedTiers={false}
-          onOfficialSpeedTiersChange={onOfficialSpeedTiersChange}
-          speedTestEndpoints={[]}
-          customUserAgent=""
-          onCustomUserAgentChange={vi.fn()}
-          localProxyHeadersOverride=""
-          onLocalProxyHeadersOverrideChange={vi.fn()}
-          localProxyBodyOverride=""
-          onLocalProxyBodyOverrideChange={vi.fn()}
-        />,
-      );
-
-    const responses = renderWith("openai_responses");
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: /providerForm.advancedOptionsToggle/,
-      }),
-    );
-    const toggle = screen.getByRole("switch", {
-      name: "codexConfig.officialSpeedTiersLabel",
-    });
-    expect(toggle).toHaveAttribute("aria-checked", "false");
-    fireEvent.click(toggle);
-    expect(onOfficialSpeedTiersChange).toHaveBeenCalledWith(true);
-    responses.unmount();
-
-    renderWith("openai_chat");
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: /providerForm.advancedOptionsToggle/,
-      }),
-    );
-    expect(
-      screen.queryByRole("switch", {
-        name: "codexConfig.officialSpeedTiersLabel",
-      }),
-    ).toBeNull();
-  });
-
-  // 上游 66817dc2：没有模型列表时不生成目录、保存也不存这个设置（#10000）：开关锁住并说明原因，
-  // 不能让人打开后保存、再进来又是关的。
-  describe("official Fast tier without a model list", () => {
-    function renderSpeedTierForm(catalogModels: { model: string }[]) {
-      const onOfficialSpeedTiersChange = vi.fn();
-      render(
-        <CodexFormFields
-          codexApiKey="sk-test"
-          onApiKeyChange={vi.fn()}
-          category="third_party"
-          shouldShowApiKeyLink={false}
-          websiteUrl="https://example.com"
-          // Web 的高级选项里上游格式与 Fast 档开关只在可测速（有端点）的卡上显示
-          shouldShowSpeedTest
-          codexBaseUrl="https://relay.example/v1"
-          onBaseUrlChange={vi.fn()}
-          isFullUrl={false}
-          onFullUrlChange={vi.fn()}
-          isEndpointModalOpen={false}
-          onEndpointModalToggle={vi.fn()}
-          autoSelect={false}
-          onAutoSelectChange={vi.fn()}
-          apiFormat="openai_responses"
-          onApiFormatChange={vi.fn()}
+          isCopilotPreset={isCopilotPreset}
           promptCacheRouting="auto"
           onPromptCacheRoutingChange={vi.fn()}
           modelName="gpt-5.5"
           onModelNameChange={vi.fn()}
           catalogModels={catalogModels}
-          onCatalogModelsChange={vi.fn()}
-          officialSpeedTiers={true}
-          onOfficialSpeedTiersChange={onOfficialSpeedTiersChange}
+          onCatalogModelsChange={onCatalogModelsChange}
           speedTestEndpoints={[]}
           customUserAgent=""
           onCustomUserAgentChange={vi.fn()}
@@ -192,47 +138,99 @@ describe("CodexFormFields", () => {
           onLocalProxyBodyOverrideChange={vi.fn()}
         />,
       );
-      fireEvent.click(
-        screen.getByRole("button", {
-          name: /providerForm.advancedOptionsToggle/,
-        }),
-      );
-      return {
-        toggle: screen.getByRole("switch", {
-          name: "codexConfig.officialSpeedTiersLabel",
-        }),
-        onOfficialSpeedTiersChange,
-      };
     }
 
-    it("locks the switch and explains why when the card has no model list", () => {
-      const { toggle, onOfficialSpeedTiersChange } = renderSpeedTierForm([]);
-
-      expect(toggle).toBeDisabled();
-      expect(toggle).toHaveAttribute("aria-checked", "false");
-      expect(
-        screen.getByText("codexConfig.officialSpeedTiersNoList"),
-      ).toBeInTheDocument();
-
-      fireEvent.click(toggle);
-      expect(onOfficialSpeedTiersChange).not.toHaveBeenCalled();
+    beforeEach(() => {
+      // jsdom 没有 scrollIntoView，Radix 下拉打开时会调。
+      Element.prototype.scrollIntoView = vi.fn();
     });
 
-    it("can be toggled once the model list has a model", () => {
-      const { toggle, onOfficialSpeedTiersChange } = renderSpeedTierForm([
-        { model: "gpt-5.5" },
-      ]);
-
-      expect(toggle).toBeEnabled();
-      expect(toggle).toHaveAttribute("aria-checked", "true");
+    it("only shows the row selects on native Responses and not for Copilot", () => {
+      const responses = renderTierForm({
+        catalogModels: [{ model: "gpt-5.5" }],
+      });
+      const fast = screen.getByRole("combobox", {
+        name: "codexConfig.catalogFastLabel",
+      });
+      const lite = screen.getByRole("combobox", {
+        name: "codexConfig.catalogLiteLabel",
+      });
+      expect(fast).toHaveTextContent("codexConfig.tierDefaultOff");
+      expect(lite).toHaveTextContent("codexConfig.tierDefaultOff");
       expect(
-        screen.queryByText("codexConfig.officialSpeedTiersNoList"),
+        screen.queryByRole("switch", {
+          name: "codexConfig.officialSpeedTiersLabel",
+        }),
       ).toBeNull();
+      responses.unmount();
 
-      fireEvent.click(toggle);
-      expect(onOfficialSpeedTiersChange).toHaveBeenCalledWith(false);
+      const chat = renderTierForm({
+        apiFormat: "openai_chat",
+        catalogModels: [{ model: "gpt-5.5" }],
+      });
+      expect(
+        screen.queryByRole("combobox", {
+          name: "codexConfig.catalogFastLabel",
+        }),
+      ).toBeNull();
+      chat.unmount();
+
+      renderTierForm({
+        isCopilotPreset: true,
+        catalogModels: [{ model: "gpt-5.5", fast: true, lite: true }],
+      });
+      expect(
+        screen.queryByRole("combobox", {
+          name: "codexConfig.catalogFastLabel",
+        }),
+      ).toBeNull();
+      expect(
+        screen.queryByRole("combobox", {
+          name: "codexConfig.catalogLiteLabel",
+        }),
+      ).toBeNull();
+    });
+
+    it("shows stored values and updates the selected row", async () => {
+      const user = userEvent.setup();
+      const onCatalogModelsChange = vi.fn();
+      renderTierForm({
+        catalogModels: [{ model: "model-1", fast: true, lite: true }],
+        onCatalogModelsChange,
+      });
+      expect(
+        screen.getByRole("combobox", { name: "codexConfig.catalogFastLabel" }),
+      ).toHaveTextContent("codexConfig.tierEnabled");
+
+      await user.click(
+        screen.getByRole("combobox", { name: "codexConfig.catalogLiteLabel" }),
+      );
+      await user.click(
+        await screen.findByRole("option", { name: "codexConfig.tierDisabled" }),
+      );
+      expect(onCatalogModelsChange).toHaveBeenLastCalledWith(
+        expect.arrayContaining([
+          expect.objectContaining({
+            model: "model-1",
+            fast: true,
+            lite: false,
+          }),
+        ]),
+      );
+
+      await user.click(
+        screen.getByRole("combobox", { name: "codexConfig.catalogFastLabel" }),
+      );
+      await user.click(
+        await screen.findByRole("option", {
+          name: "codexConfig.tierDefaultOff",
+        }),
+      );
+      const last = onCatalogModelsChange.mock.calls.at(-1)?.[0];
+      expect(last?.[0]?.fast).toBeUndefined();
     });
   });
+
   it("xAI OAuth 模式隐藏凭据和端点，并用绑定账号拉取模型", async () => {
     fetchXaiOauthModelsMock.mockResolvedValueOnce([{ id: "grok-4.5" }]);
     renderXaiOauthFields();
@@ -424,6 +422,98 @@ describe("CodexFormFields", () => {
       ]),
     );
     expect(onModelNameChange).toHaveBeenCalledWith("remote-model");
+  });
+});
+
+// 上游 0de95ced（#8970）：开了思考支持时可选思考开关字段，上游只认 reasoning_effort 时选「不发送」
+describe("CodexFormFields thinking toggle field", () => {
+  function ReasoningHarness() {
+    const [reasoning, setReasoning] = useState<CodexChatReasoning>({
+      supportsThinking: true,
+      supportsEffort: true,
+    });
+    return (
+      <>
+        <div data-testid="reasoning-state">{JSON.stringify(reasoning)}</div>
+        <CodexFormFields
+          codexApiKey="sk-test"
+          onApiKeyChange={vi.fn()}
+          category="third_party"
+          shouldShowApiKeyLink={false}
+          websiteUrl=""
+          shouldShowSpeedTest
+          codexBaseUrl="https://api.example.com/v1"
+          onBaseUrlChange={vi.fn()}
+          isFullUrl={false}
+          onFullUrlChange={vi.fn()}
+          isEndpointModalOpen={false}
+          onEndpointModalToggle={vi.fn()}
+          autoSelect={false}
+          onAutoSelectChange={vi.fn()}
+          apiFormat="openai_chat"
+          onApiFormatChange={vi.fn()}
+          promptCacheRouting="auto"
+          onPromptCacheRoutingChange={vi.fn()}
+          modelName="kimi-k2"
+          onModelNameChange={vi.fn()}
+          codexChatReasoning={reasoning}
+          onCodexChatReasoningChange={setReasoning}
+          speedTestEndpoints={[]}
+          customUserAgent=""
+          onCustomUserAgentChange={vi.fn()}
+          localProxyHeadersOverride=""
+          onLocalProxyHeadersOverrideChange={vi.fn()}
+          localProxyBodyOverride=""
+          onLocalProxyBodyOverrideChange={vi.fn()}
+        />
+      </>
+    );
+  }
+
+  const openAdvanced = () => {
+    const toggle = screen.getByRole("button", {
+      name: /providerForm.advancedOptionsToggle/,
+    });
+    if (toggle.getAttribute("aria-expanded") !== "true") {
+      fireEvent.click(toggle);
+    }
+  };
+
+  it("lets the thinking field be turned off for reasoning_effort-only upstreams", async () => {
+    // jsdom 没有 scrollIntoView，下拉打开时会调
+    Element.prototype.scrollIntoView = vi.fn();
+    const user = userEvent.setup();
+    render(<ReasoningHarness />);
+    openAdvanced();
+
+    await user.click(
+      screen.getByRole("combobox", { name: "codexConfig.thinkingParamLabel" }),
+    );
+    await user.click(
+      await screen.findByRole("option", {
+        name: "codexConfig.thinkingParamNone",
+      }),
+    );
+
+    expect(screen.getByTestId("reasoning-state")).toHaveTextContent(
+      '"thinkingParam":"none"',
+    );
+    expect(screen.getByTestId("reasoning-state")).toHaveTextContent(
+      '"supportsEffort":true',
+    );
+  });
+
+  it("hides the thinking field when thinking support is off", () => {
+    render(<ReasoningHarness />);
+    openAdvanced();
+    fireEvent.click(
+      screen.getByRole("switch", { name: "codexConfig.reasoningModeToggle" }),
+    );
+    expect(
+      screen.queryByRole("combobox", {
+        name: "codexConfig.thinkingParamLabel",
+      }),
+    ).not.toBeInTheDocument();
   });
 });
 

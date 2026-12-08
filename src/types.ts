@@ -290,6 +290,9 @@ export interface CodexCatalogModel {
   model: string;
   displayName?: string;
   contextWindow?: string | number;
+  /** 逐行 Fast / Lite（只在原生 Responses 下写进目录），不写时两个都按关 */
+  fast?: boolean;
+  lite?: boolean;
   supportsParallelToolCalls?: boolean;
   inputModalities?: string[];
   baseInstructions?: string;

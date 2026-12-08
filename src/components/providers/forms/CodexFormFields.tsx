@@ -119,6 +119,7 @@ import type {
   CodexCopilotApiFormat,
   CodexCatalogModel,
   CodexChatReasoning,
+  CodexChatThinkingParam,
   PromptCacheRoutingMode,
   ProviderCategory,
 } from "@/types";
@@ -222,10 +223,6 @@ interface CodexFormFieldsProps {
   // Codex 专用；聚合模式下不生效（改用聚合设置）。
   autoReviewModel?: string;
   onAutoReviewModelChange?: (model: string) => void;
-  // Keep the official Fast speed tier on GPT rows mirrored from Codex's bundled
-  // entries: `modelCatalog.officialSpeedTiers`. Native Responses only.
-  officialSpeedTiers?: boolean;
-  onOfficialSpeedTiersChange?: (keep: boolean) => void;
 
   // 子代理默认值（config.toml 的 `[agents]`）。Codex 专用：Grok Build 没有这两个键。
   subagentModel?: string;
@@ -266,6 +263,11 @@ const CODEX_REASONING_LEVELS = [
 
 // 子代理推理强度下拉的「不写这个键」（Radix Select 不收空值）。
 const EFFORT_INHERIT = "__inherit__";
+
+// 模型列表每行的 Fast / Lite 下拉（`modelCatalog.models[].fast` / `.lite`）。
+const CATALOG_TIERS = ["fast", "lite"] as const;
+type CatalogTier = (typeof CATALOG_TIERS)[number];
+const TIER_DEFAULT = "__default__";
 // 自动审批模型下拉的「不写覆盖、用 Codex 的默认」。
 const AUTO_REVIEW_DEFAULT = "__codex_default__";
 // Codex 不写覆盖时用的审批模型（codex-rs `DEFAULT_APPROVAL_REVIEW_PREFERRED_MODEL`）。
@@ -277,6 +279,8 @@ function createCatalogRow(seed?: Partial<CodexCatalogModel>): CodexCatalogRow {
     model: seed?.model ?? "",
     displayName: seed?.displayName ?? "",
     contextWindow: seed?.contextWindow ?? "",
+    ...(typeof seed?.fast === "boolean" ? { fast: seed.fast } : {}),
+    ...(typeof seed?.lite === "boolean" ? { lite: seed.lite } : {}),
     ...(seed?.supportsParallelToolCalls !== undefined
       ? { supportsParallelToolCalls: seed.supportsParallelToolCalls }
       : {}),
@@ -389,6 +393,8 @@ function catalogRowsMatchModels(
       row.model === (model.model ?? "") &&
       (row.displayName ?? "") === (model.displayName ?? "") &&
       String(row.contextWindow ?? "") === String(model.contextWindow ?? "") &&
+      (row.fast ?? null) === (model.fast ?? null) &&
+      (row.lite ?? null) === (model.lite ?? null) &&
       (row.supportsParallelToolCalls ?? null) ===
         (model.supportsParallelToolCalls ?? null) &&
       (row.baseInstructions ?? "") === (model.baseInstructions ?? "") &&
@@ -655,8 +661,6 @@ export function CodexFormFields({
   onCatalogModelsChange,
   autoReviewModel = "",
   onAutoReviewModelChange,
-  officialSpeedTiers = false,
-  onOfficialSpeedTiersChange,
   subagentModel = "",
   onSubagentModelChange,
   subagentReasoningEffort = "",
@@ -1386,6 +1390,57 @@ export function CodexFormFields({
     </div>
   );
 
+  // 模型列表每行的 Fast / Lite：不选（默认）就不写这个键，两个都默认关（模型列表里的模型
+  // 不带速度档、不用 Lite）。只给原生 Responses：转换协议不认这些字段（上游 e8bfa2ab /
+  // 166d6e81 / 2ef23b3f，取代卡上的「保留官方 Fast 档」开关）。
+  const renderCatalogTierSelect = (
+    row: CodexCatalogRow,
+    index: number,
+    tier: CatalogTier,
+  ) => {
+    const label =
+      tier === "fast"
+        ? t("codexConfig.catalogFastLabel")
+        : t("codexConfig.catalogLiteLabel");
+    const value = row[tier];
+    return (
+      <div key={tier} className="flex items-center gap-1.5">
+        <div className="flex items-center gap-0.5">
+          <span>{label}</span>
+          <HelpTip title={label}>
+            {tier === "fast"
+              ? t("codexConfig.catalogFastHint")
+              : t("codexConfig.catalogLiteHint")}
+          </HelpTip>
+        </div>
+        <Select
+          value={value === undefined ? TIER_DEFAULT : String(value)}
+          onValueChange={(next) =>
+            handleUpdateCatalogRow(index, {
+              [tier]: next === TIER_DEFAULT ? undefined : next === "true",
+            })
+          }
+        >
+          <SelectTrigger
+            aria-label={label}
+            className="h-7 w-auto gap-1.5 px-2 text-xs"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={TIER_DEFAULT}>
+              {t("codexConfig.tierDefaultOff")}
+            </SelectItem>
+            <SelectItem value="true">{t("codexConfig.tierEnabled")}</SelectItem>
+            <SelectItem value="false">
+              {t("codexConfig.tierDisabled")}
+            </SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+    );
+  };
+
   const catalogRowsEditor = (
     <DndContext
       sensors={catalogSensors}
@@ -1469,6 +1524,14 @@ export function CodexFormFields({
                 >
                   <Trash2 className="h-4 w-4" />
                 </Button>
+                {!isCopilotPreset &&
+                  effectiveApiFormat === "openai_responses" && (
+                    <div className="col-span-full flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-fg-2">
+                      {CATALOG_TIERS.map((tier) =>
+                        renderCatalogTierSelect(row, index, tier),
+                      )}
+                    </div>
+                  )}
                 <GptContextWindowHint
                   modelId={row.model}
                   contextWindow={row.contextWindow}
@@ -1497,38 +1560,6 @@ export function CodexFormFields({
       </Button>
     </p>
   );
-
-  // 保留官方 Fast 档：镜像官方的 GPT 行默认清空速度档，后面接官方账号的中转（如 CPA）才认
-  // service_tier=priority。Chat、Anthropic 转换会把它转给不认的上游，Copilot 走自己的目录，
-  // 都只给原生 Responses；聚合布局不显示（合并目录不看卡上的设置）。
-  // 这一档只加在模型列表的行上：没有列表时既不生成目录、保存也不会存这个设置，开关就锁住并说明。
-  const speedTiersNeedCatalog = autoReviewChoices.length === 0;
-  const officialSpeedTiersToggle = onOfficialSpeedTiersChange &&
-    !isStack &&
-    !isCopilotPreset &&
-    effectiveApiFormat === "openai_responses" && (
-      <div className="space-y-1.5">
-        <div className="flex items-center justify-between gap-4">
-          {labelWithHelp(
-            t("codexConfig.officialSpeedTiersLabel"),
-            t("codexConfig.officialSpeedTiersHint"),
-            "codexOfficialSpeedTiers",
-          )}
-          <Switch
-            id="codexOfficialSpeedTiers"
-            checked={officialSpeedTiers && !speedTiersNeedCatalog}
-            disabled={speedTiersNeedCatalog}
-            onCheckedChange={onOfficialSpeedTiersChange}
-            aria-label={t("codexConfig.officialSpeedTiersLabel")}
-          />
-        </div>
-        {speedTiersNeedCatalog && (
-          <p className="text-xs leading-relaxed text-muted-foreground">
-            {t("codexConfig.officialSpeedTiersNoList")}
-          </p>
-        )}
-      </div>
-    );
 
   // 上游格式（Copilot 可自动按模型能力选，也可显式指定）。直连下 Chat 发不出请求，按应用
   // 实际的模式提示后果；Copilot 恒需路由，单独提示（上游 e615a6f4）。
@@ -1974,7 +2005,6 @@ export function CodexFormFields({
                 !isXaiOauthPreset && (
                   <div className="space-y-3">
                     {upstreamFormatSelect}
-                    {officialSpeedTiersToggle}
 
                     {isGrokBuild && (
                       <div className="flex items-center justify-between gap-4 border-t border-border-default pt-3">
@@ -2053,6 +2083,42 @@ export function CodexFormFields({
                       aria-label={t("codexConfig.reasoningModeToggle")}
                     />
                   </div>
+                  {/* 思考开关字段（上游 0de95ced，#8970）：上游只认 reasoning_effort 时选「不发送」 */}
+                  {supportsThinking ? (
+                    <div className="space-y-2">
+                      {labelWithHelp(
+                        t("codexConfig.thinkingParamLabel"),
+                        t("codexConfig.thinkingParamHint"),
+                      )}
+                      <Select
+                        value={codexChatReasoning.thinkingParam ?? "thinking"}
+                        onValueChange={(value) =>
+                          onCodexChatReasoningChange?.({
+                            ...codexChatReasoning,
+                            thinkingParam: value as CodexChatThinkingParam,
+                          })
+                        }
+                      >
+                        <SelectTrigger
+                          aria-label={t("codexConfig.thinkingParamLabel")}
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="thinking">thinking</SelectItem>
+                          <SelectItem value="enable_thinking">
+                            enable_thinking
+                          </SelectItem>
+                          <SelectItem value="reasoning_split">
+                            reasoning_split
+                          </SelectItem>
+                          <SelectItem value="none">
+                            {t("codexConfig.thinkingParamNone")}
+                          </SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  ) : null}
                   <div className="flex items-center justify-between gap-4 border-t border-border-default pt-3">
                     {labelWithHelp(
                       t("codexConfig.reasoningEffortToggle"),

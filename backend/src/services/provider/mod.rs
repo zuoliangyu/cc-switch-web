@@ -3018,6 +3018,14 @@ impl ProviderService {
                 state.db.save_provider(&app_type, &provider)?;
                 return Ok(true);
             }
+            if app_type == AppType::OpenCode {
+                return Self::update_opencode(
+                    state,
+                    &provider,
+                    existing_provider.as_ref(),
+                    live_config_managed,
+                );
+            }
             state.db.save_provider(&app_type, &provider)?;
             if !live_config_managed {
                 return Ok(true);
@@ -3132,25 +3140,32 @@ impl ProviderService {
 
             if matches!(app_type, AppType::OpenCode) {
                 let provider_category = existing.as_ref().and_then(|p| p.category.clone());
-
-                if provider_category.as_deref() == Some("omo") {
-                    let was_current = state.db.is_omo_provider_current(&app_type, id, "omo")?;
-
-                    state.db.delete_provider(&app_type, id)?;
+                let omo_variant = match provider_category.as_deref() {
+                    Some("omo") => Some(&crate::services::omo::STANDARD),
+                    Some("omo-slim") => Some(&crate::services::omo::SLIM),
+                    _ => None,
+                };
+                if let Some(variant) = omo_variant {
+                    let was_current =
+                        state
+                            .db
+                            .is_omo_provider_current(&app_type, id, variant.category)?;
+                    // 先删 live（失败时 delete_config_file 自己回滚），再删记录；删记录失败时
+                    // 行还在、仍是当前，按它把配置写回去，两边保持一致。
                     if was_current {
-                        OmoService::delete_config_file(&crate::services::omo::STANDARD)?;
+                        OmoService::delete_config_file(variant)?;
                     }
-                    return Ok(());
-                }
-
-                if provider_category.as_deref() == Some("omo-slim") {
-                    let was_current = state
-                        .db
-                        .is_omo_provider_current(&app_type, id, "omo-slim")?;
-
-                    state.db.delete_provider(&app_type, id)?;
-                    if was_current {
-                        OmoService::delete_config_file(&crate::services::omo::SLIM)?;
+                    if let Err(err) = state.db.delete_provider(&app_type, id) {
+                        if was_current {
+                            if let Err(restore_err) =
+                                OmoService::write_config_to_file(state, variant)
+                            {
+                                log::warn!(
+                                    "删除 OMO 供应商记录失败后写回配置也失败: {restore_err}"
+                                );
+                            }
+                        }
+                        return Err(err);
                     }
                     return Ok(());
                 }
@@ -3341,14 +3356,26 @@ impl ProviderService {
             None
         };
         if let Some(variant) = omo_variant {
-            state
+            if state
                 .db
-                .clear_omo_provider_current(&app_type, id, variant.category)?;
-            let still_has_current = state
+                .is_omo_provider_current(&app_type, id, variant.category)?
+            {
+                // 先删 live（失败时 delete_config_file 自己回滚），再清指针；清指针失败时
+                // 它仍是当前，按它把配置写回去，两边保持一致。
+                OmoService::delete_config_file(variant)?;
+                if let Err(err) =
+                    state
+                        .db
+                        .clear_omo_provider_current(&app_type, id, variant.category)
+                {
+                    OmoService::restore_config_after_db_failure(state, variant);
+                    return Err(err);
+                }
+            } else if state
                 .db
                 .get_current_omo_provider(&AppType::OpenCode, variant.category)?
-                .is_some();
-            if still_has_current {
+                .is_some()
+            {
                 OmoService::write_config_to_file(state, variant)?;
             } else {
                 OmoService::delete_config_file(variant)?;
@@ -3636,6 +3663,81 @@ impl ProviderService {
         result
     }
 
+    /// 保存 OpenCode 供应商（additive 模式的普通路径，不含 OMO 变体）。OpenCode 只做 additive
+    /// 写、不进代理发布，没有 pending，失败不会是部分发布。
+    ///
+    /// OpenCode 不支持代理，没有切换锁，两条更新命令可以并发交错在「读旧行→存行→写 live」的
+    /// 任意间隙里。
+    ///
+    /// 已托管进 live 的那家先存行、再写 opencode.json；写失败就把行恢复原样（行是本次才建的
+    /// 就删掉），数据库卡片不会和 live 文件失步（上游 cd42262a，#7829）。其余只存行。
+    fn update_opencode(
+        state: &AppState,
+        provider: &Provider,
+        existing: Option<&Provider>,
+        live_config_managed: bool,
+    ) -> Result<bool, AppError> {
+        let app_type = AppType::OpenCode;
+        state.db.save_provider(&app_type, provider)?;
+        // 记下本次写入后的行：回滚前再读一次，两行不一致就是有并发更新落在我们的写入之后。
+        let written = state.db.get_provider_by_id(&provider.id, &app_type)?;
+        if !live_config_managed {
+            return Ok(true);
+        }
+        if let Err(error) = write_live_with_common_config(state, &app_type, provider) {
+            match Self::rollback_failed_update_row(state, written.as_ref(), existing, &provider.id)
+            {
+                Ok(true) => {}
+                Ok(false) => log::warn!(
+                    "OpenCode 供应商 '{}' 写 live 失败，但数据库行已被并发更新修改，跳过回滚以保留对方写入",
+                    provider.id
+                ),
+                Err(rollback) => {
+                    return Err(AppError::Message(format!(
+                        "更新 OpenCode 供应商失败: {error}; 恢复供应商数据同时失败: {rollback}"
+                    )));
+                }
+            }
+            return Err(error);
+        }
+        Ok(true)
+    }
+
+    /// live 写失败后恢复数据库行：只有当前行仍是本次刚写入的行时才回滚（恢复旧快照；行是
+    /// 本次新建的就删掉）。并发更新可以落在「存行→写 live→回滚」的间隙里：后来者已把自己
+    /// 成功的写入落库时，回滚会把它覆盖掉，此时放弃回滚、保留对方的行，只让调用方返回原始
+    /// 错误。返回是否执行了回滚。
+    fn rollback_failed_update_row(
+        state: &AppState,
+        written: Option<&Provider>,
+        existing: Option<&Provider>,
+        provider_id: &str,
+    ) -> Result<bool, AppError> {
+        let app = &AppType::OpenCode;
+        let unchanged = match (written, state.db.get_provider_by_id(provider_id, app)?) {
+            (Some(written), Some(current)) => Self::provider_row_unchanged(written, &current),
+            // 行不见了或拿不到本次写入的行：都不是「只有我们在动这行」的状态，不回滚。
+            _ => false,
+        };
+        if !unchanged {
+            return Ok(false);
+        }
+        match existing {
+            Some(existing) => state.db.save_provider(app, existing)?,
+            None => state.db.delete_provider(app, provider_id)?,
+        }
+        Ok(true)
+    }
+
+    /// 两行是否等价：两次读都走同一条 DAO 反序列化路径，整行 JSON 比较即可；序列化失败按
+    /// 已变化处理，宁可放弃回滚也不覆盖并发写入。
+    fn provider_row_unchanged(left: &Provider, right: &Provider) -> bool {
+        match (serde_json::to_value(left), serde_json::to_value(right)) {
+            (Ok(left), Ok(right)) => left == right,
+            _ => false,
+        }
+    }
+
     /// Normal switch flow (non-proxy mode)
     fn switch_normal(
         state: &AppState,
@@ -3647,26 +3749,52 @@ impl ProviderService {
             .get(id)
             .ok_or_else(|| AppError::Message(format!("供应商 {id} 不存在")))?;
 
-        if matches!(app_type, AppType::OpenCode) && provider.category.as_deref() == Some("omo") {
-            state.db.set_omo_provider_current(&app_type, id, "omo")?;
-            OmoService::write_config_to_file(state, &crate::services::omo::STANDARD)?;
-            // OMO ↔ OMO Slim mutually exclusive: remove Slim config
-            return Ok(Self::omo_variant_switch_result(
-                id,
-                OmoService::delete_config_file(&crate::services::omo::SLIM),
-            ));
-        }
-
-        if matches!(app_type, AppType::OpenCode) && provider.category.as_deref() == Some("omo-slim")
-        {
+        let omo_pair = match (app_type == AppType::OpenCode, provider.category.as_deref()) {
+            (true, Some("omo")) => {
+                Some((&crate::services::omo::STANDARD, &crate::services::omo::SLIM))
+            }
+            (true, Some("omo-slim")) => {
+                Some((&crate::services::omo::SLIM, &crate::services::omo::STANDARD))
+            }
+            _ => None,
+        };
+        if let Some((enable, disable)) = omo_pair {
+            // 落指针会同时清掉另一个变体的当前项；配置写失败（write_config_to_file
+            // 自己回滚文件）时把两类指针还原成切换前的样子，库和 live 保持一致。
+            let previous_enable = state
+                .db
+                .get_current_omo_provider_id(&app_type, enable.category)?;
+            let previous_disable = state
+                .db
+                .get_current_omo_provider_id(&app_type, disable.category)?;
             state
                 .db
-                .set_omo_provider_current(&app_type, id, "omo-slim")?;
-            OmoService::write_config_to_file(state, &crate::services::omo::SLIM)?;
-            // OMO ↔ OMO Slim mutually exclusive: remove Standard config
+                .set_omo_provider_current(&app_type, id, enable.category)?;
+            if let Err(err) = OmoService::write_config_to_file(state, enable) {
+                let restored = match (&previous_enable, &previous_disable) {
+                    (Some(prev), _) => {
+                        state
+                            .db
+                            .set_omo_provider_current(&app_type, prev, enable.category)
+                    }
+                    (None, Some(prev)) => {
+                        state
+                            .db
+                            .set_omo_provider_current(&app_type, prev, disable.category)
+                    }
+                    (None, None) => state
+                        .db
+                        .clear_omo_category_current(&app_type, enable.category),
+                };
+                if let Err(restore_err) = restored {
+                    log::warn!("切到 {id} 写配置失败后还原 OMO 当前项也失败: {restore_err}");
+                }
+                return Err(err);
+            }
+            // OMO ↔ OMO Slim 互斥：删另一个变体的配置
             return Ok(Self::omo_variant_switch_result(
                 id,
-                OmoService::delete_config_file(&crate::services::omo::STANDARD),
+                OmoService::delete_config_file(disable),
             ));
         }
 

@@ -280,6 +280,128 @@ fn native_login_stashes_and_restores_in_same_operation() {
         login
     );
 }
+
+/// #10195（上游 4c3aab4c）：`codex login --with-api-key` 的登录导入成非官方的 `default` 行。
+/// 它的 Key 是用户自己的登录，不是第三方路由写进去的：第一次切到中转时要暂存（保留开关打开时
+/// 原地保留），切回官方卡时还回来。
+fn seed_api_key_login_and_switch_to_relay(state: &AppState, preserve: bool) {
+    let mut settings = get_settings();
+    settings.preserve_codex_official_auth_on_switch = preserve;
+    update_settings(settings).unwrap();
+    seed("model = \"gpt-5.4\"\n");
+    crate::config::write_json_file_private(
+        &crate::codex_config::get_codex_auth_path(),
+        &json!({ "OPENAI_API_KEY": "sk-user-own-login" }),
+    )
+    .unwrap();
+
+    assert!(ProviderService::import_default_config(state, AppType::Codex).unwrap());
+    let imported = state
+        .db
+        .get_provider_by_id("default", &AppType::Codex)
+        .unwrap()
+        .expect("default row imported");
+    assert_eq!(imported.category.as_deref(), Some("custom"));
+
+    let relay = Provider::with_id(
+        "relay".to_string(),
+        "Relay".to_string(),
+        json!({
+            "auth": {"OPENAI_API_KEY": "sk-relay"},
+            "config": "model_provider = \"relay\"\nmodel = \"gpt-5.4\"\n\n[model_providers.relay]\nname = \"Relay\"\nbase_url = \"https://relay.example/v1\"\nwire_api = \"responses\"\n"
+        }),
+        None,
+    );
+    state.db.save_provider(&AppType::Codex, &relay).unwrap();
+    let mut official = provider("official-provider", json!({ "auth": {}, "config": "" }));
+    official.category = Some("official".into());
+    state.db.save_provider(&AppType::Codex, &official).unwrap();
+
+    ProviderService::switch(state, AppType::Codex, "relay").unwrap();
+}
+
+fn live_codex_api_key() -> Option<String> {
+    let path = crate::codex_config::get_codex_auth_path();
+    if !path.exists() {
+        return None;
+    }
+    let auth: Value = crate::config::read_json_file(&path).unwrap();
+    auth.get("OPENAI_API_KEY")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+}
+
+#[test]
+#[serial]
+fn codex_api_key_login_is_stashed_and_restored() {
+    let f = Fixture::new();
+    seed_api_key_login_and_switch_to_relay(&f.state, false);
+    assert_eq!(
+        live_codex_api_key(),
+        None,
+        "preservation off: no auth.json next to the third-party route"
+    );
+
+    ProviderService::switch(&f.state, AppType::Codex, "official-provider").unwrap();
+    assert_eq!(
+        live_codex_api_key().as_deref(),
+        Some("sk-user-own-login"),
+        "the stashed API-key login comes back on the official card"
+    );
+}
+
+#[test]
+#[serial]
+fn codex_api_key_login_survives_relay_switch_with_preservation() {
+    let f = Fixture::new();
+    seed_api_key_login_and_switch_to_relay(&f.state, true);
+    assert_eq!(
+        live_codex_api_key().as_deref(),
+        Some("sk-user-own-login"),
+        "preservation on: the user's own login stays in place"
+    );
+}
+
+/// 用顶层 `openai_base_url` 改道内置 provider 的旧行也是第三方路由：旧版把它的 Key 写进了
+/// auth.json，那是残留，不是用户的登录。
+#[test]
+#[serial]
+fn switch_codex_official_clears_legacy_reroute_residue() {
+    let f = Fixture::new();
+    let state = &f.state;
+    let mut settings = get_settings();
+    settings.preserve_codex_official_auth_on_switch = false;
+    update_settings(settings).unwrap();
+    let legacy_config = "model = \"gpt-5.4\"\nopenai_base_url = \"https://relay.example/v1\"\n";
+    seed(legacy_config);
+    crate::config::write_json_file_private(
+        &crate::codex_config::get_codex_auth_path(),
+        &json!({ "OPENAI_API_KEY": "legacy-key" }),
+    )
+    .unwrap();
+    let legacy = provider(
+        "legacy",
+        json!({
+            "auth": {"OPENAI_API_KEY": "legacy-key"},
+            "config": legacy_config
+        }),
+    );
+    state.db.save_provider(&AppType::Codex, &legacy).unwrap();
+    state
+        .db
+        .set_current_provider(&AppType::Codex, "legacy")
+        .unwrap();
+    let mut official = provider("official-provider", json!({ "auth": {}, "config": "" }));
+    official.category = Some("official".into());
+    state.db.save_provider(&AppType::Codex, &official).unwrap();
+
+    ProviderService::switch(state, AppType::Codex, "official-provider").unwrap();
+    assert_eq!(
+        live_codex_api_key(),
+        None,
+        "the legacy relay key must not be kept as the official login"
+    );
+}
 /// 当前是直连第三方时关掉「非接管切换时保留官方登录」：立即把官方登录暂存走、
 /// `requires_openai_auth` 改成 false，不必先切回官方卡再切回来（上游 f6423b5d，#9367）。
 #[test]

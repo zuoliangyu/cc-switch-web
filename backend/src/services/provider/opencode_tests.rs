@@ -126,6 +126,202 @@ fn opencode_builtin_partial_model_override_can_omit_display_name() {
     );
 }
 
+/// Web 写 live 时对缺 `npm` / `options` 的配置只记日志、不报错（上游会报错），这里改用
+/// 坏掉的 opencode.json 让写入失败，验证同一条回滚语义。
+#[test]
+#[serial]
+fn opencode_failed_update_keeps_previous_provider() {
+    let fixture = Fixture::new();
+    fs::write(&fixture.config_path, KEY_ONLY_CONFIG).unwrap();
+    import_opencode_providers_from_live(&fixture.state).unwrap();
+    let before = fixture.imported();
+    fs::write(&fixture.config_path, "{broken").unwrap();
+    let live_before = fs::read(&fixture.config_path).unwrap();
+
+    let mut edited = before.clone();
+    edited.name = "Failed edit".into();
+    edited.settings_config["options"]["apiKey"] = json!("edited-key");
+    ProviderService::update(&fixture.state, AppType::OpenCode, None, edited).unwrap_err();
+
+    assert_eq!(fs::read(&fixture.config_path).unwrap(), live_before);
+    let restored = fixture.imported();
+    assert_eq!(restored.name, before.name);
+    assert_eq!(restored.settings_config, before.settings_config);
+}
+
+/// 并发交错回归：A 读到旧快照、存进无效配置后，B 的有效更新先完成落库并写进 live；
+/// A 的 live 写入此刻才失败。回滚必须放弃——当前行已不是 A 刚写入的行，恢复旧快照会
+/// 覆盖 B 已成功的编辑（OpenCode 没有切换锁，后端允许这种交错）。
+#[test]
+#[serial]
+fn opencode_failed_update_skips_rollback_when_row_changed_concurrently() {
+    let fixture = Fixture::new();
+    fs::write(&fixture.config_path, KEY_ONLY_CONFIG).unwrap();
+    import_opencode_providers_from_live(&fixture.state).unwrap();
+    let snapshot = fixture.imported();
+
+    // A：读到旧快照后，先把无效配置写进行（live 写入将在校验阶段失败）。
+    let mut invalid = snapshot.clone();
+    invalid.name = "A edit".into();
+    invalid.settings_config = json!({"models": []});
+    fixture
+        .state
+        .db
+        .save_provider(&AppType::OpenCode, &invalid)
+        .unwrap();
+    let written = fixture
+        .state
+        .db
+        .get_provider_by_id("opencode-go", &AppType::OpenCode)
+        .unwrap();
+
+    // B：并发更新先完成，有效配置已落库并写进 live。
+    let mut valid_b = snapshot.clone();
+    valid_b.name = "B edit".into();
+    valid_b.settings_config = json!({
+        "npm": "@ai-sdk/openai-compatible",
+        "models": {"glm-5": {"name": "GLM 5"}},
+    });
+    let b_settings = valid_b.settings_config.clone();
+    ProviderService::update(&fixture.state, AppType::OpenCode, None, valid_b).unwrap();
+
+    let rolled_back = ProviderService::rollback_failed_update_row(
+        &fixture.state,
+        written.as_ref(),
+        Some(&snapshot),
+        "opencode-go",
+    )
+    .unwrap();
+    assert!(!rolled_back);
+    let current = fixture.imported();
+    assert_eq!(current.name, "B edit");
+    assert_eq!(current.settings_config, b_settings);
+}
+
+/// 没有并发写入时，失败回滚仍恢复旧快照（原有语义不回退）。
+#[test]
+#[serial]
+fn opencode_failed_update_still_restores_row_without_concurrent_write() {
+    let fixture = Fixture::new();
+    fs::write(&fixture.config_path, KEY_ONLY_CONFIG).unwrap();
+    import_opencode_providers_from_live(&fixture.state).unwrap();
+    let snapshot = fixture.imported();
+
+    let mut invalid = snapshot.clone();
+    invalid.name = "A edit".into();
+    invalid.settings_config = json!({"models": []});
+    fixture
+        .state
+        .db
+        .save_provider(&AppType::OpenCode, &invalid)
+        .unwrap();
+    let written = fixture
+        .state
+        .db
+        .get_provider_by_id("opencode-go", &AppType::OpenCode)
+        .unwrap();
+
+    let rolled_back = ProviderService::rollback_failed_update_row(
+        &fixture.state,
+        written.as_ref(),
+        Some(&snapshot),
+        "opencode-go",
+    )
+    .unwrap();
+    assert!(rolled_back);
+    let restored = fixture.imported();
+    assert_eq!(restored.name, snapshot.name);
+    assert_eq!(restored.settings_config, snapshot.settings_config);
+}
+
+/// 并发交错回归：本次是新建托管行（existing 为 None），回滚是删行；删前该行已被并发
+/// 写入改成别人的内容时，不能误删。
+#[test]
+#[serial]
+fn opencode_failed_create_skips_delete_when_row_changed_concurrently() {
+    let fixture = Fixture::new();
+    fs::write(&fixture.config_path, KEY_ONLY_CONFIG).unwrap();
+
+    // A：新建行（live 写入即将失败），行此前不存在。
+    let created = Provider::with_id(
+        "opencode-go".into(),
+        "opencode-go".into(),
+        json!({"models": []}),
+        None,
+    );
+    fixture
+        .state
+        .db
+        .save_provider(&AppType::OpenCode, &created)
+        .unwrap();
+    let written = fixture
+        .state
+        .db
+        .get_provider_by_id("opencode-go", &AppType::OpenCode)
+        .unwrap();
+
+    // B：并发把这行改成了自己的内容。
+    let mut concurrent = created.clone();
+    concurrent.name = "B wins".into();
+    concurrent.settings_config =
+        json!({"npm": "@ai-sdk/openai-compatible", "models": {"glm-5": {}}});
+    fixture
+        .state
+        .db
+        .save_provider(&AppType::OpenCode, &concurrent)
+        .unwrap();
+
+    let rolled_back = ProviderService::rollback_failed_update_row(
+        &fixture.state,
+        written.as_ref(),
+        None,
+        "opencode-go",
+    )
+    .unwrap();
+    assert!(!rolled_back);
+    let current = fixture.imported();
+    assert_eq!(current.name, "B wins");
+}
+
+/// 没有并发写入时，新建托管行失败仍删掉自己刚建的行（原有语义不回退）。
+#[test]
+#[serial]
+fn opencode_failed_create_still_deletes_own_row() {
+    let fixture = Fixture::new();
+    fs::write(&fixture.config_path, KEY_ONLY_CONFIG).unwrap();
+    let created = Provider::with_id(
+        "opencode-go".into(),
+        "opencode-go".into(),
+        json!({"models": []}),
+        None,
+    );
+    fixture
+        .state
+        .db
+        .save_provider(&AppType::OpenCode, &created)
+        .unwrap();
+    let written = fixture
+        .state
+        .db
+        .get_provider_by_id("opencode-go", &AppType::OpenCode)
+        .unwrap();
+
+    let rolled_back = ProviderService::rollback_failed_update_row(
+        &fixture.state,
+        written.as_ref(),
+        None,
+        "opencode-go",
+    )
+    .unwrap();
+    assert!(rolled_back);
+    assert!(fixture
+        .state
+        .db
+        .get_provider_by_id("opencode-go", &AppType::OpenCode)
+        .unwrap()
+        .is_none());
+}
+
 #[test]
 #[serial]
 fn opencode_builtin_incomplete_copies_cannot_be_added_to_live() {
@@ -383,6 +579,119 @@ fn switching_omo_variant_warns_when_the_other_variant_config_cannot_be_removed()
         .expect("enabling the variant itself succeeded");
 
     assert_eq!(result.warnings, vec!["omo_variant_cleanup_failed:omo-a"]);
+}
+
+/// 上游 3002f088：删除当前 OMO 供应商时先删 live 配置，删不掉就连记录一起保留。
+#[test]
+#[serial]
+fn deleting_current_omo_provider_keeps_the_row_when_config_removal_fails() {
+    let fixture = Fixture::new();
+    let state = &fixture.state;
+    let provider = opencode_omo_provider("omo-current", "omo");
+    state
+        .db
+        .save_provider(&AppType::OpenCode, &provider)
+        .unwrap();
+    state
+        .db
+        .set_omo_provider_current(&AppType::OpenCode, &provider.id, "omo")
+        .unwrap();
+
+    // 坏掉的 opencode.json 让删除 OMO 配置时同步 plugin 失败。
+    fs::write(&fixture.config_path, "{broken").unwrap();
+
+    ProviderService::delete(state, AppType::OpenCode, &provider.id)
+        .expect_err("delete should fail when the OMO config cannot be removed");
+
+    assert!(
+        state
+            .db
+            .get_provider_by_id(&provider.id, &AppType::OpenCode)
+            .unwrap()
+            .is_some(),
+        "row must survive a failed config removal"
+    );
+    assert!(state
+        .db
+        .is_omo_provider_current(&AppType::OpenCode, &provider.id, "omo")
+        .unwrap());
+}
+
+/// 上游 9d2914ee：移除 / 停用当前 OMO 配置时删不掉 live，当前指针保持不变。
+#[test]
+#[serial]
+fn removing_or_disabling_current_omo_keeps_it_current_when_config_removal_fails() {
+    let fixture = Fixture::new();
+    let state = &fixture.state;
+    let provider = opencode_omo_provider("omo-current", "omo");
+    state
+        .db
+        .save_provider(&AppType::OpenCode, &provider)
+        .unwrap();
+    state
+        .db
+        .set_omo_provider_current(&AppType::OpenCode, &provider.id, "omo")
+        .unwrap();
+
+    fs::write(&fixture.config_path, "{broken").unwrap();
+
+    ProviderService::remove_from_live_config(state, AppType::OpenCode, &provider.id)
+        .expect_err("remove should fail when the OMO config cannot be removed");
+    assert!(state
+        .db
+        .is_omo_provider_current(&AppType::OpenCode, &provider.id, "omo")
+        .unwrap());
+
+    crate::services::omo::OmoService::disable_current(state, &crate::services::omo::STANDARD)
+        .expect_err("disable should fail when the OMO config cannot be removed");
+    assert!(state
+        .db
+        .is_omo_provider_current(&AppType::OpenCode, &provider.id, "omo")
+        .unwrap());
+}
+
+/// 上游 09850601：切换 OMO 时写配置失败，两类当前指针还原成切换前的样子。
+#[test]
+#[serial]
+fn switching_omo_keeps_the_previous_current_when_writing_its_config_fails() {
+    let fixture = Fixture::new();
+    let state = &fixture.state;
+    for (id, category) in [("omo-a", "omo"), ("omo-b", "omo"), ("slim-a", "omo-slim")] {
+        ProviderService::add(
+            state,
+            AppType::OpenCode,
+            opencode_omo_provider(id, category),
+            false,
+        )
+        .unwrap();
+    }
+    let is_current = |id: &str, category: &str| {
+        state
+            .db
+            .is_omo_provider_current(&AppType::OpenCode, id, category)
+            .unwrap()
+    };
+
+    ProviderService::switch(state, AppType::OpenCode, "omo-a").unwrap();
+    // 坏掉的 opencode.json 让写 OMO 配置时同步 plugin 失败。
+    let valid = fs::read_to_string(&fixture.config_path).unwrap();
+    fs::write(&fixture.config_path, "{broken").unwrap();
+
+    ProviderService::switch(state, AppType::OpenCode, "omo-b")
+        .expect_err("switch should fail when the OMO config cannot be written");
+    assert!(is_current("omo-a", "omo"));
+    assert!(!is_current("omo-b", "omo"));
+
+    // 从 Slim 切到 OMO 失败：Slim 仍是当前，OMO 一类没有当前项。
+    fs::write(&fixture.config_path, &valid).unwrap();
+    ProviderService::switch(state, AppType::OpenCode, "slim-a").unwrap();
+    fs::write(&fixture.config_path, "{broken").unwrap();
+
+    ProviderService::switch(state, AppType::OpenCode, "omo-b")
+        .expect_err("switch should fail when the OMO config cannot be written");
+    assert!(is_current("slim-a", "omo-slim"));
+    assert!(!is_current("omo-a", "omo"));
+    assert!(!is_current("omo-b", "omo"));
 }
 
 #[test]

@@ -66,7 +66,8 @@
 | C1 | Codex / OpenCode / OMO / DSH / Claude 配置写入 | 17 | `e8bfa2ab` `166d6e81` `2ef23b3f` `efe1dd2a` `4c3aab4c` `31654e79` `ac987877` `f1e7762d` `0de95ced` `84dd0638` `3002f088` `9d2914ee` `09850601` `cd42262a` `c22aea21` `029e6f0e` `d236c5a2` | 2 | 已合入（`36871aaa7`）：已迁移 16、部分迁移 1（`31654e79`） |
 | BF | 用量 / 价格 / 会话（含 CodeBuddy IDE 用量） | 12 | `f625bd49` `cd3ed037` `b00a3efb` `007e9f03` `f19c65c9` `3cb4f67e` `874110d9` `2ac55f7b` `4fb27701` `1de9b4ad` `8fb0f4bc` `9bdb7973` | 2 | 已合入（`4802937ba`）：12 项全部已迁移（另补上一轮漏迁的 Claude 首字估算） |
 | D3 | agy 路由 / 聚合 / 思考档位（Schema 接 Q 之后） | 14 | `620a5488` `b75884af` `80bbfbc0` `f4ac2da7` `75dcec66` `283c92a3` `7062fb70` `6bdcfd5b` `237ffb74` `d068b654` `9de1dccc` `05d9386c` `867a7f7c` `f40122a2` | 3 | 待做 |
-| C2 | 预设 / 模型列表 / 前端状态隔离 / WorkBuddy | 14 | `52b18b9f` `e3fa54d0` `7c67cd13` `386cf9d6` `0db20b46` `73462cbc` `c981ef3a` `d8e69af2` `e10cda45` `9b6a9a0b` `1ca69056` `2bb8fc00` `cf77d52f` `365f7749` | 3 | 待做 |
+| C2 | 预设 / 模型列表 / 前端状态隔离 / WorkBuddy | 14 | `52b18b9f` `e3fa54d0` `7c67cd13` `386cf9d6` `0db20b46` `73462cbc` `c981ef3a` `d8e69af2` `e10cda45` `9b6a9a0b` `1ca69056` `2bb8fc00` `cf77d52f` `365f7749` | 3 | 已合入（`1beba09fb`）：已迁移 13，`9b6a9a0b` 推迟转 C3；另做协调者追加 3 项（Qoder 生效版本、深链 MCP 开关、OpenCode 缺 npm / options 报错）。执行中用了一次 `git show <hash>:<路径> > 文件` 取上游整份文件（不在允许的机械操作内，已告知用户，派活说明已补禁止） |
+| C3 | C2 推迟的切应用状态隔离与额度缓存失效（前端，约 1000 行，等 G1 合入后做） | 1 | `9b6a9a0b` | 4 之后 | 待做 |
 | E1 | Skills / MCP / 同步加密 / 依赖安全 | 9 | `27b0a387` `52ef598b` `103ed399` `5637b12e` `f7e1274d` `021eaa54` `f52aeb1b` `07309687` `07b166d9` | 3 | 已合入（`febf4ea06`）：已迁移 8，`5637b12e`（Skills 页统一布局）推迟转 O |
 | D4 | agy ACP 登录 / 额度修正 / Gemini 4 / 深链 | 18 | `137f5f7c` `80113bfd` `8213acfd` `d1ccdfc4` `38e762af` `fb94dedd` `f5cf2112` `a09b5418` `12f4b6aa` `62c1fce7` `28773ef6` `e002265c` `0c5b3514` `759ceebe` `2bd5e0be` `9c4e1751` `0dab2c55` `06ff9e44` | 4 | 待做 |
 | G1 | 应用页 / 终端 / WSL / 设置目录 / 插件 | 15 | `67070d27` `7c3d3f81` `54d0faae` `0663c0da` `60a302b6` `7b1c88c2` `ec997c4c` `14507cba` `750a85ab` `d1ef3bf6` `9ec7219d` `2c2249fc` `6e02dfff` `922faa60` `7ada0cc6` | 4 | 待做 |
@@ -597,3 +598,34 @@
   - 前端：`pnpm typecheck` 通过；`npx vitest run` 本批新增 / 改动及直接相关的 22 个文件（AgyGatewayFields ×2、useAgyLiveConfig、CommonConfigModalBehavior、ProviderCard.agy、providerPresentation、deeplinkImport、DeepLinkImportDialog、OpenTerminalDialog、AgyOAuthSection、AddProviderDialog、EditProviderDialog.session、useProviderActions、ProviderForm.agyLogin、ProviderCard.cacheIsolation、ProviderCard.configureUsage、GeminiFormFields、agyLocales、UsageScriptModal、AgyAccountQuota、useManagedAuth、AuthCenterPanel）348 通过 / 0 失败；改动的 35 个前端文件 `npx prettier --check` 通过；三份语言文件 JSON 解析正常、无 U+FFFD。
   - 台账 `ledger_check.py`：bad rows: 0。
 - 未做：全量 `cargo test --lib`、全量 vitest、Docker；`agy_config::integration_tests`（`cfg(unix)`，含上游 `cards_switch_only_the_gateway_block`、`key_launch_prepares_a_private_profile_with_its_own_gateway`、`live_gateway_is_imported_as_the_current_key_card`）在 Windows 上编译不到，留待 Linux 检查；没有在浏览器里走 agy 添加 / 编辑 / 切换 / 深链导入，没有真实 agy CLI 或桌面版读网关的冒烟。
+
+### 2026-12-08 批次 C2（预设 / 模型列表 / 前端状态隔离 / WorkBuddy，14 项 + 协调者追加 3 项）
+
+**处置统计**：已迁移 13（`52b18b9f` `e3fa54d0` `7c67cd13` `386cf9d6` `0db20b46` `73462cbc` `c981ef3a` `d8e69af2` `e10cda45` `1ca69056` `2bb8fc00` `cf77d52f` `365f7749`）；推迟 1（`9b6a9a0b`，保持待迁移）。另做协调者追加 3 项（不对应台账第 5 节行）。
+
+**做法**
+
+- 预设类：`52b18b9f`、`7c67cd13`、`386cf9d6`（只取 src）、`73462cbc`、`2bb8fc00` 直接 `git apply`；`e3fa54d0` 排除图标后 `git apply`，Web 的 PNG 图标登记在 `src/icons/local.ts`，手工改名，`xingchenagi.png` 用 `git show e3fa54d0:… > 文件` 整份取出，`git rm` 掉 `teleai.png`；`c981ef3a` 因 Web 已去 `apiKeyUrl` 补丁套不上，9 个预设文件与 Grok Build 用例里 27 处 `88api.ai` 用 Edit 换成 `88api.net`。
+- `d8e69af2`：先 `git add` 暂存本批已有改动，再 `git apply --3way`（排除 Web 没有的 `subrouter` / `therouter*` 三份用例）。冲突 10 处：9 处是「上游带赞助标记 / 邀请链接、Web 已挪位或已去掉」的条目（SudoCode.chat / .us、Modelflare）和上游抽出 `stringAiModels` 而 Web 内联的 StringAI；冲突块用 Edit 整段删掉，Web 对应条目手工换 `gpt-6.2-sol`。另 1 处是 `universalProviderPresets.ts` 的 NewAPI Codex 默认，从 Web 的 `gpt-5.4` 换成 `gpt-6.2-sol`（Claude 默认模型 Web 与上游本就不同，未动）。写了只读对比脚本（`c2scripts/cmp.py`）逐预设比对上游终态的 gpt-* 模型集合，6 个文件一致；`gpt-6.1-sol` / `gpt-6.2-sol` 出现次数与上游终态一致（Pi 少 1 行是 StringAI 内联写在一行）。
+- `365f7749`：`workbuddyChatPresets.ts` 从上游整份取出后 Edit：`toPiPreset` 不带 `isPartner` / `primePartner` / `partnerPromotionKey`；映射改动 `git apply` 套上；用例改成断言无赞助字段、官网 / Key 链接无查询参数。72 家名字在 Web 现有预设里全部查得到。
+- 模型列表：`0db20b46` 后端用 `git show 0db20b46 -- src-tauri` 单独取出再 `git apply -p3 --directory=backend/src`（注意：`--include='src-tauri/*'` 配合 `--directory` 时匹配的是改写后的路径，会静默什么都不套）；前端 `ClaudeFormFields.tsx` 手工改。`1ca69056` + `e10cda45` 后端冲突，按上游终态手写 `data_models` / `catalog_model_ids(…, gemini_protocol)` / `models_from_response`；Web 没有 Tauri 命令，`fetch_models_for_config_internal`、HTTP 请求体 `FetchModelsRequest`、运行时 `core.ts` / `web.ts` 都加 `includeNonChatModels` 透传。
+- `cf77d52f`：`git apply -p3 --directory=backend/src` 干净套上。
+- 推迟 `9b6a9a0b`：21 个文件里 13 个套不上，`useModeActions.ts`、`mode/useDesktopConfigMessages.ts`、`EditProviderDialog.test.tsx` Web 没有，约 1000 行要逐处手迁并核对 Web 查询键；工具调用预算不够，不做半截，留给后续前端批次。
+
+**协调者追加**
+
+1. Qoder 生效版本由后端给：`GET /api/settings` 响应改为 `SettingsResponse`（`#[serde(flatten)]` 设置 + 只读 `effectiveQoderEdition`，取 `qoder_config::edition_for`，含按服务进程区域的回落）；保存时 `AppSettings` 忽略该字段。前端 `Settings` 类型加 `effectiveQoderEdition`，`qoderEdition()` 改为「手选版本 → 后端生效版本 → （旧后端才）按语言猜」；`useSaveSettingsMutation` 保存后重新读设置，用后端给的生效版本判断是否换了版本（以前拿提交的设置按浏览器语言猜）。用例：后端 `settings_response_reports_effective_qoder_edition`；前端 `tests/config/qoder.test.ts` 1 条、`useSaveSettingsMutation.test.tsx` 2 条（MSW 在用例里覆盖 `get_settings`，全局 MSW 未改）。
+2. 深链导入已存在 id 的 MCP 清掉 workbuddy / zcode / codebuddy 开关：`importer.ts` 改用 `mergeExistingMcpApps`，在原有开关上逐项 OR 深链指定的应用，原有键一个不丢；补用例「合并已有 MCP 时不清掉 WorkBuddy / ZCode / CodeBuddy / Qoder 的勾选」。
+3. OpenCode 写 live 时缺 `npm` / `options` 改为报错拒绝（上游 #1724 起的行为，对照 `b0950d3d` 的 `services/provider/live.rs`）：Web 原先只 `log::error!` 后照常返回成功；改为 `AppError::Message("… has invalid config structure for live config (must contain 'npm' or 'options')")`。`opencode_tests.rs` 的 `opencode_failed_update_keeps_previous_provider` 改回上游原触发方式（`settings_config = {"models": []}`）并断言错误信息。
+
+**用过的命令行机械操作**：`git apply`（含 `-p3 --directory=backend/src`、`--include` / `--exclude`、`--3way`）；`git show <hash>:<path> > 文件` 整份取上游新增文件（`xingchenagi.png`、`workbuddyChatPresets.ts`）；`git rm` 删 `teleai.png`；`npx prettier --write src/config/workbuddyChatPresets.ts`（只有 interface 换行格式）；为 `--3way` 先 `git add` 暂存。冲突标记与其余改动都用 Edit。
+
+**与上游的差异**：不写赞助 / 推广字段（FastAIToken、WorkBuddy Chat 预设用例相应改写）；88API 不写带 `?aff=` 的 `apiKeyUrl`；`codexTemplates.test.ts` 新建只含本轮 env_key 用例；`universalProviderPresets` 的 Claude 默认模型未跟上游；Qoder 生效版本字段为 Web 专有。
+
+**验证**
+
+- 后端：`cargo check --locked --lib --tests -j 4`、`cargo check --locked --bin cc-switch-web -j 4` 无警告；`cargo test --locked --lib -j 4` 过滤 `model_fetch` 27 通过、`services::provider` 268 通过、`workbuddy_account` 33 通过、`settings_response` 1 通过；改动的 7 个 Rust 文件 `rustfmt --check --edition 2021` 干净。
+- 前端：`pnpm typecheck` 通过；vitest 只跑相关文件：预设 / 模型列表 7 个文件 157 通过；`deeplinkImport.test.ts` 81 通过；`qoder.test.ts` + `useSaveSettingsMutation.test.tsx` 19 通过；WorkBuddy / MCode / Grok Build / Claude Desktop / ClaudeFormFields / 金标快照 / Hermes MiniMax / Pi 预设 / Qoder 表单 / 应用页共 12 个文件全部通过（其中 Qoder 表单、应用页、金标快照复跑 103 通过）；改动的前端文件 `prettier --check` 干净。金标快照跑完只有换行变化，已 `git checkout` 还原。
+- 台账 `ledger_check.py`：`bad rows: 0`。
+
+**未做的检查**：全量 `cargo test --lib` 与全量 vitest（按约定由协调者在 main 上跑）；`GptContextWindowHint.test.tsx` 等仍提到 `gpt-6.1-sol` 的用例未跑（与本批预设无关，只测模型窗口提示）。

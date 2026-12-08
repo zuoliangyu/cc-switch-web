@@ -70,8 +70,9 @@
 | C3 | C2 推迟的切应用状态隔离与额度缓存失效（前端，约 1000 行，等 G1 合入后做） | 1 | `9b6a9a0b` | 4 之后 | 待做 |
 | E1 | Skills / MCP / 同步加密 / 依赖安全 | 9 | `27b0a387` `52ef598b` `103ed399` `5637b12e` `f7e1274d` `021eaa54` `f52aeb1b` `07309687` `07b166d9` | 3 | 已合入（`febf4ea06`）：已迁移 8，`5637b12e`（Skills 页统一布局）推迟转 O |
 | D4 | agy ACP 登录 / 额度修正 / Gemini 4 / 深链 | 18 | `137f5f7c` `80113bfd` `8213acfd` `d1ccdfc4` `38e762af` `fb94dedd` `f5cf2112` `a09b5418` `12f4b6aa` `62c1fce7` `28773ef6` `e002265c` `0c5b3514` `759ceebe` `2bd5e0be` `9c4e1751` `0dab2c55` `06ff9e44` | 4 | 待做 |
-| G1 | 应用页 / 终端 / WSL / 设置目录 / 插件 | 15 | `67070d27` `7c3d3f81` `54d0faae` `0663c0da` `60a302b6` `7b1c88c2` `ec997c4c` `14507cba` `750a85ab` `d1ef3bf6` `9ec7219d` `2c2249fc` `6e02dfff` `922faa60` `7ada0cc6` | 4 | 待做 |
-| O | 引导教程，另带 E1 推迟的 `5637b12e`（Skills 页统一布局，先做，引导锚点再加在新布局上） | 3 + 1 | `64482a7d` `83068859` `a3cad14c`（+ `5637b12e`） | 4 | 待做 |
+| G1 | 应用页 / 终端 / WSL / 设置目录 / 插件 | 15 | `67070d27` `7c3d3f81` `54d0faae` `0663c0da` `60a302b6` `7b1c88c2` `ec997c4c` `14507cba` `750a85ab` `d1ef3bf6` `9ec7219d` `2c2249fc` `6e02dfff` `922faa60` `7ada0cc6` | 4 | 已合入（`2a42fc239`）：已迁移 14，`14507cba` 推迟转 G2；`826dcec1` 随 `0663c0da` 改判已迁移 |
+| G2 | G1 推迟的其余 8 个应用自定义配置目录（45 个文件约 2000 行，含 Qoder `data_dir`；agy 部分等 D3 合入后随 D4） | 1 | `14507cba` | 4 之后 | 待做 |
+| O | 引导教程，另带 E1 推迟的 `5637b12e`（Skills 页统一布局，先做，引导锚点再加在新布局上） | 3 + 1 | `64482a7d` `83068859` `a3cad14c`（+ `5637b12e`） | 4 | 已合入（`417427e55`）：已迁移 3（含 `5637b12e`）、部分迁移 1（`a3cad14c`，更新摘要不适用） |
 | 合计 | | 152 | | | |
 
 排法：agy 一组前后依赖强（同改 `agy_config.rs`、`agy_direct.rs`、账号与额度），D1 → D2 → D3 → D4 依次进行，每波占一个分身；Qoder 新增应用类型会碰到大量按应用分支的代码，放第一波，C1 / G1 / O 等依赖它的批次排在后面；同一波的三批尽量不碰同一批文件。
@@ -629,3 +630,94 @@
 - 台账 `ledger_check.py`：`bad rows: 0`。
 
 **未做的检查**：全量 `cargo test --lib` 与全量 vitest（按约定由协调者在 main 上跑）；`GptContextWindowHint.test.tsx` 等仍提到 `gpt-6.1-sol` 的用例未跑（与本批预设无关，只测模型窗口提示）。
+
+### 2026-12-08 批次 O（Skills 页统一布局 + 引导教程，4 项）
+
+**处置统计**：已迁移 3（`5637b12e` `64482a7d` `83068859`），部分迁移 1（`a3cad14c`：只取 `onboardingTourSeen` 与教程触发条件，更新摘要 / 新布局弹窗部分不适用）。
+
+**做法**
+
+- `5637b12e`（E1 推迟项，先做）：不再三方合并，按上游终态逐块用 Edit 重写 `src/components/skills/UnifiedSkillsPanel.tsx`、`SkillsPage.tsx`、`src/hooks/useSkills.ts`。
+  - 三个平铺一级页签「已安装 / 仓库 / skills.sh」（`initialView="discover"` 映射到仓库），去掉页签行 portal；页头统一刷新按钮随页签变化，「⋯」菜单去掉检查更新。
+  - 已安装段：单行可换行工具栏，合并的「筛选」菜单（状态 / 来源两组，`DropdownMenuLabel` 分组），激活标签可单独清除，计数；右侧更新进度 / 批量操作 / 全部更新。
+  - `SkillsPage` 由外层传 `source`；统一工具栏 + `ReposFilterPopover`（只看未安装 + 仓库开关 + 管理仓库）；skills.sh 分页按 offset 存页、同页重拉原地替换并按 key 去重，翻页后刷新回第一页强制重拉，经 `onSkillsShRefreshChange` 把刷新状态交给页头；零仓库时空状态给「管理仓库」「skills.sh」两个入口。
+  - `useSkills.ts` 新增 `useIsFetchingDiscoverableSkills`、`useRefreshSkillRepos`（不挂载查询本身，停在已安装页不会触发拉仓库）。
+  - 文案 zh / en / ja 同上游增删（`viewRepos`、`count*`、`filter.button/statusHeading/sourceHeading`；删 `viewDiscover`、`filter.sourceButton`、`discover.sourceAria/sourceRepos`、`repos.buttonAll`）。
+- `64482a7d` / `83068859` / `a3cad14c`（引导教程）：
+  - `src/components/OnboardingTour.tsx`、`src/lib/onboardingTour.ts` 用 `git apply` 整份带入（再套 `a3cad14c` 对 `onboardingTour.ts` 的补丁），之后用 Edit 改成 Web 主题、去掉 `ModalDragStrip`（Web 没有 Tauri 窗口拖动条）、模式圆点改用 `MODE_TONE`、删 `tourReplacesWhatsNew`。
+  - `FirstRunNoticeDialog.tsx` 改为教程宿主：`onboardingTourSeen !== true` 自动打开；跳过 / 完成写 `onboardingTourSeen` 与 `firstRunNoticeConfirmed`；关于页「使用教程」按钮经 `startOnboardingTour()` 重看（不写设置）；保留 Web 的保存失败 toast。
+  - 后端 `backend/src/settings.rs` 加 `onboarding_tour_seen: Option<bool>`（serde 缺省、不升 Schema），前端 `src/types.ts` 加 `onboardingTourSeen`。
+  - 锚点：`WebSidebar.tsx`（应用列表包 `data-tour="apps"`；导航项按 `GlobalView` → `nav-mcp/skills/plugins/prompts/sessions/usage/auth/apps/settings`，`accounts` 对应 `nav-auth`，「统一供应商」不圈）；`App.tsx` 页头新增按钮 `add-provider`、授权中心页头 `auth-refresh`、`FirstRunNoticeDialog` 接 `onBeforeOpen` / `onNavigatePage`（`auth` → `accounts`）；`ModeTabs` `mode-tabs`；`ProviderCard`、`DshAccountCard` `provider-card`；`ProviderEmptyState` 内容块 `provider-empty`；`AuthCenterPanel` `auth-toggles`；`UsageDashboard` `usage-actions` / `usage-filters`；`AppsPage` `apps-actions`（页头动作 Fragment 换成 `flex flex-wrap items-center gap-2` 的 div，与 `AppPageHeader` 外层相同）与 `apps-row`。
+  - 文案只加 zh / en / ja：`tutorial.*`、`firstRunNotice.bodyBackup`，`bodyDefault` / `bodyOfficial` 用 v4 说法（`83068859`），删不再使用的 `firstRunNotice.confirm`。
+
+**应用页（G1 也在改 `AppsPage.tsx`）的改动只有两处**：页头 `actions` 的 `<>…</>` 换成 `<div data-tour="apps-actions" className="flex flex-wrap items-center gap-2">…</div>`；`AppRow` 根 div 加 `data-tour="apps-row"`（拆成多行属性）。合并时若冲突，照这两处重放即可。
+
+**与上游的差异**
+
+- 类名全部换成 Web 主题变量（`bg-card` / `text-foreground` / `text-muted-foreground(/70)` / `bg-muted/50` / `rounded-md` / `rounded-lg` / `ring-primary` 等），按钮变体 `solid/neutral/quiet` → `default/outline/ghost`；Skills 弹层仍走 Web 的 `PopoverPrimitive.Portal`，搜索框保留 Web 的窄屏宽度。
+- 没有 `WhatsNewDialog` / `NewLayoutDialog` / 更新摘要（用户已定），因此不写 `newLayoutNoticeConfirmed` / `whatsNewSeenVersion`，删 `tourReplacesWhatsNew`；上游用例里这两组（4.x / 3.x 用户的摘要处理、窗口控件条）不迁。
+- 教程保存失败：上游只打日志；Web 保留原有的 `firstRunNotice.saveFailed` 提示，但与上游一样先关掉（下次加载仍会再出现）。原 Web 用例「保存失败时保留弹窗」相应改为「先关闭并提示」。
+- 文案去掉「托盘菜单切换」，路由 / 应用页文案改说服务端；Qoder 无专属锚点（上游终态 `b1236a1b` 已删 `QoderPanel`，Qoder 走通用卡片与页头新增按钮）。
+- Web 用量页没有应用筛选状态，`onNavigatePage` 不需上游的 `setUsageAppFilter("all")`；关面板用 `setIsAddOpen(false)` + `editProviderStore.close()`。
+
+**用过的命令行机械操作**
+
+- `git apply`：`5637b12e` 的两份用例（`SkillsPageInstall.test.tsx` 直接套，`UnifiedSkillsPanel.test.tsx` 用 `--3way`，之后 `git reset` 取消暂存）；`64482a7d` 新增的 `OnboardingTour.tsx`、`src/lib/onboardingTour.ts`；`a3cad14c` 的 `onboardingTour.ts` 补丁；`64482a7d` 的 `DshAccountCard.test.tsx` 补丁。补丁都先用 `git show <hash> -- <路径> > 临时补丁` 生成（放在 `%TEMP%/ccparity5/O/`）。
+- `npx prettier --write tests/components/WebSidebar.test.tsx`。
+- 建 `node_modules` 联接（未提交）。
+- 其余改动（含 `FirstRunNoticeDialog.test.tsx` 按上游终态改写）均用 Edit / Write。
+
+**验证**
+
+- `pnpm typecheck` 通过。
+- vitest（只跑相关文件）：`SkillsPageInstall` 16、`UnifiedSkillsPanel` 39、`FirstRunNoticeDialog` 27、`WebSidebar` 3、`DshAccountCard` 2、`AboutSection` 3、`AuthCenterPanel` 11、`AppsPage` 76、`UsageDashboard` 34、`tests/integration/App.test.tsx` + `ProviderList` 32、`managementListLocales` / `providerFormLocales` 等文案用例，全部通过，0 失败。
+- 改动的前端文件 `npx prettier --check` 干净；三份 locale JSON 可解析，无 U+FFFD 替换字符。
+- 后端：`cargo check --locked --lib --tests -j 4`、`cargo check --locked --bin cc-switch-web -j 4` 无警告；`rustfmt --check --edition 2021 src/settings.rs` 干净；`cargo test --locked --lib -j 4 settings` 70 通过 / 0 失败。
+- 台账 `ledger_check.py`：bad rows: 0。
+
+**未做的检查**：全量 vitest / cargo test（按约定由协调者在 main 上跑）；未在浏览器里实际走一遍教程（窄屏下侧栏隐藏时教程退回居中卡片，属设计行为）。
+
+### 2026-12-08 批次 G1（应用页 / 终端 / WSL / 设置目录 / 插件，15 项）
+
+- worktree：`E:/zuolan_lib/AI_Hub/cc-switch-web/.claude/worktrees/agent-a0cc158f20f2c9de1`，分支 `worktree-agent-a0cc158f20f2c9de1`。分支建在 `5994b4c7f`，开工时 `git merge --ff-only main` 快进到 `7ac5d5ba5`（只移动本分支指针，没动 main）。
+
+**处置统计**：已迁移 14（`67070d27` `7c3d3f81` `54d0faae` `0663c0da` `60a302b6` `7b1c88c2` `ec997c4c` `750a85ab` `d1ef3bf6` `9ec7219d` `2c2249fc` `6e02dfff` `922faa60` `7ada0cc6`），推迟 1（`14507cba`，保持待迁移，转 G2）。另按协调者要求改判本批之外的 `826dcec1`：已有 → 已迁移（随 `0663c0da` 按终态迁）。
+
+**做法**
+
+- 全局代理（`7c3d3f81` + `54d0faae` 按终态一起做）：复用 `claude_account::login::global_proxy_env`（D1b 的 `login_proxy_vars`、第四轮 D4 的 `agy_config::background_command` 用的是同一个），不另写一套。
+  - 「打开终端」：`misc.rs` 新增 `terminal_proxy_env` / `card_env_keys`（上游 `add_global_proxy_env` 规则）；`launch_terminal_command` 加 `proxy_env` 参数，Unix 写进 0700 启动脚本（命令前 export、`exec bash` 前 unset），Windows 写进启动 .bat 的 `set` 行（`windows_proxy_set_lines`：`%` 转义，值含引号 / 控制字符时整组不带）；agy / Codex / Grok / Copilot / Claude 账号卡都经这里；Claude 自定义卡的代理写进临时 settings 的 `env`（卡片 env 本来就在那，Unix 的 Claude 启动脚本是 0755，不写密码进去）；agy Key 卡会话恢复也带。
+  - 其余子进程：CLI 安装 / 升级两处 `apply_global_proxy_env`；MCP 连通性检查 stdio 注入、HTTP / SSE 用新增 `http_client::build_for_url`；会话恢复与 CodeBuddy / Hermes 登录（`launch_terminal_command_internal`）用 `command_proxy_env`。agy 登录终端仍是 D1b 的 `login_proxy_vars`（`launch_terminal_running_with_exit_file` 传空）。
+- 终端：`750a85ab`（xfce4-terminal `-x`）、`d1ef3bf6`（Ptyxis / kgx / Terminator / WezTerm / foot，设置页与三语文案）、`7b1c88c2`（`ascii_file_stem` + `unique_temp_path` 给 Claude 临时配置命名）手工改 `misc.rs`。Linux 专用的 `linux_terminal_candidates` 与 `launch_linux_*`、macOS 的 `launch_macos_command_terminal` 只改了签名与透传参数，逐处核对过调用点。
+- 小项 `git apply`：`60a302b6`、`9ec7219d`、`2c2249fc` 干净套上；`ec997c4c` `--3way` 一处注释冲突手工解；`7ada0cc6` 的 `claude_desktop_config.rs` 段干净套上，`tool_management.rs` 的 `locate_tool_to_run` 手工加；`922faa60` 的新文件 `desktop_app.rs` 带入后手工接路由 / 命令 / 前端。
+- `0663c0da`：前端 `git apply --3way`（排除托盘、`SkillsStorageSheet.tsx`、AppsPage 及其用例），9 个文件干净套上，冲突的 8 个退回 Web 版本后按行为手工改（见台账该行）。供应商列表查询不加 staleTime，抽出 `providersQueryOptions`，30 秒只加在授权中心订阅上——即 `826dcec1` 终态，带入其用例。
+- `6e02dfff`：`useToolManagement.ts` 暂存后 `git apply --3way`，一处冲突取上游终态（API 名保留 `getManagedToolVersions`），带入 `useToolManagement.recovery.test.ts` 并适配；`AppsPage.tsx` 的「未检测到」「重试」与安装按钮条件手工改（Web 主题按钮写法）。
+- `67070d27`：`syncDocumentLanguage` 手工加，用例只测 zh / en / ja。
+
+**命令行机械操作**
+
+- `git merge --ff-only main`（起点快进）；`cmd //c mklink /J node_modules …`（联接，未提交）。
+- `git format-patch -1` 导出上游补丁到 `%TEMP%/ccparity5/g1/`；`git apply -p3 --directory=backend/src`：`60a302b6`、`9ec7219d`、`2c2249fc`（干净）、`ec997c4c`（`--3way`）、`922faa60`（`--include` 只取 `desktop_app.rs`）、`7ada0cc6`（`--include` 只取 `claude_desktop_config.rs`）；前端 `git apply --3way`：`0663c0da`（`--exclude` 托盘 / `SkillsStorageSheet` / AppsPage 及用例）、`6e02dfff`（`--include` 只取 `useToolManagement.ts` 与 recovery 用例，先 `git add` 该文件让三方合并可用）、`826dcec1`（`--include` 只取 `providersQueryFreshness.test.tsx`）。
+- `git checkout --ours` 退回 `0663c0da` 三方合并冲突的 8 个文件（等同不套这些文件）；`git add` + `git reset -q` 清合并 / 暂存状态。
+- `rustfmt --edition 2021`：`commands/misc.rs`、`web_server.rs`（只动到本批新增的行）；`prettier --write`：`tests/hooks/useToolManagement.recovery.test.ts`。
+- 只读脚本：`%TEMP%/ccparity5/g1-tools/stat.sh`（列上游提交改动文件）。其余全部用 Edit / Write。
+
+**与上游的差异**
+
+- 代理：Web 启动脚本不经 `env` 前缀、不读用户 rc，没有上游「rc 里的代理优先」那层；Claude 自定义卡走 settings `env`；会话恢复的代理不拼在显示出来的命令前，带账号密码也照传（脚本本人可读、不回显）；上游 Warp `exec env` 改动无对应。
+- `0663c0da`：`ENV_CHECK_APPS` 只有 claude / codex / gemini（Web 后端不查 grokbuild）；`useSettingsMetadata` 在 Web 不发请求，`loadMetadata` 不迁；Web 没有 `useSidebarStatus` 的模式查询，30 秒加在 `useAppMode`；`useDirectorySettings` 没有上游的 home 目录拼接 / 在途快照（Web 默认目录由后端给），只迁 `enabled` 与加载一次。
+- `6e02dfff`：上游新建的 `AppsPage.upgrades.test.tsx`（188 行）Web 没有对应文件，未迁；重试按钮用 Web 的 `outline` 变体。
+- `922faa60`：CI 路径过滤不适用；检测服务端机器。
+- `7b1c88c2`：用例改写为直接测文件名（Web 没有 `claude_terminal_launch`）。
+
+**验证（快检查）**
+
+- 后端（`-j 4`，PATH 去掉 `~/.bun/bin` 与 `Programs/OpenAI/Codex/bin`）：`cargo check --locked --lib --tests`、`cargo check --locked --bin cc-switch-web` 0 警告；`cargo test --locked --lib -- commands::misc commands::tool_ desktop_app claude_desktop_config mcp_connectivity proxy::http_client frontend_parity web_server commands::config`：190 通过 / 0 失败 / 0 忽略。改动的 15 个 Rust 文件 `rustfmt --check --edition 2021` 干净。
+- 前端：`pnpm typecheck` 通过；`npx vitest run`：AppsPage、useDirectorySettings、PluginsPage、providersQueryFreshness、tests/i18n（2 个文件）、useToolManagement.recovery 共 7 个文件，加上直接相关的 AuthCenterPanel、SessionManagerPage、SettingsDialog（组件 / 集成）、UsagePage、useAppModeQueryKey、useSettings、useSettingsMetadata、App（集成），合计 16 个文件 297 条全过（AppsPage 首跑 2 条失败：晚到探测用例要按上游终态改写、agy 桌面版用例受上一组遗留的安装清单 mock 影响，改后全过）。改动的 32 个前端文件 `prettier --check` 通过，`src/index.html` 在 main 上本来就不合 Prettier（未改格式）。
+- 台账 `ledger_check.py`：`bad rows: 0`；含中文的改动文件无 U+FFFD。
+
+**未做的检查**：全量 `cargo test --lib` / 全量 vitest；Linux / macOS 专属分支（`linux_terminal_candidates` 新断言、`symlinked_vscode_copilot_shim_is_not_an_install`、`wsl_login_shell_payload_cases`、`shell_launcher_script_*` 的 Unix 用例、`launch_linux_*` / `launch_macos_*` 的新参数、`desktop_app` 的 macOS 用例）在 Windows 上编译不到，留待最后的 Linux 检查；没有开真实终端验证代理变量、没有在浏览器里走应用页 / 插件页；Docker 未跑。
+
+**留给之后 / 需协调**
+
+- `14507cba`（其余 8 个应用的自定义配置目录，45 个文件约 2000 行）推迟，建议 D2 合入后单独成批 G2：其中 agy 相关文件与 D2 重叠；Qoder 两项给 `qoder_config::data_dir` 接覆盖。

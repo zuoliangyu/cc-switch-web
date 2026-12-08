@@ -58,7 +58,7 @@
 
 | 子批次 | 范围 | 项数 | 提交 | 波次 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| Q | Qoder 新应用（按终态整体移植，Schema 27 → 28） | 4 | `04f13831` `b1236a1b` `da3076f2` `d3e76590` | 1 | 待做 |
+| Q | Qoder 新应用（按终态整体移植，Schema 27 → 28） | 4 | `04f13831` `b1236a1b` `da3076f2` `d3e76590` | 1 | 已合入（`be44cb0d1`）：4 项全部已迁移 |
 | D1 | agy 账号 / 登录 / 桌面端（网关之前） | 16 | `e716d8d8` `4cecfaa3` `ec663402` `ab96ccbf` `5bef86ac` `0d13ec4c` `700ff619` `cd18ab35` `9d6692b1` `a5dd0c04` `3261fecd` `92d69a07` `30f54adc` `64c9fb44` `b2306621` `102611ea` | 1 | 已合入（`6d2d4d9e6`）：已迁移 9、部分迁移 1（`5bef86ac`）、推迟 6 转 D1b |
 | D1b | agy 终端登录一组（D1 推迟，Web 对应在 `commands/misc.rs`，结构与上游 `terminal_launch.rs` 不同） | 6 | `700ff619` `cd18ab35` `9d6692b1` `3261fecd` `64c9fb44` `30f54adc` | 1–2 之间（D2 之前） | 进行中 |
 | A1 | 代理 / 协议转换 | 17 | `50473613` `0afb1f26` `6e53984c` `afdaf61e` `36ccf3a2` `91b0e34b` `45ed2818` `96baeb6e` `33c4b65e` `fa00460c` `4fb54085` `51944049` `39f1059d` `193fd501` `f2ad41d9` `76df83e3` `4b7dd4a6` | 1 | 待做 |
@@ -94,6 +94,7 @@
   - agy 桌面端、Windows / macOS 专用的修复（WSL、WorkBuddy 进程改名、Claude 桌面版自带 CLI 等）照迁，只在服务端那台机器上生效；Linux / Docker 部署下无效果不算缺陷。
   - `826dcec1` 判已有的前提是供应商列表查询没有 `staleTime`；G1 迁 `0663c0da` 若加了 30 秒 `staleTime`，要连同 `826dcec1` 一起迁。
   - Schema：Web 当前 27；Q 用 28，D3（`80bbfbc0`）接 29，其他批次需要升 Schema 时先报协调者，按合入顺序编号。
+  - Q 合入后（2026-12-08）：Qoder 版本未选、界面语言也没存时，Web 后端按服务进程区域、前端按浏览器语言回落，两边可能不一致；改为后端把生效的版本回给前端、前端只用它（交 C2）。Q 的前端分身发现 Web 原有问题：`src/lib/deeplink/importer.ts` 导入已存在 id 的 MCP 链接会清掉 workbuddy / zcode / codebuddy（以及 qoder）开关，交 C2 一起修。
 
 ## 5. 提交矩阵
 
@@ -327,3 +328,53 @@
   - 后端：`cargo check --locked --lib --tests -j 4`、`cargo check --locked --bin cc-switch-web -j 4` 无警告；`cargo test --locked --lib -j 4 -- agy_account agy_config claude_account tool_discovery subscription_agy mcp_connectivity session_manager::providers::agy commands::provider` 196 通过 / 0 失败 / 1 忽略（需要桌面 Secret Service 的真机用例）；改动的 21 个 Rust 文件 `rustfmt --check --edition 2021` 干净。
   - 前端：`pnpm typecheck` 通过；`npx vitest run` AppsPage 74 通过；OpenTerminalDialog / AgyOAuthSection / ProviderList.agySwitch / SessionReader / providerPresentation / sessionUtils / useManagedAuth 7 个文件 147 通过；改动的前端文件 `npx prettier --check` 全部通过。
 - 未做：全量 `cargo test --lib`、全量 vitest、Docker；推迟的 6 项（终端登录一组 + `30f54adc`），去向 D1b（D2 之前单独成批）。
+
+### 2026-12-08 批次 Q（Qoder CLI 新应用：`04f13831`、`b1236a1b`、`da3076f2`、`d3e76590`，4 项）
+
+- worktree：`E:/zuolan_lib/AI_Hub/cc-switch-web/.claude/worktrees/agent-a04f5fa6931b6b6f7`，分支 `worktree-agent-a04f5fa6931b6b6f7`。分支建在 `5994b4c7f`（没有本轮台账），开工时 `git merge --ff-only main` 快进到 `f03d9d0d2`（只多台账一个提交，未动 main）。
+- 本批分两路：主线程做后端、台账与验证；一个分身（fork）同时做前端（src/、tests/），两边按事先约定的 HTTP 契约对接。
+
+**处置统计**：已迁移 4（`04f13831`、`b1236a1b`、`da3076f2`、`d3e76590`）。
+
+**做法**
+
+- 以上游 b0950d3d 终态为准：Qoder 新文件在 `b1236a1b` 之后只有 `14507cba`（G1 的目录覆盖，改 `qoder_config.rs`）与 `d3e76590`（前端预设）再动过，后端新文件取 `b1236a1b` 状态，`14507cba` 留给 G1。
+- 后端新文件（`git apply` 带入后手改）：`qoder_config.rs`（没选版本且没存界面语言时，上游按托盘 / 系统区域，Web 改为服务进程 `LC_ALL` / `LC_MESSAGES` / `LANG`，同隐私过滤占位符；删掉无人用的 `as_str` / `parse`）、`qoder_accounts.rs`、`qoder_models.rs`、`mcp/qoder.rs`（`get_all_mcp_servers` 在 Web 只给测试用，改为可读行；导入跳过读不出来的行，同 Web 的 CodeBuddy）、`services/provider/qoder.rs`（删托盘用的 `without_hidden_accounts`）、`services/session_usage_qoder.rs`、`session_manager/providers/qoder.rs`、`commands/qoder.rs`（`set_qoder_default_model_internal`，另加 Web 专有 `qoder_config_status_internal`）、`commands/qoder_auth.rs`（Tauri State 改进程级单例 `qoder_auth_state()`，命令改 `*_internal`；登录命令在服务端机器上跑，`BROWSER=www-browser` 只打印授权链接，前端在用户浏览器里打开）。
+- 接入：`AppType::Qoder`（累加式，无本地代理 / 路由 / 叠加；`ALL` 19，`FromStr` 收 `qoder` / `qoder-cli` / `qodercli`）、`app_flags!` 字段与 `ORDER`、各穷尽 match（代理、common config、目录、提示词 `AGENTS.md`、Skills `<数据目录>/skills`、会话、用量、设置、`proxy/providers` 适配器同 ZCode）；`ProviderService` 的 list / current / add / update / delete / add_to_live / remove / switch / 校验分派与 `set_qoder_default`；`live.rs`（live 存在判断、`read_live_settings`、`write_live_snapshot` 报错、全量同步跳过）；用量查询以 settings.json 为准、Key 支持 `${VAR}`（Web 的 `query_usage` 结构不同，按行为改写）；`provider.rs` 凭据解析；MCP 同步链（`save_with_qoder` / `delete_with_qoder`、开关、导入、全部导入）；Skills 启用时清 settings.json 的停用标记、失败回滚（`toggle_app` 里用 `enable_skill_and_commit` 包住目录与库更新）；会话扫描 / 读取 / 根目录 / 拒绝删除、`claude::scan_session_file` 改 `pub(super)`；用量同步与 `_qoder_session` / `_qoder_cn_session` 显示名；设置 `qoderEdition`、`visibleApps.qoder`，`save_settings_internal` 换版本时重写 MCP / Skills / 提示词（Web 没有 `PromptService::sync_to_live`，直接写启用的提示词）。
+- 流式检查：上游只探测顶层 `baseUrl`；Web 仍发真实请求，新增 `check_qoder_stream`（按 `protocol` 走 Anthropic / Chat / Responses，Key 解析 `${VAR}`），测试模型取卡片默认模型。
+- 工具：`TOOLS` 加 `qoder`（Qoder CLI）/ `qodercn`（Qoder CLI CN），`tool_executable`；`tool_lifecycle_command.rs`、`tool_version.rs`、`tool_uninstall.rs` 的上游段 `git apply` 干净套上，`tool_discovery.rs` 用 `--3way` 套上后手工解决一处冲突（保留 Web 的 VS Code Copilot shim 判断）。
+- **Schema 27 → 28**：`migrate_v27_to_v28` 给 `mcp_servers`、`skills` 加 `enabled_qoder`（缺列才加，可重复执行；上游编号 v30 → v31），建表语句、桌面端快照补列清单、DAO（mcp / skills 的 SELECT、INSERT、UPDATE、`mcp_flag_column`）同步。
+- HTTP 路由：`GET /api/qoder/auth/status`、`POST /api/qoder/auth/import-current`、`POST /api/qoder/auth/login`、`GET|DELETE /api/qoder/auth/login/:flow_id`、`POST /api/qoder/auth/accounts/:account_id/use`、`DELETE /api/qoder/auth/accounts/:account_id`、`POST /api/qoder/default-model`、Web 专有 `GET /api/qoder/config-status`；`/api/providers/qoder/live-provider-ids` 走通用路由。
+- 启动时自动导入：上游没有给 Qoder 加启动导入（打开列表时 `qoder::list` 导入 settings.json 已有的供应商），按「照上游」不加。
+- 前端（分身）：13 个新文件 `git apply` 带入后适配（`QoderAccountLogin`、`QoderAuthSection`、`QoderProviderForm`、`config/qoder.ts`、`qoderProviderPresets.ts`、`useQoderEdition`、图标、`api/qoder.ts`、`query/qoder.ts` 与 4 个用例），另带入 `da3076f2` 新建的 `useSaveSettingsMutation.test.tsx`；接入类型 / APP_SPECS / 图标与 chip / 侧栏 / AppGlyph / 请求日志与用量标签 / 会话 / MCP 导入 / 提示词路径 / 端点测速 / 预设分组 / ProviderForm 与对话框 / 空状态 / `presentation.ts`（`qoderItem`、「设为默认」子菜单）/ ProviderList（`useQoderOfficialCards`）/ ProviderCard / App.tsx / `useProviderActions` / mutations（含 `da3076f2` 的版本变化失效）/ `fillQoderModel` / UsageScriptModal / 授权中心 / 应用页（按版本只显示一个 Qoder 工具、版本切换放在行的 status 槽、接入状态）/ 运行时客户端 `qoderWeb` 与 9 个命令分派 / 深链（Web 前端 `linkRules` / `parser` / `importer`）/ 三语文案（zh / en / ja，涉及本机的说法改为服务端机器）。`d3e76590`：`withoutPiKeyPrefix`，Kimi 预设去前缀，Copilot 改用它。
+- 用例：上游 `tests/integration/qoder_commands.rs` 改写为 `backend/src/services/provider/qoder_tests.rs`（6 项：MCP 只写所选版本、MCP 失败回滚、提示词与 Skills 经设置保存换版本后重新投影、只存用量脚本不碰文件、卡片按版本添加 / 设为默认 / 移除、`AppType` 解析）；`database/tests.rs` 加 `qoder_migration_adds_enabled_qoder_to_v27_and_fresh_databases`，v22 迁移用例改 `SCHEMA_VERSION == 28`，全新安装断言含 `enabled_qoder`；新文件自带的单元测试（`qoder_config` / `qoder_models` / `qoder_accounts` / `mcp::qoder` / `qoder_auth` / `session_usage_qoder` / `session_manager::providers::qoder` / `tool_uninstall` 的 Qoder 原生卸载）。前端见上，AuthCenterPanel 卡片顺序、SessionManagerPage 来源 18 → 19、AppsPage 并发升级探测次数 15 → 17、UnifiedSkillsPanel / UsageDashboard / MSW 夹具加 qoder。
+
+**命令行机械操作**
+
+- `git merge --ff-only main`（快进到台账提交，见上）。
+- `git apply -p2 --directory=backend`：`git diff 04f13831^ b1236a1b -- <9 个后端新文件>` 整份带入；`04f13831` 的 `tool_lifecycle_command.rs`、`tool_version.rs`、`tool_uninstall.rs` 段（干净套上）；`tool_discovery.rs` 段 `--3way`（一处冲突手工解决，随后 `git add` + `git reset` 清掉合并状态）。
+- 分身：`git apply` 带入 13 个前端新文件与 `useSaveSettingsMutation.test.tsx`；`git apply --reject` 套 `04f13831` 小接入点与三个用例、`b1236a1b` 的 `presentation.ts` / `ProviderList.tsx` / `providerPresentation.test.ts`、`d3e76590` 的 Kimi / Copilot / pi / mcode 段，被拒段落手工补上、`.rej` 已删。
+- rustfmt：`rustfmt --edition 2021` 格式化 `commands/qoder_auth.rs`、`services/provider/qoder_tests.rs`、`services/stream_check.rs`、`web_server.rs`（后两者只改到本批新增的行）。Prettier `--write`：`ManualUninstallDialog.tsx`、`QoderProviderForm.tsx`、`qoderProviderPresets.ts`。
+- 只读脚本（Temp 下）：逐文件 `git apply --check` 的 shell 脚本；分身比对语言包的两个 Python 脚本。其余全部用编辑工具。
+
+**与上游的差异**
+
+- 托盘（`TRAY_APPS` 排除、托盘重建、`without_hidden_accounts`）不适用；登录、账号副本、CLI 安装都在服务端机器上。
+- 版本回落：没选版本且没存界面语言时，后端看服务进程区域环境变量，前端看浏览器语言，两者可能不一致（上游两边都按系统区域）；选过版本或存过界面语言后一致。
+- 流式检查发真实请求（上游只探测 baseUrl）；`query_usage` 结构不同，按行为改写；Web 没有 `PromptService::sync_to_live`。
+- MCode 预设没改用 `withoutPiKeyPrefix`（Web 的 MCode 本来就不去前缀，上游这里只是重构）。
+- 上游用量用例（本机 HTTP 夹具）与 `App.test` 的 Qoder 页头用例未迁；Qoder 的设备级目录覆盖属 `14507cba`（G1）。
+
+**验证（快检查）**
+
+- 后端（`-j 4`，PATH 去掉 `~/.bun/bin` 与 `Programs/OpenAI/Codex/bin`）：`cargo check --locked --lib --tests`、`cargo check --locked --bin cc-switch-web` 0 警告。`cargo test --locked --lib` 按过滤：`qoder` 44、`database::` 149（4 忽略）、`services::mcp` 29、`services::skill` 79、`settings::` 27、`app_config` 16、`session_manager` 304（4 忽略）、`stream_check` 31、`tool_` 360、`frontend_parity` 1、`services::provider` 257、`services::session_usage` 324（3 忽略）、`commands::settings` 4、`web_server` 14、`mcp::` 93 全部 0 失败；`prompt` 多线程跑时 `prompt_files::tests::get_base_dir_with_fallback_uses_parent_or_home_fallback` 失败 1 次（I1 记过的环境变量抢占，该用例没有 `#[serial]`，与本批无关），`--test-threads=1` 重跑 38 项全过。改动与新增的 Rust 文件 `rustfmt --check --edition 2021` 干净。
+- 前端（分身）：`npx tsc --noEmit` 0 错误；本批新增 / 改动及直接相关的用例文件 `npx vitest run --exclude '.claude/**'`：一组 21 个文件 403 条全过，`QoderAccountLogin`、`QoderProviderForm` 全过，`AppsPage` 首跑 1 条失败（探测次数 15 → 17，改期望后 72 条全过）。后端全部改完后主线程再跑 `pnpm typecheck` 通过。77 个改动的前端文件 `prettier --check` 通过；`ProviderForm.presetRows.golden` 快照只有换行变化，已还原；含中文的文件无 U+FFFD。
+- 台账 `ledger_check.py`：`bad rows: 0`。
+
+**未做的检查**：全量 `cargo test --lib` / 全量 vitest；Linux / macOS 分支未编译；没有在浏览器里走 Qoder 页、授权中心登录 / 收录 / 切号、应用页安装升级；没有真实 Qoder CLI 冒烟；Docker 未跑。
+
+**留给之后 / 需协调**
+
+- G1 迁 `14507cba` 时给 `qoder_config::data_dir` 接目录覆盖（`commands/config.rs` 两处 Qoder 分支已注明）。
+- O（引导教程）的 Qoder 锚点依赖本批。
+- 分身发现的 Web 原有问题（未改）：`src/lib/deeplink/importer.ts` 导入已存在 id 的 MCP 链接时重建 apps 漏了 workbuddy / zcode / codebuddy 三个开关，导入后会被清掉。

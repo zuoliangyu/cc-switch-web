@@ -296,6 +296,7 @@ wire_api = "responses"
 /// 上游 #10175：Stack 成员配置里顶层 `web_search = "disabled"` 时也去掉托管 `web_search`；
 /// `live` / `cached` / 未设置照常保留。上游用模拟上游在 forwarder 层验证，Web 改写成
 /// 判定函数级用例（forwarder 只在 Stack 请求上调用它，路由请求不受影响）。
+/// 模型照上游 f1e7762d 换成不在拒绝名单里的 `deepseek-v4-pro`（Gemini 已进名单）。
 #[test]
 fn stack_web_search_rejection_honors_provider_web_search_disable() {
     let base = r#"model_provider = "custom"
@@ -315,7 +316,7 @@ wire_api = "responses"
         };
         let provider = create_provider(json!({ "config": config }));
         assert_eq!(
-            codex_stack_upstream_rejects_web_search(&provider, Some("gemini-4-hydrogen")),
+            codex_stack_upstream_rejects_web_search(&provider, Some("deepseek-v4-pro")),
             strip,
             "setting={setting:?}"
         );

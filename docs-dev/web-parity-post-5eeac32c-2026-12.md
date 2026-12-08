@@ -67,14 +67,14 @@
 | BF | 用量 / 价格 / 会话（含 CodeBuddy IDE 用量） | 12 | `f625bd49` `cd3ed037` `b00a3efb` `007e9f03` `f19c65c9` `3cb4f67e` `874110d9` `2ac55f7b` `4fb27701` `1de9b4ad` `8fb0f4bc` `9bdb7973` | 2 | 已合入（`4802937ba`）：12 项全部已迁移（另补上一轮漏迁的 Claude 首字估算） |
 | D3 | agy 路由 / 聚合 / 思考档位（Schema 接 Q 之后） | 14 | `620a5488` `b75884af` `80bbfbc0` `f4ac2da7` `75dcec66` `283c92a3` `7062fb70` `6bdcfd5b` `237ffb74` `d068b654` `9de1dccc` `05d9386c` `867a7f7c` `f40122a2` | 3 | 已合入（`1aac43066`）：已迁移 13、部分迁移 1（`620a5488`，托盘不适用），另把 `91b0e34b` 改判已迁移 |
 | D4a | agy ACP 登录 / 额度修正（D4 拆分；另带 D3 交来的 `d1ccdfc4` 前端余项与 agy `officialSubscription`） | 10 | `137f5f7c` `80113bfd` `8213acfd` `d1ccdfc4` `38e762af` `fb94dedd` `f5cf2112` `a09b5418` `12f4b6aa` `62c1fce7` | 4 | 进行中 |
-| D4b | agy Gemini 4 / 思考档位 / 深链 / 系统网关提示（D4 拆分；另带 G2 跳过的 agy 自定义目录） | 8 | `28773ef6` `e002265c` `0c5b3514` `759ceebe` `2bd5e0be` `9c4e1751` `0dab2c55` `06ff9e44` | 4 | 待做 |
+| D4b | agy Gemini 4 / 思考档位 / 深链 / 系统网关提示（D4 拆分；agy 自定义目录改由 G2b 做） | 8 | `28773ef6` `e002265c` `0c5b3514` `759ceebe` `2bd5e0be` `9c4e1751` `0dab2c55` `06ff9e44` | 4 | 已合入（`d50636930`）：8 项全部已迁移 |
 | C2 | 预设 / 模型列表 / 前端状态隔离 / WorkBuddy | 14 | `52b18b9f` `e3fa54d0` `7c67cd13` `386cf9d6` `0db20b46` `73462cbc` `c981ef3a` `d8e69af2` `e10cda45` `9b6a9a0b` `1ca69056` `2bb8fc00` `cf77d52f` `365f7749` | 3 | 已合入（`1beba09fb`）：已迁移 13，`9b6a9a0b` 推迟转 C3；另做协调者追加 3 项（Qoder 生效版本、深链 MCP 开关、OpenCode 缺 npm / options 报错）。执行中用了一次 `git show <hash>:<路径> > 文件` 取上游整份文件（不在允许的机械操作内，已告知用户，派活说明已补禁止） |
 | C3 | C2 推迟的切应用状态隔离与额度缓存失效（前端，约 1000 行，等 G1 合入后做） | 1 | `9b6a9a0b` | 4 之后 | 已合入（`908f0aadb`，与 D3 的 `useSwitchProviderResult.test.tsx` 冲突两边用例都保留）：已迁移 1 |
 | E1 | Skills / MCP / 同步加密 / 依赖安全 | 9 | `27b0a387` `52ef598b` `103ed399` `5637b12e` `f7e1274d` `021eaa54` `f52aeb1b` `07309687` `07b166d9` | 3 | 已合入（`febf4ea06`）：已迁移 8，`5637b12e`（Skills 页统一布局）推迟转 O |
 | D4 | agy ACP 登录 / 额度修正 / Gemini 4 / 深链（执行时拆成 D4a / D4b，见上） | 18 | `137f5f7c` `80113bfd` `8213acfd` `d1ccdfc4` `38e762af` `fb94dedd` `f5cf2112` `a09b5418` `12f4b6aa` `62c1fce7` `28773ef6` `e002265c` `0c5b3514` `759ceebe` `2bd5e0be` `9c4e1751` `0dab2c55` `06ff9e44` | 4 | 拆分 |
 | G1 | 应用页 / 终端 / WSL / 设置目录 / 插件 | 15 | `67070d27` `7c3d3f81` `54d0faae` `0663c0da` `60a302b6` `7b1c88c2` `ec997c4c` `14507cba` `750a85ab` `d1ef3bf6` `9ec7219d` `2c2249fc` `6e02dfff` `922faa60` `7ada0cc6` | 4 | 已合入（`2a42fc239`）：已迁移 14，`14507cba` 推迟转 G2；`826dcec1` 随 `0663c0da` 改判已迁移 |
 | G2 | G1 推迟的其余 8 个应用自定义配置目录（45 个文件约 2000 行，含 Qoder `data_dir`；agy 部分等 D3 合入后随 D4） | 1 | `14507cba` | 4 之后 | 已合入（`bebe06388`）：agy 以外 7 个应用已迁，处置部分迁移，agy 转 G2b |
-| G2b | `14507cba` 的 agy 部分（`agy_config_dir` 设置、`--gemini_dir` 等，见 G2 记录「agy 部分」），等 D4a / D4b 合入后做 | 1 | `14507cba` | 最后 | 待做 |
+| G2b | `14507cba` 的 agy 部分（`agy_config_dir` 设置、`--gemini_dir` 等，见 G2 记录「agy 部分」；另把 D4b 的 `admin_gateway_path` WSL 判断改用 `agy_root_dir`），等 D4a 合入后做 | 1 | `14507cba` | 最后 | 待做 |
 | O | 引导教程，另带 E1 推迟的 `5637b12e`（Skills 页统一布局，先做，引导锚点再加在新布局上） | 3 + 1 | `64482a7d` `83068859` `a3cad14c`（+ `5637b12e`） | 4 | 已合入（`417427e55`）：已迁移 3（含 `5637b12e`）、部分迁移 1（`a3cad14c`，更新摘要不适用） |
 | 合计 | | 152 | | | |
 
@@ -853,3 +853,33 @@
 **留给之后 / 需协调**
 
 - D4 补 agy：`settings.rs` 加 `agy_config_dir` 并把 `get_override_dir` 的 `AppType::Agy => return None` 换成映射；`directoryApps.ts` 去掉编译期断言里的 `"agy"` 排除、补 agy 一行与 `browsePlaceholderAgy` 三语文案；`useSettings` 补 agy 的缓存失效；`commands/config.rs` 的 agy 默认目录改为不看覆盖的根目录；其余见上「与上游的差异」第一条。
+
+### 2026-12-08 批次 D4b（agy Gemini 4 / 思考档位 / 深链 / 系统网关提示：`28773ef6` `e002265c` `0c5b3514` `759ceebe` `2bd5e0be` `9c4e1751` `0dab2c55` `06ff9e44`，8 项）
+
+- worktree：`E:/zuolan_lib/AI_Hub/cc-switch-web/.claude/worktrees/agent-a5e665e103f124f8b`，分支 `worktree-agent-a5e665e103f124f8b`。分支建在 `5994b4c7f`，开工时 `git merge --ff-only main` 快进到 `df3645cb4`（只移动本分支指针，没动 main）。
+- 处置：已迁移 8，部分迁移 0，推迟 0。
+- 做法：
+  - 先确认上游这些文件在 `5eeac32c..b0950d3d` 里没有更晚的修复（`git log` 只列出本批 7 个提交），按提交顺序套补丁即终态。
+  - 后端（`git format-patch --stdout -1 <hash> -- src-tauri/src` 导出，`git apply --3way -p3 --directory=backend/src`）：`0c5b3514`、`759ceebe`、`9c4e1751` 全部干净套上（`live/project/agy.rs`、`proxy/providers/agy.rs`、`agy_direct.rs`、`mode/stack.rs`、`proxy/handlers.rs`、`session_usage_agy.rs`，含上游用例）；`0dab2c55` 排除 `deeplink/*`（Web 没有后端深链）后干净套上（`gemini_4_model_options` 与对照夹具用例、`validate_gateway_options` 改 `pub(crate)`）；`06ff9e44` 只取 `agy_config.rs`，测试段冲突用 Edit 解。`admin_gateway_path` 的 WSL 判断：Web 还没有 agy 自定义配置目录（上游 `agy_root_dir` 的覆盖），改用 `~/.gemini`。新增 `GET /api/agy/admin-gateway-path`（`web_server.rs`，`spawn_blocking`，只回路径）。
+  - 前端：
+    - `e002265c`：`git apply --3way --exclude=tests/hooks/useGeminiConfigState.test.tsx` 干净套上 `ProviderForm.tsx`、`useGeminiConfigState.ts`、`ProviderForm.agyLogin.test.tsx`；Web 原来没有 `tests/hooks/useGeminiConfigState.test.tsx`，用 Write 新建只含本提交那条用例。
+    - `0c5b3514` / `759ceebe` / `9c4e1751` 的 `AgyGatewayFields.tsx` 干净套上；`759ceebe` 的 `effortVariantsHelp` 三方合并冲突（Web 语言文件结构不同），`git checkout --ours` 三份语言文件后用 Edit 改这一键（zh / en / ja）。
+    - `2bd5e0be`：`git apply --include` 带入新文件 `src/config/agyPresetModels.ts`、`tests/config/agyPresetModels.test.ts`；`ProviderForm.tsx` 用 Edit 改为 `agyPresetSettings(preset)`；`geminiProviderPresets.ts` 补丁套不上（Web 无 `isPartner` 等），用 Edit 按 `baseURL` 定位给 34 个预设加 `agyModels`（与上游逐家一致，带出处注释，OspreyAI 注释同步），不写推广字段、不改链接与排序。上游 `ProviderForm.addDraftProjection.test.tsx` Web 没有，同一用例改写进 `ProviderForm.agyLogin.test.tsx`。
+    - `0dab2c55` + `28773ef6`（深链）：`git apply --3way --include` 带入 `agyPresetModels.ts` 的 `agyDefaultEffortLevels`、`tests/config/agyGemini4Models.json` 与对照用例。上游后端 `build_agy_settings` / `agy_model_table` / `merge_agy_config` 按行为写到前端：新文件 `src/lib/deeplink/agyLink.ts`（`agyModelTable`、按后端 `validate_gateway_options` 同规则的形状校验、`agyLinkModels`），`linkRules.ts` 的 agy 协议表（`gemini_native → genai`、`openai_chat → openai`），`parser.ts` 的 `mergeAgyConfig`（模型优先级与 env 非对象报错），`importer.ts` 的 `buildAgySettings`（openai_chat 写 `wireProtocol` 且必须有端点，模型写 `gateway` 而不是 `config.model.name`）。`agyPresetModels.ts` 另加 `agyGemini4ModelOptions` 供前端补选项，对照夹具的用例同时比对它。确认框 `src/components/deeplink/DeepLinkImportDialog.tsx` 列出模型、显示名和档位。
+    - `06ff9e44`：运行时客户端 `get_agy_admin_gateway_path` → `agyWeb.adminGatewayPath`，`settingsApi.getAgyAdminGatewayPath`，MSW 默认 null；`SwitchModePanel.tsx` 加查询（agy 才查、5 秒刷新）与警告；文案 zh / en / ja 写明是运行 CC Switch 的那台机器。
+  - 命令行机械操作：`git merge --ff-only main`；`git format-patch --stdout`（含 `-- src-tauri/src`、`-- src tests` 限路径）导出到 `%TEMP%/ccparity5/d4b/`；`git apply --3way`（含 `-p3 --directory=backend/src`、`--include`、`--exclude`，前先 `git add` 让索引与工作区一致）与 `git apply --include`（新文件）；`git checkout --ours` 三份语言文件；`npx prettier --write src/lib/deeplink/agyLink.ts tests/lib/deeplinkImport.test.ts`；`rustfmt --check`（只检查，未改写）；建 `node_modules` 联接（未提交）。其余全部用 Edit / Write。
+- 与上游的差异：
+  - 深链导入逻辑在前端（Web 结构），规则与上游后端一致；校验报错文案为中文（与 Web 深链其他报错一致）。`tests/config/agyGemini4Models.json` 保持 serde 生成的格式（不过 Prettier，后端用例按字节比对；`format:check` 只覆盖 `src/`）。
+  - `admin_gateway_path` 的 WSL 判断用 `~/.gemini`（Web 暂无 agy 自定义配置目录）。
+  - `9c4e1751` 上游集成用例（`tests/integration/provider_commands.rs`）一行断言 Web 无对应，不迁。
+  - 不迁：`deplink.html`、站点接入指南、用户手册、`docs/agy-*` 设计文档；Web 没有链接生成器（`164da2af` 不在本批）。
+  - `0dab2c55` 前端 `deepLinkConfigPreview.ts` 在 Web 不存在，`agyLinkModels` 放进 `src/lib/deeplink/agyLink.ts`，签名改为 `(gateway, model)`。
+- 验证（Windows，worktree 内，PATH 已去掉 bun / Codex 目录）：
+  - `cargo check --locked --lib --tests -j 4`、`cargo check --locked --bin cc-switch-web -j 4`：通过，无警告（首轮报 `gemini_4_model_options` 未使用：Web 深链在前端，后端这份只给夹具用例用，改为 `#[cfg(test)]` 并写明原因）。
+  - `cargo test --locked --lib -j 4 -- agy mode:: proxy::providers proxy::handlers services::session_usage web_server frontend_parity`：1806 通过 / 0 失败 / 4 忽略（原有 ignore）；含上游带入的 `gemini_4_options_match_shared_fixture`、`only_a_readable_enabled_gateway_counts` 与 `live/project/agy.rs`、`proxy/providers/agy.rs`、`mode/stack.rs` 的档位用例。
+  - 改动的 8 个 Rust 文件 `rustfmt --check --edition 2021`：干净。
+  - `pnpm typecheck`：通过。
+  - vitest（只跑相关文件）：13 个文件 212 通过 / 0 失败（ProviderForm.agyLogin、useGeminiConfigState、agyPresetModels、deeplinkImport、DeepLinkImportDialog、SwitchModePanel ×3、AgyGatewayFields ×2、ProviderForm.presetRows.golden、AddProviderDialog、GeminiFormFields）；金标快照只有换行变化，已 `git checkout` 还原。
+  - 改动的前端文件 `npx prettier --check` 通过（`tests/config/agyGemini4Models.json` 除外，见上）；三份语言文件 JSON 解析正常；台账、语言文件、预设与新文件无 U+FFFD。
+  - 台账 `ledger_check.py`：bad rows: 0。
+- 未做：全量 `cargo test --lib`、全量 vitest、clippy、Docker；没有在浏览器里走 agy 预设添加 / 深链导入 / 系统级网关提示，没有真实 agy CLI 用 `/effort` 切档或读 `admin_settings.json` 的冒烟。

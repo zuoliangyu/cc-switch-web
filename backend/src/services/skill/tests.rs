@@ -358,7 +358,15 @@ fn skill_state_lock_allows_snapshots_but_excludes_writers() {
 
     drop(second_reader);
     drop(first_reader);
-    assert!(skill_state_lock().try_write().is_ok());
+    // 锁是全局的：并行的其他 Skills 用例可能正好短暂持锁，等一小会儿再判断
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while skill_state_lock().try_write().is_err() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "writer still excluded after every snapshot reader was dropped"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
 }
 
 #[test]

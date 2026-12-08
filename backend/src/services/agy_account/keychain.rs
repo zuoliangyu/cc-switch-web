@@ -86,6 +86,12 @@ fn encode_fallback_file(credential: &Value) -> Result<Vec<u8>, AppError> {
 }
 
 impl AgyLoginStore for AgyLogin {
+    // 能不能切号看里面那层钥匙串：系统钥匙串跟着 `supported()`（Linux 要有 D-Bus），
+    // 测试的内存钥匙串恒可用。不转交就会落到默认实现，没有 D-Bus 的 Linux 上连测试替身也用不了。
+    fn available(&self) -> bool {
+        self.keychain.available()
+    }
+
     // 回退文件可能残留别的号（agy 里 /logout 不清它）：拿它当当前登录，会把「已是这个号」的切换
     // 跳过写钥匙串，也会让「添加账号」把残留的号当成新登录提前收进来。
     fn read(&self) -> Result<Option<String>, AppError> {

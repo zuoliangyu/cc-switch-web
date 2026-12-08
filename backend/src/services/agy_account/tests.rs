@@ -1972,10 +1972,22 @@ exit 2
                 .unwrap()
         }
 
+        /// 已退出但没人回收也算退出：容器 / CI 里没有 init 时，被杀的孤儿进程挂到 PID 1 下，
+        /// 可能一直是僵尸，`kill(pid, 0)` 对僵尸仍返回成功。没有 /proc 的平台（macOS）照旧。
+        fn is_zombie(pid: i32) -> bool {
+            std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                .ok()
+                .and_then(|stat| {
+                    stat.rsplit_once(')')
+                        .map(|(_, rest)| rest.trim_start().starts_with('Z'))
+                })
+                .unwrap_or(false)
+        }
+
         async fn assert_process_exited(pid: i32, context: &str) {
             let mut still_alive = true;
             for _ in 0..40 {
-                if unsafe { libc::kill(pid, 0) } != 0 {
+                if unsafe { libc::kill(pid, 0) } != 0 || is_zombie(pid) {
                     still_alive = false;
                     break;
                 }
@@ -2395,6 +2407,10 @@ exit 0
             }
 
             impl AgyLoginStore for FileLogin {
+                // 测试替身恒可用：没有 D-Bus 的 Linux 容器里也要跑（Web 版切号先看 available）
+                fn available(&self) -> bool {
+                    true
+                }
                 fn read(&self) -> Result<Option<String>, AppError> {
                     std::fs::read_to_string(&self.live)
                         .map(Some)

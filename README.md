@@ -68,7 +68,7 @@ Pi 的配置所有权、同步规则、模型能力和界面约束见 [Pi 原生
 
 3. 在浏览器打开终端输出的地址即可使用。需要 Docker、systemd 或源码构建时，参见下方「开发」一节。
 
-   Windows 与 macOS 包启动后会在通知区 / 菜单栏显示 CC Switch 托盘图标：菜单里有「在浏览器中打开 CC Switch」和「退出」（退出会先撤回已接管的客户端再关闭服务，和在终端按 Ctrl+C 一样）；Windows 上左键单击图标也会打开浏览器。Windows 双击 `cc-switch-web.exe` 启动时不再保留控制台窗口，日志写到数据目录下的 `logs/cc-switch-web.log`；从已打开的终端里运行时照常在终端输出日志。不想要托盘时加 `--no-tray` 参数或设置环境变量 `CC_SWITCH_WEB_TRAY=0`。Linux 包与 Docker 镜像不带托盘。
+   Windows 与 macOS 包启动后会在通知区 / 菜单栏显示 CC Switch 托盘图标：菜单里每个应用一组供应商，可直接切换（按当前模式：直连、路由、故障转移、聚合、累加式），并显示当前供应商的额度与需要处理的问题；还有「在浏览器中打开 CC Switch」和「退出」（退出会先撤回已接管的客户端再关闭服务，和在终端按 Ctrl+C 一样）；Windows 上左键单击图标也会打开浏览器。Windows 双击 `cc-switch-web.exe` 启动时不再保留控制台窗口，日志写到数据目录下的 `logs/cc-switch-web.log`；从已打开的终端里运行时照常在终端输出日志。不想要托盘时加 `--no-tray` 参数或设置环境变量 `CC_SWITCH_WEB_TRAY=0`。Linux 包与 Docker 镜像不带托盘。
 
 4. 数据存放位置：本地 Web 服务模式下，Web 数据默认写入独立目录：
 
@@ -93,7 +93,7 @@ docker run -d --name cc-switch-web \
 
 ## 当前版本
 
-当前仓库版本为 `3.6.0`：Windows 与 macOS 发布包加入系统托盘（在浏览器中打开、退出时优雅关闭服务；Windows 双击启动不再保留控制台窗口），Linux 包与 Docker 镜像不变，设计见 [托盘设计](docs-dev/web-tray-design-2026-12.md)。上一版 `3.5.0` 完成上游 `5eeac32c..b0950d3d`（v4.0.45–v4.0.50）的 Web 迁移：200 项提交中 146 项已迁移、6 项部分迁移（托盘部分或有意保留的 Web 差异）、2 项 Web 已有、46 项不适用（托盘、窗口、WebKitGTK、上游 README / 手册 / CI、跟踪短链等）。新增 Qoder CLI 应用（国际版 / 国内版）；Antigravity 改为经 `config.json` 的 Enterprise Gateway 切换供应商，新增路由与聚合模式、Gemini 4 思考档位与预设，添加账号可在浏览器里完成授权（`acp --login`）；新增新手引导教程，Skills 页改为平铺页签；WebDAV 同步可选客户端加密；其余应用也能自定义配置目录。数据库 schema 升到 v29（启动时自动迁移）。验证：Windows 前端 3987 项、Rust 4823 项通过；Linux（Docker 严格模式）前端 3987 项、Rust 4899 项通过，发布镜像冒烟通过；零编译警告。处置与验证见 [迁移台账](docs-dev/web-parity-post-5eeac32c-2026-12.md)，完整变更与升级注意见 [CHANGELOG](CHANGELOG.md)。
+当前仓库版本为 `3.7.0`：Windows 与 macOS 发布包的系统托盘补齐上游托盘功能——按应用切换供应商、额度显示、问题提示，兼容第三方托盘宿主（3.6.0 起：在浏览器中打开、退出时优雅关闭服务；Windows 双击启动不再保留控制台窗口），Linux 包与 Docker 镜像不变，设计见 [托盘设计](docs-dev/web-tray-design-2026-12.md)。`3.5.0` 完成上游 `5eeac32c..b0950d3d`（v4.0.45–v4.0.50）的 Web 迁移：200 项提交中 146 项已迁移、6 项部分迁移（托盘部分或有意保留的 Web 差异）、2 项 Web 已有、46 项不适用（托盘、窗口、WebKitGTK、上游 README / 手册 / CI、跟踪短链等）。新增 Qoder CLI 应用（国际版 / 国内版）；Antigravity 改为经 `config.json` 的 Enterprise Gateway 切换供应商，新增路由与聚合模式、Gemini 4 思考档位与预设，添加账号可在浏览器里完成授权（`acp --login`）；新增新手引导教程，Skills 页改为平铺页签；WebDAV 同步可选客户端加密；其余应用也能自定义配置目录。数据库 schema 升到 v29（启动时自动迁移）。验证：Windows 前端 3987 项、Rust 4823 项通过；Linux（Docker 严格模式）前端 3987 项、Rust 4899 项通过，发布镜像冒烟通过；零编译警告。处置与验证见 [迁移台账](docs-dev/web-parity-post-5eeac32c-2026-12.md)，完整变更与升级注意见 [CHANGELOG](CHANGELOG.md)。
 
 上一版本 `3.2.0` 完成上游 `a3eafa40..5e9812e0`（v4.0.26–v4.0.28 及其后）的 Web 迁移：108 项提交中 80 项已迁移、4 项部分迁移、24 项不适用；新增 GitHub Copilot CLI、会话正文全文搜索与服务端事件推送，数据库升到 schema v23。处置与验证见 [迁移台账](docs-dev/web-parity-post-a3eafa40-2026-11.md)。
 

@@ -1959,17 +1959,17 @@ exit 2
         }
 
         async fn wait_pid(pid_file: &Path) -> i32 {
-            for _ in 0..40 {
-                if pid_file.exists() {
-                    break;
+            // shell 的 `echo $! > file` 先建空文件再写：等到能读出数字为止，不是只等文件出现
+            for _ in 0..80 {
+                if let Some(pid) = std::fs::read_to_string(pid_file)
+                    .ok()
+                    .and_then(|text| text.trim().parse().ok())
+                {
+                    return pid;
                 }
                 tokio::time::sleep(Duration::from_millis(25)).await;
             }
-            std::fs::read_to_string(pid_file)
-                .unwrap()
-                .trim()
-                .parse()
-                .unwrap()
+            panic!("no pid written to {}", pid_file.display());
         }
 
         /// 已退出但没人回收也算退出：容器 / CI 里没有 init 时，被杀的孤儿进程挂到 PID 1 下，

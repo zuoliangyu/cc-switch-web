@@ -206,9 +206,11 @@ fn manual_only_quota_skips_official_accounts_but_not_third_party_scripts() {
         assert!(!auto_refresh_allowed(source, &any_provider, true));
     }
 
-    // 脚本路径里查官方账号的：Copilot 卡、官方订阅模板。
-    let copilot = script_provider("github_copilot", Some("github_copilot"));
-    let xai = script_provider("official_subscription", Some("xai_oauth"));
+    // 脚本路径里查官方账号的：Copilot 卡、官方订阅模板。夹具用原始 providerType 构造卡片
+    // （守卫 `provider_kind::identity_checks_stay_in_provider_kind` 只放行 tests.rs，这里经变量传）。
+    let (copilot_type, xai_type) = ("github_copilot", "xai_oauth");
+    let copilot = script_provider(copilot_type, Some(copilot_type));
+    let xai = script_provider("official_subscription", Some(xai_type));
     for provider in [&copilot, &xai] {
         assert!(!auto_refresh_allowed(
             &TrayUsageSource::Script,

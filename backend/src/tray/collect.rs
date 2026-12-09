@@ -1,8 +1,6 @@
 //! 取快照：在 tokio 侧（阻塞线程池里）用 Web 的服务层 / DAO 读出各应用的供应商、当前项、
-//! 模式、累加式成员与项目，交给 [`super::model::build_menu_model`]。照上游 `collect_*` 移植。
-//!
-//! 与上游的差异：同名卡的区分词只认备注、Claude 官方卡绑定的账号与官网域名（Web 没有上游
-//! Codex / Copilot / xAI / Antigravity 的磁盘账号表读法）；额度、问题区属于 T3。
+//! 模式、累加式成员、项目、额度（托盘缓存）与问题区，交给 [`super::model::build_menu_model`]。
+//! 照上游 `collect_*` 移植。
 
 use std::collections::HashMap;
 
@@ -16,8 +14,11 @@ use crate::settings::{AppSettings, VisibleApps};
 use crate::store::AppState;
 
 use super::model::{
-    build_menu_model, truncate_chars, AppSnapshot, MenuStatus, ProfileSection, ProviderEntry,
-    TrayEntry, TrayMode, TrayTexts,
+    build_menu_model, mark_attention, tray_indicator, truncate_chars, AppSnapshot, MenuStatus,
+    ProfileSection, ProviderEntry, TrayMode, TrayModel, TrayTexts,
+};
+use super::usage::{
+    agy_bound_account_id, claude_bound_account_id, is_copilot_proxy, managed_codex_account_id,
 };
 
 // ─── 显示哪些应用 ──────────────────────────────────────────────────────────────
@@ -182,21 +183,126 @@ fn sort_providers(providers: &IndexMap<String, Provider>) -> Vec<(&String, &Prov
     sorted
 }
 
-/// 同名卡的区分词要用的账号显示名（授权中心的 Claude 账号，key → 显示名）。
+/// 授权中心某一类托管账号的显示名和默认账号。
+#[derive(Debug, Default)]
+pub(crate) struct ManagedAccountLabels {
+    labels: HashMap<String, String>,
+    default_id: Option<String>,
+}
+
+impl ManagedAccountLabels {
+    pub(crate) fn from_parts(
+        (labels, default_id): (HashMap<String, String>, Option<String>),
+    ) -> Self {
+        Self { labels, default_id }
+    }
+
+    /// 查显式绑定的账号；未显式绑定且允许回落时用默认账号。显式绑定的账号不存在时不回落默认
+    /// 账号，避免错标成别人的账号。
+    pub(crate) fn resolve(&self, bound_id: Option<&str>, allow_default: bool) -> Option<&str> {
+        let target = match bound_id {
+            Some(id) => Some(id),
+            None if allow_default => self.default_id.as_deref(),
+            None => None,
+        }?;
+        self.labels
+            .get(target)
+            .map(String::as_str)
+            .map(str::trim)
+            .filter(|label| !label.is_empty())
+    }
+}
+
+/// 同名卡的区分词要用的账号显示名（授权中心的各类账号）。
 #[derive(Debug, Default)]
 pub(crate) struct TrayAccountLabels {
-    claude: HashMap<String, String>,
+    pub(crate) claude: HashMap<String, String>,
+    pub(crate) codex: ManagedAccountLabels,
+    pub(crate) copilot: ManagedAccountLabels,
+    pub(crate) xai: ManagedAccountLabels,
+    /// 授权中心的 Antigravity 账号（内存里的账号表，不碰钥匙串；调用方在异步侧取好）
+    pub(crate) agy: HashMap<String, String>,
 }
 
 impl TrayAccountLabels {
-    fn load_from_disk(data_dir: &std::path::Path) -> Self {
+    pub(crate) fn load_from_disk(data_dir: &std::path::Path, agy: HashMap<String, String>) -> Self {
+        use crate::proxy::providers::{codex_oauth_auth, copilot_auth, xai_oauth_auth};
         Self {
             claude: crate::services::claude_account::labels_on_disk(data_dir),
+            codex: ManagedAccountLabels::from_parts(codex_oauth_auth::labels_on_disk(data_dir)),
+            copilot: ManagedAccountLabels::from_parts(copilot_auth::labels_on_disk(data_dir)),
+            xai: ManagedAccountLabels::from_parts(xai_oauth_auth::labels_on_disk(data_dir)),
+            agy,
         }
     }
 }
 
-/// 副标题：备注 > 绑定的官方账号（同界面卡片） > 官网域名。
+fn trimmed_managed_account_id(provider: &Provider, auth_provider: &str) -> Option<String> {
+    provider
+        .meta
+        .as_ref()
+        .and_then(|meta| meta.managed_account_id_for(auth_provider))
+        .map(|id| id.trim().to_string())
+        .filter(|id| !id.is_empty())
+}
+
+/// 绑定或默认使用的官方托管账号显示名（同界面卡片副标题口径，上游 `provider_account_label`）。
+fn provider_account_label(
+    app: &AppType,
+    provider: &Provider,
+    accounts: &TrayAccountLabels,
+) -> Option<String> {
+    if let Some(id) = claude_bound_account_id(app, provider) {
+        return accounts
+            .claude
+            .get(&id)
+            .map(|label| label.trim())
+            .filter(|label| !label.is_empty())
+            .map(str::to_string);
+    }
+    if *app == AppType::Codex {
+        // Codex 官方卡只在显式绑定托管账号时显示该账号；未绑定的是 Codex CLI 原生登录，
+        // 不能回落到授权中心默认账号（预设里 providerType 同样带 codex_oauth）。
+        if let Some(id) = managed_codex_account_id(provider) {
+            return accounts.codex.resolve(Some(&id), false).map(str::to_string);
+        }
+    } else if provider.is_codex_oauth() {
+        let bound = trimmed_managed_account_id(provider, "codex_oauth");
+        return accounts
+            .codex
+            .resolve(bound.as_deref(), true)
+            .map(str::to_string);
+    }
+    if *app == AppType::GrokBuild {
+        // Grok 官方卡只在绑了授权中心 xAI 账号时显示该账号；未绑定的跟随 Grok CLI 自己的登录。
+        if let Some(id) = crate::services::provider::grok_direct::bound_account(provider) {
+            return accounts.xai.resolve(Some(&id), false).map(str::to_string);
+        }
+    }
+    if *app == AppType::Agy {
+        // 只在绑了号时显示该号；没绑的跟随 agy 当前登录，不猜是哪个号
+        if let Some(id) = agy_bound_account_id(provider) {
+            return accounts.agy.get(&id).cloned();
+        }
+    }
+    if is_copilot_proxy(app, provider) {
+        let bound = trimmed_managed_account_id(provider, "github_copilot");
+        return accounts
+            .copilot
+            .resolve(bound.as_deref(), true)
+            .map(str::to_string);
+    }
+    if provider.is_xai_oauth() {
+        let bound = trimmed_managed_account_id(provider, "xai_oauth");
+        return accounts
+            .xai
+            .resolve(bound.as_deref(), true)
+            .map(str::to_string);
+    }
+    None
+}
+
+/// 副标题：备注 > 托管官方账号（同界面卡片） > 官网域名。
 fn provider_hint(
     app: &AppType,
     provider: &Provider,
@@ -211,14 +317,8 @@ fn provider_hint(
     {
         return Some(truncate_chars(notes, 24));
     }
-    if *app == AppType::Claude {
-        if let Some(label) = crate::services::provider::claude_official::bound_account(provider)
-            .and_then(|id| accounts.claude.get(id.trim()))
-            .map(|label| label.trim())
-            .filter(|label| !label.is_empty())
-        {
-            return Some(label.to_string());
-        }
+    if let Some(label) = provider_account_label(app, provider, accounts) {
+        return Some(label);
     }
     let url = provider.website_url.as_deref()?.trim();
     let host = url
@@ -447,6 +547,10 @@ pub(crate) fn collect_app_snapshot(
             })
         })
         .transpose()?;
+    // 在用那家的额度：只看托盘自己的缓存（悬停 / 点击图标时刷新）。
+    let quota = current_id.as_deref().and_then(|id| {
+        super::usage::current_view(&TrayTexts::for_settings(settings), app, rows.get(id)?)
+    });
 
     Ok(AppSnapshot {
         app: app.clone(),
@@ -456,6 +560,8 @@ pub(crate) fn collect_app_snapshot(
         queue,
         stack_members,
         added,
+        quota,
+        service_down: false,
         needs_attention: false,
         profiles,
     })
@@ -469,11 +575,22 @@ fn any_app_routing() -> bool {
         .any(|app| app.spec().route_mode && crate::mode::current::is_proxy(app))
 }
 
-/// 读状态 → 菜单模型。会读数据库和客户端配置文件，在阻塞线程池里调；`service_running` 由
-/// 调用方先在异步侧取好。一个应用读失败只跳过这个应用（记警告），不拖垮整个菜单。
-pub(crate) fn collect_model(state: &AppState, service_running: bool) -> Vec<TrayEntry> {
+/// 建模型要的、得在异步侧先取好的状态。
+#[derive(Debug, Default)]
+pub(crate) struct CollectInputs {
+    /// 路由服务在不在跑。
+    pub service_running: bool,
+    /// Web 记下的启动时没接上路由的应用（`AppState::mode_startup_errors` 的键）。
+    pub startup_failures: Vec<String>,
+    /// 授权中心的 Antigravity 账号显示名（内存账号表）。
+    pub agy_labels: HashMap<String, String>,
+}
+
+/// 读状态 → 菜单模型与图标状态。会读数据库和客户端配置文件，在阻塞线程池里调。一个应用读
+/// 失败只跳过这个应用（记警告），不拖垮整个菜单。
+pub(crate) fn collect_model(state: &AppState, inputs: CollectInputs) -> TrayModel {
     let settings = crate::settings::get_settings();
-    let texts = TrayTexts::from_language(settings.language.as_deref());
+    let texts = TrayTexts::for_settings(&settings);
     let profiles = if settings.show_profile_switcher {
         state.db.get_all_profiles().unwrap_or_else(|error| {
             log::warn!("[Tray] 读取项目列表失败: {error}");
@@ -482,8 +599,9 @@ pub(crate) fn collect_model(state: &AppState, service_running: bool) -> Vec<Tray
     } else {
         Vec::new()
     };
-    let accounts = TrayAccountLabels::load_from_disk(&crate::config::get_app_config_dir());
-    let snapshots: Vec<AppSnapshot> = shown_tray_apps(&settings)
+    let accounts =
+        TrayAccountLabels::load_from_disk(&crate::config::get_app_config_dir(), inputs.agy_labels);
+    let mut snapshots: Vec<AppSnapshot> = shown_tray_apps(&settings)
         .iter()
         .filter_map(|app| {
             collect_app_snapshot(state, &settings, app, &profiles, &accounts)
@@ -493,10 +611,50 @@ pub(crate) fn collect_model(state: &AppState, service_running: bool) -> Vec<Tray
                 .ok()
         })
         .collect();
+    // 关闭途中（撤回客户端后停掉路由服务）不报「路由服务没在运行」
+    let service_missing = !inputs.service_running && !super::status::quitting();
+    for snapshot in &mut snapshots {
+        snapshot.service_down = service_missing && snapshot.uses_service();
+    }
+
+    let port = snapshots
+        .iter()
+        .any(|snapshot| snapshot.service_down)
+        .then(|| {
+            state
+                .db
+                .get_global_proxy_config_sync()
+                .map(|config| config.listen_port)
+                .unwrap_or(15721)
+        });
+    let visible: Vec<(AppType, bool)> = snapshots
+        .iter()
+        .map(|snapshot| (snapshot.app.clone(), snapshot.mode == TrayMode::Direct))
+        .collect();
+    let store = crate::live::engine::DeviceStore::for_device();
+    let startup_failures: Vec<(AppType, bool)> = inputs
+        .startup_failures
+        .iter()
+        .filter_map(|app| app.parse::<AppType>().ok())
+        .map(|app| {
+            let stack = crate::mode::state::stack(&store, app.as_str())
+                .map(|stack| stack.enabled)
+                .unwrap_or(false);
+            (app, stack)
+        })
+        .collect();
+    let problems = super::status::collect_problems(port, &visible, &startup_failures);
+    mark_attention(&mut snapshots, &problems);
+
     let status = MenuStatus {
-        routing_in_use: service_running && any_app_routing(),
+        problems,
+        feedback: super::status::current_feedback(),
+        routing_in_use: inputs.service_running && any_app_routing(),
     };
-    build_menu_model(&texts, &status, &snapshots)
+    TrayModel {
+        entries: build_menu_model(&texts, &status, &snapshots, chrono::Local::now()),
+        indicator: tray_indicator(&texts, &status.problems),
+    }
 }
 
 #[cfg(test)]

@@ -6709,6 +6709,9 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
             }
             Err(error) => {
                 log::error!("退出已取消，撤回客户端配置失败: {error}；请修正配置后重试");
+                // 托盘问题区写出原因，「退出」恢复可点（没开托盘时什么都不做）
+                #[cfg(any(windows, target_os = "macos"))]
+                crate::tray::quit_failed(&error.to_string());
                 listener = tokio::net::TcpListener::bind(bind_addr)
                     .await
                     .map_err(|e| format!("恢复 Web 监听失败: {e}；客户端撤回失败: {error}"))?;

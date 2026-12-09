@@ -1,7 +1,7 @@
 //! 托盘点击的动作（在 tokio 侧执行）：切换供应商、累加式添加、项目切换。照上游
 //! `handle_provider_click` / `add_provider_from_tray` / `handle_profile_tray_event` 移植；
-//! 成功后发和对应 HTTP 接口同名的事件，开着的浏览器页面经 SSE 刷新。失败只记日志（托盘里的
-//! 失败提示属于 T3）。
+//! 成功后发和对应 HTTP 接口同名的事件，开着的浏览器页面经 SSE 刷新，要重启客户端才生效的记一条
+//! 反馈行；失败记进问题区（[`super::status`]）。
 
 use crate::app_config::AppType;
 use crate::error::AppError;
@@ -10,12 +10,13 @@ use crate::services::provider::ProviderService;
 use crate::store::AppState;
 
 use super::collect::{added_provider_ids, provider_needs_routing, provider_opens_app, tray_mode};
-use super::model::{TrayAction, TrayMode, TrayNavigation};
+use super::model::{switch_feedback, TrayAction, TrayFeedback, TrayMode, TrayNavigation};
+use super::status;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum ClickOutcome {
-    /// 切过去了 / 加进配置了。
-    Switched,
+    /// 切过去了 / 加进配置了；`mode` 是点击时的模式，决定要不要出反馈行。
+    Switched { mode: TrayMode, name: String },
     /// 已经在用 / 已添加 / 故障转移开着（只读）：什么都不做。
     Unchanged,
     /// 直连下点了需要路由的那家：不直接切，打开应用页弹「需要路由」。
@@ -58,7 +59,10 @@ pub(crate) fn handle_provider_click(
     for warning in &result.warnings {
         log::warn!("[Tray] 切换 {} 到 {provider_id}: {warning}", app.as_str());
     }
-    Ok(ClickOutcome::Switched)
+    Ok(ClickOutcome::Switched {
+        mode,
+        name: provider.name,
+    })
 }
 
 /// 累加式应用点一家：和界面的「添加 / 启用」同一条路（Kimi、Copilot、Qoder 的添加不改默认
@@ -86,7 +90,10 @@ fn add_provider_from_tray(
     } else {
         ProviderService::switch(state, app.clone(), provider_id)?;
     }
-    Ok(ClickOutcome::Switched)
+    Ok(ClickOutcome::Switched {
+        mode: TrayMode::Additive,
+        name: provider.name.clone(),
+    })
 }
 
 /// 在默认浏览器里打开（可带应用页与意图）。服务还没绑定好时什么都不做。
@@ -117,14 +124,21 @@ pub(crate) async fn run(state: AppState, action: TrayAction) {
             .and_then(|result| result);
             match outcome {
                 // 同 HTTP 切换接口：别的标签页靠这条推送刷新当前供应商与累加式的「已添加」
-                Ok(ClickOutcome::Switched) => {
+                Ok(ClickOutcome::Switched { mode, name }) => {
+                    status::clear_app_problems(&app);
+                    if let Some(feedback) = switch_feedback(&app, mode, name) {
+                        status::record_feedback(feedback);
+                    }
                     crate::web_server::emit_provider_changed(app.as_str(), &provider_id, "tray")
                 }
                 Ok(ClickOutcome::NeedsRoute) => {
                     open_in_browser(&TrayNavigation::needs_route(&app, &provider_id))
                 }
                 Ok(ClickOutcome::Unchanged) => {}
-                Err(error) => log::error!("[Tray] 托盘切换 {} 失败: {error}", app.as_str()),
+                Err(error) => {
+                    log::error!("[Tray] 托盘切换 {} 失败: {error}", app.as_str());
+                    status::record_switch_failure(&app, error.to_string());
+                }
             }
         }
         TrayAction::Profile { scope, profile_id } => {
@@ -153,13 +167,34 @@ pub(crate) async fn run(state: AppState, action: TrayAction) {
                             for warning in &warnings {
                                 log::warn!("[Tray] 应用项目 {profile_id}: {warning}");
                             }
+                            for app in scope.apps() {
+                                status::clear_app_problems(app);
+                            }
+                            // 应用项目会同时改供应商、MCP、Skills、提示词，值得说一声。
+                            let name = state
+                                .db
+                                .get_profile(&profile_id)
+                                .ok()
+                                .flatten()
+                                .map(|profile| profile.name);
+                            if let (Some(name), Some(app)) = (name, scope.apps().first()) {
+                                status::record_feedback(TrayFeedback::ProfileApplied {
+                                    app: app.clone(),
+                                    name,
+                                });
+                            }
                             crate::web_server::emit_profile_apply_events(
                                 &state,
                                 &profile_id,
                                 scope,
                             );
                         }
-                        Err(error) => log::error!("[Tray] 应用项目 {profile_id} 失败: {error}"),
+                        Err(error) => {
+                            log::error!("[Tray] 应用项目 {profile_id} 失败: {error}");
+                            if let Some(app) = scope.apps().first() {
+                                status::record_switch_failure(app, error.to_string());
+                            }
+                        }
                     }
                 }
             }

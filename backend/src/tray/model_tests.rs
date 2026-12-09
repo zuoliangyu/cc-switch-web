@@ -1,7 +1,8 @@
 //! 菜单模型的用例（照上游 `src-tauri/src/tray/tests.rs` 测菜单模型那一层迁来，去掉轻量模式、
-//! 装更新、问题区、额度等 Web 没有或属于 T3 的部分）。
+//! 装更新等 Web 没有的部分）。
 
 use super::*;
+use crate::tray::quota::{tier_line, QuotaFailure};
 
 fn en() -> TrayTexts {
     TrayTexts::from_language(Some("en"))
@@ -36,13 +37,27 @@ fn snapshot(app: AppType, mode: TrayMode, providers: Vec<ProviderEntry>) -> AppS
         queue: Vec::new(),
         stack_members: Vec::new(),
         added: None,
+        quota: None,
+        service_down: false,
         needs_attention: false,
         profiles: None,
     }
 }
 
+fn now() -> chrono::DateTime<chrono::Local> {
+    chrono::Local::now()
+}
+
 fn model(apps: &[AppSnapshot]) -> Vec<TrayEntry> {
-    build_menu_model(&zh(), &MenuStatus::default(), apps)
+    build_menu_model(&zh(), &MenuStatus::default(), apps, now())
+}
+
+fn model_with(problems: &[TrayProblem], apps: &[AppSnapshot]) -> Vec<TrayEntry> {
+    let status = MenuStatus {
+        problems: problems.to_vec(),
+        ..Default::default()
+    };
+    build_menu_model(&zh(), &status, apps, now())
 }
 
 fn text_of(entry: &TrayEntry) -> String {
@@ -443,7 +458,7 @@ fn stack_header_falls_back_to_the_generic_word_without_a_default() {
     let children = children_of(&model(std::slice::from_ref(&app)), &AppType::Claude);
     assert_eq!(text_of(&children[0]), "聚合 · 默认供应商");
     app.current_id = Some("deepseek".to_string());
-    let menu = build_menu_model(&en(), &MenuStatus::default(), &[app]);
+    let menu = build_menu_model(&en(), &MenuStatus::default(), &[app], now());
     let children = children_of(&menu, &AppType::Claude);
     assert_eq!(text_of(&children[0]), "Aggregation · Default: DeepSeek");
 }
@@ -453,8 +468,9 @@ fn quit_says_routing_stops_only_while_it_is_in_use() {
     let quit_text = |texts: &TrayTexts, routing: bool| {
         let status = MenuStatus {
             routing_in_use: routing,
+            ..Default::default()
         };
-        let menu = build_menu_model(texts, &status, &[]);
+        let menu = build_menu_model(texts, &status, &[], now());
         match menu.last() {
             Some(TrayEntry::Item { id, text, .. }) if id == QUIT_ID => text.clone(),
             other => panic!("last entry is not quit: {other:?}"),
@@ -490,7 +506,7 @@ fn additive_rows_check_what_is_added_and_click_to_add() {
     );
     // 没有路由模式的累加式应用：子菜单标题是「点一家添加到配置」
     assert_eq!(
-        text_of(&app_children(&zh(), &snapshot)[0]),
+        text_of(&app_children(&zh(), &snapshot, now())[0]),
         "点一家添加到配置"
     );
 }
@@ -541,6 +557,7 @@ fn nav_ids_parse_into_navigation_requests() {
             app: Some("claude".to_string()),
             intent: Some("needsRoute"),
             provider_id: Some("pkg:with:colons".to_string()),
+            ..Default::default()
         })
     );
     assert_eq!(
@@ -555,6 +572,14 @@ fn nav_ids_parse_into_navigation_requests() {
             ..Default::default()
         })
     );
+    assert_eq!(
+        parse_nav_id("nav:settings:routing"),
+        Some(TrayNavigation {
+            section: Some("routing".to_string()),
+            ..Default::default()
+        })
+    );
+    assert_eq!(parse_nav_id("nav:settings:"), None);
     assert_eq!(parse_nav_id("nav:main"), Some(TrayNavigation::default()));
     assert_eq!(parse_nav_id("nav:needs:claude"), None);
     assert_eq!(parse_nav_id("nav:app:nope"), None);
@@ -581,6 +606,11 @@ fn navigation_urls_carry_the_app_and_intent() {
     assert_eq!(
         TrayNavigation::app(&AppType::Codex).url("http://[::1]:3000/"),
         "http://[::1]:3000/?app=codex"
+    );
+    // 问题区「路由服务没在运行」去设置的本地路由分组
+    assert_eq!(
+        parse_nav_id("nav:settings:routing").unwrap().url(base),
+        "http://127.0.0.1:8890/?section=routing"
     );
 }
 
@@ -654,4 +684,378 @@ fn every_enabled_entry_in_the_model_is_an_action() {
         }
     }
     walk(&model(&apps));
+    // 问题行、「还有 N 个」、额度说明行也都能点
+    let mut quota_app = snapshot(AppType::Codex, TrayMode::Direct, vec![entry("a", "A")]);
+    quota_app.quota = Some(QuotaView::Failed(QuotaFailure::Other));
+    walk(&model_with(&all_problems(), &[quota_app]));
+}
+
+fn all_problems() -> Vec<TrayProblem> {
+    vec![
+        TrayProblem::QuitFailed {
+            reason: "claude: busy".to_string(),
+        },
+        TrayProblem::ServiceDown { port: 15721 },
+        TrayProblem::AttachFailed {
+            app: AppType::Claude,
+            stack: false,
+        },
+        TrayProblem::SwitchFailed {
+            app: AppType::Codex,
+            reason: "config.toml 格式有误".to_string(),
+        },
+    ]
+}
+
+// ─── 问题区 / 反馈行 / 额度标题（照上游 `tray/tests.rs` 迁来）───
+
+#[test]
+fn service_down_shows_the_problem_row_and_needs_attention_instead_of_quota() {
+    let mut mapping = entry("kimi", "Kimi For Coding");
+    mapping.needs_routing = true;
+    let mut desktop = snapshot(AppType::ClaudeDesktop, TrayMode::Route, vec![mapping]);
+    desktop.service_down = true;
+    desktop.quota = Some(QuotaView::Lines(vec![tier_line(
+        &zh(),
+        zh().tier_weekly,
+        20.0,
+        None,
+    )]));
+    let mut apps = [desktop];
+    let problems = [TrayProblem::ServiceDown { port: 15721 }];
+    mark_attention(&mut apps, &problems);
+    let menu = model_with(&problems, &apps);
+    assert_eq!(text_of(&menu[0]), "路由服务没在运行（端口 15721）");
+    assert!(
+        matches!(&menu[0], TrayEntry::Item { id, enabled: true, .. } if id == "nav:settings:routing")
+    );
+    assert_eq!(text_of(&menu[1]), "---");
+    assert_eq!(text_of(&menu[2]), "在浏览器中打开 CC Switch");
+    assert_eq!(
+        text_of(&menu[4]),
+        "Claude Desktop · 路由 · Kimi For Coding · 需要处理"
+    );
+    // 子菜单和其他路由应用一样以模式标题开头，服务没在跑由顶部问题区说。
+    let children = children_of(&menu, &AppType::ClaudeDesktop);
+    assert_eq!(text_of(&children[0]), "路由");
+}
+
+#[test]
+fn problem_area_keeps_two_rows_then_says_how_many_more() {
+    let problems = &all_problems()[1..];
+    let menu = model_with(problems, &[]);
+    assert_eq!(
+        texts_of(&menu[..4]),
+        [
+            "路由服务没在运行（端口 15721）",
+            "Claude Code：上次的路由没能接上，已回到直连",
+            "还有 1 个问题，打开 CC Switch 查看",
+            "---"
+        ]
+    );
+    assert!(matches!(&menu[2], TrayEntry::Item { id, .. } if id == "nav:main"));
+    let switch = model_with(&problems[2..], &[]);
+    assert_eq!(
+        text_of(&switch[0]),
+        "Codex 没切换成功：config.toml 格式有误"
+    );
+    assert!(matches!(&switch[0], TrayEntry::Item { id, .. } if id == "nav:app:codex:failed"));
+    // 退出失败（Web 独有）：点了回首页
+    let quit = model_with(&all_problems()[..1], &[]);
+    assert_eq!(text_of(&quit[0]), "退出失败：claude: busy");
+    assert!(matches!(&quit[0], TrayEntry::Item { id, enabled: true, .. } if id == "nav:main"));
+    // 原因太长时截断
+    let long = model_with(
+        &[TrayProblem::SwitchFailed {
+            app: AppType::Codex,
+            reason: "x".repeat(500),
+        }],
+        &[],
+    );
+    assert!(text_of(&long[0]).chars().count() < 80);
+}
+
+#[test]
+fn problem_rows_name_the_app_they_belong_to() {
+    assert_eq!(
+        problem_row_app("nav:app:codex:failed"),
+        Some(AppType::Codex)
+    );
+    assert_eq!(
+        problem_row_app("nav:app:claude-desktop:attach"),
+        Some(AppType::ClaudeDesktop)
+    );
+    // 额度说明行、打开应用页不算处理问题
+    assert_eq!(problem_row_app("nav:app:codex:quota"), None);
+    assert_eq!(problem_row_app("nav:app:codex"), None);
+    assert_eq!(problem_row_app("nav:app:nope:failed"), None);
+}
+
+#[test]
+fn problem_texts_in_english_and_japanese() {
+    let attach = TrayProblem::AttachFailed {
+        app: AppType::Codex,
+        stack: true,
+    };
+    assert_eq!(
+        problem_text(&en(), &attach),
+        "Codex: Aggregation couldn't reconnect at startup; back to direct"
+    );
+    assert_eq!(
+        problem_text(&ja(), &attach),
+        "Codex：前回の集約に再接続できず、直接接続に戻りました"
+    );
+    let quit = TrayProblem::QuitFailed {
+        reason: "boom".to_string(),
+    };
+    assert_eq!(problem_text(&en(), &quit), "Couldn't quit: boom");
+    assert_eq!(problem_text(&ja(), &quit), "終了できませんでした：boom");
+}
+
+#[test]
+fn quota_title_and_almost_out_suffix_on_the_app_row() {
+    let mut app = snapshot(
+        AppType::Claude,
+        TrayMode::Direct,
+        vec![entry("official", "Claude Official")],
+    );
+    app.quota = Some(QuotaView::Lines(vec![
+        tier_line(&zh(), zh().tier_five_hour, 31.0, None),
+        tier_line(&zh(), zh().tier_weekly, 95.0, None),
+    ]));
+    assert_eq!(
+        app_row_title(&zh(), &app),
+        "Claude Code · Claude Official · 5 小时剩余 69% · 每周剩余 5% · 快用完"
+    );
+    // 查询失败：标题不写额度，子菜单里写原因（可点，打开应用页）
+    app.quota = Some(QuotaView::Failed(QuotaFailure::LoginExpired));
+    assert_eq!(app_row_title(&zh(), &app), "Claude Code · Claude Official");
+    let children = children_of(&model(&[app]), &AppType::Claude);
+    assert!(children.contains(&TrayEntry::item(
+        "nav:app:claude:quota",
+        "额度查询失败：登录已过期"
+    )));
+}
+
+#[test]
+fn feedback_only_for_switches_that_need_a_client_restart() {
+    let name = || "DeepSeek".to_string();
+    for app in [AppType::Codex, AppType::Gemini, AppType::GrokBuild] {
+        assert_eq!(
+            switch_feedback(&app, TrayMode::Direct, name()),
+            Some(TrayFeedback::Switched {
+                app: app.clone(),
+                name: name()
+            })
+        );
+        // 路由 / 故障转移换一家立即生效。
+        assert_eq!(switch_feedback(&app, TrayMode::Route, name()), None);
+        assert_eq!(switch_feedback(&app, TrayMode::Failover, name()), None);
+    }
+    assert_eq!(
+        switch_feedback(&AppType::Claude, TrayMode::Direct, name()),
+        None
+    );
+    // Desktop 只在启动时读配置：直连、路由换一家都要重启。
+    for mode in [TrayMode::Direct, TrayMode::Route] {
+        assert!(matches!(
+            switch_feedback(&AppType::ClaudeDesktop, mode, name()),
+            Some(TrayFeedback::Switched { .. })
+        ));
+    }
+    for app in [AppType::Claude, AppType::Codex] {
+        assert!(matches!(
+            switch_feedback(&app, TrayMode::Stack, name()),
+            Some(TrayFeedback::StackDefault { .. })
+        ));
+    }
+    assert!(matches!(
+        switch_feedback(&AppType::OpenCode, TrayMode::Additive, name()),
+        Some(TrayFeedback::Added { .. })
+    ));
+}
+
+#[test]
+fn agy_switch_feedback_says_the_desktop_app_needs_a_restart() {
+    let feedback =
+        switch_feedback(&AppType::Agy, TrayMode::Direct, "Relay".to_string()).expect("feedback");
+    assert_eq!(
+        feedback_text(&zh(), &feedback),
+        "Antigravity 已切换到 Relay，重启 Antigravity 后生效"
+    );
+}
+
+#[test]
+fn feedback_row_is_a_grey_line_after_the_problems() {
+    let status = MenuStatus {
+        problems: vec![TrayProblem::ServiceDown { port: 15721 }],
+        feedback: Some(TrayFeedback::Switched {
+            app: AppType::Codex,
+            name: "DeepSeek".to_string(),
+        }),
+        routing_in_use: false,
+    };
+    let menu = build_menu_model(&zh(), &status, &[], now());
+    assert_eq!(
+        texts_of(&menu[..4]),
+        [
+            "路由服务没在运行（端口 15721）",
+            "Codex 已切换到 DeepSeek，重启 Codex 后生效",
+            "---",
+            "在浏览器中打开 CC Switch",
+        ]
+    );
+    assert!(matches!(&menu[1], TrayEntry::Item { enabled: false, .. }));
+
+    let only_feedback = MenuStatus {
+        feedback: Some(TrayFeedback::StackDefault {
+            app: AppType::Codex,
+            name: "Kimi For Coding".to_string(),
+        }),
+        ..Default::default()
+    };
+    let menu = build_menu_model(&zh(), &only_feedback, &[], now());
+    assert_eq!(
+        texts_of(&menu[..3]),
+        [
+            "Codex 的默认供应商改为 Kimi For Coding，重启 Codex 后生效",
+            "---",
+            "在浏览器中打开 CC Switch",
+        ]
+    );
+    assert_eq!(
+        feedback_text(
+            &zh(),
+            &TrayFeedback::ProfileApplied {
+                app: AppType::Claude,
+                name: "公司项目".to_string()
+            }
+        ),
+        "已把项目「公司项目」用到 Claude Code"
+    );
+    assert_eq!(
+        feedback_text(
+            &en(),
+            &TrayFeedback::Switched {
+                app: AppType::ClaudeDesktop,
+                name: "DeepSeek".to_string()
+            }
+        ),
+        "Claude Desktop switched to DeepSeek. Restart Claude Desktop to apply"
+    );
+    assert_eq!(
+        feedback_text(
+            &ja(),
+            &TrayFeedback::Added {
+                app: AppType::OpenCode,
+                name: "DeepSeek".to_string()
+            }
+        ),
+        "DeepSeek を OpenCode に追加しました"
+    );
+}
+
+#[test]
+fn tooltip_names_the_first_problem_and_is_plain_otherwise() {
+    assert_eq!(tray_tooltip(&zh(), &[]), "CC Switch");
+    let problems = [
+        TrayProblem::ServiceDown { port: 15721 },
+        TrayProblem::SwitchFailed {
+            app: AppType::Codex,
+            reason: "boom".to_string(),
+        },
+    ];
+    assert_eq!(
+        tray_tooltip(&zh(), &problems),
+        "CC Switch · 需要处理：路由服务没在运行（端口 15721）"
+    );
+    let long = [TrayProblem::SwitchFailed {
+        app: AppType::Codex,
+        reason: "x".repeat(500),
+    }];
+    assert!(tray_tooltip(&en(), &long).chars().count() <= MAX_TOOLTIP_CHARS);
+    let indicator = tray_indicator(&zh(), &problems);
+    assert!(indicator.has_dot);
+    assert!(!tray_indicator(&zh(), &[]).has_dot);
+}
+
+#[test]
+fn indicator_update_skips_initial_default_tooltip_and_tracks_problem_transitions() {
+    let mut applied: Option<(bool, String)> = None;
+
+    // 启动首轮无问题：建图标时已设默认提示，不重复调用 set_icon / set_tooltip
+    assert_eq!(
+        plan_indicator_update(&mut applied, false, DEFAULT_TRAY_TOOLTIP.to_string(), true),
+        (false, false)
+    );
+    assert_eq!(applied, Some((false, DEFAULT_TRAY_TOOLTIP.to_string())));
+
+    // 同一状态再次同步：完全跳过
+    assert_eq!(
+        plan_indicator_update(&mut applied, false, DEFAULT_TRAY_TOOLTIP.to_string(), true),
+        (false, false)
+    );
+
+    // 出现问题：图标和提示都需要更新
+    let problem_tip = "CC Switch · 需要处理：路由服务没在运行".to_string();
+    assert_eq!(
+        plan_indicator_update(&mut applied, true, problem_tip.clone(), true),
+        (true, true)
+    );
+    assert_eq!(applied, Some((true, problem_tip.clone())));
+
+    // 问题恢复：图标和提示都需要恢复
+    assert_eq!(
+        plan_indicator_update(&mut applied, false, DEFAULT_TRAY_TOOLTIP.to_string(), true),
+        (true, true)
+    );
+
+    // macOS 禁用提示时只更新图标圆点
+    let mut mac_applied: Option<(bool, String)> = None;
+    assert_eq!(
+        plan_indicator_update(&mut mac_applied, false, String::new(), false),
+        (false, false)
+    );
+    assert_eq!(
+        plan_indicator_update(&mut mac_applied, true, String::new(), false),
+        (true, false)
+    );
+}
+
+#[test]
+fn quota_updates_change_only_the_app_row_titles() {
+    let mut app = snapshot(AppType::Codex, TrayMode::Direct, vec![entry("a", "A")]);
+    let before = TrayModel {
+        entries: model(std::slice::from_ref(&app)),
+        indicator: tray_indicator(&zh(), &[]),
+    };
+    app.quota = Some(QuotaView::Lines(vec![tier_line(
+        &zh(),
+        zh().tier_five_hour,
+        10.0,
+        None,
+    )]));
+    let after = TrayModel {
+        entries: model(std::slice::from_ref(&app)),
+        indicator: tray_indicator(&zh(), &[]),
+    };
+    assert_ne!(before, after);
+    assert!(same_except_titles(&before, &after));
+    assert_eq!(
+        app_titles(&after.entries),
+        [(AppType::Codex, "Codex · A · 5 小时剩余 90%".to_string())]
+    );
+    // 额度快用完且知道重置时间：多一行说明，就不只是标题变了
+    let later = (now() + chrono::Duration::days(3)).to_rfc3339();
+    app.quota = Some(QuotaView::Lines(vec![tier_line(
+        &zh(),
+        zh().tier_weekly,
+        95.0,
+        Some(later),
+    )]));
+    let with_note = TrayModel {
+        entries: model(std::slice::from_ref(&app)),
+        indicator: tray_indicator(&zh(), &[]),
+    };
+    assert!(!same_except_titles(&before, &with_note));
 }

@@ -1,8 +1,9 @@
 //! tokio 侧的托盘工作者：等服务就绪后取快照建菜单模型，订阅 `events::subscribe()`（浏览器
 //! SSE 用的同一条广播）和写接口的完成通知，合并抖动后重建，模型变了才经 `EventLoopProxy`
-//! 发给主线程；菜单点击的动作也在这里执行。
+//! 发给主线程；菜单点击的动作、额度刷新也在这里执行。
 //!
-//! macOS 上 muda 菜单只能在主线程建和改，所以这里只产出纯数据的 [`TrayEntry`]。
+//! macOS 上 muda 菜单只能在主线程建和改，所以这里只产出纯数据的 [`TrayModel`]。额度查回来后
+//! 只把各应用行的新标题发给主线程就地改（不整建菜单，免得把 macOS 上开着的菜单关掉）。
 
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -12,9 +13,11 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
+use crate::app_config::AppType;
 use crate::store::AppState;
 
-use super::model::{TrayAction, TrayEntry};
+use super::collect::CollectInputs;
+use super::model::{app_titles, same_except_titles, TrayAction, TrayModel};
 use super::UserEvent;
 
 /// 合并抖动：这段时间内的多次变化只重建一次。
@@ -34,6 +37,12 @@ pub(crate) enum Request {
     /// 一定要把菜单换成最新的（点了打勾项，原生菜单会自己翻转勾选）。
     ForceRefresh,
     Action(TrayAction),
+    /// 鼠标移到图标上 / 点了图标：后台刷新各应用在用那家的额度（10 秒节流）。
+    RefreshQuota,
+    /// 额度查回来了：把各应用行的新标题发给主线程就地改。
+    QuotaUpdated,
+    /// 点了「退出」后撤回客户端失败，服务继续运行。
+    QuitFailed,
 }
 
 static REQUESTS: OnceLock<mpsc::UnboundedSender<Request>> = OnceLock::new();
@@ -64,13 +73,37 @@ pub fn notify_changed() {
     send(Request::Refresh);
 }
 
-async fn rebuild(state: &AppState) -> Option<Vec<TrayEntry>> {
-    let running = state.proxy_service.is_running().await;
+/// 点「退出」后撤回客户端失败、服务重新监听继续运行时调用：托盘问题区写出原因，「退出」恢复可点。
+pub fn quit_failed(reason: &str) {
+    super::status::record_quit_failure(reason.to_string());
+    send(Request::QuitFailed);
+}
+
+async fn rebuild(state: &AppState) -> Option<TrayModel> {
+    let inputs = CollectInputs {
+        service_running: state.proxy_service.is_running().await,
+        startup_failures: state
+            .mode_startup_errors
+            .read()
+            .await
+            .keys()
+            .cloned()
+            .collect(),
+        agy_labels: crate::commands::agy_account_manager().known_labels().await,
+    };
     let state = state.clone();
-    tokio::task::spawn_blocking(move || super::collect::collect_model(&state, running))
+    tokio::task::spawn_blocking(move || super::collect::collect_model(&state, inputs))
         .await
         .map_err(|error| log::warn!("[Tray] 重建菜单任务失败: {error}"))
         .ok()
+}
+
+/// `provider-switched`（托盘或浏览器里切换成功）：这个应用的问题行算处理过了。
+fn switched_app(event: &crate::events::ServerEvent) -> Option<AppType> {
+    if event.name != "provider-switched" {
+        return None;
+    }
+    event.payload.get("appType")?.as_str()?.parse().ok()
 }
 
 pub(crate) async fn run(
@@ -78,7 +111,7 @@ pub(crate) async fn run(
     mut requests: mpsc::UnboundedReceiver<Request>,
 ) {
     let mut events = crate::events::subscribe();
-    let mut last: Option<Vec<TrayEntry>> = None;
+    let mut last: Option<TrayModel> = None;
     let mut due: Option<Instant> = None;
     let mut force = false;
     let schedule = |due: &mut Option<Instant>| {
@@ -117,10 +150,48 @@ pub(crate) async fn run(
                         schedule(&mut due);
                     }
                 },
+                Some(Request::RefreshQuota) => {
+                    if let Some(state) = STATE.get() {
+                        let state = state.clone();
+                        tokio::spawn(async move {
+                            if super::usage::refresh_all(state).await {
+                                send(Request::QuotaUpdated);
+                            }
+                        });
+                    }
+                }
+                Some(Request::QuotaUpdated) => {
+                    let Some(state) = STATE.get() else {
+                        continue;
+                    };
+                    // 只改标题。其余也变了（如额度说明行）就留到下次重建（悬停时，菜单还没打开）
+                    if let Some(model) = rebuild(state).await {
+                        let titles = app_titles(&model.entries);
+                        if proxy.send_event(UserEvent::Titles(titles)).is_err() {
+                            return;
+                        }
+                        if last.as_ref().is_some_and(|prev| same_except_titles(prev, &model)) {
+                            last = Some(model);
+                        }
+                    }
+                }
+                Some(Request::QuitFailed) => {
+                    if proxy.send_event(UserEvent::QuitFailed).is_err() {
+                        return;
+                    }
+                    force = true;
+                    schedule(&mut due);
+                }
             },
             event = events.recv() => match event {
                 Ok(event) if IGNORED_EVENTS.contains(&event.name.as_str()) => {}
-                Ok(_) | Err(RecvError::Lagged(_)) => schedule(&mut due),
+                Ok(event) => {
+                    if let Some(app) = switched_app(&event) {
+                        super::status::clear_app_problems(&app);
+                    }
+                    schedule(&mut due);
+                }
+                Err(RecvError::Lagged(_)) => schedule(&mut due),
                 // 广播的发送端是全局的，不会关；真关了就重新订阅
                 Err(RecvError::Closed) => events = crate::events::subscribe(),
             },
@@ -129,16 +200,16 @@ pub(crate) async fn run(
                 let Some(state) = STATE.get() else {
                     continue;
                 };
-                let Some(entries) = rebuild(state).await else {
+                let Some(model) = rebuild(state).await else {
                     continue;
                 };
                 // 模型没变就不动菜单：macOS 上换菜单会把正开着的菜单关掉
-                if force || last.as_ref() != Some(&entries) {
-                    if proxy.send_event(UserEvent::Model(entries.clone())).is_err() {
+                if force || last.as_ref() != Some(&model) {
+                    if proxy.send_event(UserEvent::Model(model.clone())).is_err() {
                         // 事件循环已经退出
                         return;
                     }
-                    last = Some(entries);
+                    last = Some(model);
                 }
                 force = false;
             }

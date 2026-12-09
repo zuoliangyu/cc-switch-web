@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use super::*;
 use crate::test_support::TestHome;
+use crate::tray::model::TrayEntry;
 
 fn state() -> AppState {
     AppState::new(Arc::new(crate::database::Database::memory().unwrap()))
@@ -316,7 +317,7 @@ fn collect_model_lists_visible_apps_with_their_current_provider_and_projects() {
     })
     .unwrap();
 
-    let entries = collect_model(&state, false);
+    let entries = collect_model(&state, CollectInputs::default()).entries;
     let texts: Vec<String> = entries
         .iter()
         .map(|entry| match entry {
@@ -364,4 +365,502 @@ fn collect_model_lists_visible_apps_with_their_current_provider_and_projects() {
     // 路由服务没在跑时「退出」不写会停止路由
     assert!(matches!(entries.last(), Some(TrayEntry::Item { text, .. }) if text == "退出"));
     crate::settings::set_current_provider(&AppType::Claude, None).unwrap();
+}
+
+#[test]
+#[serial_test::serial]
+fn collect_model_reports_service_down_and_startup_failures() {
+    let _home = TestHome::new();
+    let state = state();
+    save(&state, &AppType::Claude, "glm", "GLM");
+    save(&state, &AppType::Codex, "deepseek", "DeepSeek");
+    crate::settings::set_current_provider(&AppType::Claude, Some("glm")).unwrap();
+    crate::settings::set_current_provider(&AppType::Codex, Some("deepseek")).unwrap();
+    let only_claude_and_codex: VisibleApps = serde_json::from_value(serde_json::json!({
+        "claude": true, "claude-desktop": false, "codex": true, "gemini": false,
+        "grokbuild": false, "opencode": false, "openclaw": false, "hermes": false,
+        "pi": false, "mcode": false, "kimi": false, "agy": false, "omp": false,
+        "dsh": false, "copilot": false, "workbuddy": false, "codebuddy": false,
+        "zcode": false, "qoder": false
+    }))
+    .unwrap();
+    crate::settings::update_settings(AppSettings {
+        visible_apps: Some(only_claude_and_codex),
+        language: Some("zh".into()),
+        ..crate::settings::get_settings()
+    })
+    .unwrap();
+    // Claude Code 在路由，但路由服务没在跑；Codex 启动时没接上路由、已回到直连
+    crate::mode::state::update(&crate::live::engine::DeviceStore::for_device(), |live| {
+        let claude = live.apps.entry("claude".to_string()).or_default();
+        claude.mode = Some(crate::mode::state::Mode::Proxy);
+        claude.proxy_route = Some("glm".to_string());
+    })
+    .unwrap();
+
+    let model = collect_model(
+        &state,
+        CollectInputs {
+            service_running: false,
+            startup_failures: vec!["codex".to_string()],
+            ..Default::default()
+        },
+    );
+    let texts: Vec<String> = model
+        .entries
+        .iter()
+        .take(3)
+        .map(|entry| match entry {
+            TrayEntry::Item { text, .. }
+            | TrayEntry::Check { text, .. }
+            | TrayEntry::Submenu { text, .. } => text.clone(),
+            TrayEntry::Separator => "---".into(),
+        })
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            "路由服务没在运行（端口 15721）",
+            "Codex：上次的路由没能接上，已回到直连",
+            "---"
+        ]
+    );
+    assert!(model.indicator.has_dot);
+    assert_eq!(
+        model.indicator.tooltip,
+        "CC Switch · 需要处理：路由服务没在运行（端口 15721）"
+    );
+    let titles = crate::tray::model::app_titles(&model.entries);
+    assert!(titles.contains(&(
+        AppType::Claude,
+        "Claude Code · 路由 · GLM · 需要处理".to_string()
+    )));
+    assert!(titles.contains(&(AppType::Codex, "Codex · DeepSeek · 需要处理".to_string())));
+
+    // 路由服务在跑、Codex 的问题处理过了：没有问题、没有圆点
+    crate::tray::status::clear_app_problems(&AppType::Codex);
+    let calm = collect_model(
+        &state,
+        CollectInputs {
+            service_running: true,
+            startup_failures: vec!["codex".to_string()],
+            ..Default::default()
+        },
+    );
+    assert!(!calm.indicator.has_dot);
+    assert_eq!(calm.indicator.tooltip, "CC Switch");
+
+    crate::settings::set_current_provider(&AppType::Claude, None).unwrap();
+    crate::settings::set_current_provider(&AppType::Codex, None).unwrap();
+}
+
+// ─── 同名卡的区分词：托管账号名（照上游 `tray/tests.rs` 迁来）───
+
+fn bound_card(
+    id: &str,
+    settings: serde_json::Value,
+    auth_provider: &str,
+    account_id: Option<&str>,
+) -> Provider {
+    serde_json::from_value(serde_json::json!({
+        "id": id,
+        "name": id,
+        "settingsConfig": settings,
+        "category": "official",
+        "meta": {
+            "authBinding": account_id.map(|id| serde_json::json!({
+                "source": "managed_account",
+                "authProvider": auth_provider,
+                "accountId": id
+            }))
+        }
+    }))
+    .unwrap()
+}
+
+#[test]
+fn claude_bound_card_hint_shows_account_unless_noted() {
+    let accounts = TrayAccountLabels {
+        claude: HashMap::from([("acct-1".to_string(), "me@example.com".to_string())]),
+        ..Default::default()
+    };
+    let claude = |account| {
+        bound_card(
+            "claude",
+            serde_json::json!({"env": {}}),
+            "claude_official",
+            account,
+        )
+    };
+    let mut provider = claude(Some("acct-1"));
+    provider.website_url = Some("https://www.anthropic.com".to_string());
+    assert_eq!(
+        provider_hint(&AppType::Claude, &provider, &accounts).as_deref(),
+        Some("me@example.com")
+    );
+    provider.notes = Some("Work".to_string());
+    assert_eq!(
+        provider_hint(&AppType::Claude, &provider, &accounts).as_deref(),
+        Some("Work")
+    );
+    // 账号不在这台电脑上：退回官网域名
+    let mut missing = claude(Some("acct-2"));
+    missing.website_url = Some("https://www.anthropic.com".to_string());
+    assert_eq!(
+        provider_hint(&AppType::Claude, &missing, &accounts).as_deref(),
+        Some("www.anthropic.com")
+    );
+}
+
+#[test]
+fn grok_official_card_hint_shows_only_its_bound_account() {
+    let accounts = TrayAccountLabels {
+        xai: ManagedAccountLabels::from_parts((
+            HashMap::from([
+                ("xai-default".to_string(), "default@x.ai".to_string()),
+                ("user-1".to_string(), "bound@x.ai".to_string()),
+            ]),
+            Some("xai-default".to_string()),
+        )),
+        ..Default::default()
+    };
+    let grok = |account| {
+        let mut provider = bound_card(
+            "grok",
+            serde_json::json!({"config": ""}),
+            "xai_oauth",
+            account,
+        );
+        provider.website_url = Some("https://x.ai/grok".to_string());
+        provider
+    };
+    let mut bound = grok(Some(" user-1 "));
+    assert_eq!(
+        provider_hint(&AppType::GrokBuild, &bound, &accounts).as_deref(),
+        Some("bound@x.ai")
+    );
+    bound.notes = Some("Personal".to_string());
+    assert_eq!(
+        provider_hint(&AppType::GrokBuild, &bound, &accounts).as_deref(),
+        Some("Personal")
+    );
+    // 绑定的账号已删除、或没绑账号（跟随 Grok CLI 登录）：不回落授权中心默认账号
+    for provider in [grok(Some("deleted")), grok(None)] {
+        assert_eq!(
+            provider_hint(&AppType::GrokBuild, &provider, &accounts).as_deref(),
+            Some("x.ai")
+        );
+    }
+}
+
+#[test]
+fn agy_official_card_hint_shows_only_its_bound_account() {
+    let accounts = TrayAccountLabels {
+        agy: HashMap::from([("acct-1".to_string(), "me@gmail.test".to_string())]),
+        ..Default::default()
+    };
+    let agy = |account| {
+        let mut provider = bound_card(
+            "agy",
+            serde_json::json!({"env": {}, "config": {}}),
+            "agy_oauth",
+            account,
+        );
+        provider.website_url = Some("https://antigravity.google".to_string());
+        provider
+    };
+    assert_eq!(
+        provider_hint(&AppType::Agy, &agy(Some("acct-1")), &accounts).as_deref(),
+        Some("me@gmail.test")
+    );
+    // 没绑号的跟随 agy 当前登录，绑的号不在本机：都退回官网域名
+    for provider in [agy(None), agy(Some("gone"))] {
+        assert_eq!(
+            provider_hint(&AppType::Agy, &provider, &accounts).as_deref(),
+            Some("antigravity.google")
+        );
+    }
+}
+
+#[test]
+fn managed_oauth_card_hints_show_account_instead_of_website() {
+    let accounts = TrayAccountLabels {
+        codex: ManagedAccountLabels::from_parts((
+            HashMap::from([
+                (
+                    "codex-default".to_string(),
+                    "default@openai.test".to_string(),
+                ),
+                ("codex-work".to_string(), "work@openai.test".to_string()),
+            ]),
+            Some("codex-default".to_string()),
+        )),
+        copilot: ManagedAccountLabels::from_parts((
+            HashMap::from([
+                ("gh-1".to_string(), "octocat".to_string()),
+                ("gh-2".to_string(), "hubot".to_string()),
+            ]),
+            Some("gh-1".to_string()),
+        )),
+        xai: ManagedAccountLabels::from_parts((
+            HashMap::from([
+                ("xai-1".to_string(), "grok@x.ai".to_string()),
+                ("xai-2".to_string(), "work@x.ai".to_string()),
+            ]),
+            Some("xai-1".to_string()),
+        )),
+        ..Default::default()
+    };
+
+    // Codex 官方卡：绑了托管账号就显示账号，缺失不回落默认账号，手动备注优先
+    let codex = |account| {
+        let mut provider = bound_card(
+            "codex",
+            serde_json::json!({"auth": {}, "config": ""}),
+            "codex_oauth",
+            account,
+        );
+        provider.website_url = Some("https://chatgpt.com/codex".to_string());
+        provider
+    };
+    let mut codex_bound = codex(Some("codex-work"));
+    assert_eq!(
+        provider_hint(&AppType::Codex, &codex_bound, &accounts).as_deref(),
+        Some("work@openai.test")
+    );
+    codex_bound.notes = Some("Personal".to_string());
+    assert_eq!(
+        provider_hint(&AppType::Codex, &codex_bound, &accounts).as_deref(),
+        Some("Personal")
+    );
+    assert_eq!(
+        provider_hint(&AppType::Codex, &codex(Some("deleted")), &accounts).as_deref(),
+        Some("chatgpt.com")
+    );
+    // Codex 官方卡未绑账号（CLI 原生登录），即便 preset 带 providerType=codex_oauth 也不回落默认托管账号
+    let mut codex_native = codex(None);
+    codex_native.meta.as_mut().unwrap().provider_type = Some("codex_oauth".to_string());
+    assert_eq!(
+        provider_hint(&AppType::Codex, &codex_native, &accounts).as_deref(),
+        Some("chatgpt.com")
+    );
+
+    // Claude / Claude Desktop 里的 Codex OAuth 反代卡：绑定用绑定账号，未绑定回落默认账号，缺失不回落
+    let codex_proxy = |account_id: Option<&str>| -> Provider {
+        serde_json::from_value(serde_json::json!({
+            "id": "claude-codex",
+            "name": "Codex",
+            "websiteUrl": "https://openai.com/chatgpt/pricing",
+            "settingsConfig": {
+                "env": { "ANTHROPIC_BASE_URL": "https://chatgpt.com/backend-api/codex" }
+            },
+            "meta": {
+                "providerType": "codex_oauth",
+                "authBinding": account_id.map(|id| serde_json::json!({
+                    "source": "managed_account",
+                    "authProvider": "codex_oauth",
+                    "accountId": id
+                }))
+            }
+        }))
+        .unwrap()
+    };
+    assert_eq!(
+        provider_hint(&AppType::Claude, &codex_proxy(None), &accounts).as_deref(),
+        Some("default@openai.test")
+    );
+    assert_eq!(
+        provider_hint(
+            &AppType::ClaudeDesktop,
+            &codex_proxy(Some("codex-work")),
+            &accounts
+        )
+        .as_deref(),
+        Some("work@openai.test")
+    );
+    assert_eq!(
+        provider_hint(&AppType::Claude, &codex_proxy(Some("deleted")), &accounts).as_deref(),
+        Some("openai.com")
+    );
+
+    // GitHub Copilot 反代卡：支持未绑定默认、authBinding、旧 githubAccountId 与旧 templateType
+    let copilot_proxy = |meta: serde_json::Value| -> Provider {
+        serde_json::from_value(serde_json::json!({
+            "id": "claude-copilot",
+            "name": "GitHub Copilot",
+            "websiteUrl": "https://github.com/features/copilot",
+            "settingsConfig": { "env": {} },
+            "meta": meta
+        }))
+        .unwrap()
+    };
+    assert_eq!(
+        provider_hint(
+            &AppType::Claude,
+            &copilot_proxy(serde_json::json!({ "providerType": "github_copilot" })),
+            &accounts
+        )
+        .as_deref(),
+        Some("octocat")
+    );
+    assert_eq!(
+        provider_hint(
+            &AppType::Codex,
+            &copilot_proxy(serde_json::json!({
+                "providerType": "github_copilot",
+                "authBinding": {
+                    "source": "managed_account",
+                    "authProvider": "github_copilot",
+                    "accountId": "gh-2"
+                }
+            })),
+            &accounts
+        )
+        .as_deref(),
+        Some("hubot")
+    );
+    assert_eq!(
+        provider_hint(
+            &AppType::Claude,
+            &copilot_proxy(serde_json::json!({
+                "usage_script": {
+                    "enabled": true,
+                    "language": "javascript",
+                    "code": "",
+                    "templateType": "github_copilot"
+                },
+                "githubAccountId": "gh-2"
+            })),
+            &accounts
+        )
+        .as_deref(),
+        Some("hubot")
+    );
+    assert_eq!(
+        provider_hint(
+            &AppType::Claude,
+            &copilot_proxy(serde_json::json!({
+                "providerType": "github_copilot",
+                "authBinding": {
+                    "source": "managed_account",
+                    "authProvider": "github_copilot",
+                    "accountId": "deleted"
+                }
+            })),
+            &accounts
+        )
+        .as_deref(),
+        Some("github.com")
+    );
+
+    // xAI OAuth 反代卡
+    let xai_proxy = |account_id: Option<&str>| -> Provider {
+        serde_json::from_value(serde_json::json!({
+            "id": "claude-xai",
+            "name": "xAI (Grok)",
+            "websiteUrl": "https://x.ai/grok",
+            "settingsConfig": { "env": {} },
+            "meta": {
+                "providerType": "xai_oauth",
+                "authBinding": account_id.map(|id| serde_json::json!({
+                    "source": "managed_account",
+                    "authProvider": "xai_oauth",
+                    "accountId": id
+                }))
+            }
+        }))
+        .unwrap()
+    };
+    assert_eq!(
+        provider_hint(&AppType::Claude, &xai_proxy(None), &accounts).as_deref(),
+        Some("grok@x.ai")
+    );
+    assert_eq!(
+        provider_hint(&AppType::GrokBuild, &xai_proxy(Some("xai-2")), &accounts).as_deref(),
+        Some("work@x.ai")
+    );
+    assert_eq!(
+        provider_hint(&AppType::Claude, &xai_proxy(Some("deleted")), &accounts).as_deref(),
+        Some("x.ai")
+    );
+}
+
+#[test]
+fn tray_account_labels_load_from_disk_reads_all_managed_stores() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("codex_oauth_auth.json"),
+        serde_json::json!({
+            "version": 2,
+            "default_account_id": "cx-1",
+            "accounts": {
+                "cx-1": {
+                    "account_id": "cx-1",
+                    "email": "alice@openai.test",
+                    "refresh_token": "rt",
+                    "authenticated_at": 100
+                },
+                "cx-2": {
+                    "account_id": "cx-2",
+                    "chatgpt_account_id": "ws-2",
+                    "refresh_token": "rt2",
+                    "authenticated_at": 200
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("copilot_auth.json"),
+        serde_json::json!({
+            "version": 3,
+            "default_account_id": "42",
+            "accounts": {
+                "42": {
+                    "github_token": "ghu_x",
+                    "user": { "login": "octocat", "id": 42 },
+                    "authenticated_at": 100
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("xai_oauth_auth.json"),
+        serde_json::json!({
+            "version": 1,
+            "accounts": {
+                "x1": {
+                    "account_id": "x1",
+                    "login": "grok@x.ai",
+                    "refresh_token": "rt",
+                    "authenticated_at": 100
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let agy = HashMap::from([("g1".to_string(), "me@gmail.test".to_string())]);
+    let loaded = TrayAccountLabels::load_from_disk(dir.path(), agy);
+    assert_eq!(loaded.codex.resolve(None, true), Some("alice@openai.test"));
+    assert_eq!(
+        loaded.codex.resolve(Some("cx-2"), false),
+        Some("ChatGPT (ws-2)")
+    );
+    assert_eq!(loaded.copilot.resolve(None, true), Some("octocat"));
+    assert_eq!(loaded.xai.resolve(None, true), Some("grok@x.ai"));
+    assert_eq!(
+        loaded.agy.get("g1").map(String::as_str),
+        Some("me@gmail.test")
+    );
+
+    // 没有账号文件时都是空的
+    let empty =
+        TrayAccountLabels::load_from_disk(tempfile::tempdir().unwrap().path(), HashMap::new());
+    assert_eq!(empty.codex.resolve(None, true), None);
+    assert_eq!(empty.copilot.resolve(None, true), None);
 }

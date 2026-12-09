@@ -1,25 +1,39 @@
 import { useEffect, useRef } from "react";
 import type { AppId } from "@/lib/api/types";
 import { APP_IDS } from "@/config/appSpecs";
+import {
+  SETTINGS_SECTIONS,
+  type SettingsSection,
+} from "@/components/settings/settingsSections";
 
 /**
  * 启动地址里带的跳转（托盘的「打开 X 页面」「（需要路由）…」「添加供应商…」在浏览器里打开
- * `/?app=<应用>&intent=<意图>&providerId=<供应商>`；对应上游的 `tray-navigate`）。
+ * `/?app=<应用>&intent=<意图>&providerId=<供应商>`，问题区「路由服务没在运行」打开
+ * `/?section=routing`；对应上游的 `tray-navigate`）。
  */
-export interface UrlNavigation {
-  app: AppId;
-  /** `needsRoute`：弹「需要路由」对话框；`add`：开始添加供应商 */
-  intent?: "needsRoute" | "add";
-  providerId?: string;
-}
+export type UrlNavigation =
+  | {
+      app: AppId;
+      /** `needsRoute`：弹「需要路由」对话框；`add`：开始添加供应商 */
+      intent?: "needsRoute" | "add";
+      providerId?: string;
+    }
+  | {
+      /** 设置页的分组 */
+      section: SettingsSection;
+    };
 
-const NAVIGATION_PARAMS = ["app", "intent", "providerId"] as const;
+const NAVIGATION_PARAMS = ["app", "intent", "providerId", "section"] as const;
 
 export function parseUrlNavigation(search: string): UrlNavigation | null {
   const params = new URLSearchParams(search);
   const rawApp = params.get("app");
   const app = APP_IDS.find((id) => id === rawApp);
-  if (!app) return null;
+  if (!app) {
+    const rawSection = params.get("section");
+    const section = SETTINGS_SECTIONS.find((id) => id === rawSection);
+    return section ? { section } : null;
+  }
   const rawIntent = params.get("intent");
   const intent =
     rawIntent === "needsRoute" || rawIntent === "add" ? rawIntent : undefined;

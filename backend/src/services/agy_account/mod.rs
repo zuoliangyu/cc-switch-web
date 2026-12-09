@@ -980,6 +980,17 @@ impl AgyAccountManager {
             .clone()
     }
 
+    /// 已收录账号的显示名（id → 名字），只看内存里的账号表、不碰钥匙串：托盘给同名卡补
+    /// 账号名用（上游 `last_known_status`）。
+    #[cfg(any(windows, target_os = "macos"))]
+    pub async fn known_labels(&self) -> std::collections::HashMap<String, String> {
+        let store = self.store.lock().await;
+        sorted_accounts(&store)
+            .into_iter()
+            .map(|account| (account.id.clone(), account.label()))
+            .collect()
+    }
+
     // ---------- 内部 ----------
 
     /// 读钥匙串里 agy 当前的登录并认出是谁（只看本地数据，见 [`identify`]）。

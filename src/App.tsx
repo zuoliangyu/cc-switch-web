@@ -331,9 +331,14 @@ function App() {
     return true;
   };
 
-  // 托盘在浏览器里打开 `/?app=…&intent=…`：选中应用的供应商页，再按意图开添加 / 弹「需要路由」
+  // 托盘在浏览器里打开 `/?app=…&intent=…`：选中应用的供应商页，再按意图开添加 / 弹「需要路由」；
+  // `/?section=…`（问题区「路由服务没在运行」）：打开设置的对应分组
   useUrlNavigation((navigation) => {
     const navigate = () => {
+      if ("section" in navigation) {
+        openSettings(navigation.section);
+        return;
+      }
       setActiveApp(navigation.app);
       setCurrentView("providers");
       // 换了应用、新面板还没报上来：表单按它实际生效的模式

@@ -37,6 +37,18 @@ describe("parseUrlNavigation", () => {
       app: "codex",
     });
   });
+
+  it("reads a settings section the tray problem rows open", () => {
+    expect(parseUrlNavigation("?section=routing")).toEqual({
+      section: "routing",
+    });
+    expect(parseUrlNavigation("?section=nope")).toBeNull();
+    // 同时带应用时按应用跳
+    expect(parseUrlNavigation("?app=codex&section=routing")).toEqual({
+      app: "codex",
+      intent: undefined,
+    });
+  });
 });
 
 describe("stripUrlNavigation", () => {
@@ -49,6 +61,9 @@ describe("stripUrlNavigation", () => {
     expect(
       stripUrlNavigation("http://127.0.0.1:8890/?app=claude&providerId=x"),
     ).toBe("/");
+    expect(
+      stripUrlNavigation("http://127.0.0.1:8890/?section=routing&keep=1"),
+    ).toBe("/?keep=1");
   });
 });
 
@@ -82,6 +97,14 @@ describe("useUrlNavigation", () => {
     renderHook(() => useUrlNavigation(onNavigate));
     expect(onNavigate).not.toHaveBeenCalled();
     expect(window.location.search).toBe("?other=1");
+  });
+
+  it("navigates to a settings section and clears it", () => {
+    window.history.replaceState(null, "", "/?section=routing");
+    const onNavigate = vi.fn();
+    renderHook(() => useUrlNavigation(onNavigate));
+    expect(onNavigate).toHaveBeenCalledWith({ section: "routing" });
+    expect(window.location.search).toBe("");
   });
 
   it("does nothing on a plain address", () => {

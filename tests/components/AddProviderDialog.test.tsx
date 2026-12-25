@@ -221,6 +221,44 @@ describe("AddProviderDialog", () => {
     );
   });
 
+  it.each([
+    ["绑了 ChatGPT 账号时新建一张卡", "account-a", undefined],
+    ["不绑账号时补回固定的种子卡", undefined, true],
+  ] as const)("Codex Official：%s", async (_label, accountId, ensureSeed) => {
+    const handleSubmit = vi.fn().mockResolvedValue(undefined);
+    mockFormValues = {
+      name: accountId ? "user@example.com" : "OpenAI Official",
+      websiteUrl: "https://chatgpt.com/codex",
+      settingsConfig: JSON.stringify({ auth: {}, config: "" }),
+      presetId: "codex-0",
+      presetCategory: "official",
+      meta: accountId
+        ? {
+            authBinding: {
+              source: "managed_account",
+              authProvider: "codex_oauth",
+              accountId,
+            },
+          }
+        : undefined,
+    };
+
+    render(
+      <AddProviderDialog
+        open
+        onOpenChange={vi.fn()}
+        appId="codex"
+        onSubmit={handleSubmit}
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "common.add" }));
+    await waitFor(() => expect(handleSubmit).toHaveBeenCalledTimes(1));
+    expect(handleSubmit.mock.calls[0][0].ensureCodexOfficialSeed).toBe(
+      ensureSeed,
+    );
+  });
+
   it("在缺少自定义端点时回退到配置中的 baseUrl", async () => {
     const handleSubmit = vi.fn().mockResolvedValue(undefined);
 

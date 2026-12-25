@@ -33,7 +33,10 @@ import {
 
 interface CodexOAuthSectionProps {
   className?: string;
-  /** select 模式只展示账号选择和管理入口；manage 模式展示完整账号管理 */
+  /**
+   * select 模式只展示账号选择和管理入口；manage 模式展示完整账号管理。
+   * 不传时按有没有 onAccountSelect 判断（表单都会传）。
+   */
   mode?: "manage" | "select";
   /** 是否展示每个账号的订阅额度 */
   showAccountQuota?: boolean;
@@ -77,7 +80,7 @@ interface CodexOAuthSectionProps {
  */
 export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
   className,
-  mode = "manage",
+  mode,
   showAccountQuota = false,
   selectedAccountId,
   onAccountSelect,
@@ -96,6 +99,7 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
   helpSide,
 }) => {
   const { t, i18n } = useTranslation();
+  const resolvedMode = mode ?? (onAccountSelect ? "select" : "manage");
   // Web 默认用设备码：浏览器登录的回调落在服务端本机的 1455 端口，浏览器和服务端不在同一台
   // 机器时完成不了；部分工作区禁用了设备码，仍可在右侧改成浏览器登录
   const [loginMethod, setLoginMethod] =
@@ -141,7 +145,7 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
     // `accounts` is an empty array, which must not silently unbind the
     // provider's managed account (that would corrupt the saved config).
     if (
-      mode !== "select" ||
+      resolvedMode !== "select" ||
       !selectedAccountId ||
       !onAccountSelect ||
       !isStatusSuccess
@@ -156,7 +160,7 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
   }, [
     accounts,
     isStatusSuccess,
-    mode,
+    resolvedMode,
     onAccountSelect,
     onSelectionInvalidated,
     selectedAccountId,
@@ -211,11 +215,11 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
   const accountSelect = (isStatusSuccess ||
     (allowUnboundSelection && allowUnboundSelectionWithoutStatus)) &&
     onAccountSelect &&
-    (mode === "select" || hasAnyAccount || noneOptionLabel) && (
+    (resolvedMode === "select" || hasAnyAccount || noneOptionLabel) && (
       <div className="space-y-2.5">
         <Label className="text-sm font-medium text-foreground">
           {selectionLabel ??
-            (mode === "select"
+            (resolvedMode === "select"
               ? t("codexOauth.accountToUse", "使用的账号")
               : t("codexOauth.selectAccount", "选择账号"))}
         </Label>
@@ -360,7 +364,7 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
     accounts.map((account) => account.id),
   );
 
-  if (mode === "select") {
+  if (resolvedMode === "select") {
     return (
       <div className={`space-y-4 ${className || ""}`}>
         {statusErrorBanner}

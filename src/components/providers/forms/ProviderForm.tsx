@@ -2792,8 +2792,37 @@ function ProviderFormFull({
             <>
               {category === "official" && (
                 <CodexOAuthSection
+                  mode="select"
                   selectedAccountId={selectedCodexAccountId}
-                  onAccountSelect={setSelectedCodexAccountId}
+                  noneOptionLabel={t("codexOauth.noneOptionLabel", {
+                    defaultValue: "跟随 Codex 登录",
+                  })}
+                  onAccountSelect={(accountId) => {
+                    setSelectedCodexAccountId(accountId);
+                    const selected = codexOauthAccounts.find(
+                      (account) => account.id === accountId,
+                    );
+                    const currentName = form.getValues("name").trim();
+                    const matchesKnownAccount = codexOauthAccounts.some(
+                      (account) =>
+                        currentName === account.login ||
+                        currentName === `${account.login} copy` ||
+                        currentName === `OpenAI Official (${account.login})`,
+                    );
+                    if (
+                      selected &&
+                      (!currentName ||
+                        currentName === "OpenAI Official" ||
+                        matchesKnownAccount)
+                    ) {
+                      form.setValue("name", selected.login);
+                    } else if (
+                      !accountId &&
+                      (!currentName || matchesKnownAccount)
+                    ) {
+                      form.setValue("name", "OpenAI Official");
+                    }
+                  }}
                   onManageAccounts={
                     onManageAuthAccounts
                       ? () => onManageAuthAccounts("codex_oauth")

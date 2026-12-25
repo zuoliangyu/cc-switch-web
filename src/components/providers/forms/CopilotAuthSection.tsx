@@ -39,7 +39,10 @@ import type { CopilotQuota } from "@/lib/query/copilot";
 
 interface CopilotAuthSectionProps {
   className?: string;
-  /** select 模式只展示账号选择和管理入口；manage 模式是授权中心里的账号区 */
+  /**
+   * select 模式只展示账号选择和管理入口；manage 模式是授权中心里的账号区。
+   * 不传时按有没有 onAccountSelect 判断（表单都会传）。
+   */
   mode?: "manage" | "select";
   /** 当前选中的 GitHub 账号 ID */
   selectedAccountId?: string | null;
@@ -69,7 +72,7 @@ const cleanDomain = (value: string) =>
  */
 export const CopilotAuthSection: React.FC<CopilotAuthSectionProps> = ({
   className,
-  mode = "manage",
+  mode,
   selectedAccountId,
   onAccountSelect,
   noneOptionLabel,
@@ -77,6 +80,7 @@ export const CopilotAuthSection: React.FC<CopilotAuthSectionProps> = ({
   helpSide,
 }) => {
   const { t, i18n } = useTranslation();
+  const resolvedMode = mode ?? (onAccountSelect ? "select" : "manage");
   const [deploymentType, setDeploymentType] =
     React.useState<DeploymentType>("github.com");
   const [enterpriseDomain, setEnterpriseDomain] = React.useState("");
@@ -123,7 +127,7 @@ export const CopilotAuthSection: React.FC<CopilotAuthSectionProps> = ({
     // loaded and the account is genuinely gone. A failed/pending query yields
     // an empty `accounts` array, which must not silently unbind the provider.
     if (
-      mode !== "select" ||
+      resolvedMode !== "select" ||
       !selectedAccountId ||
       !onAccountSelect ||
       !isStatusSuccess
@@ -134,7 +138,13 @@ export const CopilotAuthSection: React.FC<CopilotAuthSectionProps> = ({
     if (!accounts.some((account) => account.id === selectedAccountId)) {
       onAccountSelect(null);
     }
-  }, [accounts, isStatusSuccess, mode, onAccountSelect, selectedAccountId]);
+  }, [
+    accounts,
+    isStatusSuccess,
+    resolvedMode,
+    onAccountSelect,
+    selectedAccountId,
+  ]);
 
   const confirmRemove = () => {
     const target = removeTarget;
@@ -180,7 +190,7 @@ export const CopilotAuthSection: React.FC<CopilotAuthSectionProps> = ({
     (data) => (data as CopilotQuota).plan,
   );
 
-  if (mode === "select") {
+  if (resolvedMode === "select") {
     const accountSelect = isStatusSuccess && onAccountSelect && (
       <div className="space-y-2">
         <Label className="text-sm text-muted-foreground">

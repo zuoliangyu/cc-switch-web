@@ -1052,6 +1052,7 @@ export function ClaudeDesktopProviderForm({
               <div className="rounded-lg border border-border-default bg-muted/20 p-3">
                 {activeProviderType === "github_copilot" ? (
                   <CopilotAuthSection
+                    mode="select"
                     selectedAccountId={selectedGitHubAccountId}
                     onAccountSelect={setSelectedGitHubAccountId}
                     onManageAccounts={
@@ -1062,6 +1063,7 @@ export function ClaudeDesktopProviderForm({
                   />
                 ) : activeProviderType === "codex_oauth" ? (
                   <CodexOAuthSection
+                    mode="select"
                     selectedAccountId={selectedCodexAccountId}
                     onAccountSelect={setSelectedCodexAccountId}
                     onManageAccounts={

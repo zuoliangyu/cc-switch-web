@@ -83,6 +83,21 @@ export const useAddProviderMutation = (appId: AppId) => {
         };
       }
 
+      let codexOfficialSeedOccupied = false;
+      if (appId === "codex" && ensureCodexOfficialSeed) {
+        const existing = (await providersApi.getAll(appId))[
+          CODEX_OFFICIAL_PROVIDER_ID
+        ];
+        if (existing) {
+          // 已有未绑账号的固定官方卡：不再覆写也不再重复添加；
+          // 若固定 id 已被旧版绑了托管账号的卡占用，则改用随机 id 新建，不覆盖原卡。
+          if (!existing.meta?.authBinding?.accountId) {
+            return { provider: existing, alreadyExisted: true };
+          }
+          codexOfficialSeedOccupied = true;
+        }
+      }
+
       if (appId === "claude-desktop" && ensureClaudeDesktopOfficialSeed) {
         // 官方卡已经有了就不再加第二张（上游 ensure_official_seed_by_id 同样只补缺）
         const existing = (await providersApi.getAll(appId))[
@@ -125,7 +140,11 @@ export const useAddProviderMutation = (appId: AppId) => {
           }
           id = providerInput.providerKey;
         }
-      } else if (appId === "codex" && ensureCodexOfficialSeed) {
+      } else if (
+        appId === "codex" &&
+        ensureCodexOfficialSeed &&
+        !codexOfficialSeedOccupied
+      ) {
         id = CODEX_OFFICIAL_PROVIDER_ID;
       } else if (
         appId === "claude-desktop" &&

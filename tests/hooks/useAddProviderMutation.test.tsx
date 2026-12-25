@@ -236,6 +236,130 @@ describe("useAddProviderMutation", () => {
     );
   });
 
+  it("已有未绑账号的 codex-official 时不再覆写或重复添加", async () => {
+    const existingCodexOfficial: Provider = {
+      id: "codex-official",
+      name: "OpenAI Official",
+      category: "official",
+      settingsConfig: { auth: {}, config: "" },
+    };
+    getAllMock.mockResolvedValue({
+      "codex-official": existingCodexOfficial,
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { mutations: { retry: false } },
+    });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useAddProviderMutation("codex"), {
+      wrapper,
+    });
+
+    let outcome: { provider: Provider; alreadyExisted: boolean } | undefined;
+    await act(async () => {
+      outcome = await result.current.mutateAsync({
+        name: "OpenAI Official",
+        category: "official",
+        settingsConfig: { auth: {}, config: "" },
+        ensureCodexOfficialSeed: true,
+      });
+    });
+
+    expect(outcome).toEqual({
+      provider: existingCodexOfficial,
+      alreadyExisted: true,
+    });
+    expect(addMock).not.toHaveBeenCalled();
+    expect(toastInfoMock).toHaveBeenCalledWith(
+      "notifications.officialProviderExists",
+      expect.anything(),
+    );
+    expect(toastSuccessMock).not.toHaveBeenCalled();
+  });
+
+  it("codex-official 已被托管账号卡占用时，新建未绑账号的官方卡改用新 id 不覆写原卡", async () => {
+    addMock.mockResolvedValue(undefined);
+    getAllMock.mockResolvedValue({
+      "codex-official": {
+        id: "codex-official",
+        name: "bound@example.com",
+        category: "official",
+        settingsConfig: { auth: {}, config: "" },
+        meta: {
+          authBinding: {
+            source: "managed_account",
+            authProvider: "codex_oauth",
+            accountId: "account-1",
+          },
+        },
+      },
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { mutations: { retry: false } },
+    });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useAddProviderMutation("codex"), {
+      wrapper,
+    });
+
+    await act(async () => {
+      await result.current.mutateAsync({
+        name: "OpenAI Official",
+        category: "official",
+        settingsConfig: { auth: {}, config: "" },
+        ensureCodexOfficialSeed: true,
+      });
+    });
+
+    expect(addMock).toHaveBeenCalledTimes(1);
+    const added = addMock.mock.calls[0][0] as Provider;
+    expect(added.id).not.toBe("codex-official");
+    expect(toastSuccessMock).toHaveBeenCalledWith(
+      "notifications.providerAdded",
+      expect.anything(),
+    );
+  });
+
+  it("绑了 ChatGPT 账号的 Codex 官方卡分配独立 id，不覆盖 codex-official", async () => {
+    addMock.mockResolvedValue(undefined);
+    const queryClient = new QueryClient({
+      defaultOptions: { mutations: { retry: false } },
+    });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useAddProviderMutation("codex"), {
+      wrapper,
+    });
+
+    await act(async () => {
+      await result.current.mutateAsync({
+        name: "second@example.com",
+        category: "official",
+        settingsConfig: { auth: {}, config: "" },
+        meta: {
+          authBinding: {
+            source: "managed_account",
+            authProvider: "codex_oauth",
+            accountId: "account-2",
+          },
+        },
+      });
+    });
+
+    expect(addMock).toHaveBeenCalledTimes(1);
+    const added = addMock.mock.calls[0][0] as Provider;
+    expect(added.id).not.toBe("codex-official");
+    expect(added.meta?.authBinding).toEqual({
+      source: "managed_account",
+      authProvider: "codex_oauth",
+      accountId: "account-2",
+    });
+  });
+
   it.each([
     [{}, true],
     [

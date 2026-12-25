@@ -744,4 +744,27 @@ describe("CodexOAuthSection", () => {
     expect(onAccountSelect).toHaveBeenLastCalledWith("account-2");
     expect(onSelectionConfirmed).toHaveBeenCalledOnce();
   });
+
+  it("infers select mode when onAccountSelect is provided without explicit mode", async () => {
+    const user = userEvent.setup();
+    const onAccountSelect = vi.fn();
+
+    render(
+      <CodexOAuthSection
+        selectedAccountId="account-1"
+        onAccountSelect={onAccountSelect}
+      />,
+    );
+
+    expect(screen.getByRole("combobox")).toHaveTextContent("user@example.com");
+    expect(
+      screen.queryByRole("button", { name: "添加账号" }),
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("combobox"));
+    await user.click(
+      await screen.findByRole("option", { name: /second@example\.com/ }),
+    );
+    expect(onAccountSelect).toHaveBeenCalledWith("account-2");
+  });
 });

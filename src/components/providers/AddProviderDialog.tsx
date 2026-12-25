@@ -268,10 +268,13 @@ export function AddProviderDialog({
         providerData.ensureGrokBuildOfficialSeed = true;
       }
 
+      // 绑了 ChatGPT 账号的官方卡是一张新卡（可以有多张）；不绑账号的就是那张固定的
+      // 「跟随 Codex 登录」种子卡
       if (
         appId === "codex" &&
         values.presetCategory === "official" &&
-        values.presetId === "codex-0"
+        values.presetId === "codex-0" &&
+        !values.meta?.authBinding?.accountId
       ) {
         providerData.ensureCodexOfficialSeed = true;
       }

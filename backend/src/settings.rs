@@ -1084,11 +1084,42 @@ pub fn get_settings_for_frontend() -> AppSettings {
     settings
 }
 
-pub fn update_settings(mut new_settings: AppSettings) -> Result<(), AppError> {
+/// 整份覆盖，只给用例布置设置；运行时走 [`update_settings_from_frontend`] 或 [`mutate_settings`]。
+#[cfg(test)]
+pub fn update_settings(new_settings: AppSettings) -> Result<(), AppError> {
+    update_settings_inner(new_settings, false)
+}
+
+/// 设置页的保存和它的回滚用：整份快照可能是切换供应商之前取的，各应用的当前供应商一律保留现值。
+pub(crate) fn update_settings_from_frontend(new_settings: AppSettings) -> Result<(), AppError> {
+    update_settings_inner(new_settings, true)
+}
+
+fn keep_current_providers(target: &mut AppSettings, latest: &AppSettings) {
+    target.current_provider_claude = latest.current_provider_claude.clone();
+    target.current_provider_claude_desktop = latest.current_provider_claude_desktop.clone();
+    target.current_provider_codex = latest.current_provider_codex.clone();
+    target.current_provider_gemini = latest.current_provider_gemini.clone();
+    target.current_provider_grokbuild = latest.current_provider_grokbuild.clone();
+    target.current_provider_opencode = latest.current_provider_opencode.clone();
+    target.current_provider_openclaw = latest.current_provider_openclaw.clone();
+    target.current_provider_agy = latest.current_provider_agy.clone();
+    target.current_provider_copilot = latest.current_provider_copilot.clone();
+    target.current_provider_zcode = latest.current_provider_zcode.clone();
+}
+
+fn update_settings_inner(
+    mut new_settings: AppSettings,
+    from_frontend: bool,
+) -> Result<(), AppError> {
     new_settings.codex_quota_protection.validate()?;
     new_settings.normalize_paths();
     // 写文件也在写锁内，并发保存时文件和内存的先后顺序一致。
     let mut guard = write_settings();
+    // 必须在写锁内取现值：合并快照之后、落盘之前也可能切换。
+    if from_frontend {
+        keep_current_providers(&mut new_settings, &guard);
+    }
     save_settings_file(&new_settings)?;
     *guard = new_settings;
     Ok(())
@@ -1354,21 +1385,19 @@ pub fn get_current_provider(app_type: &AppType) -> Option<String> {
 /// 这是设备级别的设置，不随数据库同步。
 /// 传入 `None` 会清除当前供应商设置。
 pub fn set_current_provider(app_type: &AppType, id: Option<&str>) -> Result<(), AppError> {
-    let mut settings = get_settings();
-
-    match app_type {
-        AppType::Claude => settings.current_provider_claude = id.map(|s| s.to_string()),
-        AppType::ClaudeDesktop => {
-            settings.current_provider_claude_desktop = id.map(|s| s.to_string())
-        }
-        AppType::Codex => settings.current_provider_codex = id.map(|s| s.to_string()),
-        AppType::Gemini => settings.current_provider_gemini = id.map(|s| s.to_string()),
-        AppType::GrokBuild => settings.current_provider_grokbuild = id.map(|s| s.to_string()),
-        AppType::OpenCode => settings.current_provider_opencode = id.map(|s| s.to_string()),
-        AppType::OpenClaw => settings.current_provider_openclaw = id.map(|s| s.to_string()),
-        AppType::Agy => settings.current_provider_agy = id.map(|s| s.to_string()),
-        AppType::Copilot => settings.current_provider_copilot = id.map(|s| s.to_string()),
-        AppType::ZCode => settings.current_provider_zcode = id.map(|s| s.to_string()),
+    let id = id.map(|s| s.to_string());
+    // 读、改、写在同一把写锁内，免得同时保存的其他设置被旧快照盖掉。
+    mutate_settings(|settings| match app_type {
+        AppType::Claude => settings.current_provider_claude = id,
+        AppType::ClaudeDesktop => settings.current_provider_claude_desktop = id,
+        AppType::Codex => settings.current_provider_codex = id,
+        AppType::Gemini => settings.current_provider_gemini = id,
+        AppType::GrokBuild => settings.current_provider_grokbuild = id,
+        AppType::OpenCode => settings.current_provider_opencode = id,
+        AppType::OpenClaw => settings.current_provider_openclaw = id,
+        AppType::Agy => settings.current_provider_agy = id,
+        AppType::Copilot => settings.current_provider_copilot = id,
+        AppType::ZCode => settings.current_provider_zcode = id,
         AppType::Hermes
         | AppType::Pi
         | AppType::Mcode
@@ -1378,9 +1407,7 @@ pub fn set_current_provider(app_type: &AppType, id: Option<&str>) -> Result<(), 
         | AppType::WorkBuddy
         | AppType::Codebuddy
         | AppType::Qoder => {}
-    }
-
-    update_settings(settings)
+    })
 }
 
 /// 获取有效的当前供应商 ID（验证存在性）

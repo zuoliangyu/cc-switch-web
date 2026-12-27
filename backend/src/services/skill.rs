@@ -1118,10 +1118,24 @@ impl SkillService {
             Ok(directory) => {
                 let backup_path = Self::create_uninstall_backup(&skill)?
                     .map(|path| path.to_string_lossy().to_string());
+                let ssot_dir = Self::get_ssot_dir()?;
                 for app in AppType::all() {
+                    // 没勾选的应用里只清 CC Switch 放的，用户自己的同名 Skill 留着
+                    if !skill.apps.is_enabled_for(&app)
+                        && !Self::get_app_skills_dir(&app).is_ok_and(|dir| {
+                            Self::is_own_deployment(
+                                &ssot_dir,
+                                &dir.join(&directory),
+                                &directory,
+                                &app,
+                            )
+                        })
+                    {
+                        continue;
+                    }
                     let _ = Self::remove_from_app(&directory, &app);
                 }
-                let skill_path = Self::get_ssot_dir()?.join(&directory);
+                let skill_path = ssot_dir.join(&directory);
                 if skill_path.exists() {
                     fs::remove_dir_all(&skill_path)?;
                 }

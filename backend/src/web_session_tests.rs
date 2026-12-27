@@ -359,6 +359,172 @@ async fn copilot_sessions_stay_inside_the_session_state_root() {
     server.abort();
 }
 
+/// 新版 OpenClaw 的会话在每个 agent 的 SQLite 里：经 HTTP 能列出、按活动记录读取、展开
+/// 长输出、搜到正文；删除被拒绝，全程不改数据库。
+#[tokio::test]
+#[serial_test::serial]
+async fn openclaw_store_sessions_are_readable_over_http_and_never_written() {
+    use crate::session_manager::search;
+
+    let _fixture = crate::mode::controller::tests::Fixture::new();
+    let mut settings = crate::settings::get_settings();
+    settings.session_content_search_enabled = true;
+    crate::settings::update_settings(settings).unwrap();
+    search::clear().unwrap();
+
+    let agent = crate::openclaw_config::get_openclaw_dir().join("agents/main");
+    std::fs::create_dir_all(agent.join("agent")).unwrap();
+    let store = agent.join("agent").join("openclaw-agent.sqlite");
+    let conn = rusqlite::Connection::open(&store).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE session_nodes (session_key TEXT PRIMARY KEY, current_session_id TEXT,
+            label TEXT, display_name TEXT, created_at INTEGER, last_activity_at INTEGER);
+         CREATE TABLE session_windows (session_id TEXT PRIMARY KEY, session_key TEXT,
+            display_name TEXT, created_at INTEGER, updated_at INTEGER);
+         CREATE TABLE transcript_events (session_id TEXT, seq INTEGER, event_json TEXT,
+            event_zstd BLOB, navigation_json TEXT, PRIMARY KEY (session_id, seq));
+         CREATE TABLE session_transcript_active_events (session_id TEXT,
+            active_position INTEGER, event_seq INTEGER,
+            PRIMARY KEY (session_id, active_position));
+         INSERT INTO session_nodes VALUES ('k', 'sid', '库内会话', NULL, 1, 9000);
+         INSERT INTO session_windows VALUES ('sid', 'k', NULL, 1, 2);
+         INSERT INTO session_transcript_active_events VALUES
+            ('sid', 0, 0), ('sid', 1, 2), ('sid', 2, 3);",
+    )
+    .unwrap();
+    let output = "line\n".repeat(50_000);
+    let text = |role: &str, text: &str| {
+        json!({"type":"message", "message":{"role":role, "content":[{"type":"text","text":text}]}})
+            .to_string()
+    };
+    let result = json!({"type":"message", "message":{"role":"toolResult", "toolCallId":"c",
+        "toolName":"exec", "content":[{"type":"text","text":output}]}})
+    .to_string();
+    let plain = "INSERT INTO transcript_events VALUES ('sid', ?1, ?2, NULL, NULL)";
+    conn.execute(plain, rusqlite::params![0, text("user", "openneedle 问题")])
+        .unwrap();
+    conn.execute(
+        plain,
+        rusqlite::params![1, text("assistant", "已回退的分支")],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO transcript_events VALUES ('sid', 2, NULL, ?1, '{}')",
+        [zstd::stream::encode_all(result.as_bytes(), 3).unwrap()],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO transcript_events VALUES ('sid', 3, NULL, NULL, '{}')",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+    let before = std::fs::read(&store).unwrap();
+    // 旧版 JSONL 会话照常列出
+    std::fs::create_dir_all(agent.join("sessions")).unwrap();
+    std::fs::write(
+        agent.join("sessions/legacy.jsonl"),
+        format!("{}\n", text("user", "旧会话")),
+    )
+    .unwrap();
+
+    let app = Router::new()
+        .route("/sessions", get(list_sessions).delete(delete_session))
+        .route("/messages", get(get_session_messages))
+        .route("/content", post(get_session_block_content))
+        .route("/search", post(search_session_content));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+    let listed: Vec<Value> = client
+        .get(format!("{base}/sessions"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let mut titles: Vec<&str> = listed
+        .iter()
+        .filter(|s| s["providerId"] == "openclaw")
+        .map(|s| s["title"].as_str().unwrap())
+        .collect();
+    titles.sort();
+    assert_eq!(titles, ["库内会话", "旧会话"]);
+    let source = listed
+        .iter()
+        .find(|s| s["sessionId"] == "sid")
+        .and_then(|s| s["sourcePath"].as_str())
+        .unwrap()
+        .to_string();
+
+    let messages: Value = client
+        .get(format!("{base}/messages"))
+        .query(&[("providerId", "openclaw"), ("sourcePath", source.as_str())])
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(messages.as_array().unwrap().len(), 3, "{messages}");
+    assert!(!messages.to_string().contains("已回退的分支"));
+    assert_eq!(messages[2]["blocks"][0]["kind"], "cold_storage");
+
+    let page: Value = client
+        .post(format!("{base}/content"))
+        .json(&json!({"providerId":"openclaw", "sourcePath":source,
+            "contentRef":messages[1]["blocks"][0]["full"],
+            "offset":output.len() - 5, "limit":100}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(page["text"], "line\n", "{page}");
+
+    let mut events = crate::events::subscribe();
+    crate::commands::sync_session_index_internal()
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        loop {
+            let event = events.recv().await.unwrap();
+            if event.name == "session-index-status" && event.payload["running"] == false {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("index sync finishes");
+    let found: Value = client
+        .post(format!("{base}/search"))
+        .json(&json!({"query":"openneedle", "providerIds":["openclaw"]}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(found["hits"][0]["sourcePath"], source.as_str(), "{found}");
+
+    let deleted = client
+        .delete(format!("{base}/sessions"))
+        .json(&json!({"providerId":"openclaw", "sessionId":"sid", "sourcePath":source}))
+        .send()
+        .await
+        .unwrap();
+    assert!(!deleted.status().is_success());
+    assert!(deleted.text().await.unwrap().contains("in OpenClaw"));
+    assert_eq!(std::fs::read(&store).unwrap(), before);
+    server.abort();
+}
+
 /// 绕过网页、直接保存设置关掉「搜索消息正文」时，服务端自己删掉索引文件
 #[test]
 #[serial_test::serial]

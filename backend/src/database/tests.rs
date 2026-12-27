@@ -400,6 +400,70 @@ fn schema_v13_adds_grokbuild_proxy_row_and_preserves_existing_values() {
     assert_eq!(grok_count, 1);
 }
 
+/// 上游 #10558：旧库 proxy_config 的列里有空值，重建表时原样拷进 NOT NULL 的新表，整次迁移
+/// 回滚、程序起不来。两次重建（v12 -> v13、v28 -> v29）都要用列默认值兜底。
+#[test]
+fn proxy_config_rebuild_fills_nulls_left_in_legacy_rows() {
+    for version in [12, 28] {
+        let conn = Connection::open_in_memory().expect("open memory db");
+        conn.execute_batch(
+            r#"
+            CREATE TABLE proxy_config (
+                app_type TEXT PRIMARY KEY CHECK (app_type IN ('claude','codex','gemini','grokbuild')),
+                proxy_enabled INTEGER,
+                listen_address TEXT,
+                listen_port INTEGER,
+                enable_logging INTEGER,
+                enabled INTEGER,
+                auto_failover_enabled INTEGER,
+                max_retries INTEGER,
+                streaming_first_byte_timeout INTEGER,
+                streaming_idle_timeout INTEGER,
+                non_streaming_timeout INTEGER,
+                circuit_failure_threshold INTEGER,
+                circuit_success_threshold INTEGER,
+                circuit_timeout_seconds INTEGER,
+                circuit_error_rate_threshold REAL,
+                circuit_min_requests INTEGER,
+                default_cost_multiplier TEXT,
+                pricing_model_source TEXT,
+                live_takeover_active INTEGER,
+                created_at TEXT,
+                updated_at TEXT
+            );
+            INSERT INTO proxy_config (app_type, max_retries) VALUES ('claude', 5);
+            "#,
+        )
+        .expect("seed proxy_config with nulls");
+        Database::set_user_version(&conn, version).expect("set user_version");
+
+        Database::apply_schema_migrations_on_conn(&conn)
+            .unwrap_or_else(|err| panic!("upgrade v{version} database: {err}"));
+        assert_eq!(Database::get_user_version(&conn).unwrap(), SCHEMA_VERSION);
+
+        let (multiplier, source, port, retries): (String, String, i64, i64) = conn
+            .query_row(
+                "SELECT default_cost_multiplier, pricing_model_source, listen_port, max_retries
+                 FROM proxy_config WHERE app_type = 'claude'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .expect("read migrated claude row");
+        assert_eq!(multiplier, "1");
+        assert_eq!(source, "response");
+        assert_eq!(port, 15721);
+        assert_eq!(retries, 5, "non-null values are kept");
+        let agy_rows: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM proxy_config WHERE app_type = 'agy'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("count agy rows");
+        assert_eq!(agy_rows, 1);
+    }
+}
+
 #[test]
 fn schema_migration_from_v7_preserves_skills_columns() {
     let conn = Connection::open_in_memory().expect("open memory db");

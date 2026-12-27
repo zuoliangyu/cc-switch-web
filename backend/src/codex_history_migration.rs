@@ -955,28 +955,84 @@ fn rewrite_session_file(
         codex_rollout_file::read_to_string(path).map_err(|error| AppError::io(path, error))?;
     let mut output = String::with_capacity(content.len());
     let mut changed = false;
+    // 每处改动都能原地写时的补丁；有一处不行（或是压缩文件）就为 None，整份替换。
+    let mut patches = (!codex_rollout_file::is_compressed(path)).then(Vec::new);
+    let mut offset = 0;
     for segment in content.split_inclusive('\n') {
         let (line, newline) = segment
             .strip_suffix('\n')
             .map(|line| (line, "\n"))
             .unwrap_or((segment, ""));
         if let Some(next) = rewrite_line(line) {
+            patches = patches.and_then(|mut patches| {
+                let mut patch = session_meta_provider_patch(line, &next)?;
+                patch.offset += offset;
+                patches.push(patch);
+                Some(patches)
+            });
             output.push_str(&next);
             changed = true;
         } else {
             output.push_str(line);
         }
         output.push_str(newline);
+        offset += segment.len();
     }
     if !changed {
         return Ok(false);
     }
 
-    ensure_file_unchanged(path, modified, len)?;
+    // Codex 打开着的会话一直握着 rollout 的追加句柄，两轮之间闲着时长度和 mtime 都不变。
+    // 整份替换会让它继续写进已脱链的旧文件，之后的对话全部丢失（上游 #10941），所以优先
+    // 原地改：文件还是同一个，正在追加也不受影响。
     backup_file(path, codex_dir, backup_root.join("jsonl"))?;
+    if let Some(patches) = patches {
+        if codex_rollout_file::patch_in_place(path, &patches)? {
+            return Ok(true);
+        }
+    }
+
     ensure_file_unchanged(path, modified, len)?;
     codex_rollout_file::write_rollout(path, output.as_bytes())?;
     Ok(true)
+}
+
+/// 把 `line` 改成与 `next_line` 等价所需的原地补丁：只换 `model_provider` 的值，
+/// 新值较短时在引号后补空格（JSON 允许），长度不变。新值放不下时返回 `None`。
+fn session_meta_provider_patch(
+    line: &str,
+    next_line: &str,
+) -> Option<codex_rollout_file::InPlacePatch> {
+    const KEY: &str = "\"model_provider\"";
+    let provider = |value: &Value| {
+        value
+            .pointer("/payload/model_provider")
+            .map(Value::to_string)
+    };
+    let current = provider(&serde_json::from_str(line).ok()?)?;
+    let next_value: Value = serde_json::from_str(next_line).ok()?;
+    let next = provider(&next_value)?;
+    let padding = current.len().checked_sub(next.len())?;
+    let replacement = format!("{next}{}", " ".repeat(padding));
+
+    line.match_indices(KEY).find_map(|(key_start, _)| {
+        let after_key = line[key_start + KEY.len()..].trim_start();
+        let value = after_key.strip_prefix(':')?.trim_start();
+        if !value.starts_with(&current) {
+            return None;
+        }
+        let offset = line.len() - value.len();
+        let mut patched = line.to_string();
+        patched.replace_range(offset..offset + current.len(), &replacement);
+        // 同名键可能出现在别处：只认改完与目标内容一致的那一处
+        (serde_json::from_str::<Value>(&patched).ok()? == next_value).then(|| {
+            codex_rollout_file::InPlacePatch {
+                offset,
+                current: current.clone(),
+                replacement: replacement.clone(),
+            }
+        })
+    })
 }
 
 fn ensure_file_unchanged(
@@ -1367,6 +1423,115 @@ mod tests {
                 .unwrap();
         assert_eq!(outcome.restored_jsonl_files, 1);
         assert!(fs::read_to_string(&session).unwrap().contains("openai"));
+    }
+
+    /// Codex 打开着的会话一直握着追加句柄：迁移和还原都不能换掉文件，否则它之后写的
+    /// 内容会留在已脱链的旧文件里（上游 #10941）。
+    #[test]
+    fn migration_and_restore_keep_appends_from_an_open_codex_writer() {
+        use std::io::Write;
+
+        let temp = tempdir().unwrap();
+        let codex_dir = temp.path().join("codex");
+        let session_dir = codex_dir.join("sessions/2026/12/23");
+        fs::create_dir_all(&session_dir).unwrap();
+        let path = session_dir.join("rollout-open.jsonl");
+        // 正文里的同名键不能被当成会话归属改掉
+        let original = concat!(
+            "{\"type\":\"session_meta\",\"payload\":{\"git\":{\"model_provider\":\"openai\"},",
+            "\"id\":\"s1\",\"model_provider\":\"openai\"}}\n",
+            "{\"type\":\"event_msg\",\"payload\":{\"text\":\"turn 1\"}}\n"
+        );
+        fs::write(&path, original).unwrap();
+        let old_mtime = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_times(fs::FileTimes::new().set_modified(old_mtime))
+            .unwrap();
+        let mut writer = fs::File::options().append(true).open(&path).unwrap();
+
+        let ledger = temp.path().join("ledger");
+        let sources = std::iter::once(OFFICIAL_PROVIDER_ID.to_string()).collect();
+        assert_eq!(
+            migrate_jsonl_files(&codex_dir, &sources, &ledger.join("generation")).unwrap(),
+            1
+        );
+        assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), old_mtime);
+        writer.write_all(b"turn 2\n").unwrap();
+        let migrated = original.replace(
+            "\"id\":\"s1\",\"model_provider\":\"openai\"",
+            "\"id\":\"s1\",\"model_provider\":\"custom\"",
+        );
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            format!("{migrated}turn 2\n")
+        );
+
+        let restored =
+            restore_history_inner(&codex_dir, &ledger, &temp.path().join("restore"), "").unwrap();
+        assert_eq!(restored.restored_jsonl_files, 1);
+        writer.write_all(b"turn 3\n").unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            format!("{original}turn 2\nturn 3\n")
+        );
+    }
+
+    #[test]
+    fn rewrites_shorter_provider_ids_in_place_and_longer_ones_by_replacing() {
+        let temp = tempdir().unwrap();
+        for (name, source, target, same_len) in [
+            ("shorter", "cc-switch-official", "openai", true),
+            ("longer", "kimi", "custom", false),
+        ] {
+            let path = temp.path().join(format!("{name}.jsonl"));
+            let original = format!(
+                "{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"s1\",\"model_provider\":\"{source}\",\"cwd\":\"/x\"}}}}\n"
+            );
+            fs::write(&path, &original).unwrap();
+            let sources = HashSet::from([source.to_string()]);
+            assert!(rewrite_session_file(
+                &path,
+                temp.path(),
+                &temp.path().join("backup"),
+                |line| rewrite_session_meta_for_migration(line, &sources, target),
+            )
+            .unwrap());
+
+            let next = fs::read_to_string(&path).unwrap();
+            assert_eq!(next.len() == original.len(), same_len, "{name}");
+            let meta: Value = serde_json::from_str(next.trim_end()).unwrap();
+            assert_eq!(meta["payload"]["model_provider"], target);
+            assert_eq!(meta["payload"]["cwd"], "/x");
+        }
+    }
+
+    /// 不可写的文件不会有 Codex 在追加，仍按整份替换迁移。
+    #[cfg(unix)]
+    #[test]
+    fn rewrites_read_only_session_files_by_replacing() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempdir().unwrap();
+        let path = temp.path().join("readonly.jsonl");
+        fs::write(
+            &path,
+            "{\"type\":\"session_meta\",\"payload\":{\"id\":\"s1\",\"model_provider\":\"openai\"}}\n",
+        )
+        .unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).unwrap();
+        let sources = HashSet::from([OFFICIAL_PROVIDER_ID.to_string()]);
+
+        let backup = temp.path().join("backup");
+        let rewritten = rewrite_session_file(&path, temp.path(), &backup, |line| {
+            rewrite_session_meta_for_migration(line, &sources, CC_SWITCH_CODEX_MODEL_PROVIDER_ID)
+        });
+        assert!(rewritten.unwrap());
+        assert!(fs::read_to_string(&path)
+            .unwrap()
+            .contains("\"model_provider\":\"custom\""));
     }
 
     #[test]

@@ -1166,6 +1166,74 @@ fn uninstall_removes_a_dangling_link_to_a_missing_managed_copy() {
     }
 }
 
+/// 上游 f34d55b77：没勾选的应用里只清 CC Switch 放的副本，用户自己的同名 Skill 在同步和
+/// 卸载后都要留着。
+#[test]
+#[serial]
+fn sync_and_uninstall_keep_an_apps_own_skill_of_the_same_name() {
+    let _home = temp_home();
+    let db = create_test_db();
+    let ssot_dir = SkillService::get_ssot_dir().unwrap();
+    let codex_dir = SkillService::get_app_skills_dir(&AppType::Codex).unwrap();
+    for name in ["foo", "bar"] {
+        let mut skill = poisoned_skill(&format!("local:{name}"), name);
+        skill.apps.set_enabled_for(&AppType::Claude, true);
+        db.save_skill(&skill).unwrap();
+        write_skill(&ssot_dir.join(name), "managed");
+    }
+    // Codex 里的 foo 是用户自己的，bar 是以前同步过去、内容一致的副本
+    write_skill(&codex_dir.join("foo"), "user copy");
+    let notes = codex_dir.join("foo").join("notes.txt");
+    fs::write(&notes, "only here").unwrap();
+    write_skill(&codex_dir.join("bar"), "managed");
+
+    SkillService::sync_to_app(&db, &AppType::Codex).unwrap();
+    assert!(notes.exists(), "同步后");
+    assert!(
+        !codex_dir.join("bar").exists(),
+        "CC Switch 放的、没勾选的副本照常清理"
+    );
+
+    write_skill(&codex_dir.join("bar"), "managed");
+    SkillService::uninstall(&db, "local:bar").unwrap();
+    assert!(
+        !codex_dir.join("bar").exists(),
+        "卸载时内容一致的副本照常清理"
+    );
+
+    SkillService::sync_to_app(&db, &AppType::Claude).unwrap();
+    let claude_copy = SkillService::get_app_skills_dir(&AppType::Claude)
+        .unwrap()
+        .join("foo");
+    assert!(claude_copy.exists());
+    SkillService::uninstall(&db, "local:foo").unwrap();
+    assert!(notes.exists(), "卸载后");
+    assert!(!claude_copy.exists() && !SkillService::is_symlink(&claude_copy));
+    assert!(!ssot_dir.join("foo").exists());
+}
+
+/// 只测卸载这一条路径：不先同步，没勾选的应用里用户自己的同名 Skill 也不能被带走。
+#[test]
+#[serial]
+fn uninstall_alone_keeps_an_unselected_apps_own_skill() {
+    let _home = temp_home();
+    let db = create_test_db();
+    let mut skill = poisoned_skill("local:foo", "foo");
+    skill.apps.set_enabled_for(&AppType::Claude, true);
+    db.save_skill(&skill).unwrap();
+    write_skill(
+        &SkillService::get_ssot_dir().unwrap().join("foo"),
+        "managed",
+    );
+    let own = SkillService::get_app_skills_dir(&AppType::Codex)
+        .unwrap()
+        .join("foo");
+    write_skill(&own, "user copy");
+
+    SkillService::uninstall(&db, "local:foo").unwrap();
+    assert!(own.join("SKILL.md").exists());
+}
+
 #[cfg(unix)]
 #[test]
 #[serial]

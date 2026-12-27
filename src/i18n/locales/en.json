@@ -1314,6 +1314,7 @@
     "agyDeleteHint": "Delete this session in Antigravity to also remove its runtime state",
     "codebuddyDeleteHint": "Manage this session in CodeBuddy: background jobs, teammates and file history refer to its transcript",
     "zcodeDeleteHint": "Delete this session in ZCode so its history and usage records stay consistent",
+    "openclawDeleteHint": "Delete this session in OpenClaw so its database and archives stay consistent",
     "copilotDeleteHint": "Delete this session in GitHub Copilot CLI so its session store stays consistent",
     "mcodeDeleteHint": "Delete it in MiniMax Code",
     "groupMeta": "{{count}} sessions · {{time}}",
@@ -1460,6 +1461,7 @@
         "slashCommand": "Ran {{command}}",
         "subAgent": "Subagent {{name}}",
         "goal": "Goal · {{status}}",
+        "coldStorage": "OpenClaw has archived this content. View it in OpenClaw",
         "goalPlain": "Goal",
         "goalStatus": {
           "active": "Active",

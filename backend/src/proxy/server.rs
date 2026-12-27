@@ -676,15 +676,23 @@ mod tests {
     #[tokio::test]
     async fn wildcard_listener_still_rejects_loopback_dns_rebinding() {
         let db = Arc::new(Database::memory().expect("memory database"));
+        // Windows 上真的监听 0.0.0.0 会弹防火墙提示，而测试程序每次编译都换文件名，会反复弹。
+        // 拦截规则读的是运行中的配置，所以那里只绑回环，启动后再把配置改成 0.0.0.0。
+        let bind_address = if cfg!(windows) {
+            "127.0.0.1"
+        } else {
+            "0.0.0.0"
+        };
         let proxy = new_test_proxy(
             ProxyConfig {
-                listen_address: "0.0.0.0".to_string(),
+                listen_address: bind_address.to_string(),
                 listen_port: 0,
                 ..ProxyConfig::default()
             },
             db,
         );
         let info = proxy.start().await.expect("start wildcard proxy");
+        proxy.state.config.write().await.listen_address = "0.0.0.0".to_string();
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
 
         let rebinding = client

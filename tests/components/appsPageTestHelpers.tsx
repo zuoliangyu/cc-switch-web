@@ -25,7 +25,14 @@ const mocks = vi.hoisted(() => ({
   getPreferredToolInstallation: vi.fn(),
   setPreferredToolInstallation: vi.fn(),
   getOfficialClaudeDesktopInstallation: vi.fn(),
-  isDesktopAppInstalled: vi.fn(async (_app?: string) => true),
+  getOfficialWorkbuddyInstallation: vi.fn(
+    async (
+      _edition?: string,
+    ): Promise<{ path: string; version: string | null } | null> => null,
+  ),
+  isDesktopAppInstalled: vi.fn(
+    async (_app?: string, _workbuddyEdition?: string) => true,
+  ),
   probeToolInstallations: vi.fn(),
   listToolInstallations: vi.fn(),
   getToolInstallationReports: vi.fn(),
@@ -41,6 +48,7 @@ const mocks = vi.hoisted(() => ({
     visibleApps?: Record<string, boolean>;
     appOrder?: string[];
     qoderEdition?: "global" | "cn";
+    workbuddyEdition?: "global" | "cn";
     preferredTerminal?: string;
   },
   updateSettings: vi.fn(),
@@ -373,6 +381,7 @@ beforeEach(() => {
   };
   // 桌面应用（WorkBuddy / ZCode）每个用例都回到默认：应用本体和配置文件都在
   mocks.isDesktopAppInstalled.mockReset().mockResolvedValue(true);
+  mocks.getOfficialWorkbuddyInstallation.mockReset().mockResolvedValue(null);
   mocks.getWorkBuddyConfigStatus.mockReset().mockResolvedValue({
     exists: true,
     path: "/home/me/.workbuddy",

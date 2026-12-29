@@ -11,6 +11,7 @@ import type {
 } from "@/types/proxy";
 import type { FetchedExchangeRates, Settings } from "@/types";
 import type { QoderEdition } from "@/config/qoder";
+import type { WorkBuddyEdition } from "@/config/workbuddy";
 import type {
   AddCustomIconResult,
   CustomIconEntry,
@@ -433,27 +434,36 @@ export async function getWebProviders(
   }
 }
 
-/** `qoderEdition`：设置页切了 Qoder 版本还没保存时，按页面上的版本查（上游 #10319） */
-const configDirQuery = (qoderEdition?: QoderEdition) =>
-  qoderEdition === undefined
-    ? ""
-    : `?qoderEdition=${encodeURIComponent(qoderEdition)}`;
+/** 设置页切了 Qoder / WorkBuddy 版本还没保存时，按页面上的版本查（上游 #10319、06984b52） */
+const configDirQuery = (
+  qoderEdition?: QoderEdition,
+  workbuddyEdition?: WorkBuddyEdition,
+) => {
+  const query = new URLSearchParams();
+  if (qoderEdition !== undefined) query.set("qoderEdition", qoderEdition);
+  if (workbuddyEdition !== undefined)
+    query.set("workbuddyEdition", workbuddyEdition);
+  const text = query.toString();
+  return text ? `?${text}` : "";
+};
 
 export async function getWebConfigDir(
   appId: AppId,
   qoderEdition?: QoderEdition,
+  workbuddyEdition?: WorkBuddyEdition,
 ): Promise<string> {
   return requestJson<string>(
-    `/api/settings/config-dir/${appId}${configDirQuery(qoderEdition)}`,
+    `/api/settings/config-dir/${appId}${configDirQuery(qoderEdition, workbuddyEdition)}`,
   );
 }
 
 export async function getWebDefaultConfigDir(
   appId: AppId,
   qoderEdition?: QoderEdition,
+  workbuddyEdition?: WorkBuddyEdition,
 ): Promise<string> {
   return requestJson<string>(
-    `/api/settings/default-config-dir/${appId}${configDirQuery(qoderEdition)}`,
+    `/api/settings/default-config-dir/${appId}${configDirQuery(qoderEdition, workbuddyEdition)}`,
   );
 }
 
@@ -1124,11 +1134,21 @@ export const agyWeb = {
    */
   adminGatewayPath: <T>() => requestJson<T>("/api/agy/admin-gateway-path"),
   /** 服务端这台机器上有没有装 WorkBuddy / ZCode 桌面应用本体（上游 922faa60 `is_desktop_app_installed`） */
-  desktopAppInstalled: <T>(app: string) =>
-    requestJson<T>(`/api/desktop-app/installed?app=${encodeURIComponent(app)}`),
+  desktopAppInstalled: <T>(app: string, workbuddyEdition?: WorkBuddyEdition) =>
+    requestJson<T>(
+      `/api/desktop-app/installed?app=${encodeURIComponent(app)}${
+        workbuddyEdition
+          ? `&workbuddyEdition=${encodeURIComponent(workbuddyEdition)}`
+          : ""
+      }`,
+    ),
   models: <T>(payload: Record<string, unknown>) =>
     requestWithBody<T>("/api/providers/agy/models", "POST", payload),
 };
+
+/** 不传版本时后端用设置里选的那个 */
+const workbuddyEditionQuery = (edition?: WorkBuddyEdition | null) =>
+  edition ? `?edition=${encodeURIComponent(edition)}` : "";
 
 /**
  * WorkBuddy 官方账号（`/api/auth/workbuddy/*`，账号快照与 WorkBuddy 都在服务端这台机器上）；
@@ -1136,19 +1156,38 @@ export const agyWeb = {
  */
 export const workbuddyWeb = {
   liveState: <T>() => requestJson<T>("/api/auth/workbuddy/live-state"),
-  importCurrent: <T>() =>
-    requestWithBody<T>("/api/auth/workbuddy/import-current", "POST"),
-  prepareNewLogin: <T>(reauthAccountId: string | null) =>
+  importCurrent: <T>(edition?: WorkBuddyEdition | null) =>
+    requestWithBody<T>(
+      `/api/auth/workbuddy/import-current${workbuddyEditionQuery(edition)}`,
+      "POST",
+    ),
+  prepareNewLogin: <T>(
+    reauthAccountId: string | null,
+    edition: WorkBuddyEdition | null,
+  ) =>
     requestWithBody<T>("/api/auth/workbuddy/prepare-new-login", "POST", {
       reauthAccountId,
+      edition,
     }),
-  openApp: <T>() => requestWithBody<T>("/api/auth/workbuddy/open-app", "POST"),
+  openApp: <T>(edition?: WorkBuddyEdition | null) =>
+    requestWithBody<T>(
+      `/api/auth/workbuddy/open-app${workbuddyEditionQuery(edition)}`,
+      "POST",
+    ),
   quota: <T>(accountId: string, force: boolean) =>
     requestJson<T>(
       `/api/auth/workbuddy/quota?accountId=${encodeURIComponent(accountId)}&force=${force ? "true" : "false"}`,
     ),
   modelOwners: <T>() => requestJson<T>("/api/workbuddy/model-owners"),
-  configStatus: <T>() => requestJson<T>("/api/workbuddy/config-status"),
+  configStatus: <T>(edition?: WorkBuddyEdition | null) =>
+    requestJson<T>(
+      `/api/workbuddy/config-status${workbuddyEditionQuery(edition)}`,
+    ),
+  /** 服务端是 macOS、且签名核对通过时，这个版本桌面端的位置与版本；否则为 null */
+  officialInstallation: <T>(edition?: WorkBuddyEdition | null) =>
+    requestJson<T>(
+      `/api/workbuddy/official-installation${workbuddyEditionQuery(edition)}`,
+    ),
 };
 
 /**

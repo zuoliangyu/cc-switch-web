@@ -18,13 +18,17 @@ function setup(saved: Partial<Settings>) {
     <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
   );
   const { result } = renderHook(() => useSaveSettingsMutation(), { wrapper });
-  const qoderInvalidated = () =>
+  const invalidated = (app: string) => () =>
     invalidate.mock.calls.some(
       ([filters]) =>
         JSON.stringify(filters?.queryKey) ===
-        JSON.stringify(["providers", "qoder"]),
+        JSON.stringify(["providers", app]),
     );
-  return { result, qoderInvalidated };
+  return {
+    result,
+    qoderInvalidated: invalidated("qoder"),
+    workbuddyInvalidated: invalidated("workbuddy"),
+  };
 }
 
 describe("useSaveSettingsMutation", () => {
@@ -37,9 +41,44 @@ describe("useSaveSettingsMutation", () => {
   });
 
   it("treats a language change as an edition change when no edition was chosen", async () => {
-    const { result, qoderInvalidated } = setup({ language: "zh" });
+    const { result, qoderInvalidated, workbuddyInvalidated } = setup({
+      language: "zh",
+    });
     await act(() => result.current.mutateAsync({ language: "en" } as Settings));
     expect(qoderInvalidated()).toBe(true);
+    expect(workbuddyInvalidated()).toBe(true);
+  });
+
+  it("re-reads the WorkBuddy provider list only when the WorkBuddy edition changes", async () => {
+    const { result, workbuddyInvalidated } = setup({ workbuddyEdition: "cn" });
+    await act(() =>
+      result.current.mutateAsync({ workbuddyEdition: "global" } as Settings),
+    );
+    expect(workbuddyInvalidated()).toBe(true);
+
+    const same = setup({ workbuddyEdition: "cn", language: "zh" });
+    await act(() =>
+      same.result.current.mutateAsync({
+        workbuddyEdition: "cn",
+        language: "en",
+      } as Settings),
+    );
+    expect(same.workbuddyInvalidated()).toBe(false);
+  });
+
+  it("does not treat a language change as a WorkBuddy edition change when the backend keeps its edition", async () => {
+    // 老用户没选过版本：后端按 ~/.workbuddy 的使用痕迹定在国内版，换成英文界面也不变
+    server.use(
+      http.post("http://runtime.local/get_settings", () =>
+        HttpResponse.json({ language: "en", effectiveWorkbuddyEdition: "cn" }),
+      ),
+    );
+    const { result, workbuddyInvalidated } = setup({
+      language: "zh",
+      effectiveWorkbuddyEdition: "cn",
+    });
+    await act(() => result.current.mutateAsync({ language: "en" } as Settings));
+    expect(workbuddyInvalidated()).toBe(false);
   });
 
   it("leaves the Qoder provider list alone when the edition stays the same", async () => {

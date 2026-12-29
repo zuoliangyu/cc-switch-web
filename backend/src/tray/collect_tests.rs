@@ -213,7 +213,6 @@ fn managed_flag_decides_what_is_added_for_apps_without_a_live_read() {
         AppType::Mcode,
         AppType::Kimi,
         AppType::Dsh,
-        AppType::WorkBuddy,
         AppType::Codebuddy,
     ] {
         assert_eq!(
@@ -224,8 +223,72 @@ fn managed_flag_decides_what_is_added_for_apps_without_a_live_read() {
     }
 }
 
+/// 上游 06984b52 的同名用例：两个版本共用卡片，「已添加」看当前版本的 models.json。
 #[test]
+#[serial_test::serial]
+fn workbuddy_membership_reads_current_editions_models_json_and_excludes_official() {
+    use crate::workbuddy_config::WorkBuddyEdition;
+
+    let home = TestHome::new();
+    let _env = crate::test_support::EnvVars::new()
+        .remove("WORKBUDDY_CONFIG_DIR")
+        .remove("WORKBUDDY_AI_CONFIG_DIR");
+    let db = crate::database::Database::memory().unwrap();
+    let mut rows = IndexMap::new();
+    for (id, managed) in [("wb-cn", false), ("wb-ai", true), ("wb-official", true)] {
+        let mut row = provider(
+            serde_json::json!({ "liveConfigManaged": managed }),
+            serde_json::json!({}),
+        );
+        row.id = id.to_string();
+        if id == "wb-official" {
+            row.category = Some("official".into());
+        }
+        rows.insert(id.to_string(), row);
+    }
+    let models = |dir: &str, owner: &str| {
+        let path = home.path().join(dir).join("models.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            serde_json::json!({
+                "models": [{ "id": "m", "ccSwitchProviderId": owner, "url": "https://a.test" }]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        path
+    };
+    models(".workbuddy", "wb-cn");
+    let ai_models = models(".workbuddy-ai", "wb-ai");
+
+    for (edition, expected) in [
+        (WorkBuddyEdition::Cn, "wb-cn"),
+        (WorkBuddyEdition::Global, "wb-ai"),
+    ] {
+        crate::settings::update_settings(crate::settings::AppSettings {
+            workbuddy_edition: Some(edition),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(
+            added_provider_ids(&db, &AppType::WorkBuddy, &rows),
+            Some(vec![expected.to_string()])
+        );
+    }
+
+    std::fs::write(&ai_models, "{broken").unwrap();
+    assert_eq!(added_provider_ids(&db, &AppType::WorkBuddy, &rows), None);
+}
+
+#[test]
+#[serial_test::serial]
 fn official_cards_in_additive_apps_open_the_app_and_are_not_counted_as_models() {
+    // WorkBuddy 要读 models.json，不能读到真实目录
+    let _home = TestHome::new();
+    let _env = crate::test_support::EnvVars::new()
+        .remove("WORKBUDDY_CONFIG_DIR")
+        .remove("WORKBUDDY_AI_CONFIG_DIR");
     let db = crate::database::Database::memory().unwrap();
     for app in [AppType::Copilot, AppType::WorkBuddy, AppType::Codebuddy] {
         let mut official = provider(

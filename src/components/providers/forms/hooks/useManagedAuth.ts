@@ -37,6 +37,8 @@ export interface CompletedManagedLogin {
 export interface ManagedAuthOptions {
   /** 登录完成、账号已收录（状态已刷新）后回调，参数是这次登上的账号 */
   onLoginComplete?: (account: ManagedAuthAccount) => void;
+  /** 状态缓存键再加一段（WorkBuddy：当前版本），换版本后不会先显示另一版的账号 */
+  queryKeyScope?: string;
 }
 
 export function useManagedAuth(
@@ -46,7 +48,10 @@ export function useManagedAuth(
 ) {
   const queryClient = useQueryClient();
   const { t } = useTranslation();
-  const queryKey = ["managed-auth-status", authProvider];
+  const queryKeyScope = options?.queryKeyScope;
+  const queryKey = queryKeyScope
+    ? ["managed-auth-status", authProvider, queryKeyScope]
+    : ["managed-auth-status", authProvider];
   const onLoginCompleteRef = useRef(options?.onLoginComplete);
   onLoginCompleteRef.current = options?.onLoginComplete;
 

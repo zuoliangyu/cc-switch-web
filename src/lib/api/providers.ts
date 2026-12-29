@@ -6,6 +6,7 @@ import type {
   UnreadableEntry,
 } from "@/types";
 import type { AppId } from "./types";
+import type { WorkBuddyEdition } from "@/config/workbuddy";
 import type { RouteSwitchResult } from "@/types/proxy";
 
 export interface ProviderEditorSave {
@@ -314,9 +315,13 @@ export const providersApi = {
     return await invoke("workbuddy_model_owners");
   },
 
-  /** 「应用」页 WorkBuddy 行：服务端这台机器上有没有 WorkBuddy 的 models.json。 */
-  async getWorkBuddyConfigStatus(): Promise<{ exists: boolean; path: string }> {
-    return await invoke("get_workbuddy_config_status");
+  /** 「应用」页 WorkBuddy 行：服务端这台机器上有没有这个版本的数据（不传就是当前选中的）。 */
+  async getWorkBuddyConfigStatus(
+    edition?: WorkBuddyEdition,
+  ): Promise<{ exists: boolean; path: string }> {
+    return await invoke("get_workbuddy_config_status", {
+      edition: edition ?? null,
+    });
   },
 
   /** 应用页 ZCode 行：服务端上有没有 `~/.zcode/v2/provider_config.json`（上游 `get_config_status("zcode")`） */

@@ -1,5 +1,5 @@
-//! 上游 tests/integration/workbuddy_commands.rs 的 WorkBuddy 用例（d0da1349），改为 Web 的单元测试：
-//! 用临时目录隔离 HOME 与 `WORKBUDDY_CONFIG_DIR`（WorkBuddy 的数据目录）。
+//! 上游 tests/integration/workbuddy_commands.rs 的 WorkBuddy 用例（d0da1349、06984b52），改为 Web 的
+//! 单元测试：用临时目录隔离 HOME 与两个版本的数据目录。
 use super::ProviderService;
 use crate::app_config::{AppType, McpServer};
 use crate::database::Database;
@@ -7,34 +7,44 @@ use crate::prompt::Prompt;
 use crate::provider::Provider;
 use crate::services::{mcp::McpService, prompt::PromptService};
 use crate::store::AppState;
+use crate::test_support::{EnvVars, TestHome};
+use crate::workbuddy_config::WorkBuddyEdition;
 use serde_json::{json, Value};
 use serial_test::serial;
-use std::{ffi::OsString, fs, path::PathBuf, sync::Arc};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 struct WorkBuddyHome {
-    directory: tempfile::TempDir,
-    previous_env: Vec<(&'static str, Option<OsString>)>,
+    // 先还原环境变量，再由 TestHome 还原主目录并重读设置
+    _env: EnvVars,
+    directory: TestHome,
     state: AppState,
 }
 
 impl WorkBuddyHome {
+    /// 选的是国内版，数据目录 `~/.workbuddy`。
     fn new() -> Self {
-        let directory = tempfile::tempdir().unwrap();
-        let previous_env = ["CC_SWITCH_TEST_HOME", "WORKBUDDY_CONFIG_DIR"]
-            .into_iter()
-            .map(|key| (key, std::env::var_os(key)))
-            .collect();
-        std::env::set_var("CC_SWITCH_TEST_HOME", directory.path().join("home"));
-        std::env::set_var("WORKBUDDY_CONFIG_DIR", directory.path().join("workbuddy"));
+        let directory = TestHome::new();
+        let env = EnvVars::new()
+            .remove("WORKBUDDY_CONFIG_DIR")
+            .remove("WORKBUDDY_AI_CONFIG_DIR");
+        select_edition(WorkBuddyEdition::Cn);
         Self {
+            _env: env,
             directory,
-            previous_env,
             state: AppState::new(Arc::new(Database::memory().unwrap())),
         }
     }
 
     fn data_dir(&self) -> PathBuf {
-        self.directory.path().join("workbuddy")
+        self.directory.path().join(".workbuddy")
+    }
+
+    fn ai_data_dir(&self) -> PathBuf {
+        self.directory.path().join(".workbuddy-ai")
     }
 
     fn path(&self, name: &str) -> PathBuf {
@@ -42,19 +52,39 @@ impl WorkBuddyHome {
     }
 
     fn read_json(&self, name: &str) -> Value {
-        serde_json::from_str(&fs::read_to_string(self.path(name)).unwrap()).unwrap()
+        read_json(&self.path(name))
+    }
+
+    fn managed(&self, id: &str) -> Option<bool> {
+        ProviderService::list(&self.state, AppType::WorkBuddy).unwrap()[id]
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.live_config_managed)
     }
 }
 
-impl Drop for WorkBuddyHome {
-    fn drop(&mut self) {
-        for (key, value) in &self.previous_env {
-            match value {
-                Some(value) => std::env::set_var(key, value),
-                None => std::env::remove_var(key),
-            }
-        }
+fn read_json(path: &Path) -> Value {
+    serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
+}
+
+fn select_edition(edition: WorkBuddyEdition) {
+    let mut settings = crate::settings::get_settings();
+    settings.workbuddy_edition = Some(edition);
+    crate::settings::update_settings(settings).unwrap();
+}
+
+/// models.json 里属于某张卡的条目（按 CC Switch 的归属标记）。文件不存在时为空。
+fn entries_owned_by(path: &Path, id: &str) -> Vec<Value> {
+    if !path.exists() {
+        return Vec::new();
     }
+    read_json(path)["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["ccSwitchProviderId"] == id)
+        .cloned()
+        .collect()
 }
 
 fn provider(id: &str, model: &str) -> Provider {
@@ -176,6 +206,174 @@ fn workbuddy_providers_are_written_to_models_json_and_removed_cleanly() {
         .get_provider_by_id("ds", &AppType::WorkBuddy)
         .unwrap()
         .is_none());
+}
+
+#[test]
+#[serial]
+fn workbuddy_edition_switch_isolates_models_and_reprojects_mcp_and_prompts() {
+    let home = WorkBuddyHome::new();
+    let state = &home.state;
+    let (cn_dir, ai_dir) = (home.data_dir(), home.ai_data_dir());
+
+    // 1. 国内版：写供应商、MCP、提示词到 ~/.workbuddy
+    ProviderService::add(
+        state,
+        AppType::WorkBuddy,
+        provider("ds-cn", "deepseek-chat"),
+        true,
+    )
+    .unwrap();
+    let server: McpServer = serde_json::from_value(json!({
+        "id": "fetch", "name": "Fetch",
+        "server": {"type": "http", "url": "https://mcp.example.com/mcp"},
+        "apps": {"workbuddy": true}
+    }))
+    .unwrap();
+    McpService::upsert_server(state, server).unwrap();
+    let prompt: Prompt = serde_json::from_value(json!({
+        "id": "p", "name": "Rules", "content": "be concise", "enabled": true
+    }))
+    .unwrap();
+    PromptService::upsert_prompt(state, AppType::WorkBuddy, "p", prompt).unwrap();
+    assert!(cn_dir.join("models.json").exists());
+    assert!(cn_dir.join("mcp.json").exists());
+    assert_eq!(
+        fs::read_to_string(cn_dir.join("MEMORY.md")).unwrap(),
+        "be concise"
+    );
+    assert!(!ai_dir.exists());
+
+    // 2. 切到国际版：模型隔离，MCP 与提示词写进 ~/.workbuddy-ai，国内版文件保留
+    select_edition(WorkBuddyEdition::Global);
+    ProviderService::add(state, AppType::WorkBuddy, provider("ds-ai", "gpt-5"), true).unwrap();
+    McpService::sync_enabled_for_app(state, &AppType::WorkBuddy).unwrap();
+    PromptService::sync_to_live_preserving_existing(state, AppType::WorkBuddy).unwrap();
+    assert_eq!(
+        read_json(&ai_dir.join("models.json"))["models"][0]["id"],
+        "gpt-5"
+    );
+    assert_eq!(
+        home.read_json("models.json")["models"][0]["id"],
+        "deepseek-chat"
+    );
+    assert_eq!(
+        read_json(&ai_dir.join("mcp.json"))["mcpServers"]["fetch"]["type"],
+        "http"
+    );
+    assert_eq!(
+        fs::read_to_string(ai_dir.join("MEMORY.md")).unwrap(),
+        "be concise"
+    );
+    assert!(cn_dir.join("mcp.json").exists());
+    assert!(cn_dir.join("MEMORY.md").exists());
+}
+
+#[test]
+#[serial]
+fn workbuddy_list_computes_added_state_per_edition_and_delete_cleans_both_editions() {
+    let home = WorkBuddyHome::new();
+    let state = &home.state;
+    let cn_models = home.path("models.json");
+    let ai_models = home.ai_data_dir().join("models.json");
+
+    // 官方登录卡不走 models.json，list 不能把它当模型卡改掉标记
+    let mut official = Provider::with_id(
+        "wb-official".into(),
+        "WorkBuddy Official".into(),
+        json!({}),
+        None,
+    );
+    official.category = Some("official".into());
+    ProviderService::add(state, AppType::WorkBuddy, official, false).unwrap();
+
+    // 1. 在国内版添加自定义卡
+    ProviderService::add(
+        state,
+        AppType::WorkBuddy,
+        provider("ds-shared", "deepseek-chat"),
+        true,
+    )
+    .unwrap();
+    assert_eq!(home.managed("ds-shared"), Some(true));
+    assert!(cn_models.exists());
+    assert!(!ai_models.exists());
+
+    // 2. 切到国际版：按国际版的 models.json 现算为未添加；只看不写，切回去仍是已添加
+    select_edition(WorkBuddyEdition::Global);
+    assert_eq!(home.managed("ds-shared"), Some(false));
+    assert_eq!(home.managed("wb-official"), Some(false));
+    assert!(!ai_models.exists());
+    select_edition(WorkBuddyEdition::Cn);
+    assert_eq!(home.managed("ds-shared"), Some(true));
+
+    // 3. 在国际版删除这张卡：国内版 models.json 里的条目与 API Key 也一并清除
+    select_edition(WorkBuddyEdition::Global);
+    ProviderService::delete(state, AppType::WorkBuddy, "ds-shared").unwrap();
+    assert!(state
+        .db
+        .get_provider_by_id("ds-shared", &AppType::WorkBuddy)
+        .unwrap()
+        .is_none());
+    assert!(entries_owned_by(&cn_models, "ds-shared").is_empty());
+
+    // 4. 两版都添加同一张卡后在任一版本删除：两边 models.json 都被清理
+    select_edition(WorkBuddyEdition::Cn);
+    ProviderService::add(
+        state,
+        AppType::WorkBuddy,
+        provider("ds-both", "deepseek-chat"),
+        true,
+    )
+    .unwrap();
+    select_edition(WorkBuddyEdition::Global);
+    ProviderService::switch(state, AppType::WorkBuddy, "ds-both").unwrap();
+    assert_eq!(home.managed("ds-both"), Some(true));
+    select_edition(WorkBuddyEdition::Cn);
+    ProviderService::delete(state, AppType::WorkBuddy, "ds-both").unwrap();
+    assert!(entries_owned_by(&cn_models, "ds-both").is_empty());
+    assert!(entries_owned_by(&ai_models, "ds-both").is_empty());
+}
+
+#[test]
+#[serial]
+fn workbuddy_full_sync_only_refreshes_cards_added_to_the_selected_edition() {
+    let home = WorkBuddyHome::new();
+    let state = &home.state;
+    let cn_models = home.path("models.json");
+    let ai_models = home.ai_data_dir().join("models.json");
+
+    // 只在国内版添加；库里的「已添加」标记两版共用
+    ProviderService::add(
+        state,
+        AppType::WorkBuddy,
+        provider("ds-cn", "deepseek-chat"),
+        true,
+    )
+    .unwrap();
+    assert_eq!(entries_owned_by(&cn_models, "ds-cn").len(), 1);
+
+    // 切到国际版后跑全量同步（云同步下载、导入配置等都会触发）：不能把这张卡连 Key 写进国际版
+    select_edition(WorkBuddyEdition::Global);
+    ProviderService::sync_current_to_live(state).unwrap();
+    assert!(entries_owned_by(&ai_models, "ds-cn").is_empty());
+    assert_eq!(home.managed("ds-cn"), Some(false));
+
+    // 在国际版编辑过，库里的标记变成「没添加」。切回国内版，全量同步仍把新内容（如新 Key）刷进
+    // 国内版已有的条目
+    let mut updated = state
+        .db
+        .get_provider_by_id("ds-cn", &AppType::WorkBuddy)
+        .unwrap()
+        .unwrap();
+    updated.settings_config["apiKey"] = json!("rotated-key");
+    ProviderService::update(state, AppType::WorkBuddy, None, updated).unwrap();
+    assert!(entries_owned_by(&ai_models, "ds-cn").is_empty());
+    select_edition(WorkBuddyEdition::Cn);
+    ProviderService::sync_current_to_live(state).unwrap();
+    let cn_entries = entries_owned_by(&cn_models, "ds-cn");
+    assert_eq!(cn_entries.len(), 1);
+    assert_eq!(cn_entries[0]["apiKey"], "rotated-key");
+    assert!(entries_owned_by(&ai_models, "ds-cn").is_empty());
 }
 
 #[test]

@@ -11,6 +11,7 @@ const api = vi.hoisted(() => ({
   getAgyDesktopStatus: vi.fn(async () => ({ installed: false })),
   getDshDesktopStatus: vi.fn(async () => ({ installed: false })),
   getOfficialClaudeDesktopInstallation: vi.fn(async () => null),
+  getOfficialWorkbuddyInstallation: vi.fn(async () => null),
 }));
 vi.mock("@/lib/api", () => ({ settingsApi: api }));
 vi.mock("@/lib/api/providers", () => ({
@@ -62,13 +63,52 @@ describe("desktop application display order", () => {
         expect(view.result.current.installedApps).toEqual([app]);
       });
       expect(view.result.current.orderedApps[0]).toBe(app);
-      expect(client.getQueryData(["config-status", app])).toEqual({
+      // 没有设置、界面语言是英文：WorkBuddy 查的是国际版
+      expect(
+        client.getQueryData(
+          app === "workbuddy"
+            ? ["config-status", "workbuddy", "global"]
+            : ["config-status", app],
+        ),
+      ).toEqual({
         connected: false,
         installed: true,
         appFound: true,
+        official: null,
       });
     },
   );
+
+  it("asks about the WorkBuddy edition in settings and waits while it is being saved", async () => {
+    api.getConfigStatus.mockReset().mockResolvedValue({
+      exists: false,
+      path: "",
+    });
+    api.isDesktopAppInstalled.mockReset().mockResolvedValue(false);
+    const client = createTestQueryClient();
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const view = renderHook(
+      ({ enabled }) =>
+        useAppDisplayOrder({ effectiveWorkbuddyEdition: "cn" }, "en", {
+          workbuddyStatusEnabled: enabled,
+        }),
+      { wrapper, initialProps: { enabled: false } },
+    );
+    await waitFor(() =>
+      expect(client.getQueryData(["config-status", "zcode"])).toBeDefined(),
+    );
+    expect(api.isDesktopAppInstalled).not.toHaveBeenCalledWith(
+      "workbuddy",
+      expect.anything(),
+    );
+    view.rerender({ enabled: true });
+    await waitFor(() =>
+      expect(api.isDesktopAppInstalled).toHaveBeenCalledWith("workbuddy", "cn"),
+    );
+    expect(api.getOfficialWorkbuddyInstallation).toHaveBeenLastCalledWith("cn");
+  });
 
   it("groups DeepSeek Harness as installed when only Desktop is installed", async () => {
     api.getConfigStatus.mockResolvedValue({ exists: false, path: "" });

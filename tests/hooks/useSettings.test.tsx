@@ -330,7 +330,8 @@ describe("useSettings hook", () => {
     ["agyConfigDir", 1],
     ["ompConfigDir", 0],
     ["copilotConfigDir", 0],
-    ["workbuddyConfigDir", 1],
+    ["workbuddyConfigDir", 0],
+    ["workbuddyAiConfigDir", 0],
     ["codebuddyConfigDir", 0],
     ["zcodeConfigDir", 1],
     ["qoderConfigDir", 0],
@@ -404,6 +405,37 @@ describe("useSettings hook", () => {
       ]),
     );
   });
+
+  it.each(["workbuddyConfigDir", "workbuddyAiConfigDir"] as const)(
+    "invalidates WorkBuddy caches when %s changes",
+    async (field) => {
+      settingsFormMock = createSettingsFormMock({
+        settings: { ...serverSettings, [field]: "/custom/workbuddy" },
+      });
+      invalidateQueriesMock.mockReset();
+
+      const { result } = renderHook(() => useSettings());
+      await act(async () => {
+        await result.current.saveSettings(undefined, { silent: true });
+      });
+
+      const keys = invalidateQueriesMock.mock.calls.map(
+        ([filters]) => (filters as { queryKey: unknown[] }).queryKey,
+      );
+      expect(keys).toEqual(
+        expect.arrayContaining([
+          ["providers", "workbuddy"],
+          ["workbuddy", "modelOwners"],
+          ["config-status", "workbuddy"],
+          ["managed-auth-status", "workbuddy_account"],
+          ["workbuddy-account-live"],
+          ["workbuddy-account-quota"],
+          ["skills", "installed"],
+          ["sessions"],
+        ]),
+      );
+    },
+  );
 
   it("invalidates Qoder caches when qoderCnConfigDir changes", async () => {
     settingsFormMock = createSettingsFormMock({

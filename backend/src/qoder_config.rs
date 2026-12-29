@@ -30,15 +30,19 @@ pub fn current_edition() -> QoderEdition {
 /// 这里退回服务进程的区域环境变量（`LC_ALL` / `LC_MESSAGES` / `LANG`，同隐私过滤占位符），
 /// 都没有时用国际版。
 pub fn edition_for(settings: &crate::settings::AppSettings) -> QoderEdition {
-    settings.qoder_edition.unwrap_or_else(|| {
-        let language = settings.language.clone().unwrap_or_else(|| {
-            ["LC_ALL", "LC_MESSAGES", "LANG"]
-                .iter()
-                .filter_map(|key| std::env::var(key).ok())
-                .find(|value| !value.trim().is_empty())
-                .unwrap_or_else(|| "en".to_string())
-        });
-        default_edition_for_language(&language)
+    settings
+        .qoder_edition
+        .unwrap_or_else(|| default_edition_for_language(&effective_language(settings)))
+}
+
+/// 界面语言；没设过时按服务进程的区域环境变量，都没有时按英文。WorkBuddy 选默认版本也用它。
+pub(crate) fn effective_language(settings: &crate::settings::AppSettings) -> String {
+    settings.language.clone().unwrap_or_else(|| {
+        ["LC_ALL", "LC_MESSAGES", "LANG"]
+            .iter()
+            .filter_map(|key| std::env::var(key).ok())
+            .find(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| "en".to_string())
     })
 }
 

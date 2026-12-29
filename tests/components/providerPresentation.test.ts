@@ -1242,6 +1242,7 @@ describe("buildAdditiveSections — WorkBuddy official sign-in", () => {
     });
   const custom = provider("custom", { meta: { liveConfigManaged: true } });
   const base = (overrides: Record<string, unknown> = {}) => ({
+    edition: "cn" as "cn" | "global",
     accountIds: new Set(["u-1", "u-2"]) as ReadonlySet<string>,
     currentAccountId: "u-1",
     running: false,
@@ -1290,6 +1291,41 @@ describe("buildAdditiveSections — WorkBuddy official sign-in", () => {
     ]);
     const added = sections.find((s) => s.key === "added")!;
     expect(added.items.map((i) => i.provider.id)).toEqual(["custom", "b"]);
+  });
+
+  it("flags an official card bound to the other WorkBuddy edition", () => {
+    const { sections } = buildWb(
+      base({ accountIds: new Set(["u-1"]), currentAccountId: "u-1" }),
+      [wbCard("cn", "u-1"), wbCard("ai-card", "ai:u-1")],
+    );
+    expect(
+      sections.map((s) => [s.key, s.items.map((i) => i.provider.id)]),
+    ).toEqual([
+      ["added", ["custom", "cn"]],
+      ["available", ["ai-card"]],
+    ]);
+    // 账号还在，只是属于另一版：不能写成「账号已删除」
+    const chips = item(sections, "ai-card").chips.map((c) => c.key);
+    expect(chips).toContain("otherEdition");
+    expect(chips).not.toContain("accountMissing");
+    expect(button(sections, "ai-card", "add").disabledReason).toBe(
+      "workbuddy.official.otherEditionHint",
+    );
+  });
+
+  it("names WorkBuddy AI when the running app is the international edition", () => {
+    const { sections } = buildWb(
+      base({
+        edition: "global",
+        accountIds: new Set(["ai:u-1", "ai:u-2"]),
+        currentAccountId: "ai:u-1",
+        running: true,
+      }),
+      [wbCard("b", "ai:u-2")],
+    );
+    expect(button(sections, "b", "add").disabledReason).toBe(
+      "workbuddy.official.quitFirstEdition",
+    );
   });
 
   it("does not let the in-use official card be removed on its own", () => {

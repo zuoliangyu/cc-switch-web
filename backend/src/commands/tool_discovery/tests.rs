@@ -292,7 +292,10 @@ mod unmanaged_native_update {
 
 // Runs on Windows too: there a multi-segment join keeps the `/`.
 #[test]
+#[serial_test::serial]
 fn home_search_paths_use_native_separators() {
+    // 独占主目录：并行的用例换掉主目录时，前后两次读到的会不一样。
+    let _home = crate::test_support::TestHome::new();
     // `PathBuf` equality ignores the separator, so compare the raw strings:
     // on Windows `home.join(".local/bin")` displays as `...\.local/bin` (#10454).
     let home = crate::config::get_home_dir();

@@ -2009,7 +2009,25 @@ impl ProviderService {
             }
             return Ok(saved);
         }
-        Ok(state.db.get_provider_rows(&app_type)?.readable)
+        let mut saved = state.db.get_provider_rows(&app_type)?.readable;
+        if app_type == AppType::WorkBuddy {
+            // 两个版本共用卡片：「已添加」按当前版本的 models.json 现算，不回写库（上游 06984b52）。
+            // 官方登录卡不进 models.json，标记不动；文件读不了时沿用库里的标记。
+            match crate::workbuddy_config::get_providers() {
+                Ok(native) => {
+                    for (id, provider) in &mut saved {
+                        if !crate::workbuddy_config::is_official_provider(provider) {
+                            Self::set_provider_live_config_managed(
+                                provider,
+                                native.contains_key(id),
+                            );
+                        }
+                    }
+                }
+                Err(error) => log::warn!("Could not read WorkBuddy models.json: {error}"),
+            }
+        }
+        Ok(saved)
     }
 
     /// 库里读不出来的供应商：界面单独列出，只能删除（上游 fca6b1bb）。
@@ -3235,20 +3253,25 @@ impl ProviderService {
                     return Ok(());
                 }
             }
+            if app_type == AppType::WorkBuddy {
+                // 两个版本共用卡片：在哪一版删，两边 models.json 里的条目和 Key 都清掉
+                // （上游 06984b52）。官方登录卡从不进 models.json。
+                if !existing
+                    .as_ref()
+                    .is_some_and(crate::workbuddy_config::is_official_provider)
+                {
+                    crate::workbuddy_config::remove_provider_from_all_editions(id)?;
+                }
+                state.db.delete_provider(&app_type, id)?;
+                return Ok(());
+            }
             let live_managed = existing
                 .as_ref()
                 .and_then(Self::provider_live_config_managed);
-            let workbuddy_official = app_type == AppType::WorkBuddy
-                && existing
-                    .as_ref()
-                    .is_some_and(crate::workbuddy_config::is_official_provider);
             let codebuddy_official = existing
                 .as_ref()
                 .is_some_and(|provider| Self::is_codebuddy_official(&app_type, provider));
-            if !workbuddy_official
-                && !codebuddy_official
-                && Self::check_live_config_exists(&app_type, id, live_managed)?
-            {
+            if !codebuddy_official && Self::check_live_config_exists(&app_type, id, live_managed)? {
                 remove_provider_from_live(&app_type, id)?;
             }
             state.db.delete_provider(&app_type, id)?;

@@ -1523,6 +1523,17 @@ async fn get_official_claude_desktop_installation(
     Json(crate::commands::tool_management::get_official_claude_desktop_installation().await)
 }
 
+/// 服务端这台机器上签名核对过的 WorkBuddy 桌面版（同上，只有 macOS 查得到）。不传版本就是当前
+/// 选中的。
+async fn get_official_workbuddy_installation(
+    Query(query): Query<WorkBuddyEditionQuery>,
+) -> Json<Option<crate::commands::tool_management::OfficialDesktopInstallation>> {
+    let edition = query
+        .edition
+        .unwrap_or_else(crate::workbuddy_config::current_edition);
+    Json(crate::commands::tool_management::get_official_workbuddy_installation(edition).await)
+}
+
 /// 服务端这台机器上开着网关、会压过 CC Switch 设置的 Antigravity 系统级配置的路径；没有则为
 /// `null`（上游 `get_agy_admin_gateway_path`）。只返回路径，文件里的地址和 Key 不出后端。
 async fn get_agy_admin_gateway_path() -> Result<Json<Option<String>>, ApiError> {
@@ -1535,16 +1546,20 @@ async fn get_agy_admin_gateway_path() -> Result<Json<Option<String>>, ApiError> 
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct DesktopAppQuery {
     app: String,
+    /// 只对 WorkBuddy 有意义：查哪个版本，不传就是当前选中的
+    #[serde(default)]
+    workbuddy_edition: Option<crate::settings::WorkBuddyEdition>,
 }
 
 /// 服务端这台机器上有没有装 WorkBuddy / ZCode 桌面应用本体（上游 922faa60
-/// `is_desktop_app_installed`；Linux / Docker 服务端恒为 false）
+/// `is_desktop_app_installed`）
 async fn is_desktop_app_installed(
     Query(query): Query<DesktopAppQuery>,
 ) -> Result<Json<bool>, ApiError> {
-    crate::commands::is_desktop_app_installed_internal(query.app)
+    crate::commands::is_desktop_app_installed_internal(query.app, query.workbuddy_edition)
         .await
         .map(Json)
         .map_err(ApiError::bad_request)
@@ -1565,10 +1580,18 @@ async fn workbuddy_account_live_state(
         .map_err(ApiError::internal)
 }
 
+/// WorkBuddy 接口可选的版本参数：不传就是当前选中的（升级前打开的标签页不带它）。
+#[derive(Debug, Default, Deserialize)]
+struct WorkBuddyEditionQuery {
+    #[serde(default)]
+    edition: Option<crate::settings::WorkBuddyEdition>,
+}
+
 async fn workbuddy_account_import_current(
     State(state): State<WebApiState>,
+    Query(query): Query<WorkBuddyEditionQuery>,
 ) -> Result<Json<crate::commands::WorkBuddyImportResult>, ApiError> {
-    let result = crate::commands::workbuddy_account_import_current_internal()
+    let result = crate::commands::workbuddy_account_import_current_internal(query.edition)
         .await
         .map_err(ApiError::bad_request)?;
     sync_account_cards(&state, "workbuddy_account").await;
@@ -1580,16 +1603,20 @@ async fn workbuddy_account_import_current(
 struct WorkBuddyPrepareLoginRequest {
     #[serde(default)]
     reauth_account_id: Option<String>,
+    #[serde(default)]
+    edition: Option<crate::settings::WorkBuddyEdition>,
 }
 
 async fn workbuddy_account_prepare_new_login(
     State(state): State<WebApiState>,
     Json(payload): Json<WorkBuddyPrepareLoginRequest>,
 ) -> Result<Json<Option<crate::commands::ManagedAuthAccount>>, ApiError> {
-    let captured =
-        crate::commands::workbuddy_account_prepare_new_login_internal(payload.reauth_account_id)
-            .await
-            .map_err(ApiError::bad_request)?;
+    let captured = crate::commands::workbuddy_account_prepare_new_login_internal(
+        payload.reauth_account_id,
+        payload.edition,
+    )
+    .await
+    .map_err(ApiError::bad_request)?;
     if captured.is_some() {
         sync_account_cards(&state, "workbuddy_account").await;
     }
@@ -1597,8 +1624,10 @@ async fn workbuddy_account_prepare_new_login(
 }
 
 /// 在服务端这台机器上打开 WorkBuddy 桌面端。
-async fn workbuddy_account_open_app() -> Result<Json<()>, ApiError> {
-    crate::commands::workbuddy_account_open_app_internal()
+async fn workbuddy_account_open_app(
+    Query(query): Query<WorkBuddyEditionQuery>,
+) -> Result<Json<()>, ApiError> {
+    crate::commands::workbuddy_account_open_app_internal(query.edition)
         .await
         .map(Json)
         .map_err(ApiError::bad_request)
@@ -1630,9 +1659,13 @@ async fn workbuddy_model_owners(
         .map_err(ApiError::internal)
 }
 
-/// 「应用」页 WorkBuddy 行的接入状态（服务端这台机器上有没有 models.json）。
-async fn workbuddy_config_status() -> Json<crate::commands::WorkBuddyConfigStatus> {
-    Json(crate::commands::workbuddy_config_status_internal())
+/// 「应用」页 WorkBuddy 行的接入状态（服务端这台机器上有没有这个版本的数据）。
+async fn workbuddy_config_status(
+    Query(query): Query<WorkBuddyEditionQuery>,
+) -> Json<crate::commands::WorkBuddyConfigStatus> {
+    Json(crate::commands::workbuddy_config_status_internal(
+        query.edition,
+    ))
 }
 
 /// 「应用」页 ZCode 行的接入状态（上游走通用 `get_config_status`：服务端这台机器上有没有
@@ -3528,7 +3561,7 @@ async fn verify_web_access_key(
     }
 }
 
-/// `GET /api/settings` 的响应：设置本身再加后端实际生效的 Qoder 版本。
+/// `GET /api/settings` 的响应：设置本身再加后端实际生效的 Qoder、WorkBuddy 版本。
 ///
 /// Web 专有：没选版本、也没存界面语言时，后端按服务进程的区域回落，浏览器语言后端看不到；
 /// 前端只用这里给的版本，两边就不会一个读国内版、一个读国际版。只读，保存设置时忽略。
@@ -3538,13 +3571,16 @@ struct SettingsResponse {
     #[serde(flatten)]
     settings: crate::settings::AppSettings,
     effective_qoder_edition: crate::settings::QoderEdition,
+    effective_workbuddy_edition: crate::settings::WorkBuddyEdition,
 }
 
 fn settings_response(settings: crate::settings::AppSettings) -> SettingsResponse {
     let effective_qoder_edition = crate::qoder_config::edition_for(&settings);
+    let effective_workbuddy_edition = crate::workbuddy_config::edition_for(&settings);
     SettingsResponse {
         settings,
         effective_qoder_edition,
+        effective_workbuddy_edition,
     }
 }
 
@@ -3555,7 +3591,7 @@ async fn get_settings() -> Json<SettingsResponse> {
 #[cfg(test)]
 mod settings_response_tests {
     use super::settings_response;
-    use crate::settings::{AppSettings, QoderEdition};
+    use crate::settings::{AppSettings, QoderEdition, WorkBuddyEdition};
 
     #[test]
     fn settings_response_reports_effective_qoder_edition() {
@@ -3571,6 +3607,21 @@ mod settings_response_tests {
         let json = serde_json::to_value(settings_response(settings)).unwrap();
         assert_eq!(json["effectiveQoderEdition"], "global");
         assert_eq!(json["qoderEdition"], "global");
+    }
+
+    #[test]
+    fn settings_response_reports_effective_workbuddy_edition() {
+        let mut settings = AppSettings::default();
+        settings.language = Some("en".into());
+        let json = serde_json::to_value(settings_response(settings.clone())).unwrap();
+        assert_eq!(json["effectiveWorkbuddyEdition"], "global");
+        assert!(json.get("workbuddyEdition").is_none());
+
+        // 选过（或启动时固定过）的版本不看语言
+        settings.workbuddy_edition = Some(WorkBuddyEdition::Cn);
+        let json = serde_json::to_value(settings_response(settings)).unwrap();
+        assert_eq!(json["effectiveWorkbuddyEdition"], "cn");
+        assert_eq!(json["workbuddyEdition"], "cn");
     }
 }
 
@@ -4669,20 +4720,24 @@ async fn get_current_provider(
     Ok(Json(current_provider_id))
 }
 
-/// 查配置目录时可选的 Qoder 版本：设置页切了版本还没保存时按页面上的版本查（上游 #10319）。
+/// 查配置目录时可选的 Qoder / WorkBuddy 版本：设置页切了版本还没保存时按页面上的版本查
+/// （上游 #10319、06984b52）。
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ConfigDirQuery {
     #[serde(default)]
     qoder_edition: Option<crate::settings::QoderEdition>,
+    #[serde(default)]
+    workbuddy_edition: Option<crate::settings::WorkBuddyEdition>,
 }
 
 async fn get_config_dir(
     Path(app): Path<String>,
     Query(query): Query<ConfigDirQuery>,
 ) -> Result<Json<String>, ApiError> {
-    let dir = crate::commands::get_config_dir_internal(app, query.qoder_edition)
-        .map_err(|e| ApiError::internal(format!("failed to load config dir: {e}")))?;
+    let dir =
+        crate::commands::get_config_dir_internal(app, query.qoder_edition, query.workbuddy_edition)
+            .map_err(|e| ApiError::internal(format!("failed to load config dir: {e}")))?;
     Ok(Json(dir))
 }
 
@@ -4690,8 +4745,12 @@ async fn get_default_config_dir(
     Path(app): Path<String>,
     Query(query): Query<ConfigDirQuery>,
 ) -> Result<Json<String>, ApiError> {
-    let dir = crate::commands::get_default_config_dir_internal(app, query.qoder_edition)
-        .map_err(|e| ApiError::internal(format!("failed to load default config dir: {e}")))?;
+    let dir = crate::commands::get_default_config_dir_internal(
+        app,
+        query.qoder_edition,
+        query.workbuddy_edition,
+    )
+    .map_err(|e| ApiError::internal(format!("failed to load default config dir: {e}")))?;
     Ok(Json(dir))
 }
 
@@ -6083,6 +6142,14 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
     let access_key = WebAccessKey::from_env()?;
     let db = Arc::new(open_database()?);
     crate::mode::operation::recover_on_startup(db.as_ref());
+    // 没选过 WorkBuddy 版本时先按这台机器的情况固定下来：已经在用国内版的机器不会因为界面是英文
+    // 被换到国际版。放在用量同步、账号同步和写客户端配置之前。
+    if let Some(edition) = crate::workbuddy_config::init_edition_from_installed() {
+        log::info!(
+            "startup pinned WorkBuddy edition: {}",
+            edition.display_name()
+        );
+    }
     // 上次退出或崩溃前没来得及删的 Claude 空值墓碑（切换时给开着的会话写的）接着删
     crate::services::provider::claude_direct::resume_tombstone_sweep();
     match db.init_default_skill_repos() {
@@ -6353,6 +6420,10 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
         .route(
             "/api/claude-desktop/official-installation",
             get(get_official_claude_desktop_installation),
+        )
+        .route(
+            "/api/workbuddy/official-installation",
+            get(get_official_workbuddy_installation),
         )
         .route(
             "/api/agy/admin-gateway-path",

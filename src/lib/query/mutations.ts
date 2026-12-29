@@ -1,5 +1,6 @@
 import { appHas } from "@/config/appSpecs";
 import { qoderEdition } from "@/config/qoder";
+import { workbuddyEdition } from "@/config/workbuddy";
 import { parseProviderEditorConflict } from "@/utils/providerEditorConflict";
 import type { ProviderEditorSave } from "@/lib/api/providers";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -32,6 +33,7 @@ import {
   invalidateClaudeOfficialLoginCaches,
   invalidateGrokCliLoginCaches,
 } from "./subscription";
+import { invalidateWorkBuddyCaches } from "./workbuddy";
 
 export const useAddProviderMutation = (appId: AppId) => {
   const queryClient = useQueryClient();
@@ -564,22 +566,29 @@ export const useSaveSettingsMutation = () => {
       // 保存前的版本要在保存前从缓存里取：没选版本时改界面语言也会换版本
       const previous = queryClient.getQueryData<Settings>(["settings"]);
       await settingsApi.save(settings);
-      // 保存后的版本以后端给的为准（effectiveQoderEdition）：没选版本时后端的回落
-      // 前端猜不准；顺手把新设置放进缓存
+      // 保存后的版本以后端给的为准（effectiveQoderEdition / effectiveWorkbuddyEdition）：
+      // 没选版本时后端的回落前端猜不准；顺手把新设置放进缓存
       const saved = await settingsApi.get();
       queryClient.setQueryData(["settings"], saved);
-      return (
-        qoderEdition(previous, i18n.language) !==
-        qoderEdition(saved, i18n.language)
-      );
+      return {
+        qoderEditionChanged:
+          qoderEdition(previous, i18n.language) !==
+          qoderEdition(saved, i18n.language),
+        workbuddyEditionChanged:
+          workbuddyEdition(previous, i18n.language) !==
+          workbuddyEdition(saved, i18n.language),
+      };
     },
-    onSuccess: async (qoderEditionChanged) => {
+    onSuccess: async ({ qoderEditionChanged, workbuddyEditionChanged }) => {
       await queryClient.invalidateQueries({ queryKey: ["settings"] });
       // 供应商列表的键不带版本：换了版本不重读，就还显示上一个版本的「已添加 / 默认」
       if (qoderEditionChanged) {
         await queryClient.invalidateQueries({
           queryKey: ["providers", "qoder"],
         });
+      }
+      if (workbuddyEditionChanged) {
+        await invalidateWorkBuddyCaches(queryClient);
       }
     },
   });

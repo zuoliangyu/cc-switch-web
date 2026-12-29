@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useQuery } from "@tanstack/react-query";
 import {
   Copy,
   Download,
@@ -22,7 +21,12 @@ import {
 } from "@/components/ui/dialog";
 import { APP_DISPLAY_NAME, AppGlyph } from "@/components/shell/AppGlyph";
 import { settingsApi } from "@/lib/api";
-import { getDesktopAppStatus } from "@/hooks/useAppDisplayOrder";
+import {
+  workbuddyAppName,
+  workbuddyEdition as defaultWorkbuddyEdition,
+  type WorkBuddyEdition,
+} from "@/config/workbuddy";
+import { useWorkbuddyStatus } from "@/hooks/useAppDisplayOrder";
 import { useToolHostPlatform } from "@/hooks/useToolHostPlatform";
 import type { InstallMethod, ToolInstallationReport } from "@/lib/api/settings";
 import { getToolInstallSourceLabel } from "@/components/settings/ToolInstallRow";
@@ -81,6 +85,7 @@ INSTALL_APPS.sort((left, right) =>
 export function InstallCommandsDialog({
   initialTool,
   qoderTool = "qoder",
+  workbuddyEdition,
   manualUpdateRequested = false,
   preferredTerminal = "cmd",
   onClose,
@@ -95,6 +100,8 @@ export function InstallCommandsDialog({
 }: {
   initialTool: InstallApp;
   qoderTool?: "qoder" | "qodercn";
+  /** 当前生效的 WorkBuddy 版本，弹窗里先选中它；在弹窗里换版本只换下载链接，不改设置 */
+  workbuddyEdition?: WorkBuddyEdition;
   manualUpdateRequested?: boolean;
   preferredTerminal?: string | null;
   onClose: () => void;
@@ -109,7 +116,16 @@ export function InstallCommandsDialog({
   isInstallBusy: (app: InstallApp) => boolean;
   isInstallQueued: (app: InstallApp) => boolean;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const activeWorkbuddyEdition =
+    workbuddyEdition ?? defaultWorkbuddyEdition(null, i18n?.language);
+  const [downloadEdition, setDownloadEdition] = useState(
+    activeWorkbuddyEdition,
+  );
+  const displayAppName = (app: InstallApp) =>
+    app === "workbuddy"
+      ? workbuddyAppName(downloadEdition)
+      : installAppName(app);
   const [availability, setAvailability] = useState<Record<string, boolean>>();
   const [tool, setTool] = useState(initialTool);
   const detailsScrollRef = useRef<HTMLDivElement | null>(null);
@@ -149,6 +165,9 @@ export function InstallCommandsDialog({
       detailsScrollRef.current.scrollTop = 0;
     }
   }, [tool]);
+  useEffect(() => {
+    setDownloadEdition(activeWorkbuddyEdition);
+  }, [initialTool, activeWorkbuddyEdition]);
   const [installation, setInstallation] = useState<{
     app: InstallApp;
     method: InstallMethod;
@@ -169,7 +188,7 @@ export function InstallCommandsDialog({
   const visibleTools = INSTALL_APPS.filter(
     (name) =>
       (!isQoderApp(name) || name === qoderTool) &&
-      installAppName(name).toLowerCase().includes(query),
+      displayAppName(name).toLowerCase().includes(query),
   );
   const host = useToolHostPlatform(toolVersionByName);
   const environment = toolVersionByName.get(tool);
@@ -216,12 +235,10 @@ export function InstallCommandsDialog({
     ? environment.env_type === selectedEnvironment ||
       (environment.env_type === "unknown" && !isWsl)
     : !isWsl;
-  const { data: workbuddyStatus } = useQuery({
-    queryKey: ["config-status", "workbuddy"],
-    queryFn: () => getDesktopAppStatus("workbuddy"),
-    staleTime: 30_000,
-    enabled: tool === "workbuddy",
-  });
+  const { data: workbuddyStatus } = useWorkbuddyStatus(
+    downloadEdition,
+    tool === "workbuddy",
+  );
   const installed =
     tool === "workbuddy"
       ? workbuddyStatus?.appFound
@@ -258,7 +275,8 @@ export function InstallCommandsDialog({
     tool === "opencode" && ready && !prereleaseUpdate && !hasOpenCodeV2;
   const officialClient = Boolean(
     environment?.desktop_installation ||
-    (tool === "claude-desktop" && officialClaudeDesktop),
+    (tool === "claude-desktop" && officialClaudeDesktop) ||
+    (tool === "workbuddy" && workbuddyStatus?.official),
   );
   const officialLabel = t("appsPage.installedFromOfficialClient");
   const installedChannels = installed
@@ -322,10 +340,17 @@ export function InstallCommandsDialog({
   const downloadLinks =
     typeof pages === "string"
       ? [{ url: pages, label: t("appsPage.installOfficialSite") }]
-      : [
-          { url: pages.china, label: t("appsPage.installDownloadChina") },
-          { url: pages.global, label: t("appsPage.installDownloadGlobal") },
-        ];
+      : tool === "workbuddy"
+        ? [
+            {
+              url: pages[downloadEdition === "cn" ? "china" : "global"],
+              label: t("appsPage.installOfficialSite"),
+            },
+          ]
+        : [
+            { url: pages.china, label: t("appsPage.installDownloadChina") },
+            { url: pages.global, label: t("appsPage.installDownloadGlobal") },
+          ];
 
   const openInstallPage = (url: string) =>
     void settingsApi
@@ -401,7 +426,7 @@ export function InstallCommandsDialog({
                         badgeClassName={selected ? "bg-accent" : "bg-muted"}
                       />
                       <span className="min-w-0 flex-1 truncate">
-                        {installAppName(name)}
+                        {displayAppName(name)}
                       </span>
                     </button>
                   </li>
@@ -421,7 +446,7 @@ export function InstallCommandsDialog({
             <div className="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
                 <h3 id="install-selected-app" className="text-sm font-semibold">
-                  {installAppName(tool)}
+                  {displayAppName(tool)}
                 </h3>
                 {ready && (
                   // 浏览器可能在另一台电脑上：写明这是服务端的系统
@@ -446,7 +471,9 @@ export function InstallCommandsDialog({
                 ))}
               </div>
             </div>
-            {(canSelectEnvironment || isQoderApp(tool)) && (
+            {(canSelectEnvironment ||
+              isQoderApp(tool) ||
+              tool === "workbuddy") && (
               <div className="mb-3 flex shrink-0 flex-wrap items-center gap-3">
                 {canSelectEnvironment && (
                   <div className="flex flex-wrap gap-2">
@@ -491,6 +518,23 @@ export function InstallCommandsDialog({
                       }
                       setTool(editionTool);
                     }}
+                  />
+                )}
+                {tool === "workbuddy" && (
+                  <SegmentedControl
+                    size="sm"
+                    aria-label={t("workbuddy.edition")}
+                    className="max-w-full"
+                    value={downloadEdition}
+                    onValueChange={setDownloadEdition}
+                    items={(["global", "cn"] as const).map((value) => ({
+                      value,
+                      label: t(
+                        value === "cn"
+                          ? "workbuddy.chinaEdition"
+                          : "workbuddy.globalEdition",
+                      ),
+                    }))}
                   />
                 )}
               </div>

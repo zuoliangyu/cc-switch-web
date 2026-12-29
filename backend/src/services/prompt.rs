@@ -235,6 +235,45 @@ impl PromptService {
             std::fs::read_to_string(&file_path).map_err(|e| AppError::io(&file_path, e))?;
         Ok(Some(content))
     }
+
+    /// 换了客户端版本后把启用的提示词写进新版本的目录（上游 06984b52）。目标文件里有内容、库里
+    /// 又没有同样内容的提示词时，先存成一条未启用的备份；不回填、不改启用的那一条。没有启用的
+    /// 提示词时不动文件。
+    pub fn sync_to_live_preserving_existing(
+        state: &AppState,
+        app: AppType,
+    ) -> Result<(), AppError> {
+        let prompts = state.db.get_prompts(&app)?;
+        let Some(enabled) = prompts.values().find(|prompt| prompt.enabled) else {
+            return Ok(());
+        };
+        let target_path = prompt_file_path(&app)?;
+        if target_path.exists() {
+            let live_content =
+                std::fs::read_to_string(&target_path).map_err(|e| AppError::io(&target_path, e))?;
+            let saved = prompts
+                .values()
+                .any(|prompt| prompt.content.trim() == live_content.trim());
+            if !live_content.trim().is_empty() && !saved {
+                let timestamp = get_unix_timestamp()?;
+                let backup = Prompt {
+                    id: format!("backup-{}", uuid::Uuid::new_v4()),
+                    name: format!(
+                        "原始提示词 {}",
+                        chrono::Local::now().format("%Y-%m-%d %H:%M")
+                    ),
+                    content: live_content,
+                    description: Some("自动备份的原始提示词".to_string()),
+                    enabled: false,
+                    created_at: Some(timestamp),
+                    updated_at: Some(timestamp),
+                };
+                log::info!("切换 {} 版本前备份目标提示词文件", app.as_str());
+                state.db.save_prompt(&app, &backup)?;
+            }
+        }
+        write_text_file(&target_path, &enabled.content)
+    }
 }
 
 static MCODE_PROMPT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -452,6 +491,91 @@ mod tests {
         AppState::new(Arc::new(
             crate::database::Database::memory().expect("database"),
         ))
+    }
+
+    fn select_workbuddy_global() -> (crate::test_support::TestHome, crate::test_support::EnvVars) {
+        let home = crate::test_support::TestHome::new();
+        let env = crate::test_support::EnvVars::new()
+            .remove("WORKBUDDY_CONFIG_DIR")
+            .remove("WORKBUDDY_AI_CONFIG_DIR");
+        crate::settings::update_settings(crate::settings::AppSettings {
+            workbuddy_edition: Some(crate::workbuddy_config::WorkBuddyEdition::Global),
+            ..Default::default()
+        })
+        .unwrap();
+        (home, env)
+    }
+
+    fn workbuddy_prompt(id: &str, content: &str, enabled: bool) -> Prompt {
+        Prompt {
+            id: id.into(),
+            name: id.into(),
+            content: content.into(),
+            description: None,
+            enabled,
+            created_at: Some(1),
+            updated_at: Some(1),
+        }
+    }
+
+    /// 上游 06984b52 的同名用例。
+    #[test]
+    #[serial]
+    fn workbuddy_sync_preserving_existing_backs_up_target_before_overwrite() {
+        let (home, _env) = select_workbuddy_global();
+        let state = memory_state();
+        state
+            .db
+            .save_prompt(
+                &AppType::WorkBuddy,
+                &workbuddy_prompt("enabled", "cn active prompt", true),
+            )
+            .unwrap();
+        let ai_memory = home.path().join(".workbuddy-ai/MEMORY.md");
+
+        // 第二轮目标内容已经在库里：不重复备份
+        for _ in 0..2 {
+            write_text_file(&ai_memory, "handwritten global memory").unwrap();
+            PromptService::sync_to_live_preserving_existing(&state, AppType::WorkBuddy).unwrap();
+            assert_eq!(
+                std::fs::read_to_string(&ai_memory).unwrap(),
+                "cn active prompt"
+            );
+            let saved = state.db.get_prompts(&AppType::WorkBuddy).unwrap();
+            assert_eq!(saved["enabled"].content, "cn active prompt");
+            assert!(saved["enabled"].enabled);
+            let backups: Vec<_> = saved
+                .values()
+                .filter(|prompt| prompt.id.starts_with("backup-"))
+                .collect();
+            assert_eq!(backups.len(), 1);
+            assert!(!backups[0].enabled);
+            assert_eq!(backups[0].content, "handwritten global memory");
+        }
+    }
+
+    /// 上游 06984b52 的同名用例。
+    #[test]
+    #[serial]
+    fn workbuddy_sync_preserving_existing_leaves_target_untouched_when_none_enabled() {
+        let (home, _env) = select_workbuddy_global();
+        let state = memory_state();
+        state
+            .db
+            .save_prompt(
+                &AppType::WorkBuddy,
+                &workbuddy_prompt("disabled", "unused", false),
+            )
+            .unwrap();
+        let ai_memory = home.path().join(".workbuddy-ai/MEMORY.md");
+        write_text_file(&ai_memory, "keep me untouched").unwrap();
+
+        PromptService::sync_to_live_preserving_existing(&state, AppType::WorkBuddy).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&ai_memory).unwrap(),
+            "keep me untouched"
+        );
+        assert_eq!(state.db.get_prompts(&AppType::WorkBuddy).unwrap().len(), 1);
     }
 
     /// 上游 tests/prompt_live_sync.rs（b34753b8）：Oh My Pi 的提示词写进 agent 目录的 AGENTS.md

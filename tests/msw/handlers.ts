@@ -670,6 +670,9 @@ export const handlers = [
   http.post(`${RUNTIME_ENDPOINT}/is_desktop_app_installed`, () =>
     success(false),
   ),
+  http.post(`${RUNTIME_ENDPOINT}/get_official_workbuddy_installation`, () =>
+    success(null),
+  ),
   // 服务端这台机器上没装 Antigravity 桌面端
   http.post(`${RUNTIME_ENDPOINT}/get_agy_desktop_status`, () =>
     success({
@@ -725,6 +728,8 @@ export const handlers = [
   // 服务端这台机器上的 WorkBuddy 没运行、没登录
   http.post(`${RUNTIME_ENDPOINT}/workbuddy_account_live_state`, () =>
     success({
+      edition: "cn",
+      installed: true,
       running: false,
       signedIn: false,
       recognized: false,

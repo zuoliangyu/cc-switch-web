@@ -28,6 +28,9 @@ fn merge_settings_for_save(
     // 客户端地址只经 PUT /api/proxy/client-host 保存（它还要重写客户端）；全量保存带的是前端
     // 缓存里的旧值，透传会把刚保存的地址冲掉。
     incoming.proxy_client_host = existing.proxy_client_host.clone();
+    // 版本由启动时固定或在页面上选，没有「清空」这个操作。没带这一项的是升级前打开的旧标签页，
+    // 透传会清掉它，让 WorkBuddy 按界面语言换到另一版。
+    incoming.workbuddy_edition = incoming.workbuddy_edition.or(existing.workbuddy_edition);
     incoming
 }
 
@@ -66,6 +69,25 @@ fn reproject_qoder_edition(state: &crate::store::AppState) {
     }
 }
 
+/// WorkBuddy 同样只写选中的那个版本（上游 06984b52）。目标目录里没进过库的提示词先存成备份再写。
+fn reproject_workbuddy_edition(state: &crate::store::AppState) {
+    use crate::app_config::AppType;
+    if let Err(err) = crate::mcp::workbuddy::sync_enabled(state) {
+        log::warn!("切换 WorkBuddy 版本后写入 MCP 失败: {err}");
+    }
+    if let Err(err) =
+        crate::services::skill::SkillService::sync_to_app(&state.db, &AppType::WorkBuddy)
+    {
+        log::warn!("切换 WorkBuddy 版本后写入 Skills 失败: {err:#}");
+    }
+    if let Err(err) = crate::services::prompt::PromptService::sync_to_live_preserving_existing(
+        state,
+        AppType::WorkBuddy,
+    ) {
+        log::warn!("切换 WorkBuddy 版本后写入提示词失败: {err}");
+    }
+}
+
 /// 保存设置
 pub fn save_settings_internal(
     state: &crate::store::AppState,
@@ -73,6 +95,17 @@ pub fn save_settings_internal(
 ) -> Result<bool, String> {
     let existing = crate::settings::get_settings();
     let merged = merge_settings_for_save(settings, &existing);
+    let next_workbuddy_edition = crate::workbuddy_config::edition_for(&merged);
+    let workbuddy_target_changed = next_workbuddy_edition
+        != crate::workbuddy_config::edition_for(&existing)
+        || match next_workbuddy_edition {
+            crate::workbuddy_config::WorkBuddyEdition::Cn => {
+                merged.workbuddy_config_dir != existing.workbuddy_config_dir
+            }
+            crate::workbuddy_config::WorkBuddyEdition::Global => {
+                merged.workbuddy_ai_config_dir != existing.workbuddy_ai_config_dir
+            }
+        };
     let prev_qoder_edition = crate::qoder_config::edition_for(&existing);
     let next_qoder_edition = crate::qoder_config::edition_for(&merged);
     let qoder_edition_changed = next_qoder_edition != prev_qoder_edition;
@@ -103,6 +136,9 @@ pub fn save_settings_internal(
     // Qoder 只写选中的那个版本：换了版本或目录就把 MCP、Skills、提示词重新写进目标目录。
     if qoder_edition_changed || qoder_dir_changed {
         reproject_qoder_edition(state);
+    }
+    if workbuddy_target_changed {
+        reproject_workbuddy_edition(state);
     }
     // 关掉「搜索消息正文」就删索引文件：网页在保存后还会单独调一次清理，
     // 这里兜住绕过网页、直接 PUT 设置的情况（重复清理没有副作用）
@@ -425,6 +461,95 @@ mod tests {
             }
             assert_eq!(settings::get_settings().language.as_deref(), Some("en"));
         }
+    }
+
+    /// 升级前打开的标签页保存设置时不带 `workbuddyEdition`：不能清掉启动时固定的版本，否则英文
+    /// 界面的老用户会被换到国际版。
+    #[test]
+    fn save_settings_without_a_workbuddy_edition_keeps_the_stored_one() {
+        use crate::settings::WorkBuddyEdition;
+
+        let existing = AppSettings {
+            language: Some("en".into()),
+            workbuddy_edition: Some(WorkBuddyEdition::Cn),
+            ..AppSettings::default()
+        };
+        let stale_tab = AppSettings {
+            language: Some("en".into()),
+            ..AppSettings::default()
+        };
+        let merged = merge_settings_for_save(stale_tab.clone(), &existing);
+        assert_eq!(merged.workbuddy_edition, Some(WorkBuddyEdition::Cn));
+
+        let chosen = AppSettings {
+            workbuddy_edition: Some(WorkBuddyEdition::Global),
+            ..stale_tab
+        };
+        let merged = merge_settings_for_save(chosen, &existing);
+        assert_eq!(merged.workbuddy_edition, Some(WorkBuddyEdition::Global));
+    }
+
+    /// 换版本后保存一次：MCP 和提示词写进新版本的目录，原来那版的文件不动，新目录里手写的
+    /// 提示词先进库。
+    #[test]
+    #[serial_test::serial]
+    fn saving_another_workbuddy_edition_reprojects_into_its_directory() {
+        use super::save_settings_internal;
+        use crate::app_config::AppType;
+        use crate::services::{mcp::McpService, prompt::PromptService};
+        use crate::settings::{self, WorkBuddyEdition};
+
+        let home = crate::test_support::TestHome::new();
+        let _env = crate::test_support::EnvVars::new()
+            .remove("WORKBUDDY_CONFIG_DIR")
+            .remove("WORKBUDDY_AI_CONFIG_DIR");
+        let mut stored = settings::get_settings();
+        stored.workbuddy_edition = Some(WorkBuddyEdition::Cn);
+        settings::update_settings(stored).unwrap();
+        let state = crate::store::AppState::new(std::sync::Arc::new(
+            crate::database::Database::memory().unwrap(),
+        ));
+        let server = serde_json::from_value(serde_json::json!({
+            "id": "fetch", "name": "Fetch",
+            "server": {"type": "http", "url": "https://mcp.example.com/mcp"},
+            "apps": {"workbuddy": true}
+        }))
+        .unwrap();
+        McpService::upsert_server(&state, server).unwrap();
+        let prompt = serde_json::from_value(serde_json::json!({
+            "id": "p", "name": "Rules", "content": "be concise", "enabled": true
+        }))
+        .unwrap();
+        PromptService::upsert_prompt(&state, AppType::WorkBuddy, "p", prompt).unwrap();
+        let cn_dir = home.path().join(".workbuddy");
+        let ai_dir = home.path().join(".workbuddy-ai");
+        let cn_mcp = std::fs::read_to_string(cn_dir.join("mcp.json")).unwrap();
+        std::fs::create_dir_all(&ai_dir).unwrap();
+        std::fs::write(ai_dir.join("MEMORY.md"), "handwritten").unwrap();
+
+        let mut incoming = settings::get_settings_for_frontend();
+        incoming.workbuddy_edition = Some(WorkBuddyEdition::Global);
+        save_settings_internal(&state, incoming).unwrap();
+
+        let ai_mcp = std::fs::read_to_string(ai_dir.join("mcp.json")).unwrap();
+        assert!(ai_mcp.contains("https://mcp.example.com/mcp"), "{ai_mcp}");
+        assert_eq!(
+            std::fs::read_to_string(ai_dir.join("MEMORY.md")).unwrap(),
+            "be concise"
+        );
+        assert_eq!(
+            std::fs::read_to_string(cn_dir.join("mcp.json")).unwrap(),
+            cn_mcp
+        );
+        assert_eq!(
+            std::fs::read_to_string(cn_dir.join("MEMORY.md")).unwrap(),
+            "be concise"
+        );
+        let prompts = state.db.get_prompts(&AppType::WorkBuddy).unwrap();
+        assert_eq!(prompts.len(), 2);
+        assert!(prompts
+            .values()
+            .any(|prompt| !prompt.enabled && prompt.content == "handwritten"));
     }
 
     #[test]

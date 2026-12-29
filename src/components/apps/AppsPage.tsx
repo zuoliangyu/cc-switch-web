@@ -63,10 +63,16 @@ import {
   isToolPresent,
   resolveCliInstalledStatus,
   useAppDisplayOrder,
+  useWorkbuddyStatus,
 } from "@/hooks/useAppDisplayOrder";
 import { useSettings } from "@/hooks/useSettings";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { qoderEdition, qoderToolId, type QoderEdition } from "@/config/qoder";
+import {
+  workbuddyAppName,
+  workbuddyEdition,
+  type WorkBuddyEdition,
+} from "@/config/workbuddy";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { isUpdateAvailable } from "@/lib/version";
 import { cn } from "@/lib/utils";
@@ -275,6 +281,42 @@ export function AppsPage({ onOpenAppConfig }: AppsPageProps = {}) {
       )}
     </div>
   );
+  // WorkBuddy 国际版（WorkBuddy AI）/ 国内版同样只显示设置里选的那个版本
+  const wbEdition = workbuddyEdition(settings, i18n.language);
+  const [savingWorkBuddyEdition, setSavingWorkBuddyEdition] = useState(false);
+  const changeWorkBuddyEdition = async (next: WorkBuddyEdition) => {
+    if (!settings || savingWorkBuddyEdition || next === wbEdition) return;
+    const previous = settings.workbuddyEdition;
+    setSavingWorkBuddyEdition(true);
+    updateSettings({ workbuddyEdition: next });
+    try {
+      await autoSaveSettings({ workbuddyEdition: next });
+    } catch {
+      updateSettings({ workbuddyEdition: previous });
+    } finally {
+      setSavingWorkBuddyEdition(false);
+    }
+  };
+  const workbuddyEditionSubRow = (
+    <div className="ms-9 mt-2">
+      <SegmentedControl
+        size="sm"
+        aria-label={t("workbuddy.edition")}
+        className="w-[260px] max-w-full [&>button]:flex-1"
+        value={wbEdition}
+        onValueChange={(next) => void changeWorkBuddyEdition(next)}
+        items={(["global", "cn"] as const).map((value) => ({
+          value,
+          label: t(
+            value === "cn"
+              ? "workbuddy.chinaEdition"
+              : "workbuddy.globalEdition",
+          ),
+          disabled: !settings || savingWorkBuddyEdition,
+        }))}
+      />
+    </div>
+  );
   const tableRef = useRef<HTMLDivElement>(null);
   const {
     data: desktopStatus,
@@ -290,11 +332,12 @@ export function AppsPage({ onOpenAppConfig }: AppsPageProps = {}) {
     queryFn: () => settingsApi.getOfficialClaudeDesktopInstallation(),
     staleTime: 30_000,
   });
-  const { data: workbuddyStatus, refetch: refreshWorkBuddy } = useQuery({
-    queryKey: ["config-status", "workbuddy"],
-    queryFn: () => getDesktopAppStatus("workbuddy"),
-    staleTime: 30_000,
-  });
+  const workbuddyStatusEnabled = Boolean(settings) && !savingWorkBuddyEdition;
+  const { data: workbuddyStatus, refetch: refreshWorkBuddy } =
+    useWorkbuddyStatus(wbEdition, workbuddyStatusEnabled);
+  const activeWorkbuddyStatus = workbuddyStatusEnabled
+    ? workbuddyStatus
+    : undefined;
   const { data: zcodeStatus, isPending: isZcodeStatusPending } = useQuery({
     queryKey: ["config-status", "zcode"],
     queryFn: () => getDesktopAppStatus("zcode"),
@@ -371,7 +414,7 @@ export function AppsPage({ onOpenAppConfig }: AppsPageProps = {}) {
 
   // 与侧栏、应用配置共用探测结果及冷启动缓存，避免查询尚未完成时顺序不同。
   const { orderedApps, installedApps, notInstalledApps, hasInstalledGrouping } =
-    useAppDisplayOrder(settings, i18n.language);
+    useAppDisplayOrder(settings, i18n.language, { workbuddyStatusEnabled });
   // 拖动仍更新完整的基准顺序，分组只影响展示。
   const appOrder = orderAppIds(settings?.appOrder);
   const toRow = (app: AppId): Row =>
@@ -630,20 +673,28 @@ export function AppsPage({ onOpenAppConfig }: AppsPageProps = {}) {
       <AppRow
         key="workbuddy"
         app="workbuddy"
-        name={<span className="truncate">{APP_DISPLAY_NAME.workbuddy}</span>}
+        name={<span className="truncate">{workbuddyAppName(wbEdition)}</span>}
         version={
-          <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-            {workbuddyStatus?.connected
-              ? t("appsPage.desktopConnected")
-              : notConnectedLabel(section)}
-            <HelpTip title={APP_DISPLAY_NAME.workbuddy} align="end">
-              {t("appsPage.workbuddyHelp")}
-            </HelpTip>
-          </span>
+          activeWorkbuddyStatus?.official ? (
+            <span className="font-mono text-sm font-medium tabular-nums text-foreground">
+              {activeWorkbuddyStatus.official.version ??
+                t("appsPage.detectedInstalled")}
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+              {activeWorkbuddyStatus?.connected
+                ? t("appsPage.desktopConnected")
+                : notConnectedLabel(section)}
+              <HelpTip title={workbuddyAppName(wbEdition)} align="end">
+                {t("appsPage.workbuddyHelp")}
+              </HelpTip>
+            </span>
+          )
         }
         visibility={visibilitySwitch("workbuddy")}
+        subRow={workbuddyEditionSubRow}
         action={
-          workbuddyStatus?.appFound === false &&
+          activeWorkbuddyStatus?.appFound === false &&
           desktopInstallButton("workbuddy")
         }
       />
@@ -992,6 +1043,7 @@ export function AppsPage({ onOpenAppConfig }: AppsPageProps = {}) {
         <InstallCommandsDialog
           initialTool={installCommandsFor.tool}
           qoderTool={qoderTool}
+          workbuddyEdition={wbEdition}
           manualUpdateRequested={installCommandsFor.manualUpdate}
           preferredTerminal={
             settings ? settings.preferredTerminal?.trim() || "cmd" : null

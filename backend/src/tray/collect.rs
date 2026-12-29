@@ -416,7 +416,10 @@ pub(crate) fn added_provider_ids(
         }
         AppType::ZCode => crate::zcode_config::get_providers()
             .map(|providers| providers.keys().cloned().collect()),
-        // 原生配置应用（MiniMax Code、Kimi、DeepSeek Harness、Copilot、WorkBuddy、CodeBuddy、
+        // 两个版本共用卡片，按当前版本的 models.json 现算（上游 06984b52）；官方登录卡在下面排除
+        AppType::WorkBuddy => crate::workbuddy_config::get_providers()
+            .map(|providers| providers.keys().cloned().collect()),
+        // 原生配置应用（MiniMax Code、Kimi、DeepSeek Harness、Copilot、CodeBuddy、
         // Qoder）：同 Web 界面，看写入时一起提交的 `liveConfigManaged` 标记，不读客户端文件。
         _ => Ok(rows
             .values()

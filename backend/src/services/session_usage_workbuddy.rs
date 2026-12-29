@@ -38,7 +38,12 @@ pub(crate) fn sync_workbuddy_usage(
     db: &Database,
     cursors: &crate::services::session_usage::SyncCursors,
 ) -> Result<SessionSyncResult, AppError> {
-    sync_projects_with_cursors(db, &workbuddy::projects_dir(), cursors)
+    // 两个版本的日志都算；游标按完整路径存，国内版原来的游标照旧有效，不会重读
+    let mut result = SessionSyncResult::default();
+    for projects in workbuddy::session_roots() {
+        result.merge(sync_projects_with_cursors(db, &projects, cursors)?);
+    }
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -216,6 +221,7 @@ fn sync_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use std::io::Write;
     use std::path::PathBuf;
 
@@ -402,6 +408,46 @@ mod tests {
                 ("workbuddy:s1:c2".into(), "s1".into(), 100, 900),
             ]
         );
+    }
+
+    /// 选的是哪个版本都把两版的日志算进来，换版本后再同步也不会重复计。
+    #[test]
+    #[serial_test::serial]
+    fn workbuddy_usage_counts_both_editions_once_across_edition_switches() {
+        use crate::workbuddy_config::WorkBuddyEdition;
+
+        let home = crate::test_support::TestHome::new();
+        let _env = crate::test_support::EnvVars::new()
+            .remove("WORKBUDDY_CONFIG_DIR")
+            .remove("WORKBUDDY_AI_CONFIG_DIR");
+        for (dir, session) in [(".workbuddy", "cn"), (".workbuddy-ai", "ai")] {
+            let project = home.path().join(dir).join("projects/p");
+            fs::create_dir_all(&project).unwrap();
+            let line = json!({
+                "id": "a1", "timestamp": 1792764364000_i64, "type": "message",
+                "role": "assistant", "status": "completed", "sessionId": session,
+                "providerData": {"model": "glm-test", "rawUsage": {
+                    "prompt_tokens": 100, "completion_tokens": 10
+                }}
+            });
+            fs::write(
+                project.join(format!("{session}.jsonl")),
+                format!("{line}\n"),
+            )
+            .unwrap();
+        }
+        let db = Database::memory().unwrap();
+        for (edition, imported) in [(WorkBuddyEdition::Cn, 2), (WorkBuddyEdition::Global, 0)] {
+            crate::settings::update_settings(crate::settings::AppSettings {
+                workbuddy_edition: Some(edition),
+                ..Default::default()
+            })
+            .unwrap();
+            let cursors = crate::services::session_usage::load_sync_cursors(&db).unwrap();
+            let result = sync_workbuddy_usage(&db, &cursors).unwrap();
+            assert_eq!(result.imported, imported, "{edition:?}");
+        }
+        assert_eq!(rows(&db).len(), 2);
     }
 
     #[test]

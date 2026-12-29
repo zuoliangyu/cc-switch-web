@@ -2854,21 +2854,20 @@ pub struct OfficialDesktopInstallation {
     version: Option<String>,
 }
 
-/// Claude 桌面版。只认 macOS 上签名属于 Anthropic 的那份，其余平台返回 `None`。
-pub async fn get_official_claude_desktop_installation() -> Option<OfficialDesktopInstallation> {
+/// 只认 macOS 上签名属于这个开发者团队的那份，其余平台返回 `None`。
+async fn official_desktop_installation(
+    name: &'static str,
+    identifier: &'static str,
+    team: &'static str,
+) -> Option<OfficialDesktopInstallation> {
     #[cfg(target_os = "macos")]
     {
-        tokio::task::spawn_blocking(|| {
-            const APP: &str = "Claude.app";
-            let path = std::iter::once(PathBuf::from("/Applications").join(APP))
-                .chain(dirs::home_dir().map(|home| home.join("Applications").join(APP)))
+        tokio::task::spawn_blocking(move || {
+            let path = std::iter::once(PathBuf::from("/Applications").join(name))
+                .chain(dirs::home_dir().map(|home| home.join("Applications").join(name)))
                 .filter(|path| path.is_dir())
                 .find(|path| {
-                    crate::config::macos_has_developer_signature(
-                        path,
-                        "com.anthropic.claudefordesktop",
-                        "Q6L2SF6YDW",
-                    )
+                    crate::config::macos_has_developer_signature(path, identifier, team)
                 })?;
             let version = crate::desktop_app::info_plist_string(
                 &path.join("Contents/Info.plist"),
@@ -2882,8 +2881,29 @@ pub async fn get_official_claude_desktop_installation() -> Option<OfficialDeskto
     }
     #[cfg(not(target_os = "macos"))]
     {
+        let _ = (name, identifier, team);
         None
     }
+}
+
+/// Claude 桌面版（签名属于 Anthropic）。
+pub async fn get_official_claude_desktop_installation() -> Option<OfficialDesktopInstallation> {
+    official_desktop_installation("Claude.app", "com.anthropic.claudefordesktop", "Q6L2SF6YDW")
+        .await
+}
+
+/// 这个版本的 WorkBuddy 桌面端（签名属于腾讯）。
+pub async fn get_official_workbuddy_installation(
+    edition: crate::workbuddy_config::WorkBuddyEdition,
+) -> Option<OfficialDesktopInstallation> {
+    for name in edition.mac_app_bundle_names() {
+        if let Some(installation) =
+            official_desktop_installation(name, edition.mac_bundle_id(), "FN2V63AD2J").await
+        {
+            return Some(installation);
+        }
+    }
+    None
 }
 
 #[cfg(target_os = "windows")]

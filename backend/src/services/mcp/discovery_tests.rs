@@ -64,9 +64,12 @@ impl Fixture {
         let env = env
             .set("QODER_CONFIG_DIR", home.path().join(".qoder"))
             .set("COPILOT_HOME", home.path().join(".copilot"))
-            .set("WORKBUDDY_CONFIG_DIR", home.path().join(".workbuddy"));
+            .set("WORKBUDDY_CONFIG_DIR", home.path().join(".workbuddy"))
+            .remove("WORKBUDDY_AI_CONFIG_DIR");
         crate::settings::update_settings(crate::settings::AppSettings {
             qoder_edition: Some(crate::qoder_config::QoderEdition::Global),
+            // 没选版本时 WorkBuddy 跟界面语言走，英文环境的 CI 会去读 `.workbuddy-ai`（上游 f6e583cc）
+            workbuddy_edition: Some(crate::workbuddy_config::WorkBuddyEdition::Cn),
             ..Default::default()
         })
         .unwrap();

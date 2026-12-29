@@ -11,6 +11,7 @@ import { CLAUDE_DESKTOP_STATUS_QUERY_KEY } from "@/lib/query/queries";
 import { orderAppIds } from "@/config/appConfig";
 import { APP_IDS } from "@/config/appSpecs";
 import { qoderEdition, qoderToolId } from "@/config/qoder";
+import { workbuddyEdition, type WorkBuddyEdition } from "@/config/workbuddy";
 import { writeLocalCache } from "@/lib/localCache";
 import type { Settings } from "@/types";
 import {
@@ -27,19 +28,43 @@ import {
  * 装了没打开过时还没有配置文件，装在别处（或 Linux、Docker 里）时查不到应用本体。
  * 查的都是运行 CC Switch 的那台机器，不是浏览器所在的机器。
  */
-export async function getDesktopAppStatus(app: "workbuddy" | "zcode") {
-  const [config, appFound] = await Promise.all([
+export async function getDesktopAppStatus(
+  app: "workbuddy" | "zcode",
+  edition?: WorkBuddyEdition,
+) {
+  const [config, detected, official] = await Promise.all([
     app === "workbuddy"
-      ? providersApi.getWorkBuddyConfigStatus()
+      ? providersApi.getWorkBuddyConfigStatus(edition)
       : providersApi.getZCodeConfigStatus(),
-    settingsApi.isDesktopAppInstalled(app),
+    edition
+      ? settingsApi.isDesktopAppInstalled(app, edition)
+      : settingsApi.isDesktopAppInstalled(app),
+    // 官方签名的本体另查一遍（带版本号）；查不出来不影响「装没装」
+    edition
+      ? settingsApi.getOfficialWorkbuddyInstallation(edition).catch(() => null)
+      : null,
   ]);
+  const appFound = detected || Boolean(official);
   return {
     connected: config.exists,
     installed: config.exists || appFound,
     // 安装命令弹窗的「已安装」只看应用本体，不看配置文件
     appFound,
+    official,
   };
+}
+
+/** 某一版 WorkBuddy 的安装与接入状态；键带版本，切换后不会先显示另一版的结果 */
+export function useWorkbuddyStatus(
+  edition: WorkBuddyEdition,
+  enabled: boolean,
+) {
+  return useQuery({
+    queryKey: ["config-status", "workbuddy", edition],
+    queryFn: () => getDesktopAppStatus("workbuddy", edition),
+    staleTime: 30_000,
+    enabled,
+  });
 }
 
 const INSTALLED_APPS_CACHE_KEY = "installed-apps";
@@ -233,8 +258,17 @@ export interface AppDisplayOrderResult {
  * 已安装应用排在前面、未安装应用排在后面，各自内部保持 `appOrder` 的相对次序。
  */
 export function useAppDisplayOrder(
-  settings?: Pick<Settings, "appOrder" | "qoderEdition" | "language"> | null,
+  settings?: Pick<
+    Settings,
+    | "appOrder"
+    | "qoderEdition"
+    | "workbuddyEdition"
+    | "effectiveWorkbuddyEdition"
+    | "language"
+  > | null,
   language?: string,
+  /** 「应用」页正在保存 WorkBuddy 版本时先不查：后端还按旧版本作答 */
+  options?: { workbuddyStatusEnabled?: boolean },
 ): AppDisplayOrderResult {
   const { installReports, overviews, toolVersionsCache } =
     useToolInstallState();
@@ -249,12 +283,10 @@ export function useAppDisplayOrder(
     staleTime: 30_000,
   });
 
+  const wbEdition = workbuddyEdition(settings, language);
+  const workbuddyStatusEnabled = options?.workbuddyStatusEnabled ?? true;
   const { data: workbuddyStatus, isPending: isWorkbuddyStatusPending } =
-    useQuery({
-      queryKey: ["config-status", "workbuddy"],
-      queryFn: () => getDesktopAppStatus("workbuddy"),
-      staleTime: 30_000,
-    });
+    useWorkbuddyStatus(wbEdition, workbuddyStatusEnabled);
 
   const { data: zcodeStatus, isPending: isZcodeStatusPending } = useQuery({
     queryKey: ["config-status", "zcode"],
@@ -303,8 +335,9 @@ export function useAppDisplayOrder(
       : isDesktopStatusPending || isOfficialClaudePending
         ? null
         : Boolean(desktopStatus?.installed);
-  const workbuddyInstalled =
-    workbuddyStatus !== undefined
+  const workbuddyInstalled = !workbuddyStatusEnabled
+    ? null
+    : workbuddyStatus !== undefined
       ? Boolean(workbuddyStatus.installed)
       : isWorkbuddyStatusPending
         ? null

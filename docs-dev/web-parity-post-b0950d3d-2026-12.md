@@ -1,6 +1,6 @@
 # Web 跟进 cc-switch v4.0.51–v4.0.64 差异清单
 
-> 状态：进行中（2026-12-27 建立台账；443 项：已迁移 219、待迁移 131、已有 6、不适用 87。建账时：待迁移 350、已有 6、不适用 87）。
+> 状态：进行中（2026-12-27 建立台账；443 项：已迁移 222、待迁移 128、已有 6、不适用 87。建账时：待迁移 350、已有 6、不适用 87）。
 > 上游：`upstream` = `git@github.com:farion1231/cc-switch.git`，只读（push URL 为 `DISABLED_READ_ONLY`）。
 > 起点：`b0950d3d`（上一轮冻结目标）；目标：`a26b7be87`（v4.0.64 发行说明，2026-12-27）。
 > 范围：443 个提交（无合并提交），1134 个文件变化（+156993/−29586）。Web 起点为 `e7634ccc2`（3.7.0）。
@@ -67,7 +67,7 @@
 | U | 官方账号独立成卡 | 5 | `e34b91cfc` `1375752bf` `a04a8e2a9` `dbc626dd2` `bada57295` | 4 | 已合入：5 项全部已迁移 |
 | A3 | Codex 的 Gemini Native 上游、压缩改道、中途改强度 | 14 | `2f4b9abbe` `1822a96fe` `19359f4c8` `199f85afe` `a91ff07b9` `6da6f679f` `7d5eaa6df` `b87db925a` `599ba7fbc` `a70e03dc9` `5b22d96b9` `88aab0f61` `faaabf99e` `866a655f7` | 3 | 已合入：14 项全部已迁移（记录用量强度的部分留给 B2，见第 6 节） |
 | G2 | 应用页安装渠道 | 9 | `3db0531db` `4da6f08a5` `397b719c0` `2e51075bd` `94ce2d697` `90266a60a` `901a45bc8` `5f62d5ee4` `b19e77be5` | 4 | 已合入：9 项全部已迁移（WorkBuddy 按版本检测留给 W） |
-| W | WorkBuddy 国际版 | 4 | `06984b527` `6b857c090` `8e137c6bc` `f6e583cc9` | 5 | 待执行（`8e137c6bc` 已随第一波提前迁入） |
+| W | WorkBuddy 国际版 | 4 | `06984b527` `6b857c090` `8e137c6bc` `f6e583cc9` | 5 | 已合入：4 项全部已迁移（`8e137c6bc` 随第一波提前迁入） |
 | B1 | 价格与计费档位 | 19 | `997108791` `fe60b3a3e` `a27869569` `2a95eae4e` `5c494729b` `2926565cf` `70b2b0b65` `8ffd326c0` `cef2d73a7` `60eb38811` `0b7e5cba5` `310b1c6ce` `db7e77036` `8a859cdef` `c38262344` `19b4ae51f` `212616944` `11ea746c7` `f49d5a221` | 4（原第 5 波，提前） | 已合入：19 项全部已迁移 |
 | C3 | Codex / Grok / Claude 配置写入（前半） | 17 | `ff0d1c434` `f503a6e3d` `688d208d8` `0f72ad485` `5f077d8f8` `3a6a0ab6d` `4b5fb3e15` `c73c633b1` `18d908925` `80ea5b1ee` `33b4f35d3` `8a7606421` `e313900de` `eaecd437f` `1c79a9ec8` `05d978b50` `bc3d5340e` | 5 | 已合入：17 项全部已迁移 |
 | B2 | 推理强度列与各应用用量导入 | 19 | `ae62da59a` `71f5c3565` `4439254ff` `eb3a2ffdd` `5c9b5ca1c` `11321e515` `1bedc2bb1` `4ca942101` `ae7cc91ee` `0629b22c8` `8ef5da9a4` `359f35d59` `029a67b85` `22b5befb9` `0301a64b8` `0b0626ee5` `a21d44c23` `e2c0c3c52` `b9c1f1279` | 5（原第 6 波，提前） | 已合入：19 项全部已迁移（`ae7cc91ee` 的 Step Code 部分留给 J） |
@@ -152,10 +152,10 @@
 | `bba407d69` | v4.0.52 | fix(proxy): recognise Bedrock's "invalid encrypted reasoning" rejection | A | 不透明状态整流器认出 Bedrock（经 LiteLLM）的 `invalid encrypted reasoning` 报错，去掉别家的推理条目后重试一次。Web `proxy/opaque_state_rectifier.rs` 同源且没有这句，可直接套用。规模小 | 已迁移 |
 | `688d208d8` | v4.0.52 | fix(codex): drop a catalog row's image-input flag when its model changes | C | Codex 模型行换了模型 ID 时清掉旧模型的 `inputModalities`，免得新模型被标成不支持图片。只改 `CodexFormFields.tsx`；Web 会保留旧值（没有看到换模型时清除的代码）。上游用例文件 `CodexFormFields.catalogReorder.test.tsx` Web 没有，用例要另放。规模小 | 已迁移 |
 | `aa7a42f5a` | v4.0.52 | fix(agy): stop deleting an aggregated card from deadlocking on its own lock | — | 上游删除 agy 卡时先拿切换锁，再调用会拿同一把锁的 `set_stack_member` 而死锁。Web `ProviderService::delete` 走 agy 时不拿这把锁，也不调用 `set_stack_member`（全仓只有用例和模式接口调用），没有这个死锁。相关差异：Web 删除后不把该卡移出聚合名单 | 不适用 |
-| `6b857c090` | v4.0.52 | fix(workbuddy): switch accounts in the auth dir WorkBuddy 5.13 moved to | H | WorkBuddy 5.13 把登录文件迁到 `~/.workbuddy/auth`，切号要写新目录；旧版仍用原目录，每次调用时判断。Web `services/workbuddy_account/mod.rs` 只认 `CodeBuddyExtension/Data/Public/auth`，在新版上切号会显示成功但不生效。`06984b527` 随后把路径按版本重写，建议一起按终态迁。规模小到中 | 待迁移 |
+| `6b857c090` | v4.0.52 | fix(workbuddy): switch accounts in the auth dir WorkBuddy 5.13 moved to | H | WorkBuddy 5.13 把登录文件迁到 `~/.workbuddy/auth`，切号要写新目录；旧版仍用原目录，每次调用时判断。Web `services/workbuddy_account/mod.rs` 只认 `CodeBuddyExtension/Data/Public/auth`，在新版上切号会显示成功但不生效。`06984b527` 随后把路径按版本重写，建议一起按终态迁。规模小到中 | 已迁移 |
 | `997108791` | v4.0.52 | fix(usage): price Claude logs against dotted models.dev pricing rows | B | 价格表里带点的 `claude-*` 行也能匹配日志里的短横线写法（只在其他匹配都失败后用），并补 Claude Mythos 5.2 价格。改 `services/usage_stats.rs`、`database/schema.rs` 的价格种子与用例；Web 无 5.2 行也无反向别名。只加种子数据，不改 schema 版本。规模小到中 | 已迁移 |
 | `58c12c046` | v4.0.52 | docs(i18n): word the cross-provider sub-agent warning as a condition | — | 只改 de / ko / tr / ru 文案和日语手册；zh / en / ja 界面文案在 `1983b46fa` 里 | 不适用 |
-| `06984b527` | v4.0.52 | feat(workbuddy): support WorkBuddy AI alongside the China edition and fix Windows detection (#10154) | C | WorkBuddy 分国际版（WorkBuddy AI，`~/.workbuddy-ai`）与国内版，账号、额度、模型、MCP、Skills、MEMORY.md 跟随所选版本，会话与用量两边都读；另修 Windows 非默认目录探测。Web 只支持国内版；做法可参照已迁的 Qoder 版本选择。设置加 `workbuddyEdition`、`workbuddyAiConfigDir`，不改数据库；原生托盘的卡片列表也要按版本。上游 62 个文件 +5460，规模大，风险高 | 待迁移 |
+| `06984b527` | v4.0.52 | feat(workbuddy): support WorkBuddy AI alongside the China edition and fix Windows detection (#10154) | C | WorkBuddy 分国际版（WorkBuddy AI，`~/.workbuddy-ai`）与国内版，账号、额度、模型、MCP、Skills、MEMORY.md 跟随所选版本，会话与用量两边都读；另修 Windows 非默认目录探测。Web 只支持国内版；做法可参照已迁的 Qoder 版本选择。设置加 `workbuddyEdition`、`workbuddyAiConfigDir`，不改数据库；原生托盘的卡片列表也要按版本。上游 62 个文件 +5460，规模大，风险高 | 已迁移 |
 | `92597fa66` | v4.0.52 | fix(usage): align app filter chips with useAppDisplayOrder (#10439) | B | 用量页的应用筛选按 `useAppDisplayOrder` 排（已装在前）。Web `UsageDashboard.tsx:576` 已按 `appOrder` 排，只差已装优先；依赖 `d99f7413f`。规模小 | 已迁移 |
 | `5419039d4` | v4.0.52 | fix(a11y): name the Base64 inputs in the deeplink generator (#10443) | — | 只改仓库根目录的链接生成器 `deplink.html`；Web 没有这个页面 | 不适用 |
 | `be22dca0b` | v4.0.52 | fix(claude): show the Max 20x plan as Ultra and Max 5x as Max (#10435) | H | Claude 套餐改名：Max 20x 显示为 Ultra，Max 5x 显示为 Max。Web `src/lib/claudePlan.ts` 与三语 `max5x` / `max20x` 仍是旧名，可直接套用并改用例。规模小 | 待迁移 |
@@ -177,7 +177,7 @@
 | `5a402b226` | v4.0.53 | chore(presets): move five sponsors to their new domains | C | APINebula、PackyCode、9527CODE、AICodeMirror、RunAPI 换新域名，旧地址留作备用。改 10 个预设文件（含 `workbuddyChatPresets.ts`）与相关用例；README 赞助行、邀请链接不迁，`websiteUrl` 只写官网。与 `dd5fbbd9d` 一起按终态做，已有卡片不动。规模小到中 | 待迁移 |
 | `dfb84fd59` | v4.0.53 | fix(codex): keep system-managed node_repl and computer-use out of MCP sync (#10261) | E | Codex 自己管理的 `node_repl`、`computer-use` 不再被导入成用户 MCP，写配置时也不删。改 `codex_config.rs`、`live/project/codex.rs`、`mcp/codex.rs`；Web 后端没有这两个名字的处理。规模中 | 已迁移 |
 | `75272b3ff` | v4.0.53 | feat(mcp): surface unmanaged local servers before import (#8567) | E | MCP 页提示各应用里还没纳入管理的 MCP，可勾选导入或忽略。后端 `services/mcp.rs` 加只返回名字的扫描、导入接口加可选 id 清单，`mcp/*.rs` 各加读取；前端新增 `McpDiscoveryImportDialog.tsx`，改 `UnifiedMcpPanel.tsx`、`useMcp.ts`。Web 目前只有整批导入；要加 HTTP 路由、运行时客户端与 MSW，上游集成用例要改写。规模大 | 已迁移 |
-| `f6e583cc9` | v4.0.53 | test(mcp): pin the WorkBuddy edition in the discovery fixture | R | `75272b3ff` 的发现用例里固定 WorkBuddy 版本，不受界面语言影响。Web 没有 `tests/integration`，随 `75272b3ff` 改写用例时，若 `06984b527` 已迁就带上这一行设置。规模小 | 待迁移 |
+| `f6e583cc9` | v4.0.53 | test(mcp): pin the WorkBuddy edition in the discovery fixture | R | `75272b3ff` 的发现用例里固定 WorkBuddy 版本，不受界面语言影响。Web 没有 `tests/integration`，随 `75272b3ff` 改写用例时，若 `06984b527` 已迁就带上这一行设置。规模小 | 已迁移 |
 | `fe60b3a3e` | v4.0.53 | fix(usage): price GPT-6.3 Astra, Codex Fast and long-context requests (#10490) | B | 补 GPT-6.3 Astra 价格；Codex Fast 按 2 倍、超过 272K 输入按长上下文价计费，已存的 Codex 会话行在下次同步时重算一次。新增 `proxy/usage/codex_pricing.rs`、`session_usage_codex/reprice.rs`，改 `handlers.rs`、`response_processor.rs`、`usage_stats.rs`、`session_usage_codex.rs`。只用已有的 `parser_state` 列，不改 schema，但会改动历史费用；后段 `c38262344`、`f49d5a221` 继续改。规模大 | 已迁移 |
 | `8e137c6bc` | v4.0.53 | fix(quota): pass live now to WorkBuddy and CodeBuddy credit expiry views (#10499) | H | WorkBuddy / CodeBuddy 积分到期信息随时间刷新，过期的及时消失。Web `WorkBuddyQuotaFooter.tsx`、`CodebuddyAccountQuotaFooter.tsx` 没用 `useNow`，`workbuddyQuota.ts` 默认取调用时的时间；另改 `QuotaLines.tsx`、`quotaRules.ts`、`AccountQuota.tsx`。与 `83b947a24` 同改额度组件，接在其后。规模中 | 已迁移 |
 | `a27869569` | v4.0.53 | fix(pricing): sort model names case-insensitively (#10479) | B | 价格表按显示名排序时忽略大小写。Web `backend/src/commands/usage.rs:185` 仍是 `ORDER BY display_name`，可直接套用并带用例。规模小 | 已迁移 |
@@ -793,3 +793,24 @@
   - 系统时间曾被调快时，OpenCode 和 ZCode 能恢复同步。
 - 验证（Windows）：前端 380 个文件 4579 项通过；Rust 5484 项通过、13 项忽略；类型检查、rustfmt、prettier 通过。去掉 Codex 强度补录、Antigravity 分叉识别、Grok 分叉与导入截止、MiniMax 顾问去重后，共 12 条用例如期失败。
 - 未做：上游 `ProviderStatsTable` 的「removes cross-app rows after repeated switches」用例没迁；没有用各应用的真实会话数据和真实旧数据库试过；没有在浏览器里看界面。
+
+### 2026-12-29 第五波 W（WorkBuddy 国际版，3 项；`8e137c6bc` 早已迁入）
+
+- 设置新增 `workbuddyEdition`、`workbuddyAiConfigDir`，Schema 不升版本。新增接口 `GET /api/workbuddy/official-installation`；WorkBuddy 相关接口可带版本参数，不带就是当前选中的。
+- 启动时会给没选过版本的机器固定一次版本：
+  - 账号表里有国内版账号，或 `~/.workbuddy` 里有东西，就固定为国内版（上游两版都装时按界面语言选，英文老用户会被切走）。
+  - 以前把数据目录指到 `.workbuddy-ai` 的归国际版，设置值移到 `workbuddyAiConfigDir`，读写的还是同一个目录。
+- 与上游不同：
+  - 保存设置时没带版本（升级前打开的标签页）就沿用已存的版本，所以选过之后不能再恢复成「按语言」。
+  - 全量同步只刷新当前版本 `models.json` 里已有的卡，不会把另一版的卡和 Key 写过来。
+  - 另一版的账号卡留在列表里并注明属于哪一版，不隐藏，也不当成账号已删除。
+- 需留意（与上游一致）：两版共用供应商卡，删除一张卡会同时清掉两版 `models.json` 里的条目和 Key。
+- 发布说明要写：
+  - 可以选 WorkBuddy 国内版或国际版（WorkBuddy AI），国际版有自己的数据目录设置；已在用的升级后仍是国内版。
+  - 换版本后，MCP、Skills 和提示词写进新版本的目录，原版本的文件保留；目标目录里手写的提示词先存进库再写。
+  - 授权中心、额度和切号按版本区分，会话和用量两版都会扫描；安装弹窗只给所选版本的官网链接。
+  - WorkBuddy 5.13 起登录文件换了位置，切换账号能正确生效。
+- 需要真机验证：真实 WorkBuddy 两个版本的登录与切号；macOS 的应用识别与签名核对；Linux 的安装位置（按惯例推断）。
+- 验证（Windows）：前端 381 个文件 4611 项通过；Rust 5525 项通过、0 失败、13 忽略；类型检查、rustfmt、prettier 通过。撤掉老用户固定版本、保存时沿用版本、全量同步只看当前版本、「另一版的卡」判断后，共 6 条用例如期失败。
+- 合并时顺手修了一条时过时不过的用例（`home_search_paths_use_native_separators`）：它前后几次读主目录，并行的用例换掉主目录时会对不上，已改为独占主目录。
+- 未做：上游编辑表单账号区的用例没迁（Web 没有那个组件）；只在 macOS / Linux 编译的代码没有运行；没有在浏览器里看界面。

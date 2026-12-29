@@ -8,10 +8,25 @@ import {
   type DirectoryAppId,
   sanitizeDir,
 } from "@/config/directoryApps";
-import { qoderEdition } from "@/config/qoder";
+import { qoderEdition, type QoderEdition } from "@/config/qoder";
+import { workbuddyEdition, type WorkBuddyEdition } from "@/config/workbuddy";
 import type { SettingsFormState } from "./useSettingsForm";
 
 type DirectoryKey = "appConfig" | DirectoryAppId;
+
+/** 分版本的应用（Qoder、WorkBuddy）按页面上选的版本查目录；其他应用、设置没读到时不传版本 */
+const editionArgsFor = (
+  app: DirectoryAppId,
+  settings?: SettingsFormState | null,
+  language?: string,
+): [qoder?: QoderEdition, workbuddy?: WorkBuddyEdition] => {
+  if (!settings) return [];
+  if (app === "qoder") return [qoderEdition(settings, language)];
+  if (app === "workbuddy") {
+    return [undefined, workbuddyEdition(settings, language)];
+  }
+  return [];
+};
 
 export type ResolvedDirectories = Record<DirectoryKey, string>;
 
@@ -76,7 +91,7 @@ export function useDirectorySettings({
 
   const defaultsRef = useRef<ResolvedDirectories>(emptyDirectories());
   const initialAppConfigDirRef = useRef<string | undefined>(undefined);
-  // Qoder 两个版本的目录各自独立：页面上切了版本（还没保存）时按页面上的版本取字段与默认目录
+  // Qoder、WorkBuddy 两个版本的目录各自独立：页面上切了版本（还没保存）时按页面上的版本取字段与默认目录
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const languageRef = useRef(language);
@@ -95,11 +110,9 @@ export function useDirectorySettings({
 
     const load = async () => {
       try {
-        // 设置已读到时 Qoder 按页面上的版本查（与后端已保存的版本一致，除非刚切了没保存）
-        const editionFor = (app: DirectoryAppId) =>
-          app === "qoder" && settingsRef.current
-            ? qoderEdition(settingsRef.current, languageRef.current)
-            : undefined;
+        // 设置已读到时分版本的应用按页面上的版本查（与后端已保存的版本一致，除非刚切了没保存）
+        const editionsFor = (app: DirectoryAppId) =>
+          editionArgsFor(app, settingsRef.current, languageRef.current);
         const [
           overrideRaw,
           resolvedAppConfigDir,
@@ -111,13 +124,13 @@ export function useDirectorySettings({
           settingsApi.getAppConfigDir(),
           Promise.all(
             DIRECTORY_APPS.map(({ app }) =>
-              settingsApi.getConfigDir(app, editionFor(app)),
+              settingsApi.getConfigDir(app, ...editionsFor(app)),
             ),
           ),
           settingsApi.getDefaultAppConfigDir(),
           Promise.all(
             DIRECTORY_APPS.map(({ app }) =>
-              settingsApi.getDefaultConfigDir(app, editionFor(app)),
+              settingsApi.getDefaultConfigDir(app, ...editionsFor(app)),
             ),
           ),
         ]);
@@ -181,11 +194,7 @@ export function useDirectorySettings({
     previousLanguageRef.current = language;
     if (!previousSettings || !settings) return;
 
-    // 页面上切了 Qoder 版本：显示的目录换成该版本的覆盖或默认目录（上游 #10319）
-    const nextQoderEdition = qoderEdition(settings, language);
-    const qoderEditionChanged =
-      nextQoderEdition !== qoderEdition(previousSettings, previousLanguage);
-
+    // 页面上切了 Qoder / WorkBuddy 版本：显示的目录换成该版本的覆盖或默认目录（上游 #10319）
     for (const { app: key } of DIRECTORY_APPS) {
       const prevField = directoryFieldForApp(
         key,
@@ -194,7 +203,8 @@ export function useDirectorySettings({
       );
       const nextField = directoryFieldForApp(key, settings, language);
       const value = sanitizeDir(settings[nextField]);
-      const editionSwitched = key === "qoder" && qoderEditionChanged;
+      // 两个版本各用一个字段：字段换了就是切了版本
+      const editionSwitched = prevField !== nextField;
       if (
         !editionSwitched &&
         value === sanitizeDir(previousSettings[prevField])
@@ -216,14 +226,18 @@ export function useDirectorySettings({
         [key]: value ?? defaultsRef.current[key],
       }));
 
-      const edition = key === "qoder" ? nextQoderEdition : undefined;
+      const editions = editionArgsFor(key, settings, language);
       if (editionSwitched) {
-        // 默认目录随版本变（`~/.qoder` / `~/.qoder-cn`，或各自的环境变量）
-        void settingsApi.getDefaultConfigDir(key, edition).then(
+        // 默认目录随版本变（`~/.qoder` / `~/.qoder-cn`、`~/.workbuddy` / `~/.workbuddy-ai`，或各自的环境变量）
+        void settingsApi.getDefaultConfigDir(key, ...editions).then(
           (fallback) => {
             // 期间又切回去了：这个默认目录已不是当前版本的
             if (
-              qoderEdition(settingsRef.current, languageRef.current) !== edition
+              directoryFieldForApp(
+                key,
+                settingsRef.current,
+                languageRef.current,
+              ) !== nextField
             )
               return;
             defaultsRef.current = { ...defaultsRef.current, [key]: fallback };
@@ -239,7 +253,7 @@ export function useDirectorySettings({
       if (value !== undefined) continue;
 
       // 清掉的覆盖交给后端解析：默认目录可能随平台或环境变量变化
-      void settingsApi.getConfigDir(key, edition).then(
+      void settingsApi.getConfigDir(key, ...editions).then(
         (resolved) => {
           setResolvedDirs((prev) =>
             directoryRevisionsRef.current[key] === revision
@@ -274,7 +288,7 @@ export function useDirectorySettings({
         // 也不让更早发出的后端解析盖掉它
         bumpRevision(key);
         localDirectoryUpdatesRef.current[key] = sanitized;
-        // Qoder 写进页面上所选版本的字段（国内版 `qoderCnConfigDir`）
+        // 分版本的应用写进页面上所选版本的字段（`qoderCnConfigDir` / `workbuddyAiConfigDir`）
         const field = directoryFieldForApp(
           key,
           settingsRef.current,
@@ -326,14 +340,12 @@ export function useDirectorySettings({
 
   const resetDirectory = useCallback(
     async (app: DirectoryAppId) => {
-      // Qoder 的默认目录随页面上所选版本变，每次重新取
-      if (!defaultsRef.current[app] || app === "qoder") {
+      // Qoder、WorkBuddy 的默认目录随页面上所选版本变，每次重新取
+      if (!defaultsRef.current[app] || app === "qoder" || app === "workbuddy") {
         try {
           const fallback = await settingsApi.getDefaultConfigDir(
             app,
-            app === "qoder" && settingsRef.current
-              ? qoderEdition(settingsRef.current, languageRef.current)
-              : undefined,
+            ...editionArgsFor(app, settingsRef.current, languageRef.current),
           );
           defaultsRef.current = {
             ...defaultsRef.current,

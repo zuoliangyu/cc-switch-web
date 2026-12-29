@@ -8,7 +8,11 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { http } from "msw";
+import { WorkBuddyOfficialAccountLine } from "@/components/providers/WorkBuddyOfficialAccountLine";
 import { WorkBuddyProviderForm } from "@/components/providers/forms/WorkBuddyProviderForm";
+import type { Provider } from "@/types";
+import { server } from "../msw/server";
 import { setProviders, setWorkBuddyModelOwners } from "../msw/state";
 import { createTestQueryClient } from "../utils/testQueryClient";
 import { expectSaveBlocked } from "../utils/saveBlocked";
@@ -622,7 +626,9 @@ describe("WorkBuddyProviderForm", () => {
     );
     // 等占用列表到了再选预设
     await waitFor(() =>
-      expect(client.getQueryData(["workbuddy", "modelOwners"])).toBeDefined(),
+      expect(
+        client.getQueryData(["workbuddy", "modelOwners", "cn"]),
+      ).toBeDefined(),
     );
     // OpenCode 的 Go 和 Zen 合成一行，默认选 Go；图标的 <title> 也叫 OpenCode，排除掉
     fireEvent.click(screen.getByText("OpenCode", { ignore: "title" }));
@@ -691,5 +697,65 @@ describe("WorkBuddyProviderForm", () => {
     });
     fireEvent.click(save);
     await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+  });
+});
+
+// 上游这条同时测编辑表单里的账号区；Web 的编辑表单没有账号区，只测卡片第二行
+describe("WorkBuddyOfficialAccountLine", () => {
+  const card = (accountId: string): Provider => ({
+    id: "wb-card",
+    ...officialCard(accountId),
+  });
+  const status = (id: string, login: string) => ({
+    provider: "workbuddy_account",
+    authenticated: true,
+    default_account_id: id,
+    accounts: [wbAccount(id, login, "pro")],
+  });
+
+  beforeEach(() => {
+    for (const mock of Object.values(authMocks)) mock.mockReset();
+  });
+
+  it("does not show unscoped cached accounts while the edition is unresolved", () => {
+    const client = createTestQueryClient();
+    client.setQueryData(
+      ["managed-auth-status", "workbuddy_account"],
+      status("u-1", "LeakedAlice"),
+    );
+    server.use(
+      http.post(
+        "http://runtime.local/get_settings",
+        () => new Promise<never>(() => {}),
+      ),
+    );
+    rtlRender(
+      <QueryClientProvider client={client}>
+        <WorkBuddyOfficialAccountLine provider={card("u-1")} />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText("codex.accountLoading")).toBeInTheDocument();
+    expect(screen.queryByText(/LeakedAlice/)).toBeNull();
+    expect(authMocks.getStatus).not.toHaveBeenCalled();
+  });
+
+  it("says which edition the account belongs to instead of calling it removed", () => {
+    const client = createTestQueryClient();
+    client.setQueryData(["settings"], { workbuddyEdition: "cn" });
+    client.setQueryData(
+      ["managed-auth-status", "workbuddy_account", "cn"],
+      status("ai:u-1", "StaleCrossEdition"),
+    );
+    rtlRender(
+      <QueryClientProvider client={client}>
+        <WorkBuddyOfficialAccountLine provider={card("ai:u-1")} />
+      </QueryClientProvider>,
+    );
+    expect(
+      screen.getByText("workbuddy.official.otherEditionHint"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("workbuddy.official.accountRemoved")).toBeNull();
+    expect(screen.queryByText(/StaleCrossEdition/)).toBeNull();
+    expect(authMocks.getStatus).not.toHaveBeenCalled();
   });
 });

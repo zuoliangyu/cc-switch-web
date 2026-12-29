@@ -23,7 +23,9 @@ import {
   type FetchedModel,
 } from "@/lib/api/model-fetch";
 import { cn } from "@/lib/utils";
+import { useWorkBuddyEdition } from "@/hooks/useWorkBuddyEdition";
 import { useProvidersQuery } from "@/lib/query/queries";
+import { WORKBUDDY_MODEL_OWNERS_KEY } from "@/lib/query/workbuddy";
 import type { ProviderFormData } from "@/lib/schemas/provider";
 import { piPresetModelSources } from "@/config/presetModelMetadata";
 import {
@@ -76,7 +78,6 @@ import { presetApiKeyLinkUrl } from "./hooks/useApiKeyLink";
 import type { ProviderFormProps } from "./ProviderForm";
 
 const OFFICIAL_PRESET_ID = "official";
-const MODEL_OWNERS_KEY = ["workbuddy", "modelOwners"] as const;
 
 const PRESET_ENTRIES = [
   { id: OFFICIAL_PRESET_ID, preset: workbuddyOfficialPreset },
@@ -214,10 +215,11 @@ export function WorkBuddyProviderForm({
   const modelIds = models.map((model) => model.id.trim());
   // WorkBuddy 里模型 id 既是唯一键又是发给上游的模型名，一个 id 只能属于一张卡：
   // 别的卡（或用户自己在 WorkBuddy 里加的）已经占用的 id，这里跳过或标出来。
+  const edition = useWorkBuddyEdition();
   const { data: modelOwners } = useQuery({
-    queryKey: MODEL_OWNERS_KEY,
+    queryKey: [...WORKBUDDY_MODEL_OWNERS_KEY, edition],
     queryFn: providersApi.getWorkBuddyModelOwners,
-    enabled: !isOfficial,
+    enabled: !isOfficial && edition != null,
     staleTime: 0,
   });
   const ownerLabel = (owner: string | null) =>

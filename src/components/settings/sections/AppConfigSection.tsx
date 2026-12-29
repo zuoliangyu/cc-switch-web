@@ -15,6 +15,7 @@ import {
   sanitizeDir,
 } from "@/config/directoryApps";
 import { qoderEdition } from "@/config/qoder";
+import { workbuddyEdition } from "@/config/workbuddy";
 import { CodexAuthSettings } from "@/components/settings/CodexAuthSettings";
 import { CopilotVscodeSettings } from "@/components/settings/CopilotVscodeSettings";
 import { APP_DISPLAY_NAME, AppGlyph } from "@/components/shell/AppGlyph";
@@ -79,7 +80,7 @@ export function AppConfigSection({
 
   const appList = orderedApps ?? DIRECTORY_APPS.map(({ app }) => app);
 
-  // Qoder 国际版 / 国内版的目录各自独立，按页面上所选版本显示对应的那个
+  // Qoder、WorkBuddy 国际版 / 国内版的目录各自独立，按页面上所选版本显示对应的那个
   const fieldForApp = (app: DirectoryAppId) =>
     directoryFieldForApp(app, settings, i18n?.language);
 
@@ -92,6 +93,12 @@ export function AppConfigSection({
     const text = t(DIRECTORY_APP[app].placeholderKey);
     if (app === "qoder" && qoderEdition(settings, i18n?.language) === "cn") {
       return text.replace(/\.qoder\b/, ".qoder-cn");
+    }
+    if (
+      app === "workbuddy" &&
+      workbuddyEdition(settings, i18n?.language) === "global"
+    ) {
+      return text.replace(/\.workbuddy\b/, ".workbuddy-ai");
     }
     return text;
   };

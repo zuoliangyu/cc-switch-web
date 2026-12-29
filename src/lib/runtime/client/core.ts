@@ -9,6 +9,7 @@ import type { AppMode, StackRoleBindings } from "@/types/proxy";
 import { getDefaultAppProxyConfig } from "./defaults";
 import type { AppId } from "@/lib/api/types";
 import type { QoderEdition } from "@/config/qoder";
+import type { WorkBuddyEdition } from "@/config/workbuddy";
 import {
   manageWebTools,
   getWebToolHostPlatform,
@@ -691,20 +692,32 @@ export async function invoke<T>(
       return agyWeb.officialClaudeDesktop<T>();
     case "get_agy_admin_gateway_path":
       return agyWeb.adminGatewayPath<T>();
+    case "get_official_workbuddy_installation":
+      return workbuddyWeb.officialInstallation<T>(
+        args?.edition as WorkBuddyEdition,
+      );
     case "is_desktop_app_installed":
-      return agyWeb.desktopAppInstalled<T>(args?.app as string);
+      return agyWeb.desktopAppInstalled<T>(
+        args?.app as string,
+        args?.workbuddyEdition as WorkBuddyEdition | undefined,
+      );
     case "agy_account_supported":
       return agyWeb.supported<T>();
     case "workbuddy_account_live_state":
       return workbuddyWeb.liveState<T>();
     case "workbuddy_account_import_current":
-      return workbuddyWeb.importCurrent<T>();
+      return workbuddyWeb.importCurrent<T>(
+        args?.edition as WorkBuddyEdition | null | undefined,
+      );
     case "workbuddy_account_prepare_new_login":
       return workbuddyWeb.prepareNewLogin<T>(
         (args?.reauthAccountId as string | null | undefined) ?? null,
+        (args?.edition as WorkBuddyEdition | null | undefined) ?? null,
       );
     case "workbuddy_account_open_app":
-      return workbuddyWeb.openApp<T>();
+      return workbuddyWeb.openApp<T>(
+        args?.edition as WorkBuddyEdition | null | undefined,
+      );
     case "workbuddy_account_quota":
       return workbuddyWeb.quota<T>(
         args?.accountId as string,
@@ -713,7 +726,9 @@ export async function invoke<T>(
     case "workbuddy_model_owners":
       return workbuddyWeb.modelOwners<T>();
     case "get_workbuddy_config_status":
-      return workbuddyWeb.configStatus<T>();
+      return workbuddyWeb.configStatus<T>(
+        args?.edition as WorkBuddyEdition | null | undefined,
+      );
     case "codebuddy_account_live":
       return codebuddyWeb.live<T>();
     case "codebuddy_account_import_current":
@@ -1419,11 +1434,13 @@ export async function invoke<T>(
       return (await getWebConfigDir(
         args?.app as AppId,
         args?.qoderEdition as QoderEdition | undefined,
+        args?.workbuddyEdition as WorkBuddyEdition | undefined,
       )) as T;
     case "get_default_config_dir":
       return (await getWebDefaultConfigDir(
         args?.app as AppId,
         args?.qoderEdition as QoderEdition | undefined,
+        args?.workbuddyEdition as WorkBuddyEdition | undefined,
       )) as T;
     case "open_external": {
       const url = typeof args?.url === "string" ? args.url : undefined;

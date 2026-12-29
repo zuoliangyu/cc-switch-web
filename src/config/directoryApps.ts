@@ -1,5 +1,6 @@
 import type { AppId } from "@/lib/api";
 import { qoderEdition } from "@/config/qoder";
+import { workbuddyEdition } from "@/config/workbuddy";
 import type { Settings } from "@/types";
 
 /**
@@ -107,7 +108,8 @@ export const DIRECTORY_APPS = [
     app: "workbuddy",
     field: "workbuddyConfigDir",
     placeholderKey: "settings.browsePlaceholderWorkbuddy",
-    syncsLive: true,
+    // MCP / Skills / 提示词由后端保存设置时写进新目录；供应商以新目录自己的 models.json 为准
+    syncsLive: false,
   },
   {
     app: "codebuddy",
@@ -136,27 +138,43 @@ export const DIRECTORY_APPS = [
 
 type DirectoryApp = (typeof DIRECTORY_APPS)[number];
 export type DirectoryAppId = DirectoryApp["app"];
-export type DirectoryField = DirectoryApp["field"] | "qoderCnConfigDir";
+export type DirectoryField =
+  | DirectoryApp["field"]
+  | "qoderCnConfigDir"
+  | "workbuddyAiConfigDir";
 export type DirectoryFields = Pick<Settings, DirectoryField>;
 
-/** 含按版本拆分的全部目录覆盖字段（Qoder 额外带国内版 `qoderCnConfigDir`）。 */
+/** 含按版本拆分的全部目录覆盖字段（Qoder 额外带国内版 `qoderCnConfigDir`，WorkBuddy 额外带国际版 `workbuddyAiConfigDir`）。 */
 export const ALL_DIRECTORY_FIELDS: readonly DirectoryField[] = [
   ...DIRECTORY_APPS.map(({ field }) => field),
   "qoderCnConfigDir",
+  "workbuddyAiConfigDir",
 ];
 
-/** 按当前生效的版本解析应用在设置中对应的目录覆盖字段（Qoder 国内版用 `qoderCnConfigDir`）。 */
+/** 按当前生效的版本解析应用在设置中对应的目录覆盖字段（Qoder 国内版、WorkBuddy 国际版各有自己的字段）。 */
 export const directoryFieldForApp = (
   app: DirectoryAppId,
   settings?: Pick<
     Settings,
-    "qoderEdition" | "effectiveQoderEdition" | "language"
+    | "qoderEdition"
+    | "effectiveQoderEdition"
+    | "workbuddyEdition"
+    | "effectiveWorkbuddyEdition"
+    | "language"
   > | null,
   language?: string,
-): DirectoryField =>
-  app === "qoder" && qoderEdition(settings, language) === "cn"
-    ? "qoderCnConfigDir"
-    : DIRECTORY_APP[app].field;
+): DirectoryField => {
+  if (app === "qoder" && qoderEdition(settings, language) === "cn") {
+    return "qoderCnConfigDir";
+  }
+  if (
+    app === "workbuddy" &&
+    workbuddyEdition(settings, language) === "global"
+  ) {
+    return "workbuddyAiConfigDir";
+  }
+  return DIRECTORY_APP[app].field;
+};
 
 // 编译期保证每个 AppId 都在 DIRECTORY_APPS 中有对应条目。
 type _AssertAllAppsCovered =
@@ -177,7 +195,7 @@ export const sanitizeDir = (value?: string | null): string | undefined => {
   return trimmed.length > 0 ? trimmed : undefined;
 };
 
-/** 每个目录字段去掉首尾空白，空的变成 undefined；键按表的顺序（Qoder 国内版排最后） */
+/** 每个目录字段去掉首尾空白，空的变成 undefined；键按表的顺序（按版本拆分的字段排最后） */
 export const sanitizeDirectoryFields = (
   source: Partial<DirectoryFields> | null | undefined,
 ): DirectoryFields =>

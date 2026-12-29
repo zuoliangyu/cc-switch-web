@@ -4,25 +4,29 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { authApi } from "@/lib/api";
 import { extractErrorMessage } from "@/utils/errorUtils";
+import { workbuddyAppName, type WorkBuddyEdition } from "@/config/workbuddy";
 import { WORKBUDDY_ACCOUNT_AUTH_PROVIDER } from "@/config/workbuddyOfficialMeta";
+import { useWorkBuddyEdition } from "@/hooks/useWorkBuddyEdition";
 import type { Provider } from "@/types";
 import {
   WORKBUDDY_LIVE_KEY,
   WORKBUDDY_STATUS_KEY,
   boundWorkBuddyAccountId,
+  workbuddyLiveKey,
+  workbuddyStatusKey,
   type WorkBuddyOfficialState,
 } from "./workbuddyOfficial";
 import { WORKBUDDY_QUOTA_KEY } from "./workbuddyQuota";
 
-export const openWorkBuddyApp = () =>
-  authApi.workbuddyAccountOpenApp().catch((error) => {
+export const openWorkBuddyApp = (edition?: WorkBuddyEdition) =>
+  authApi.workbuddyAccountOpenApp(edition).catch((error) => {
     toast.error(extractErrorMessage(error) || String(error));
   });
 
 /**
- * 把 WorkBuddy 的登录切到某个已收录账号：沿用授权中心的通用切号命令（还原该账号的整组登录文件，
- * 要求 WorkBuddy 已退出、凭据锁不新鲜，出错回滚）。WorkBuddy 在运行时先拦下来提示退出。
- * 供应商列表的官方卡「添加」和授权中心账号的「切换 WorkBuddy 到这个账号」共用这一条路径；
+ * 把 WorkBuddy / WorkBuddy AI 的登录切到某个已收录账号：沿用授权中心的通用切号命令（还原该账号
+ * 对应版本的整组登录文件，要求对应版本已退出、凭据锁不新鲜，出错回滚）。对应版本在运行时先拦下来
+ * 提示退出。供应商列表的官方卡「添加」和授权中心账号的「切换 WorkBuddy 到这个账号」共用这一条路径；
  * 官方卡是否「已添加」按当前登录的账号现算，所以从哪边切，两边都会跟着变。
  */
 export function useWorkBuddySwitch() {
@@ -49,29 +53,47 @@ export function useWorkBuddySwitch() {
 
   /** `name` 是成功提示里的名字：官方卡用卡名，授权中心用账号名 */
   const switchToAccount = useCallback(
-    async (accountId: string, name: string) => {
+    async (
+      accountId: string,
+      name: string,
+      edition: WorkBuddyEdition = "cn",
+    ) => {
       if (busy.current) return;
       busy.current = true;
+      const app = workbuddyAppName(edition);
+      const isGlobal = edition === "global";
       const state = await authApi.workbuddyAccountLiveState().catch(() => null);
       if (state?.running) {
-        toast.error(t("workbuddy.official.quitFirst"), {
-          description: t("workbuddy.official.quitFirstBody"),
-          closeButton: true,
-        });
+        toast.error(
+          isGlobal
+            ? t("workbuddy.official.quitFirstEdition", { app })
+            : t("workbuddy.official.quitFirst"),
+          {
+            description: isGlobal
+              ? t("workbuddy.official.quitFirstEditionBody", { app })
+              : t("workbuddy.official.quitFirstBody"),
+            closeButton: true,
+          },
+        );
         busy.current = false;
         await refresh();
         return;
       }
       try {
         await mutateAsync(accountId);
-        toast.success(t("workbuddy.official.switched", { name }), {
-          duration: 8000,
-          closeButton: true,
-          action: {
-            label: t("authCenter.workbuddy.openApp"),
-            onClick: () => void openWorkBuddyApp(),
+        toast.success(
+          isGlobal
+            ? t("workbuddy.official.switchedEdition", { name, app })
+            : t("workbuddy.official.switched", { name }),
+          {
+            duration: 8000,
+            closeButton: true,
+            action: {
+              label: t("authCenter.workbuddy.openEdition", { app }),
+              onClick: () => void openWorkBuddyApp(edition),
+            },
           },
-        });
+        );
       } catch (error) {
         toast.error(t("workbuddy.official.switchFailed"), {
           description: extractErrorMessage(error) || String(error),
@@ -88,35 +110,40 @@ export function useWorkBuddySwitch() {
   return { switchToAccount, switching: isPending };
 }
 
-/** 供应商列表上的官方卡：读账号与运行状态，「添加」= 切到卡上绑定的账号。 */
+/** 供应商列表上的官方卡：读当前选中版本的账号与运行状态，「添加」= 切到卡上绑定的账号。 */
 export function useWorkBuddyOfficial(enabled: boolean) {
   const queryClient = useQueryClient();
-  // 读状态时后端会顺手收录 WorkBuddy 当前登录的号，轮询让「当前在用」跟得上
+  const edition = useWorkBuddyEdition();
+  const ready = enabled && Boolean(edition);
+  // 读状态时后端会顺手刷新对应版本当前登录的号，轮询让「当前在用」跟得上
   const { data: status } = useQuery({
-    queryKey: WORKBUDDY_STATUS_KEY,
+    queryKey: workbuddyStatusKey(edition),
     queryFn: () => authApi.authGetStatus(WORKBUDDY_ACCOUNT_AUTH_PROVIDER),
-    enabled,
+    enabled: ready,
     staleTime: 30_000,
-    refetchInterval: enabled ? 5_000 : false,
+    refetchInterval: ready ? 5_000 : false,
   });
   const { data: live } = useQuery({
-    queryKey: WORKBUDDY_LIVE_KEY,
+    queryKey: workbuddyLiveKey(edition),
     queryFn: authApi.workbuddyAccountLiveState,
-    enabled,
-    refetchInterval: enabled ? 5_000 : false,
+    enabled: ready,
+    refetchInterval: ready ? 5_000 : false,
   });
+  const activeStatus = ready ? status : undefined;
+  const activeLive = ready ? live : undefined;
   const { switchToAccount, switching } = useWorkBuddySwitch();
 
   const switchTo = useCallback(
     async (provider: Provider) => {
       const accountId = boundWorkBuddyAccountId(provider);
-      if (accountId) await switchToAccount(accountId, provider.name);
+      if (!accountId || !edition) return;
+      await switchToAccount(accountId, provider.name, edition);
     },
-    [switchToAccount],
+    [edition, switchToAccount],
   );
 
-  const running = live?.running ?? false;
-  // WorkBuddy 刚打开时当前账号的额度就查得到了：别等 5 分钟的轮询
+  const running = activeLive?.running ?? false;
+  // 客户端刚打开时当前账号的额度就查得到了：别等 5 分钟的轮询
   const wasRunning = useRef(running);
   useEffect(() => {
     if (running && !wasRunning.current) {
@@ -126,14 +153,15 @@ export function useWorkBuddyOfficial(enabled: boolean) {
   }, [running, queryClient]);
   const state = useMemo<WorkBuddyOfficialState>(
     () => ({
-      accountIds: status
-        ? new Set(status.accounts.map((account) => account.id))
+      edition,
+      accountIds: activeStatus
+        ? new Set(activeStatus.accounts.map((account) => account.id))
         : null,
-      currentAccountId: status?.default_account_id ?? null,
+      currentAccountId: activeStatus?.default_account_id ?? null,
       running,
       switching,
     }),
-    [status, running, switching],
+    [edition, activeStatus, running, switching],
   );
   return { state, switchTo };
 }

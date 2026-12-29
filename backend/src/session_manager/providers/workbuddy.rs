@@ -34,12 +34,22 @@ pub(crate) fn projects_dir() -> PathBuf {
     crate::workbuddy_config::data_dir().join("projects")
 }
 
+/// 国内版和国际版的会话都列（上游 06984b52）：换了版本，另一版的历史和用量还在。
+/// 两个目录都不存在时给当前版本的。
 pub(crate) fn session_roots() -> Vec<PathBuf> {
-    vec![projects_dir()]
+    let dirs: Vec<PathBuf> = crate::workbuddy_config::all_existing_data_dirs()
+        .into_iter()
+        .map(|dir| dir.join("projects"))
+        .collect();
+    if dirs.is_empty() {
+        vec![projects_dir()]
+    } else {
+        dirs
+    }
 }
 
 pub fn scan_sessions() -> Vec<SessionMeta> {
-    scan(&projects_dir())
+    session_roots().iter().flat_map(|dir| scan(dir)).collect()
 }
 
 /// 每个项目目录下的顶层 `*.jsonl`（子目录里的子代理记录不是独立会话）。

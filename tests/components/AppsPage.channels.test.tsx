@@ -1542,7 +1542,10 @@ describe("AppsPage installation channels", () => {
               });
               expect(onInstall).toHaveBeenLastCalledWith(app, channel.method);
             }
-            if (typeof OFFICIAL_INSTALL_PAGES[app] === "string") {
+            if (
+              typeof OFFICIAL_INSTALL_PAGES[app] === "string" ||
+              app === "workbuddy"
+            ) {
               expect(
                 dialog.getByRole("button", {
                   name: "appsPage.installOfficialSite",

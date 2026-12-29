@@ -2,6 +2,7 @@ import { invoke } from "@/lib/runtime/client/core";
 import type { Settings, WebDavSyncSettings, RemoteSnapshotInfo } from "@/types";
 import type { AppId } from "./types";
 import type { QoderEdition } from "@/config/qoder";
+import type { WorkBuddyEdition } from "@/config/workbuddy";
 
 export interface ConfigTransferResult {
   success: boolean;
@@ -114,24 +115,28 @@ export const settingsApi = {
     return await invoke("restore_codex_unified_history");
   },
 
-  /** `qoderEdition`：设置页切了 Qoder 版本还没保存时，按页面上的版本查（上游 #10319） */
+  /** `qoderEdition` / `workbuddyEdition`：设置页切了版本还没保存时，按页面上的版本查（上游 #10319） */
   async getConfigDir(
     appId: AppId,
     qoderEdition?: QoderEdition,
+    workbuddyEdition?: WorkBuddyEdition,
   ): Promise<string> {
     return await invoke("get_config_dir", {
       app: appId,
       ...(qoderEdition === undefined ? {} : { qoderEdition }),
+      ...(workbuddyEdition === undefined ? {} : { workbuddyEdition }),
     });
   },
 
   async getDefaultConfigDir(
     appId: AppId,
     qoderEdition?: QoderEdition,
+    workbuddyEdition?: WorkBuddyEdition,
   ): Promise<string> {
     return await invoke("get_default_config_dir", {
       app: appId,
       ...(qoderEdition === undefined ? {} : { qoderEdition }),
+      ...(workbuddyEdition === undefined ? {} : { workbuddyEdition }),
     });
   },
 
@@ -151,6 +156,14 @@ export const settingsApi = {
     return await invoke("get_official_claude_desktop_installation");
   },
 
+  /** 这个版本的 WorkBuddy 桌面端：服务端是 macOS 且签名核对通过时才有值 */
+  async getOfficialWorkbuddyInstallation(edition: WorkBuddyEdition): Promise<{
+    path: string;
+    version: string | null;
+  } | null> {
+    return await invoke("get_official_workbuddy_installation", { edition });
+  },
+
   /** 服务端的系统与架构：安装命令按它显示，浏览器可能在另一台电脑上 */
   async getToolHostPlatform(): Promise<ToolHostPlatform> {
     return await invoke("get_tool_host_platform");
@@ -165,8 +178,14 @@ export const settingsApi = {
   },
 
   /** 服务端这台机器上有没有装这个桌面应用（只查应用本体，不看配置文件；Linux 上恒为 false） */
-  async isDesktopAppInstalled(appId: "workbuddy" | "zcode"): Promise<boolean> {
-    return await invoke("is_desktop_app_installed", { app: appId });
+  async isDesktopAppInstalled(
+    appId: "workbuddy" | "zcode",
+    workbuddyEdition?: WorkBuddyEdition,
+  ): Promise<boolean> {
+    return await invoke("is_desktop_app_installed", {
+      app: appId,
+      ...(workbuddyEdition === undefined ? {} : { workbuddyEdition }),
+    });
   },
 
   async getAppConfigDirOverride(): Promise<string | null> {

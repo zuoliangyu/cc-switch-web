@@ -129,7 +129,9 @@ describe("AppsPage concurrent CLI upgrades", () => {
       expect(
         await card(name).findByText("appsPage.desktopNotConnected"),
       ).toBeInTheDocument();
-      expect(mocks.isDesktopAppInstalled).toHaveBeenCalledWith(app);
+      expect(mocks.isDesktopAppInstalled).toHaveBeenCalledWith(
+        ...(app === "workbuddy" ? [app, "cn"] : [app]),
+      );
     },
   );
 
@@ -2143,8 +2145,8 @@ describe("AppsPage visibility column", () => {
     expect(
       await within(row).findByText("appsPage.desktopConnected"),
     ).toBeInTheDocument();
-    expect(mocks.getWorkBuddyConfigStatus).toHaveBeenCalled();
-    // 除了「已安装」组的拖动把手，唯一的按钮是说明的问号
+    expect(mocks.getWorkBuddyConfigStatus).toHaveBeenCalledWith("cn");
+    // 除了「已安装」组的拖动把手，行内按钮是说明问号和版本切换两个选项
     expect(
       within(row)
         .getAllByRole("button")
@@ -2152,7 +2154,11 @@ describe("AppsPage visibility column", () => {
           (button) =>
             button.getAttribute("aria-label") !== "appsPage.dragHandle",
         ),
-    ).toEqual([within(row).getByRole("button", { name: "WorkBuddy" })]);
+    ).toEqual([
+      within(row).getByRole("button", { name: "WorkBuddy" }),
+      within(row).getByRole("button", { name: "workbuddy.globalEdition" }),
+      within(row).getByRole("button", { name: "workbuddy.chinaEdition" }),
+    ]);
   });
 
   it("keeps a download entry when WorkBuddy config exists without an installed client", async () => {
@@ -2617,5 +2623,89 @@ describe("AppsPage Qoder edition", () => {
     vi.resetModules();
     await renderApps();
     expect(card("Qoder CLI CN").getByRole("group")).toBeInTheDocument();
+  });
+});
+
+describe("AppsPage WorkBuddy edition", () => {
+  it("detects the official WorkBuddy bundle before configuration exists", async () => {
+    mocks.getWorkBuddyConfigStatus.mockResolvedValue({
+      exists: false,
+      path: "/home/me/.workbuddy",
+    });
+    mocks.isDesktopAppInstalled.mockImplementation(
+      async (app?: string) => app !== "workbuddy",
+    );
+    mocks.getOfficialWorkbuddyInstallation.mockResolvedValue({
+      path: "/Applications/WorkBuddy.app",
+      version: "5.11.3",
+    });
+    await renderApps();
+    expect(await card("WorkBuddy").findByText("5.11.3")).toBeInTheDocument();
+    expect(
+      card("WorkBuddy").queryByRole("button", { name: "settings.toolInstall" }),
+    ).toBeNull();
+    expect(
+      card("WorkBuddy").queryByRole("button", { name: "settings.toolUpdate" }),
+    ).toBeNull();
+    expect(rowApps("appsPage.sectionInstalled")).toContain("workbuddy");
+  });
+
+  it("queries the selected edition instead of showing the domestic version on WorkBuddy AI", async () => {
+    mocks.settings = { workbuddyEdition: "global" };
+    mocks.getOfficialWorkbuddyInstallation.mockImplementation(
+      async (edition) =>
+        edition === "global"
+          ? { path: "/Applications/WorkBuddy AI.app", version: "6.0.1" }
+          : { path: "/Applications/WorkBuddy.app", version: "5.11.3" },
+    );
+    await renderApps();
+    const row = card("WorkBuddy AI");
+    expect(await row.findByText("6.0.1")).toBeVisible();
+    expect(row.queryByText("5.11.3")).not.toBeInTheDocument();
+  });
+
+  it("hides Install when WorkBuddy AI is installed without signed version metadata", async () => {
+    mocks.settings = { workbuddyEdition: "global" };
+    mocks.getWorkBuddyConfigStatus.mockResolvedValue({
+      exists: false,
+      path: "",
+    });
+    await renderApps();
+    await waitFor(() =>
+      expect(rowApps("appsPage.sectionInstalled")).toContain("workbuddy"),
+    );
+    expect(
+      card("WorkBuddy AI").queryByRole("button", {
+        name: "settings.toolInstall",
+      }),
+    ).toBeNull();
+  });
+
+  it("shows the edition chosen in settings and saves a switch", async () => {
+    mocks.updateSettings.mockReset();
+    mocks.autoSaveSettings.mockReset().mockResolvedValue(null);
+    mocks.settings = { workbuddyEdition: "global" };
+    await renderApps();
+    const row = card("WorkBuddy AI");
+    const edition = row.getByRole("group", { name: "workbuddy.edition" });
+    expect(
+      within(edition).getByRole("button", { name: "workbuddy.globalEdition" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(
+      within(edition).getByRole("button", { name: "workbuddy.chinaEdition" }),
+    );
+    await waitFor(() =>
+      expect(mocks.autoSaveSettings).toHaveBeenCalledWith({
+        workbuddyEdition: "cn",
+      }),
+    );
+    expect(mocks.updateSettings).toHaveBeenCalledWith({
+      workbuddyEdition: "cn",
+    });
+  });
+
+  it("defaults to the China edition for a Chinese interface", async () => {
+    await renderApps();
+    expect(card("WorkBuddy").getByRole("group")).toBeInTheDocument();
   });
 });

@@ -1123,17 +1123,33 @@ fn sync_all_providers_to_live(state: &AppState, app_type: &AppType) -> Result<()
         return Ok(());
     }
     let providers = state.db.get_all_providers(app_type)?;
+    // WorkBuddy 两个版本共用卡片，库里的「已添加」标记不分版本：只看当前版本的 models.json，
+    // 刷新里面已有的卡。否则只在另一版添加过的卡会连 Key 一起写进当前版本（上游 06984b52）；
+    // 反过来，在另一版编辑过的卡标记成了「没添加」，换回来也刷不到。
+    let workbuddy_added = if *app_type == AppType::WorkBuddy {
+        Some(crate::workbuddy_config::get_providers()?)
+    } else {
+        None
+    };
     let mut synced_count = 0usize;
     // 一家写失败不拦其余各家（逐家写入是幂等的），但失败要报给调用方，不能当成功。
     let mut failures = Vec::new();
 
     for provider in providers.values() {
-        if provider
-            .meta
-            .as_ref()
-            .and_then(|meta| meta.live_config_managed)
-            == Some(false)
-        {
+        let skipped = match &workbuddy_added {
+            Some(added) => {
+                !added.contains_key(&provider.id)
+                    || crate::workbuddy_config::is_official_provider(provider)
+            }
+            None => {
+                provider
+                    .meta
+                    .as_ref()
+                    .and_then(|meta| meta.live_config_managed)
+                    == Some(false)
+            }
+        };
+        if skipped {
             continue;
         }
         if matches!(app_type, AppType::OpenCode)

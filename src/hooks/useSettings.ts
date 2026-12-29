@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { settingsApi } from "@/lib/api";
 import { syncCurrentProvidersLiveSafe } from "@/utils/postChangeSync";
 import { invalidatePiDirectoryCaches } from "@/lib/query/pi";
+import { invalidateWorkBuddyCaches } from "@/lib/query/workbuddy";
 import { useSettingsQuery, useSaveSettingsMutation } from "@/lib/query";
 import { pluginKeys } from "@/hooks/usePlugins";
 import { qoderKeys } from "@/lib/api/qoder";
@@ -511,9 +512,11 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
           invalidate(["copilot", "cli-signed-in-account"]);
           invalidateSkillsAndSessions = true;
         }
-        if (dirChanged("workbuddyConfigDir")) {
-          invalidate(["providers", "workbuddy"]);
-          invalidate(["config-status", "workbuddy"]);
+        if (
+          dirChanged("workbuddyConfigDir") ||
+          dirChanged("workbuddyAiConfigDir")
+        ) {
+          invalidations.push(invalidateWorkBuddyCaches(queryClient));
           invalidateSkillsAndSessions = true;
         }
         if (dirChanged("codebuddyConfigDir")) {

@@ -112,6 +112,85 @@ describe("RequestLogTable agy 流", () => {
   });
 });
 
+// 上游 RequestLogTable.test.tsx 的同名用例（ae62da59a、71f5c3565、0301a64b8）
+describe("RequestLogTable 思考强度与估算速度", () => {
+  beforeEach(() => {
+    useRequestLogsMock.mockReset();
+  });
+
+  const session = {
+    appType: "codex",
+    model: "gpt-6-sol",
+    outputTokens: 900,
+    latencyMs: 10_000,
+    totalCostUsd: "0.5",
+    statusCode: 200,
+    dataSource: "codex_session",
+  };
+
+  it("显示记录的强度，并写进模型的悬停提示", async () => {
+    const cell = row({
+      ...session,
+      requestModel: "requested-model",
+      reasoningEffort: "xhigh",
+    });
+
+    expect(cell("reasoningEffort")).toHaveTextContent("xhigh");
+    const model = cell("model").firstElementChild as HTMLElement;
+    expect(model).not.toHaveAttribute("title");
+    await userEvent.setup().hover(model);
+    const tip = await screen.findByRole("tooltip");
+    expect(
+      within(tip).getByText("requested-model → gpt-6-sol"),
+    ).toBeInTheDocument();
+    expect(
+      within(tip).getByText("usage.reasoningEffort: xhigh"),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    ["none", "none"],
+    [null, "—"],
+    [undefined, "—"],
+  ])("强度 %s 显示成 %s", (reasoningEffort, expected) => {
+    const cell = row({ ...session, reasoningEffort });
+
+    // 没记录的显示「—」；明确关闭的照原样显示 none
+    expect(cell("reasoningEffort")).toHaveTextContent(expected);
+  });
+
+  it("没有强度也没有加价的模型保留原来的 title", () => {
+    const cell = row(session);
+
+    expect(cell("model").firstElementChild).toHaveAttribute(
+      "title",
+      "gpt-6-sol",
+    );
+  });
+
+  it("会话日志推出了首字：速度减去首字，900 token / 6.7 s ≈ 134", () => {
+    const cell = row({ ...session, firstTokenMs: 3_300 });
+
+    expect(cell("speed")).toHaveTextContent("≈134tok/s");
+    expect(cell("firstToken")).toHaveTextContent("≈3.3s");
+  });
+
+  it("structures the speed and first-token help", () => {
+    row(session);
+
+    expect(
+      screen.getByRole("button", { name: "usage.speedHelpTitle" }),
+    ).toHaveAccessibleDescription(
+      "usage.speedHelp usage.metricHelpRoutedLabel usage.speedHelpRouted usage.metricHelpEstimatedLabel usage.speedHelpEstimated",
+    );
+    expect(
+      screen.getByRole("button", { name: "usage.firstTokenHelpTitle" }),
+    ).toHaveAccessibleDescription(
+      "usage.firstTokenHelp usage.metricHelpRoutedLabel usage.firstTokenHelpRouted usage.metricHelpEstimatedLabel usage.firstTokenHelpEstimated",
+    );
+  });
+});
+
 // 上游 RequestLogTable.test.tsx 的同名用例（c38262344、19b4ae51f、f49d5a221、212616944）
 describe("RequestLogTable 计价档位", () => {
   beforeEach(() => {

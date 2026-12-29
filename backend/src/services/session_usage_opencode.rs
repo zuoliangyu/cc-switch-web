@@ -20,7 +20,8 @@ use crate::database::{lock_conn, Database};
 use crate::error::AppError;
 use crate::proxy::usage::parser::TokenUsage;
 use crate::services::session_usage::{
-    cost_columns, metadata_modified_nanos, update_sync_state, SessionSyncResult,
+    backfill_reasoning_effort_on_conn, cost_columns, metadata_modified_nanos, update_sync_state,
+    SessionSyncResult, SyncCursors,
 };
 use crate::services::usage_stats::{find_model_pricing, should_skip_session_insert, DedupKey};
 use crate::session_manager::providers::opencode::get_opencode_db_path;
@@ -40,6 +41,7 @@ struct OpenCodeMessageData {
     model_id: String,
     /// opencode.json 里的供应商 key，和卡片 id 相同
     provider_id: Option<String>,
+    reasoning_effort: Option<String>,
     timestamp_ms: i64,
     /// 耗时终点优先取 time.streamed（流式结束，不含工具执行），缺失或异常时
     /// 退回 time.completed；离线回填只有整条消息的起止时间，没有首字时间，
@@ -167,8 +169,13 @@ fn sync_from_path_with_cursors(
 
     let last_modified = cursors.get(&db_path_str).map_or(0, |c| c.last_modified);
 
-    // 文件未变化则跳过
-    if file_modified <= last_modified {
+    if effort_backfill_pending(cursors, &db_path_str) {
+        backfill_opencode_reasoning_effort(db, &opencode_conn, schema, &db_path_str)?;
+    }
+
+    // 文件未变化则跳过。只比较是否相同，不比较先后：系统时间曾被调快时，
+    // 游标会晚于之后的所有 mtime，按先后比较会一直漏导（上游 #10889）。
+    if file_modified == last_modified {
         return Ok(SessionSyncResult {
             imported: 0,
             skipped: 0,
@@ -259,6 +266,11 @@ fn sync_from_path_with_cursors(
     if !has_sync_errors && !has_incomplete_usage {
         update_sync_state(db, &db_path_str, file_modified, 0)?;
     }
+    // 旧行在本轮开头补过，新行入库时就带着强度
+    {
+        let conn = lock_conn!(db.conn);
+        mark_opencode_effort_synced(&conn, &db_path_str)?;
+    }
 
     if result.imported > 0 {
         log::info!(
@@ -270,6 +282,63 @@ fn sync_from_path_with_cursors(
     }
 
     Ok(result)
+}
+
+/// 这个库名下（文件级或会话级）还有没补过强度的游标。文件级游标在有未完成消息时不会
+/// 写入，只看它会让这类库的旧行永远补不到。
+fn effort_backfill_pending(cursors: &SyncCursors, db_path_str: &str) -> bool {
+    cursors.iter().any(|(key, cursor)| {
+        !cursor.reasoning_effort_synced
+            && key
+                .strip_prefix(db_path_str)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(':'))
+    })
+}
+
+fn mark_opencode_effort_synced(
+    conn: &rusqlite::Connection,
+    db_path_str: &str,
+) -> Result<(), AppError> {
+    conn.execute(
+        "UPDATE session_log_sync SET reasoning_effort_synced = 1
+         WHERE reasoning_effort_synced = 0
+           AND (file_path = ?1 OR substr(file_path, 1, length(?1) + 1) = ?1 || ':')",
+        [db_path_str],
+    )?;
+    Ok(())
+}
+
+/// 升级补录绕过 mtime，但绝不绕过正常导入的去重游标。
+fn backfill_opencode_reasoning_effort(
+    db: &Database,
+    source: &rusqlite::Connection,
+    schema: OpenCodeSchema,
+    db_path_str: &str,
+) -> Result<(), AppError> {
+    let mut updated = 0;
+    for (session_id, _) in query_sessions(source, schema)? {
+        let messages = query_assistant_messages(source, schema, &session_id, i64::MIN)?;
+        let conn = lock_conn!(db.conn);
+        let tx = conn.unchecked_transaction()?;
+        for (message_id, msg) in messages.messages {
+            let request_id = format!("opencode_session:{session_id}:{message_id}");
+            updated += backfill_reasoning_effort_on_conn(
+                &tx,
+                &request_id,
+                "opencode_session",
+                msg.reasoning_effort.as_deref(),
+            )?;
+        }
+        tx.commit()?;
+    }
+    {
+        let conn = lock_conn!(db.conn);
+        mark_opencode_effort_synced(&conn, db_path_str)?;
+    }
+    if updated > 0 {
+        crate::events::notify_log_recorded();
+    }
+    Ok(())
 }
 
 /// 查询所有会话的 (id, sync_watermark)
@@ -431,6 +500,32 @@ fn query_assistant_messages(
     })
 }
 
+/// 原样记录内置强度变体名；`default` 是未选变体、沿用模型默认强度。自定义
+/// variant 可包含任意设置，无法从名称还原请求强度；不能查询当前配置来倒推
+/// 历史，也不能把 reasoning token 数当强度。
+fn opencode_reasoning_effort(value: &serde_json::Value) -> Option<String> {
+    value
+        .pointer("/model/variant")
+        .or_else(|| value.get("variant"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|level| {
+            matches!(
+                *level,
+                "default"
+                    | "off"
+                    | "none"
+                    | "minimal"
+                    | "low"
+                    | "medium"
+                    | "high"
+                    | "xhigh"
+                    | "max"
+            )
+        })
+        .map(str::to_owned)
+}
+
 /// 解析 opencode message.data JSON 为结构化数据
 fn parse_message_data(value: &serde_json::Value) -> Option<OpenCodeMessageData> {
     let tokens = value.get("tokens")?;
@@ -516,6 +611,7 @@ fn parse_message_data(value: &serde_json::Value) -> Option<OpenCodeMessageData> 
             .or_else(|| value.pointer("/model/providerID"))
             .and_then(|v| v.as_str())
             .map(str::to_owned),
+        reasoning_effort: opencode_reasoning_effort(value),
         timestamp_ms,
         latency_ms,
     })
@@ -529,6 +625,16 @@ fn insert_opencode_message(
     session_id: &str,
 ) -> Result<bool, AppError> {
     let conn = lock_conn!(db.conn);
+
+    if backfill_reasoning_effort_on_conn(
+        &conn,
+        request_id,
+        "opencode_session",
+        msg.reasoning_effort.as_deref(),
+    )? > 0
+    {
+        crate::events::notify_log_recorded();
+    }
 
     let created_at = if msg.timestamp_ms > 0 {
         msg.timestamp_ms / 1000
@@ -595,8 +701,8 @@ fn insert_opencode_message(
             input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
             input_cost_usd, output_cost_usd, cache_read_cost_usd, cache_creation_cost_usd, total_cost_usd,
             latency_ms, first_token_ms, status_code, error_message, session_id,
-            provider_type, is_streaming, cost_multiplier, created_at, data_source
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
+            provider_type, is_streaming, cost_multiplier, created_at, data_source, reasoning_effort
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)",
         rusqlite::params![
             request_id,
             "_opencode_session",   // provider_id
@@ -623,6 +729,7 @@ fn insert_opencode_message(
             "1.0",                 // cost_multiplier
             created_at,
             "opencode_session",    // data_source
+            msg.reasoning_effort,
         ],
     )
     .map_err(|e| AppError::Database(format!("插入 OpenCode 会话日志失败: {e}")))?;
@@ -1154,6 +1261,208 @@ mod tests {
             vec!["opencode_session:v2:between"]
         );
         assert_eq!(mixed_cutoff(&db, &path), Some(1_700_000_000_000));
+    }
+
+    #[test]
+    fn test_sync_recovers_after_clock_was_set_ahead() {
+        // 上游 #10889：OpenCode 写入时系统时间偏快，之后又调回来，文件游标就晚于
+        // 之后的所有 mtime。
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("opencode.db");
+        let source = rusqlite::Connection::open(&path).unwrap();
+        source
+            .execute_batch(
+                "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, time_updated INTEGER);
+                 CREATE TABLE session_message (
+                     id TEXT PRIMARY KEY, session_id TEXT, type TEXT,
+                     time_created INTEGER, time_updated INTEGER, data TEXT
+                 );",
+            )
+            .unwrap();
+        let add_session = |session_id: &str, updated: i64| {
+            source
+                .execute(
+                    "INSERT INTO session_v2 VALUES (?1, ?2)",
+                    rusqlite::params![session_id, updated],
+                )
+                .unwrap();
+            source
+                .execute(
+                    "INSERT INTO session_message VALUES ('m-' || ?1, ?1, 'assistant', 100, ?2, ?3)",
+                    rusqlite::params![session_id, updated, usage_message(20, true)],
+                )
+                .unwrap();
+        };
+        let set_mtime = |time: SystemTime| {
+            fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(time)
+                .unwrap();
+        };
+        let now = SystemTime::now();
+        let db = Database::memory().unwrap();
+
+        add_session("before", 1000);
+        set_mtime(now + std::time::Duration::from_secs(12 * 24 * 3600));
+        assert_eq!(sync_from_path(&db, &path).unwrap().imported, 1);
+        // 明细已汇总清理：重扫只能靠会话游标，不能靠 request_id 去重
+        db.conn
+            .lock()
+            .unwrap()
+            .execute("DELETE FROM proxy_request_logs", [])
+            .unwrap();
+
+        add_session("after", 2000);
+        set_mtime(now);
+        let result = sync_from_path(&db, &path).unwrap();
+        assert!(result.errors.is_empty());
+        assert_eq!(
+            imported_request_ids(&db),
+            vec!["opencode_session:after:m-after"]
+        );
+        assert_eq!(sync_from_path(&db, &path).unwrap().imported, 0);
+    }
+
+    #[test]
+    fn test_reasoning_effort_variants_are_explicit_and_versioned() {
+        for (value, expected) in [
+            (serde_json::json!({"variant": "xhigh"}), Some("xhigh")),
+            (
+                serde_json::json!({"model": {"variant": "max"}}),
+                Some("max"),
+            ),
+            (serde_json::json!({"variant": "none"}), Some("none")),
+            (
+                serde_json::json!({"model": {"variant": "default"}}),
+                Some("default"),
+            ),
+            (serde_json::json!({"variant": "fast"}), None),
+            (serde_json::json!({"variant": null}), None),
+            (serde_json::json!({"tokens": {"reasoning": 2000}}), None),
+        ] {
+            assert_eq!(opencode_reasoning_effort(&value).as_deref(), expected);
+        }
+    }
+
+    #[test]
+    fn test_reasoning_effort_backfills_unchanged_v1_and_v2_without_reimport() -> Result<(), AppError>
+    {
+        for schema in [OpenCodeSchema::V1, OpenCodeSchema::V2] {
+            let db = Database::memory()?;
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("opencode.db");
+            let source = rusqlite::Connection::open(&path)?;
+            let (sessions, messages) = match schema {
+                OpenCodeSchema::V1 => ("session", "message"),
+                OpenCodeSchema::V2 => ("session_v2", "session_message"),
+                OpenCodeSchema::Mixed => unreachable!(),
+            };
+            source.execute_batch(&format!(
+                "CREATE TABLE {sessions} (id TEXT, time_updated INTEGER);
+                 CREATE TABLE {messages} (id TEXT, session_id TEXT, type TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);
+                 INSERT INTO {sessions} VALUES ('s1', 100);"
+            ))?;
+            for (id, variant) in [("kept", "max"), ("pruned", "high"), ("custom", "fast")] {
+                let mut value = serde_json::json!({
+                    "role": "assistant", "tokens": {"input": 100, "output": 20},
+                    "time": {"created": 1000, "completed": 2000}, "cost": 0.25,
+                    "modelID": "test-model", "model": {"id": "test-model"}
+                });
+                match schema {
+                    OpenCodeSchema::V1 => value["variant"] = serde_json::json!(variant),
+                    OpenCodeSchema::V2 => value["model"]["variant"] = serde_json::json!(variant),
+                    OpenCodeSchema::Mixed => unreachable!(),
+                }
+                source.execute(
+                    &format!("INSERT INTO {messages} VALUES (?1, 's1', 'assistant', 100, 100, ?2)"),
+                    rusqlite::params![id, value.to_string()],
+                )?;
+            }
+            drop(source);
+            assert_eq!(sync_from_path(&db, &path)?.imported, 3);
+            let kept = "opencode_session:s1:kept";
+            assert_eq!(
+                db.get_request_detail(kept)?
+                    .unwrap()
+                    .reasoning_effort
+                    .as_deref(),
+                Some("max")
+            );
+            assert_eq!(
+                db.get_request_detail("opencode_session:s1:custom")?
+                    .unwrap()
+                    .reasoning_effort,
+                None
+            );
+            let old_cursor =
+                crate::services::session_usage::get_sync_state(&db, &path.to_string_lossy())?;
+            {
+                let conn = lock_conn!(db.conn);
+                conn.execute_batch(
+                    "UPDATE proxy_request_logs SET reasoning_effort = NULL;
+                    DELETE FROM proxy_request_logs WHERE request_id = 'opencode_session:s1:pruned';
+                    UPDATE session_log_sync SET reasoning_effort_synced = 0;",
+                )?;
+            }
+            for _ in 0..2 {
+                assert_eq!(sync_from_path(&db, &path)?.imported, 0);
+            }
+            let after = db.get_request_detail(kept)?.unwrap();
+            assert_eq!(after.reasoning_effort.as_deref(), Some("max"));
+            assert_eq!(after.total_cost_usd, "0.25");
+            assert_eq!(after.output_tokens, 20);
+            assert!(db
+                .get_request_detail("opencode_session:s1:pruned")?
+                .is_none());
+            assert_eq!(
+                crate::services::session_usage::get_sync_state(&db, &path.to_string_lossy())?,
+                old_cursor
+            );
+            assert!(crate::services::session_usage::load_sync_cursors(&db)?
+                .values()
+                .all(|cursor| cursor.reasoning_effort_synced));
+        }
+        Ok(())
+    }
+
+    /// 有未完成消息时没有文件级游标，旧行的强度也要补，而且只整库补一次。
+    #[test]
+    fn effort_backfill_does_not_need_a_file_cursor() -> Result<(), AppError> {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("opencode.db");
+        let source = create_source(&path);
+        let mut done: serde_json::Value = serde_json::from_str(&usage_json(true)).unwrap();
+        done["variant"] = serde_json::json!("high");
+        source.execute(
+            "INSERT INTO message VALUES ('m1', 's1', 1, 100, ?1)",
+            [done.to_string()],
+        )?;
+        source.execute("INSERT INTO session VALUES ('s2', 100)", [])?;
+        source.execute(
+            "INSERT INTO message VALUES ('m2', 's2', 1, 100, ?1)",
+            [usage_json(false)],
+        )?;
+        let db = Database::memory()?;
+        assert_eq!(sync_from_path(&db, &path)?.imported, 1);
+        let base = path.to_string_lossy().to_string();
+        let cursors = crate::services::session_usage::load_sync_cursors(&db)?;
+        assert!(!cursors.contains_key(&base));
+        assert!(!effort_backfill_pending(&cursors, &base));
+
+        lock_conn!(db.conn).execute_batch(
+            "UPDATE proxy_request_logs SET reasoning_effort = NULL;
+             UPDATE session_log_sync SET reasoning_effort_synced = 0;",
+        )?;
+        for _ in 0..2 {
+            assert_eq!(sync_from_path(&db, &path)?.imported, 0);
+            let row = db.get_request_detail("opencode_session:s1:m1")?.unwrap();
+            assert_eq!(row.reasoning_effort.as_deref(), Some("high"));
+            let cursors = crate::services::session_usage::load_sync_cursors(&db)?;
+            assert!(!effort_backfill_pending(&cursors, &base));
+        }
+        Ok(())
     }
 
     #[test]

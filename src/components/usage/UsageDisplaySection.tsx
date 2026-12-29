@@ -372,46 +372,43 @@ export function UsageDisplaySection({
           />
         </div>
         {currency !== "USD" && (
-          <p
-            className={
-              rateInvalid || rateFetchFailed
-                ? "m-0 mt-1.5 text-xs text-destructive"
-                : "m-0 mt-1.5 text-xs text-muted-foreground/70"
-            }
-          >
+          <div className="mt-2 flex flex-col gap-0.5 text-xs text-muted-foreground/70">
             {rateInvalid ? (
-              t("usage.display.rateInvalid")
+              <p className="m-0 text-destructive">
+                {t("usage.display.rateInvalid")}
+              </p>
             ) : rateSource === "auto" ? (
               <>
-                {[
-                  rateFetchFailed
+                <p className={cn("m-0", rateFetchFailed && "text-destructive")}>
+                  {rateFetchFailed
                     ? t("usage.display.rateAutoFailed")
                     : typeof value?.rateFetchedAt === "number"
                       ? t("usage.display.rateAutoUpdated", {
                           time: formatRelativeTime(value.rateFetchedAt, t),
                         })
-                      : t("usage.display.rateAutoNever"),
-                  t("usage.display.rateAutoHint"),
-                ].join(clauseSeparator)}
-                {clauseSeparator}
-                {/* open.er-api.com 的免费条款要求在使用汇率的页面署名，链接到实际数据源 */}
-                <a
-                  href={rateProvider.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="underline underline-offset-2 hover:text-muted-foreground"
-                >
-                  {t("usage.display.rateAttribution", {
-                    provider: rateProvider.name,
-                  })}
-                </a>
+                      : t("usage.display.rateAutoNever")}
+                  {clauseSeparator}
+                  {/* open.er-api.com 的免费条款要求在使用汇率的页面署名，链接到实际数据源 */}
+                  <a
+                    href={rateProvider.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="underline underline-offset-2 hover:text-muted-foreground"
+                  >
+                    {t("usage.display.rateAttribution", {
+                      provider: rateProvider.name,
+                    })}
+                  </a>
+                </p>
+                <p className="m-0">{t("usage.display.rateAutoHint")}</p>
               </>
             ) : (
-              [t("usage.display.rateHint"), t("usage.display.approxNote")].join(
-                clauseSeparator,
-              )
+              <>
+                <p className="m-0">{t("usage.display.rateHint")}</p>
+                <p className="m-0">{t("usage.display.approxNote")}</p>
+              </>
             )}
-          </p>
+          </div>
         )}
       </div>
     </section>

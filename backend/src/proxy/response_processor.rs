@@ -793,6 +793,7 @@ pub(crate) fn create_usage_collector(
     let rates = crate::provider::billing_rates(&ctx.provider);
     let requested_speed = ctx.requested_speed;
     let request_model = ctx.request_model.clone();
+    let reasoning_effort = ctx.reasoning_effort.clone();
     let start_time = ctx.start_time;
     let stream_parser = parser_config.stream_parser;
     let model_extractor = parser_config.model_extractor;
@@ -842,6 +843,7 @@ pub(crate) fn create_usage_collector(
             let provider_id = provider_id.clone();
             let session_id = session_id.clone();
             let request_model = request_model.clone();
+            let reasoning_effort = reasoning_effort.clone();
             let usage_request_id = usage_request_id.clone();
 
             tokio::spawn(async move {
@@ -853,6 +855,7 @@ pub(crate) fn create_usage_collector(
                     app_type_str,
                     &model,
                     &request_model,
+                    reasoning_effort.as_deref(),
                     usage,
                     latency_ms,
                     first_token_ms,
@@ -894,6 +897,7 @@ fn spawn_log_usage(
     let app_type_str = ctx.app_type_str.to_string();
     let model = model.to_string();
     let request_model = request_model.to_string();
+    let reasoning_effort = ctx.reasoning_effort.clone();
     let latency_ms = ctx.latency_ms();
     let session_id = ctx.session_id.clone();
     let usage_request_id = ctx.usage_request_id.clone();
@@ -907,6 +911,7 @@ fn spawn_log_usage(
             &app_type_str,
             &model,
             &request_model,
+            reasoning_effort.as_deref(),
             usage,
             latency_ms,
             None,
@@ -930,6 +935,7 @@ async fn log_usage_internal(
     app_type: &str,
     model: &str,
     request_model: &str,
+    reasoning_effort: Option<&str>,
     usage: TokenUsage,
     latency_ms: u64,
     first_token_ms: Option<u64>,
@@ -976,9 +982,11 @@ async fn log_usage_internal(
     let app_type = app_type.to_string();
     let model = model.to_string();
     let request_model = request_model.to_string();
+    let reasoning_effort = reasoning_effort.map(str::to_owned);
     let write = tokio::task::spawn_blocking(move || {
         let logger = UsageLogger::new(&db)
             .with_stream_error(stream_error)
+            .with_reasoning_effort(reasoning_effort.as_deref())
             .with_speed(speed);
         let pricing_model_source = logger.resolve_pricing_config(&app_type);
         let pricing_model = if pricing_model_source == "request" {
@@ -1642,6 +1650,7 @@ mod tests {
                 "claude",
                 "resp-model",
                 "resp-model",
+                None,
                 TokenUsage {
                     input_tokens: 1000000,
                     message_id: Some(format!("snapshot-{index}")),
@@ -2241,6 +2250,7 @@ mod tests {
             app_type,
             "resp-model",
             "req-model",
+            None,
             usage,
             10,
             None,
@@ -2294,6 +2304,7 @@ mod tests {
                 "agy",
                 "gemini-4-argon",
                 "gemini-4-argon",
+                None,
                 usage,
                 10,
                 None,
@@ -2356,6 +2367,7 @@ mod tests {
             app_type,
             "resp-model",
             "req-model",
+            None,
             usage,
             10,
             None,
@@ -2431,6 +2443,7 @@ mod tests {
                 app_type,
                 "resp-model",
                 "req-model",
+                None,
                 usage,
                 10,
                 None,

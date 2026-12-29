@@ -9,6 +9,8 @@ pub(crate) struct RequestInfo {
     /// `config.toml` 里的供应商 key，和 CC Switch 的供应商 id 相同。取自 `modelAlias`
     /// （`<key>/<模型>`）：`provider` 字段只写接口协议。
     pub provider: Option<String>,
+    /// 这一步最后一次 `llm.request` 的 `thinkingEffort`。
+    pub reasoning_effort: Option<String>,
     pub latency_ms: i64,
     pub first_token_ms: Option<i64>,
     /// When the final `llm.request` attempt for this step started. Committed messages carry
@@ -22,6 +24,7 @@ struct Step {
     turn_step: Option<String>,
     model: Option<String>,
     provider: Option<String>,
+    reasoning_effort: Option<String>,
     request_ms: Option<i64>,
     response_ms: Option<i64>,
     has_tools: bool,
@@ -54,6 +57,16 @@ fn model_name(value: &Value) -> Option<&str> {
 
 fn provider_key(alias: &str) -> Option<&str> {
     alias.split_once('/').map(|(provider, _)| provider)
+}
+
+/// Kimi 关掉思考时写 `off`，别的应用记的是 `none`，统一成 `none`。
+fn thinking_effort(value: &Value) -> Option<String> {
+    let effort = value.as_str()?.trim().to_ascii_lowercase();
+    match effort.as_str() {
+        "" => None,
+        "off" => Some("none".into()),
+        _ => Some(effort),
+    }
 }
 
 fn duration_ms(value: &Value) -> Option<i64> {
@@ -96,6 +109,7 @@ impl RequestIndex {
                         .as_str()
                         .and_then(provider_key)
                         .map(str::to_owned);
+                    step.reasoning_effort = thinking_effort(&record["thinkingEffort"]);
                     step.request_ms = timestamp_ms(&record["time"]);
                     step.response_ms = None;
                     step.has_tools = false;
@@ -159,6 +173,9 @@ impl RequestIndex {
                         let info = self.messages.entry(id.into()).or_default();
                         info.model = step.model.or_else(|| info.model.take());
                         info.provider = step.provider.or_else(|| info.provider.take());
+                        info.reasoning_effort = step
+                            .reasoning_effort
+                            .or_else(|| info.reasoning_effort.take());
                         info.request_ms = step.request_ms.or(info.request_ms);
                         if latency_ms > 0 {
                             info.latency_ms = latency_ms;
@@ -235,6 +252,30 @@ mod tests {
             index.model(&json!({"model":{"model":"legacy-real-model"}})),
             Some("legacy-real-model")
         );
+    }
+
+    #[test]
+    fn kimi_reasoning_effort_follows_final_attempt() {
+        for (retry, expected) in [
+            (json!("MAX"), Some("max")),
+            (json!("off"), Some("none")),
+            (json!(" "), None),
+            (Value::Null, None),
+        ] {
+            let mut index = RequestIndex::default();
+            index.observe(&loop_event(
+                1_700_000_000_000,
+                json!({"type":"step.begin","uuid":"step","turnId":"1","step":2}),
+            ));
+            index.observe(&json!({"type":"llm.request","time":1_700_000_000_010i64,"kind":"loop","turnStep":"1.2","model":"m","thinkingEffort":"on"}));
+            index.observe(&json!({"type":"llm.request","time":1_700_000_001_000i64,"kind":"loop","turnStep":"1.2","model":"m","thinkingEffort":retry}));
+            index.observe(&loop_event(
+                1_700_000_002_000,
+                json!({"type":"step.end","uuid":"step","messageId":"message"}),
+            ));
+            let info = index.get(&json!({"messageId":"message"})).unwrap();
+            assert_eq!(info.reasoning_effort.as_deref(), expected, "{retry}");
+        }
     }
 
     #[test]

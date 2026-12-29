@@ -86,9 +86,9 @@ fn sync_agy_usage_from_files_with_cursors(
         };
         let modified = metadata_modified_nanos(&metadata);
         let size = metadata.len() as i64;
-        // Revisit unchanged transcripts once to recover steps missing from their export.
+        // Revisit unchanged transcripts once to recover usage their export does not carry.
         let native_state = native_models::native_state_fingerprint(&path);
-        let parser_state = format!("v5:{native_state}");
+        let parser_state = format!("v7:{native_state}");
         if cursor.is_some_and(|c| {
             c.last_modified == modified
                 && c.last_byte_offset == Some(size)
@@ -104,13 +104,16 @@ fn sync_agy_usage_from_files_with_cursors(
                 continue;
             }
         };
-        let exported = rows
+        // Transcripts written before 2026-10-10 carry no token counts, so a completed
+        // response without any is recovered from the native database like a missing one.
+        let counted = rows
             .iter()
+            .filter(|row| !is_response(row) || row_tokens(row) != [0; 4])
             .filter_map(|row| row["step_index"].as_u64())
             .collect();
         let native = native_models::native_database_path(&path).and_then(|database| {
             database
-                .map(|database| native_models::missing_usage(&database, &session_id, &exported))
+                .map(|database| native_models::missing_usage(&database, &session_id, &counted))
                 .transpose()
         });
         let (recovered, stable) = match native {
@@ -149,6 +152,26 @@ fn sync_agy_usage_from_files_with_cursors(
         }
     }
     Ok(result)
+}
+
+fn is_response(row: &Value) -> bool {
+    row["type"] == "PLANNER_RESPONSE" && row["status"] == "DONE"
+}
+
+/// Input, output, cache-read and cache-write counts of a transcript row; absent ones are 0.
+fn row_tokens(row: &Value) -> [i64; 4] {
+    [
+        "input_tokens",
+        "output_tokens",
+        "cache_read_tokens",
+        "cache_write_tokens",
+    ]
+    .map(|name| {
+        row[name]
+            .as_u64()
+            .and_then(|v| i64::try_from(v).ok())
+            .unwrap_or(0)
+    })
 }
 
 /// agy 记下的是显示名（`Gemini 3.8 Flash (High)`）；换成 `agy models` 第一列那样的 ID
@@ -283,16 +306,34 @@ fn import_records_with_cursor(
 
     // 子代理通常没有 Model Selection；Orchestrator 的选择只代表模式，需逐次读取实际模型。
     // 耗时和首字也只在原生库里有（transcript 的时间戳只到秒、没有完成时间）。
+    let responses: HashSet<u64> = rows
+        .iter()
+        .filter(|row| is_response(row))
+        .filter_map(|row| row["step_index"].as_u64())
+        .collect();
+    // 分叉时从原会话抄来的步骤：用量已算在原会话上，这里不导入，误导入过的删掉。
+    let mut foreign_steps = HashSet::new();
     let mut timing_by_step = std::collections::HashMap::new();
     let mut native_model_by_step = HashMap::new();
     let mut native_ok = true;
     if let Some(transcript) = transcript {
+        let response_steps: Vec<u64> = responses.iter().copied().collect();
+        match native_models::foreign_steps_for_transcript(transcript, session, &response_steps) {
+            Ok(foreign) => foreign_steps = foreign,
+            Err(error) => {
+                native_ok = false;
+                log::debug!("Antigravity {session}: cannot read forked steps: {error}");
+            }
+        }
         let (settled, pruned) = steps_with_timing(db, session, &ordered)?;
         let wanted: Vec<u64> = ordered
             .iter()
-            .filter(|row| row["type"] == "PLANNER_RESPONSE" && row["status"] == "DONE")
+            .filter(|row| is_response(row))
             .filter_map(|row| {
                 let step = row["step_index"].as_u64()?;
+                if foreign_steps.contains(&step) {
+                    return None;
+                }
                 let selected =
                     known_model(row).or_else(|| model_by_step.get(&step).map(String::as_str));
                 // Pruned steps can never be updated again, so their model is moot.
@@ -327,40 +368,43 @@ fn import_records_with_cursor(
             .iter()
             .filter_map(|step| Some((step.index, step.generation.timing?))),
     );
-    let exported = rows.iter().filter_map(|row| {
-        if row["type"] != "PLANNER_RESPONSE" || row["status"] != "DONE" {
-            return None;
-        }
-        let step = row["step_index"].as_u64()?;
-        let tokens = [
-            "input_tokens",
-            "output_tokens",
-            "cache_read_tokens",
-            "cache_write_tokens",
-        ]
-        .map(|name| {
-            row[name]
-                .as_u64()
-                .and_then(|v| i64::try_from(v).ok())
-                .unwrap_or(0)
+    let recovered_by_step: HashMap<u64, &native_models::RecoveredStep> =
+        recovered.iter().map(|step| (step.index, step)).collect();
+    let exported = rows
+        .iter()
+        .filter(|row| is_response(row))
+        .filter_map(|row| {
+            let step = row["step_index"].as_u64()?;
+            if foreign_steps.contains(&step) {
+                return None;
+            }
+            let mut tokens = row_tokens(row);
+            // The transcript wins whenever it has any count; native counters only fill empty rows.
+            if tokens == [0; 4] {
+                if let Some(native) = recovered_by_step.get(&step) {
+                    tokens = native.tokens.map(|tokens| tokens as i64);
+                }
+            }
+            Some((
+                step,
+                tokens,
+                known_model(row),
+                agy::timestamp(row).unwrap_or(0) / 1000,
+                false,
+            ))
         });
-        Some((
-            step,
-            tokens,
-            known_model(row),
-            agy::timestamp(row).unwrap_or(0) / 1000,
-            false,
-        ))
-    });
-    let native_only = recovered.iter().map(|step| {
-        (
-            step.index,
-            step.tokens.map(|tokens| tokens as i64),
-            step.generation.model.as_deref(),
-            step.timestamp_ms / 1000,
-            true,
-        )
-    });
+    let native_only = recovered
+        .iter()
+        .filter(|step| !responses.contains(&step.index))
+        .map(|step| {
+            (
+                step.index,
+                step.tokens.map(|tokens| tokens as i64),
+                step.generation.model.as_deref(),
+                step.timestamp_ms / 1000,
+                true,
+            )
+        });
 
     // 聚合模式的 key 登记簿：key 永不改指向，按它认出 `ccs-<key>--<模型>` 是哪家的。
     let stack_keys = crate::mode::state::stack(&DeviceStore::for_device(), AppType::Agy.as_str())
@@ -368,6 +412,22 @@ fn import_records_with_cursor(
         .unwrap_or_default();
     let mut conn = lock_conn!(db.conn);
     let tx = conn.transaction()?;
+    let mut removed = 0u32;
+    for &step in &foreign_steps {
+        let id = format!("agy:{session}:{step}");
+        removed += tx
+            .prepare_cached(
+                "DELETE FROM proxy_request_logs WHERE request_id=?1 AND data_source='agy_session'",
+            )?
+            .execute([&id])? as u32;
+        // Keep or record a durable tombstone so confirmed foreign steps are never resurrected
+        // if conversations/<id>.db is later removed and a `none` fingerprint forces a rescan.
+        tx.prepare_cached(
+            "INSERT OR IGNORE INTO session_usage_dedup(data_source,request_id,semantic_id,has_entry_id)
+             VALUES ('agy_session',?1,?1,1)",
+        )?
+        .execute([&id])?;
+    }
     let mut pricing_cache = HashMap::new();
     let (mut imported, mut skipped) = (0, 0);
     for (step, [input, output, cache, write], recorded_model, created_at, recovered_only) in
@@ -391,6 +451,7 @@ fn import_records_with_cursor(
             .map(str::to_string)
             .or_else(|| model_by_step.get(&step).cloned())
             .or_else(|| native_model_by_step.get(&step).cloned())
+            .or_else(|| recovered_by_step.get(&step)?.generation.model.clone())
             .unwrap_or_else(|| "unknown".to_string());
         let native_worker_model = native_model_by_step
             .get(&step)
@@ -532,6 +593,10 @@ fn import_records_with_cursor(
         ])?;
     }
     tx.commit()?;
+    // 只删了分叉来的重复行、没有新导入时，调用方不会发通知，这里补一次让界面刷新。
+    if removed > 0 && imported == 0 {
+        crate::events::notify_log_recorded();
+    }
     Ok((imported, skipped))
 }
 
@@ -724,6 +789,271 @@ mod tests {
             })
             .unwrap();
         assert_eq!(total, 3);
+    }
+
+    #[test]
+    fn historical_responses_without_tokens_are_filled_from_their_own_step_counters() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let logs = dir.path().join("brain/history/.system_generated/logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::create_dir(dir.path().join("conversations")).unwrap();
+        let transcript = logs.join("transcript_full.jsonl");
+        let rows = [
+            json!({"step_index":0,"type":"USER_INPUT","content":"<USER_SETTINGS_CHANGE>\nThe user changed setting `Model Selection` from None to Gemini 3.8 Flash (High).\n</USER_SETTINGS_CHANGE>"}),
+            json!({"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE"}),
+            json!({"step_index":2,"type":"PLANNER_RESPONSE","status":"DONE","input_tokens":0,"output_tokens":0}),
+            // 原生库里也没有计数：照旧跳过
+            json!({"step_index":3,"type":"PLANNER_RESPONSE","status":"DONE"}),
+            // transcript 有计数时以它为准
+            json!({"step_index":4,"type":"PLANNER_RESPONSE","status":"DONE","input_tokens":7,"output_tokens":3}),
+            // 分叉时从别的会话抄来的：算在那边，不算在这里
+            json!({"step_index":5,"type":"PLANNER_RESPONSE","status":"DONE"}),
+        ];
+        let text: String = rows.iter().map(|row| format!("{row}\n")).collect();
+        std::fs::write(&transcript, text).unwrap();
+        // 步骤 1、2 共用一次生成，各自只取自己的计数
+        let native = native_models::write_test_database(
+            &dir.path().join("conversations/history.db"),
+            &[
+                (1, 0, "gemini-4-argon"),
+                (2, 1, "gemini-4-argon"),
+                (3, 2, "gemini-4-argon"),
+                (4, 3, "gemini-4-argon"),
+                (5, 4, "gemini-4-argon"),
+            ],
+        );
+        for (step, generation, origin) in [
+            (1, 0, ""),
+            (2, 0, ""),
+            (4, 3, ""),
+            (5, 4, "21b06a6b-4e97-41ba-8b29-84dbc4ee6880"),
+        ] {
+            native_models::set_test_step_usage(&native, step, generation, 3, origin);
+        }
+        drop(native);
+
+        let db = Database::memory().unwrap();
+        let sync = || {
+            sync_agy_usage_from_files(&db, vec![("history".into(), transcript.clone())]).unwrap()
+        };
+        assert_eq!(sync().imported, 3);
+        {
+            let conn = db.conn.lock().unwrap();
+            let get = |step: u64| -> (String, i64, i64, i64, i64) {
+                conn.query_row(
+                    "SELECT model,input_tokens,output_tokens,cache_read_tokens,cache_creation_tokens
+                     FROM proxy_request_logs WHERE request_id=?1",
+                    [format!("agy:history:{step}")],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                )
+                .unwrap()
+            };
+            let filled = ("gemini-3.8-flash-high".to_string(), 60, 7, 20, 8);
+            assert_eq!(get(1), filled);
+            assert_eq!(get(2), filled);
+            let kept = get(4);
+            assert_eq!((kept.1, kept.2, kept.3, kept.4), (7, 3, 0, 0));
+            // 上一版解析器写下的游标不能挡住这次重扫
+            conn.execute_batch(
+                "UPDATE session_log_sync SET parser_state=replace(parser_state,'v7:','v6:');
+                 DELETE FROM proxy_request_logs WHERE request_id='agy:history:1';
+                 DELETE FROM session_usage_dedup WHERE request_id='agy:history:1';",
+            )
+            .unwrap();
+        }
+        assert_eq!(sync().imported, 1);
+        assert_eq!(sync().imported, 0);
+    }
+
+    /// 游标升版会把历史重扫一遍：已汇总进日表的步骤（不管当初是会话导入记的，还是路由模式下
+    /// 代理用同一个 ID 记的）都不能再计一次。
+    #[test]
+    fn cursor_upgrade_does_not_recount_rolled_up_steps() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let logs = dir.path().join("brain/rolled/.system_generated/logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::create_dir(dir.path().join("conversations")).unwrap();
+        let transcript = logs.join("transcript_full.jsonl");
+        std::fs::write(
+            &transcript,
+            concat!(
+                "{\"step_index\":1,\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\",\"model\":\"gemini-4-argon-high\",\"created_at\":\"2026-08-01T00:00:00Z\",\"input_tokens\":7,\"output_tokens\":3}\n",
+                "{\"step_index\":2,\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\",\"model\":\"gemini-4-argon-high\",\"created_at\":\"2026-08-01T00:00:01Z\"}\n",
+            ),
+        )
+        .unwrap();
+        let db = Database::memory().unwrap();
+        let files = || vec![("rolled".to_string(), transcript.clone())];
+        assert_eq!(sync_agy_usage_from_files(&db, files()).unwrap().imported, 1);
+        // 步骤 2 的 transcript 没有计数，当时是代理记的
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute_batch(
+                "INSERT INTO proxy_request_logs (
+                    request_id, provider_id, app_type, model, request_model, input_tokens,
+                    output_tokens, cache_read_tokens, cache_creation_tokens, total_cost_usd,
+                    latency_ms, status_code, created_at, data_source)
+                 VALUES ('agy:rolled:2','p','agy','gemini-4-argon-high','gemini-4-argon-high',
+                    88, 7, 20, 0, '0', 1, 200, 1785542401, 'proxy');",
+            )
+            .unwrap();
+        }
+        assert_eq!(db.rollup_and_prune(30).unwrap(), 2);
+        let native = native_models::write_test_database(
+            &dir.path().join("conversations/rolled.db"),
+            &[(1, 0, "gemini-4-argon"), (2, 1, "gemini-4-argon")],
+        );
+        native_models::set_test_step_usage(&native, 1, 0, 3, "");
+        native_models::set_test_step_usage(&native, 2, 1, 3, "");
+        drop(native);
+        for _ in 0..2 {
+            db.conn
+                .lock()
+                .unwrap()
+                .execute("UPDATE session_log_sync SET parser_state='v5:none'", [])
+                .unwrap();
+            assert_eq!(sync_agy_usage_from_files(&db, files()).unwrap().imported, 0);
+        }
+        let totals: (i64, i64) = db
+            .conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM proxy_request_logs),
+                        (SELECT SUM(request_count) FROM usage_daily_rollups)",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(totals, (0, 2));
+    }
+
+    #[test]
+    fn forked_transcript_steps_with_exported_tokens_are_skipped_and_self_healed() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let brain = dir.path().join("brain");
+        let convs = dir.path().join("conversations");
+        std::fs::create_dir_all(&convs).unwrap();
+
+        let parent_id = "4739ab0b-6e95-4e41-9104-07bbbb50549a";
+        let fork_id = "70cef75b-edce-47b6-8ab2-d9bf3283bed9";
+
+        let parent_logs = brain.join(parent_id).join(".system_generated/logs");
+        let fork_logs = brain.join(fork_id).join(".system_generated/logs");
+        std::fs::create_dir_all(&parent_logs).unwrap();
+        std::fs::create_dir_all(&fork_logs).unwrap();
+
+        std::fs::write(
+            parent_logs.join("transcript_full.jsonl"),
+            concat!(
+                "{\"step_index\":1,\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\",\"model\":\"gemini-4-neon-xhigh\",\"input_tokens\":1000,\"cache_read_tokens\":5000,\"output_tokens\":200}\n",
+                "{\"step_index\":2,\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\",\"model\":\"gemini-4-neon-xhigh\",\"input_tokens\":800,\"cache_read_tokens\":6000,\"output_tokens\":150}\n",
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            fork_logs.join("transcript_full.jsonl"),
+            concat!(
+                "{\"step_index\":1,\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\",\"model\":\"gemini-4-neon-xhigh\",\"input_tokens\":1000,\"cache_read_tokens\":5000,\"output_tokens\":200}\n",
+                "{\"step_index\":2,\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\",\"model\":\"gemini-4-neon-xhigh\",\"input_tokens\":800,\"cache_read_tokens\":6000,\"output_tokens\":150}\n",
+                "{\"step_index\":3,\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\",\"model\":\"gemini-4-carbon-high\",\"input_tokens\":400,\"cache_read_tokens\":6800,\"output_tokens\":90}\n",
+            ),
+        )
+        .unwrap();
+
+        let db = Database::memory().unwrap();
+        let roots = [brain.clone()];
+
+        // 1. 旧版（或 transcript 比原生库先落盘）时，分叉里的 1..3 步都被导入过
+        let r_initial =
+            sync_agy_usage_from_files(&db, agy::transcript_files_in_roots(&roots)).unwrap();
+        assert_eq!(r_initial.imported, 5);
+
+        // 2. 写出两边的原生库：分叉的 1、2 步来自 `parent_id`，第 3 步是它自己的
+        let parent_native = native_models::write_test_database(
+            &convs.join(format!("{parent_id}.db")),
+            &[(1, 0, "gemini-4-neon"), (2, 1, "gemini-4-neon")],
+        );
+        native_models::set_test_step_usage(&parent_native, 1, 0, 3, parent_id);
+        native_models::set_test_step_usage(&parent_native, 2, 1, 3, parent_id);
+        drop(parent_native);
+
+        let fork_native = native_models::write_test_database(
+            &convs.join(format!("{fork_id}.db")),
+            &[
+                (1, 0, "gemini-4-neon"),
+                (2, 1, "gemini-4-neon"),
+                (3, 2, "gemini-4-carbon"),
+            ],
+        );
+        native_models::set_test_step_usage(&fork_native, 1, 0, 3, parent_id);
+        native_models::set_test_step_usage(&fork_native, 2, 1, 3, parent_id);
+        native_models::set_test_step_usage(&fork_native, 3, 2, 3, fork_id);
+        drop(fork_native);
+
+        let assert_three_unique_rows = |target_db: &Database| {
+            let conn = target_db.conn.lock().unwrap();
+            let mut stmt = conn
+                .prepare("SELECT request_id FROM proxy_request_logs ORDER BY request_id")
+                .unwrap();
+            let ids: Vec<String> = stmt
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap();
+            assert_eq!(
+                ids,
+                vec![
+                    format!("agy:{parent_id}:1"),
+                    format!("agy:{parent_id}:2"),
+                    format!("agy:{fork_id}:3"),
+                ]
+            );
+            let dedup_count: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM session_usage_dedup WHERE data_source='agy_session'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(dedup_count, 5);
+        };
+
+        // 3. 再同步：删掉重复的 1、2 步，墓碑保留，其余不动
+        sync_agy_usage_from_files(&db, agy::transcript_files_in_roots(&roots)).unwrap();
+        assert_three_unique_rows(&db);
+
+        // 4. 新库一开始就有原生库：只导入 3 步，给跳过的 2 步补墓碑
+        let fresh_db = Database::memory().unwrap();
+        let r_fresh =
+            sync_agy_usage_from_files(&fresh_db, agy::transcript_files_in_roots(&roots)).unwrap();
+        assert_eq!(r_fresh.imported, 3);
+        assert_three_unique_rows(&fresh_db);
+        let r_steady =
+            sync_agy_usage_from_files(&fresh_db, agy::transcript_files_in_roots(&roots)).unwrap();
+        assert_eq!((r_steady.imported, r_steady.skipped), (0, 0));
+
+        // 5. 分叉的原生库没了、transcript 还在：指纹变成 `none` 触发重扫，这时认不出分叉步骤，
+        //    全靠墓碑挡住
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(convs.join(format!("{fork_id}.db{suffix}")));
+        }
+        for target_db in [&db, &fresh_db] {
+            let rescan =
+                sync_agy_usage_from_files(target_db, agy::transcript_files_in_roots(&roots))
+                    .unwrap();
+            assert_eq!(rescan.imported, 0);
+            assert_three_unique_rows(target_db);
+        }
     }
 
     #[test]

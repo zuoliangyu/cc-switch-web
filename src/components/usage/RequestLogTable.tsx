@@ -6,12 +6,14 @@ import {
   useState,
   type CSSProperties,
   type ReactElement,
+  type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
 import { useRequestLogs } from "@/lib/query/usage";
 import { TablePagination } from "./TablePagination";
 import { HelpTip } from "@/components/ui/help-tip";
 import { HoverTip } from "@/components/ui/hover-tip";
+import { MetricHelpBody } from "./MetricHelpBody";
 import { PricingMark } from "./PricingMark";
 import { AppGlyph, APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import type { AppId } from "@/lib/api";
@@ -349,16 +351,35 @@ export function RequestLogTable({
 
   // 带说明的列在表头挂「?」，其余只写列名
   const headerHelp: Partial<
-    Record<RequestLogColumnId, { title: string; body: string }>
+    Record<RequestLogColumnId, { title: string; body: ReactNode }>
   > = {
     hitRate: {
       title: t("usage.metrics.hitRateHelpTitle"),
       body: t("usage.metrics.hitRateHelp"),
     },
-    speed: { title: t("usage.speedHelpTitle"), body: t("usage.speedHelp") },
+    speed: {
+      title: t("usage.speedHelpTitle"),
+      body: (
+        <MetricHelpBody
+          summary={t("usage.speedHelp")}
+          routedLabel={t("usage.metricHelpRoutedLabel")}
+          routed={t("usage.speedHelpRouted")}
+          estimatedLabel={t("usage.metricHelpEstimatedLabel")}
+          estimated={t("usage.speedHelpEstimated")}
+        />
+      ),
+    },
     firstToken: {
       title: t("usage.firstTokenHelpTitle"),
-      body: t("usage.firstTokenHelp"),
+      body: (
+        <MetricHelpBody
+          summary={t("usage.firstTokenHelp")}
+          routedLabel={t("usage.metricHelpRoutedLabel")}
+          routed={t("usage.firstTokenHelpRouted")}
+          estimatedLabel={t("usage.metricHelpEstimatedLabel")}
+          estimated={t("usage.firstTokenHelpEstimated")}
+        />
+      ),
     },
   };
   const renderHeader = (id: RequestLogColumnId) => {
@@ -386,7 +407,7 @@ export function RequestLogTable({
     const providerLabel = getUsageProviderLabel(log.providerName, t);
     const provider = providerLabel.shortLabel;
     const exactTps = formatOutputTokensPerSecond(log);
-    // 会话日志导入的请求没有首字计时，速度是按日志时间戳估的，前面带 ≈
+    // 会话日志导入的请求，速度是按日志时间戳估的，前面带 ≈
     const estimatedTps =
       exactTps == null ? formatEstimatedTokensPerSecond(log) : null;
     const tps = exactTps ?? estimatedTps;
@@ -497,10 +518,17 @@ export function RequestLogTable({
         <td className={cn(usageTable.td, usageTable.mono)}>
           <HoverTip
             content={
-              tiers.speed ? (
+              log.reasoningEffort || tiers.speed ? (
                 <>
                   <div>{modelTitle}</div>
-                  <div>{t(`usage.${tiers.speed.kind}Mode`)}</div>
+                  {tiers.speed && (
+                    <div>{t(`usage.${tiers.speed.kind}Mode`)}</div>
+                  )}
+                  {log.reasoningEffort && (
+                    <div>
+                      {t("usage.reasoningEffort")}: {log.reasoningEffort}
+                    </div>
+                  )}
                 </>
               ) : undefined
             }
@@ -509,12 +537,25 @@ export function RequestLogTable({
           >
             <span
               className="inline-flex items-center gap-1"
-              title={tiers.speed ? undefined : modelTitle}
+              title={
+                log.reasoningEffort || tiers.speed ? undefined : modelTitle
+              }
             >
               {log.model}
               {tiers.speed && <PricingMark kind={tiers.speed.kind} />}
             </span>
           </HoverTip>
+        </td>
+      ),
+      // 「—」是来源没记录，不代表思考已关闭（关闭时记的是 none / off）
+      reasoningEffort: (
+        <td
+          className={cn(
+            usageTable.td,
+            !log.reasoningEffort && usageTable.muted,
+          )}
+        >
+          {log.reasoningEffort || "—"}
         </td>
       ),
       freshInput: (

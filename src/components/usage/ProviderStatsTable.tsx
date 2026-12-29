@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { useProviderStats } from "@/lib/query/usage";
 import { TablePagination, useClientPagination } from "./TablePagination";
@@ -16,8 +16,10 @@ import {
   CacheHitRateHeader,
   PerformanceCells,
   PerformanceHeaders,
+  SortableHeader,
 } from "./statsColumns";
-import type { UsageRangeSelection } from "@/types/usage";
+import { DEFAULT_PROVIDER_STATS_SORT, useStatsSort } from "./statsSort";
+import type { ProviderStats, UsageRangeSelection } from "@/types/usage";
 import { useMoneyFormat } from "@/hooks/useMoneyFormat";
 
 interface ProviderStatsTableProps {
@@ -46,23 +48,20 @@ export function ProviderStatsTable({
     },
   );
 
-  // Web 的供应商列表一律按显示名称 A–Z（忽略大小写），不按请求数或金额排名；
-  // 上游这里按请求数从多到少。同名供应商在不同应用下各一行，再按应用排
-  const rows = useMemo(
-    () =>
-      [...(stats ?? [])].sort(
-        (a, b) =>
-          getUsageProviderLabel(a.providerName, t).label.localeCompare(
-            getUsageProviderLabel(b.providerName, t).label,
-            undefined,
-            { sensitivity: "base" },
-          ) || (a.appType ?? "").localeCompare(b.appType ?? ""),
-      ),
-    [stats, t],
+  // Web 的供应商列表默认按显示名称 A–Z（忽略大小写），不按请求数或金额排名；
+  // 上游默认按请求数从多到少。点表头换列、再点反过来
+  const getName = useCallback(
+    (stat: ProviderStats) => getUsageProviderLabel(stat.providerName, t).label,
+    [t],
+  );
+  const { sort, rows, onSort } = useStatsSort(
+    stats,
+    getName,
+    DEFAULT_PROVIDER_STATS_SORT,
   );
   const pagination = useClientPagination(
     rows,
-    JSON.stringify([range, appType, providerName, model]),
+    JSON.stringify([range, appType, providerName, model, sort]),
   );
 
   if (isLoading) {
@@ -79,18 +78,30 @@ export function ProviderStatsTable({
         >
           <thead>
             <tr className={usageTable.headRow}>
-              <th className={usageTable.th} aria-sort="ascending">
+              <SortableHeader sortKey="name" sort={sort} onSort={onSort}>
                 {t("usage.provider")}
-              </th>
-              <th className={usageTable.th}>{t("usage.requests")}</th>
-              <th className={cn(usageTable.th, usageTable.groupGap)}>
+              </SortableHeader>
+              <SortableHeader sortKey="requests" sort={sort} onSort={onSort}>
+                {t("usage.requests")}
+              </SortableHeader>
+              <SortableHeader
+                sortKey="cost"
+                sort={sort}
+                onSort={onSort}
+                className={usageTable.groupGap}
+              >
                 {t("usage.cost")}
-              </th>
-              <th className={cn(usageTable.th, usageTable.groupGap)}>
+              </SortableHeader>
+              <SortableHeader
+                sortKey="tokens"
+                sort={sort}
+                onSort={onSort}
+                className={usageTable.groupGap}
+              >
                 {t("usage.tokens")}
-              </th>
-              <CacheHitRateHeader />
-              <PerformanceHeaders />
+              </SortableHeader>
+              <CacheHitRateHeader sort={sort} onSort={onSort} />
+              <PerformanceHeaders sort={sort} onSort={onSort} />
             </tr>
           </thead>
           <tbody>

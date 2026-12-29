@@ -48,6 +48,8 @@ pub struct RequestContext {
     pub current_provider_id: String,
     /// 请求中的模型名称
     pub request_model: String,
+    /// 客户端明确请求的思考强度；没写就是 None，不推断
+    pub reasoning_effort: Option<String>,
     /// 本次实际发往上游的模型（转发成功后由转发结果填入；未知时为 None）
     pub outbound_model: Option<String>,
     /// 请求里要的 Codex 速度档；响应没说明实际档位时按它计价
@@ -216,6 +218,7 @@ impl RequestContext {
             providers,
             current_provider_id,
             request_model,
+            reasoning_effort: super::usage::reasoning::reasoning_effort(body),
             outbound_model: None,
             requested_speed: (app_type_str == "codex")
                 .then(|| super::usage::codex_pricing::speed_tier(body))

@@ -1755,6 +1755,103 @@ fn pricing_tier_column_is_added_to_new_and_existing_current_version_databases() 
     }
 }
 
+/// 思考强度的两列同样不升版本号：新库、已是当前版本的旧库、重复启动都要有，旧行和同步游标
+/// 不变，回填标记从 0 开始。
+#[test]
+fn create_tables_adds_reasoning_columns_to_released_databases() {
+    let conn = Connection::open_in_memory().expect("open memory db");
+    Database::create_tables_on_conn(&conn).expect("create tables");
+    Database::apply_schema_migrations_on_conn(&conn).expect("migrate");
+    let version = Database::get_user_version(&conn).unwrap();
+    assert_eq!(version, SCHEMA_VERSION);
+    conn.execute_batch(
+        "ALTER TABLE proxy_request_logs DROP COLUMN reasoning_effort;
+         ALTER TABLE session_log_sync DROP COLUMN reasoning_effort_synced;
+         INSERT INTO proxy_request_logs (
+            request_id, provider_id, app_type, model, input_tokens, total_cost_usd,
+            latency_ms, status_code, created_at
+         ) VALUES ('existing', 'p', 'codex', 'gpt-5', 123, '0.25', 1, 200, 1);
+         INSERT INTO session_log_sync (
+            file_path, last_modified, last_line_offset, last_synced_at, last_byte_offset,
+            last_tail_fingerprint, parser_state
+         ) VALUES ('session.jsonl', 123, 7, 456, 789, 42, '[]');",
+    )
+    .unwrap();
+
+    for _ in 0..2 {
+        Database::create_tables_on_conn(&conn).expect("reopen: create tables");
+        Database::apply_schema_migrations_on_conn(&conn).expect("reopen: migrate");
+
+        assert_eq!(Database::get_user_version(&conn).unwrap(), version);
+        let usage: (String, i64, String, Option<String>) = conn
+            .query_row(
+                "SELECT model, input_tokens, total_cost_usd, reasoning_effort
+                 FROM proxy_request_logs WHERE request_id = 'existing'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(usage, ("gpt-5".to_string(), 123, "0.25".to_string(), None));
+        let cursor: (i64, i64, i64, i64, Option<String>, bool) = conn
+            .query_row(
+                "SELECT last_modified, last_line_offset, last_byte_offset,
+                        last_tail_fingerprint, parser_state, reasoning_effort_synced
+                 FROM session_log_sync WHERE file_path = 'session.jsonl'",
+                [],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(cursor, (123, 7, 789, 42, Some("[]".to_string()), false));
+    }
+}
+
+/// 导入没有这两列的旧备份：行照样进来，列补上。
+#[test]
+#[serial_test::serial]
+fn importing_an_old_backup_adds_the_reasoning_columns() {
+    // 导入前会在应用配置目录里做安全备份，不能落到真实的用户目录
+    let _home = crate::test_support::TestHome::new();
+    let source = Database::memory().expect("source db");
+    {
+        let conn = source.conn.lock().unwrap();
+        conn.execute_batch(
+            "ALTER TABLE proxy_request_logs DROP COLUMN reasoning_effort;
+             ALTER TABLE session_log_sync DROP COLUMN reasoning_effort_synced;
+             INSERT INTO proxy_request_logs (
+                request_id, provider_id, app_type, model, latency_ms, status_code, created_at
+             ) VALUES ('old', 'p', 'codex', 'gpt-5', 1, 200, 1);
+             INSERT INTO session_log_sync (file_path, last_modified, last_synced_at)
+             VALUES ('session.jsonl', 1, 1);",
+        )
+        .unwrap();
+    }
+    let sql = source.export_sql_string().expect("export");
+    assert!(!sql.contains("reasoning_effort"));
+
+    let target = Database::memory().expect("target db");
+    target.import_sql_string(&sql).expect("import");
+    let conn = target.conn.lock().unwrap();
+    let row: (Option<String>, bool) = conn
+        .query_row(
+            "SELECT l.reasoning_effort, s.reasoning_effort_synced
+             FROM proxy_request_logs l, session_log_sync s
+             WHERE l.request_id = 'old' AND s.file_path = 'session.jsonl'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(row, (None, false));
+}
+
 #[test]
 fn model_pricing_refresh_finishes_old_repair_chains_and_preserves_custom_prices() {
     let db = Database::memory().expect("create memory db");

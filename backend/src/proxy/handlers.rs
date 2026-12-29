@@ -486,6 +486,7 @@ async fn handle_claude_transform(
             let provider_id = ctx.provider.id.clone();
             let rates = crate::provider::billing_rates(&ctx.provider);
             let model = ctx.request_model.clone();
+            let reasoning_effort = ctx.reasoning_effort.clone();
             let status_code = status.as_u16();
             let start_time = ctx.start_time;
             // Gemini 转换出的 message_delta 是最终 usage 快照，按它记账（见 parser 注释）。
@@ -505,6 +506,7 @@ async fn handle_claude_transform(
                         let state = state.clone();
                         let provider_id = provider_id.clone();
                         let model = model.clone();
+                        let reasoning_effort = reasoning_effort.clone();
 
                         tokio::spawn(async move {
                             log_usage(
@@ -515,6 +517,7 @@ async fn handle_claude_transform(
                                 "claude",
                                 &model,
                                 &model,
+                                reasoning_effort.as_deref(),
                                 usage,
                                 latency_ms,
                                 first_token_ms,
@@ -665,6 +668,7 @@ async fn handle_claude_transform(
         let latency_ms = ctx.latency_ms();
 
         let request_model = ctx.request_model.clone();
+        let reasoning_effort = ctx.reasoning_effort.clone();
         tokio::spawn({
             let state = state.clone();
             let provider_id = ctx.provider.id.clone();
@@ -679,6 +683,7 @@ async fn handle_claude_transform(
                     "claude",
                     &model,
                     &request_model,
+                    reasoning_effort.as_deref(),
                     usage,
                     latency_ms,
                     None,
@@ -2175,6 +2180,7 @@ async fn handle_codex_chat_to_responses_transform(
             .or_else(|| ctx.outbound_model.clone())
             .unwrap_or_else(|| ctx.request_model.clone());
         let request_model = ctx.request_model.clone();
+        let reasoning_effort = ctx.reasoning_effort.clone();
         let app_type_str = ctx.app_type_str;
         let write = {
             let state = state.clone();
@@ -2190,6 +2196,7 @@ async fn handle_codex_chat_to_responses_transform(
                     app_type_str,
                     &model,
                     &request_model,
+                    reasoning_effort.as_deref(),
                     usage,
                     latency_ms,
                     None,
@@ -2654,6 +2661,7 @@ async fn handle_codex_gemini_to_responses_transform(
             .or_else(|| ctx.outbound_model.clone())
             .unwrap_or_else(|| ctx.request_model.clone());
         let request_model = ctx.request_model.clone();
+        let reasoning_effort = ctx.reasoning_effort.clone();
         let app_type_str = ctx.app_type_str;
         let write = {
             let state = state.clone();
@@ -2669,6 +2677,7 @@ async fn handle_codex_gemini_to_responses_transform(
                     app_type_str,
                     &model,
                     &request_model,
+                    reasoning_effort.as_deref(),
                     usage,
                     latency_ms,
                     None,
@@ -2780,6 +2789,7 @@ fn build_codex_gemini_sse_response(
         let provider_id = ctx.provider.id.clone();
         let rates = crate::provider::billing_rates(&ctx.provider);
         let request_model = ctx.request_model.clone();
+        let reasoning_effort = ctx.reasoning_effort.clone();
         let fallback_model = ctx
             .outbound_model
             .clone()
@@ -2805,6 +2815,7 @@ fn build_codex_gemini_sse_response(
                 let state = state.clone();
                 let provider_id = provider_id.clone();
                 let request_model = request_model.clone();
+                let reasoning_effort = reasoning_effort.clone();
                 tokio::spawn(async move {
                     log_usage(
                         &state,
@@ -2814,6 +2825,7 @@ fn build_codex_gemini_sse_response(
                         app_type_str,
                         &model,
                         &request_model,
+                        reasoning_effort.as_deref(),
                         usage,
                         latency_ms,
                         first_token_ms,
@@ -3249,6 +3261,7 @@ async fn log_forward_error(
     let provider_id = ctx.provider.id.clone();
     let app_type = ctx.app_type_str.to_string();
     let request_model = ctx.request_model.clone();
+    let reasoning_effort = ctx.reasoning_effort.clone();
     // 记实际发往上游的模型名（与成功行同口径），映射前就失败的回落到请求名。
     let model = ctx
         .outbound_model
@@ -3257,19 +3270,21 @@ async fn log_forward_error(
     let session_id = ctx.session_id.clone();
     let latency_ms = ctx.latency_ms();
     let write = tokio::task::spawn_blocking(move || {
-        UsageLogger::new(&db).log_error_with_context(
-            request_id,
-            provider_id,
-            app_type,
-            model,
-            request_model,
-            status_code,
-            error_message,
-            latency_ms,
-            is_streaming,
-            Some(session_id),
-            None,
-        )
+        UsageLogger::new(&db)
+            .with_reasoning_effort(reasoning_effort.as_deref())
+            .log_error_with_context(
+                request_id,
+                provider_id,
+                app_type,
+                model,
+                request_model,
+                status_code,
+                error_message,
+                latency_ms,
+                is_streaming,
+                Some(session_id),
+                None,
+            )
     });
     if let Err(e) = write.await.unwrap_or_else(|e| {
         Err(crate::error::AppError::Database(format!(
@@ -3290,6 +3305,7 @@ async fn log_usage(
     app_type: &str,
     model: &str,
     request_model: &str,
+    reasoning_effort: Option<&str>,
     usage: TokenUsage,
     latency_ms: u64,
     first_token_ms: Option<u64>,
@@ -3308,8 +3324,11 @@ async fn log_usage(
     let app_type = app_type.to_string();
     let model = model.to_string();
     let request_model = request_model.to_string();
+    let reasoning_effort = reasoning_effort.map(str::to_owned);
     let write = tokio::task::spawn_blocking(move || {
-        let logger = UsageLogger::new(&db).with_speed(speed);
+        let logger = UsageLogger::new(&db)
+            .with_reasoning_effort(reasoning_effort.as_deref())
+            .with_speed(speed);
         let pricing_model_source = logger.resolve_pricing_config(&app_type);
         let pricing_model = if pricing_model_source == "request" {
             request_model.clone()

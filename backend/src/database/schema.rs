@@ -247,6 +247,7 @@ impl Database {
             request_model TEXT,
             pricing_model TEXT,
             pricing_tier TEXT,
+            reasoning_effort TEXT,
             input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0,
             cache_read_tokens INTEGER NOT NULL DEFAULT 0, cache_creation_tokens INTEGER NOT NULL DEFAULT 0,
             input_token_semantics INTEGER NOT NULL DEFAULT 0,
@@ -359,11 +360,21 @@ impl Database {
                 last_synced_at INTEGER NOT NULL,
                 last_byte_offset INTEGER,
                 last_tail_fingerprint INTEGER,
-                parser_state TEXT
+                parser_state TEXT,
+                reasoning_effort_synced INTEGER NOT NULL DEFAULT 0
             )",
             [],
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
+
+        // 会话日志的思考强度是否已经回填过（每个文件一次）。不 bump 版本：每次打开库时幂等
+        // 补列，有默认值，旧版程序打开补过列的库不受影响。
+        Self::add_column_if_missing(
+            conn,
+            "session_log_sync",
+            "reasoning_effort_synced",
+            "INTEGER NOT NULL DEFAULT 0",
+        )?;
 
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS session_usage_dedup (
@@ -1781,6 +1792,8 @@ impl Database {
             // Codex 的速度档 / 长上下文与 DeepSeek 峰谷的计价标签。不 bump 版本：每次打开库时
             // 幂等补列，只加可空列，旧版程序打开补过列的库不受影响。
             Self::add_column_if_missing(conn, "proxy_request_logs", "pricing_tier", "TEXT")?;
+            // 请求或会话日志记下的思考强度，同样只补可空列
+            Self::add_column_if_missing(conn, "proxy_request_logs", "reasoning_effort", "TEXT")?;
             if Self::add_column_if_missing(
                 conn,
                 "proxy_request_logs",

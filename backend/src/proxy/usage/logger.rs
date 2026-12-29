@@ -115,6 +115,8 @@ pub struct UsageLogger<'a> {
     stream_error: Option<(u16, String)>,
     /// Codex 请求的速度档
     speed: SpeedTier,
+    /// 客户端请求的思考强度；没写就是 None
+    reasoning_effort: Option<&'a str>,
 }
 
 impl<'a> UsageLogger<'a> {
@@ -123,7 +125,13 @@ impl<'a> UsageLogger<'a> {
             db,
             stream_error: None,
             speed: SpeedTier::Standard,
+            reasoning_effort: None,
         }
+    }
+
+    pub fn with_reasoning_effort(mut self, effort: Option<&'a str>) -> Self {
+        self.reasoning_effort = effort;
+        self
     }
 
     pub(crate) fn with_speed(mut self, speed: SpeedTier) -> Self {
@@ -185,7 +193,7 @@ impl<'a> UsageLogger<'a> {
         {
             conn.execute(
                 "UPDATE proxy_request_logs SET provider_id=?2, latency_ms=?3, first_token_ms=COALESCE(?4,first_token_ms),
-                    status_code=?5, error_message=?6
+                    status_code=?5, error_message=?6, reasoning_effort=COALESCE(?7,reasoning_effort)
                  WHERE request_id=?1 AND data_source='agy_session'",
                 rusqlite::params![
                     log.request_id,
@@ -193,7 +201,8 @@ impl<'a> UsageLogger<'a> {
                     log.latency_ms as i64,
                     log.first_token_ms.map(|v| v as i64),
                     log.status_code as i64,
-                    log.error_message.as_deref().map(bound_error_message)
+                    log.error_message.as_deref().map(bound_error_message),
+                    self.reasoning_effort
                 ],
             )?;
             crate::events::notify_log_recorded();
@@ -246,8 +255,9 @@ impl<'a> UsageLogger<'a> {
                 input_token_semantics,
                 input_cost_usd, output_cost_usd, cache_read_cost_usd, cache_creation_cost_usd, total_cost_usd,
                 latency_ms, first_token_ms, status_code, error_message, session_id,
-                provider_type, is_streaming, cost_multiplier, created_at, pricing_tier
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)"
+                provider_type, is_streaming, cost_multiplier, created_at, pricing_tier,
+                reasoning_effort
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)"
         );
 
         let affected_rows = conn
@@ -280,6 +290,7 @@ impl<'a> UsageLogger<'a> {
                     log.cost_multiplier,
                     created_at,
                     log.pricing_tier,
+                    self.reasoning_effort,
                 ],
             )
             .map_err(|e| AppError::Database(format!("记录请求日志失败: {e}")))?;
@@ -826,6 +837,62 @@ mod tests {
         ] {
             let detail = db.get_request_detail(id)?.expect("stored request");
             assert_eq!(detail.pricing_tier.as_deref(), tier, "{id}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_reasoning_effort_round_trips_through_usage_queries() -> Result<(), AppError> {
+        let db = Database::memory()?;
+        UsageLogger::new(&db)
+            .with_reasoning_effort(Some("xhigh"))
+            .log_request(&request_log("with-effort", 10))?;
+        UsageLogger::new(&db).log_request(&request_log("without-effort", 20))?;
+
+        let logs =
+            db.get_request_logs(&crate::services::usage_stats::LogFilters::default(), 0, 20)?;
+        assert_eq!(logs.total, 2);
+        for log in logs.data {
+            let expected = (log.request_id == "with-effort").then_some("xhigh");
+            assert_eq!(log.reasoning_effort.as_deref(), expected);
+            let detail = db.get_request_detail(&log.request_id)?.unwrap();
+            assert_eq!(detail.reasoning_effort.as_deref(), expected);
+            let json = serde_json::to_value(&detail).unwrap();
+            assert_eq!(
+                json.get("reasoningEffort")
+                    .and_then(serde_json::Value::as_str),
+                expected
+            );
+        }
+        Ok(())
+    }
+
+    /// agy 的流没送来用量就结束时，代理只给会话导入的那行补诊断信息：带了强度就写上，
+    /// 没带时不清掉已有的，计数始终不动。
+    #[test]
+    fn agy_diagnostic_update_fills_effort_without_clearing_it() -> Result<(), AppError> {
+        let db = Database::memory()?;
+        crate::database::lock_conn!(db.conn).execute(
+            "INSERT INTO proxy_request_logs (
+                request_id, provider_id, app_type, model, request_model, input_tokens,
+                output_tokens, latency_ms, status_code, created_at, data_source)
+             VALUES ('agy:s:1', '_agy_session', 'agy', 'gemini-4-argon', 'gemini-4-argon', 42,
+                7, 0, 200, 1000, 'agy_session')",
+            [],
+        )?;
+        let mut log = request_log("agy:s:1", 0);
+        log.app_type = "agy".to_string();
+        log.usage.output_tokens = 0;
+        log.usage.cache_read_tokens = 0;
+        log.status_code = 429;
+        for effort in [Some("high"), None] {
+            UsageLogger::new(&db)
+                .with_reasoning_effort(effort)
+                .log_request(&log)?;
+            let row = db.get_request_detail("agy:s:1")?.unwrap();
+            assert_eq!(row.reasoning_effort.as_deref(), Some("high"));
+            assert_eq!((row.input_tokens, row.output_tokens), (42, 7));
+            assert_eq!(row.status_code, 429);
         }
         Ok(())
     }

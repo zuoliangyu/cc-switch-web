@@ -4,7 +4,11 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CodexFormFields } from "@/components/providers/forms/CodexFormFields";
-import type { CodexChatReasoning } from "@/types";
+import type {
+  CodexApiFormat,
+  CodexCatalogModel,
+  CodexChatReasoning,
+} from "@/types";
 import { http, HttpResponse } from "msw";
 import { server } from "../msw/server";
 
@@ -94,15 +98,13 @@ describe("CodexFormFields", () => {
       catalogModels,
       onCatalogModelsChange = vi.fn(),
       isCopilotPreset = false,
+      isXaiOauthPreset = false,
     }: {
-      apiFormat?: "openai_responses" | "openai_chat";
-      catalogModels: {
-        model: string;
-        fast?: boolean;
-        lite?: boolean;
-      }[];
+      apiFormat?: CodexApiFormat;
+      catalogModels: CodexCatalogModel[];
       onCatalogModelsChange?: ReturnType<typeof vi.fn>;
       isCopilotPreset?: boolean;
+      isXaiOauthPreset?: boolean;
     }) {
       return render(
         <CodexFormFields
@@ -123,6 +125,7 @@ describe("CodexFormFields", () => {
           apiFormat={apiFormat}
           onApiFormatChange={vi.fn()}
           isCopilotPreset={isCopilotPreset}
+          isXaiOauthPreset={isXaiOauthPreset}
           promptCacheRouting="auto"
           onPromptCacheRoutingChange={vi.fn()}
           modelName="gpt-5.5"
@@ -228,6 +231,100 @@ describe("CodexFormFields", () => {
       );
       const last = onCatalogModelsChange.mock.calls.at(-1)?.[0];
       expect(last?.[0]?.fast).toBeUndefined();
+    });
+
+    // 上游 ff0d1c434：每行的工具模式，不选就不写这个键。
+    it("sets and resets the tool mode of a row", async () => {
+      const user = userEvent.setup();
+      const onCatalogModelsChange = vi.fn();
+      renderTierForm({
+        catalogModels: [{ model: "model-1" }],
+        onCatalogModelsChange,
+      });
+      const box = screen.getByRole("combobox", {
+        name: "codexConfig.catalogToolModeLabel",
+      });
+      expect(box).toHaveTextContent("codexConfig.toolModeDefault");
+      await user.click(box);
+      await user.click(
+        await screen.findByRole("option", { name: "codexConfig.toolModeCode" }),
+      );
+      expect(onCatalogModelsChange).toHaveBeenLastCalledWith([
+        expect.objectContaining({
+          model: "model-1",
+          toolMode: "code_mode_only",
+        }),
+      ]);
+      await user.click(box);
+      await user.click(
+        await screen.findByRole("option", {
+          name: "codexConfig.toolModeDefault",
+        }),
+      );
+      expect(onCatalogModelsChange).toHaveBeenLastCalledWith([
+        expect.objectContaining({ model: "model-1", toolMode: undefined }),
+      ]);
+    });
+
+    // 转换协议、Copilot 不认它；xAI 登录经路由会丢掉 Code Mode 用的自定义工具。
+    it.each([
+      { apiFormat: "openai_chat" as const },
+      { apiFormat: "gemini_native" as const },
+      { isCopilotPreset: true },
+      { isXaiOauthPreset: true },
+    ])("hides the tool mode for %o", (overrides) => {
+      renderTierForm({
+        catalogModels: [{ model: "model-1", toolMode: "code_mode_only" }],
+        ...overrides,
+      });
+      expect(
+        screen.queryByRole("combobox", {
+          name: "codexConfig.catalogToolModeLabel",
+        }),
+      ).toBeNull();
+    });
+
+    // 上游 688d208d8（#7688）：glm-5.3 行改名成 glm-5.3-flash 后沿用了它隐藏的 ["text"]，
+    // Codex 拦下图片，界面上又没有改回来的地方。
+    it("drops the hidden image-input declaration when the row's model changes", async () => {
+      const onCatalogModelsChange = vi.fn();
+      renderTierForm({
+        catalogModels: [{ model: "glm-5.3", inputModalities: ["text"] }],
+        onCatalogModelsChange,
+      });
+      fireEvent.change(
+        screen.getByLabelText("codexConfig.catalogColumnModel"),
+        { target: { value: "glm-5.3-flash" } },
+      );
+      await waitFor(() =>
+        expect(onCatalogModelsChange).toHaveBeenLastCalledWith([
+          expect.objectContaining({ model: "glm-5.3-flash" }),
+        ]),
+      );
+      expect(
+        onCatalogModelsChange.mock.calls.at(-1)?.[0][0],
+      ).not.toHaveProperty("inputModalities");
+    });
+
+    it("keeps the image-input declaration when only other fields change", async () => {
+      const onCatalogModelsChange = vi.fn();
+      renderTierForm({
+        catalogModels: [{ model: "glm-5.3", inputModalities: ["text"] }],
+        onCatalogModelsChange,
+      });
+      fireEvent.change(
+        screen.getByLabelText("codexConfig.catalogColumnDisplay"),
+        { target: { value: "GLM 5.3" } },
+      );
+      await waitFor(() =>
+        expect(onCatalogModelsChange).toHaveBeenLastCalledWith([
+          expect.objectContaining({
+            model: "glm-5.3",
+            displayName: "GLM 5.3",
+            inputModalities: ["text"],
+          }),
+        ]),
+      );
     });
   });
 

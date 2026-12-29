@@ -51,6 +51,7 @@ export function mapCodexCatalogModelForForm(item: any): CodexCatalogModel {
       : typeof item?.default_reasoning_level === "string"
         ? item.default_reasoning_level
         : undefined;
+  const toolMode = item?.toolMode ?? item?.tool_mode;
   return {
     model: typeof item?.model === "string" ? item.model : "",
     displayName:
@@ -69,6 +70,9 @@ export function mapCodexCatalogModelForForm(item: any): CodexCatalogModel {
           : "",
     ...(typeof item?.fast === "boolean" ? { fast: item.fast } : {}),
     ...(typeof item?.lite === "boolean" ? { lite: item.lite } : {}),
+    ...(toolMode === "direct" || toolMode === "code_mode_only"
+      ? { toolMode }
+      : {}),
     ...(supportsParallelToolCalls !== undefined
       ? { supportsParallelToolCalls }
       : {}),

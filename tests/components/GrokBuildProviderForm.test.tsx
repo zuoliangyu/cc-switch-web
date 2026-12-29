@@ -555,6 +555,64 @@ context_window = 500000
     expect(payload.meta.customUserAgent).toBeUndefined();
   });
 
+  // 上游 0f72ad485（#7724）：官方卡编辑页也能改 config.toml 里的全局设置，只校验语法；
+  // 新增官方账号去授权中心，不显示编辑器。
+  it("offers the config editor on official entries and passes edits through", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    render(
+      <GrokBuildProviderForm
+        providerId="grokbuild-official"
+        submitLabel="Save"
+        onSubmit={onSubmit}
+        onCancel={() => {}}
+        initialData={{
+          name: "Grok Official",
+          category: "official",
+          settingsConfig: { config: "" },
+        }}
+      />,
+    );
+
+    const editor = screen.getByLabelText("raw-config");
+    // 编辑器排在账号信息后面
+    expect(
+      screen.getByText("未绑定官方账号").compareDocumentPosition(editor) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    fireEvent.change(editor, { target: { value: "[ui" } });
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    fireEvent.change(editor, {
+      target: { value: '[ui]\ntheme = "dark"\n' },
+    });
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    const submitted = onSubmit.mock.calls[0][0];
+    expect(submitted.presetCategory).toBe("official");
+    expect(JSON.parse(submitted.settingsConfig)).toEqual({
+      config: '[ui]\ntheme = "dark"\n',
+    });
+  });
+
+  it("shows no config editor for the official preset when adding", async () => {
+    const user = userEvent.setup();
+    render(
+      <GrokBuildProviderForm
+        submitLabel="Save"
+        onSubmit={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: /Grok Official/ }));
+
+    expect(screen.queryByLabelText("raw-config")).toBeNull();
+  });
+
   it("使用 Grok Build 文案而不是 Codex 专属提示", () => {
     const config = `[models]
 default = "grok-4.5"

@@ -1711,11 +1711,12 @@ async fn codex_paused_official_login_writes_a_login_free_custom_table() {
     exit(state, &AppType::Codex).await.unwrap();
 }
 
+/// CC Switch 建的第三方卡（预设、表单、深链接都写成 custom）。
 fn codex_native_row(id: &str, extra: &str, table_extra: &str) -> Provider {
     Provider::with_id(
         id.into(),
         id.into(),
-        json!({"auth":{"OPENAI_API_KEY":"test-key"},"config":format!("model_provider = \"{id}\"\nmodel = \"{id}-model\"\n{extra}[model_providers.{id}]\nbase_url = \"https://{id}.example/v1\"\nwire_api = \"responses\"\n{table_extra}")}),
+        json!({"auth":{"OPENAI_API_KEY":"test-key"},"config":format!("model_provider = \"custom\"\nmodel = \"{id}-model\"\n{extra}[model_providers.custom]\nname = \"{id}\"\nbase_url = \"https://{id}.example/v1\"\nwire_api = \"responses\"\n{table_extra}")}),
         None,
     )
 }
@@ -2042,16 +2043,228 @@ async fn codex_adopting_the_catalog_drops_the_route_rows_own_pointer() {
     exit(state, &AppType::Codex).await.unwrap();
 }
 
+/// 用户自己起的 id 只用于直连：路由和聚合照旧写 CC Switch 的路由，用户那张表原样留着；
+/// 退出后选路回到用户的 id，custom 表不留代理以外的真实 Key（上游 3a6a0ab6d）。
+#[tokio::test]
+#[serial]
+async fn codex_user_chosen_id_survives_routing_and_aggregation() {
+    for stack in [false, true] {
+        let mine = Provider::with_id(
+            "a".into(),
+            "a".into(),
+            json!({"auth":{"OPENAI_API_KEY":"sk-mine"},"config":"model_provider = \"mine\"\nmodel = \"a-model\"\n[model_providers.mine]\nname = \"Mine\"\nbase_url = \"https://mine.example/v1\"\nwire_api = \"responses\"\nhttp_headers = { X-Mine = \"1\" }\n"}),
+            None,
+        );
+        let f = codex_stack_fixture(mine).await;
+        let state = &f.state;
+        let direct = codex_doc();
+        assert_eq!(direct["model_provider"].as_str(), Some("mine"));
+
+        enter_mode(state, &AppType::Codex, Some("a"), stack)
+            .await
+            .unwrap();
+        if stack {
+            set_stack_member(state, &AppType::Codex, "b", true)
+                .await
+                .unwrap();
+        }
+        let doc = codex_doc();
+        assert_eq!(doc["model_provider"].as_str(), Some("custom"), "{doc}");
+        assert_eq!(
+            doc["model_providers"]["custom"]["experimental_bearer_token"].as_str(),
+            Some(PROXY_TOKEN_PLACEHOLDER)
+        );
+        assert_eq!(
+            doc["model_providers"]["mine"]["base_url"].as_str(),
+            Some("https://mine.example/v1"),
+            "sessions recorded under the user's id still resume: {doc}"
+        );
+
+        exit(state, &AppType::Codex).await.unwrap();
+        let doc = codex_doc();
+        assert_eq!(doc["model_provider"].as_str(), Some("mine"), "{doc}");
+        assert_eq!(
+            doc["model_providers"]["mine"].to_string(),
+            direct["model_providers"]["mine"].to_string()
+        );
+        assert_eq!(
+            doc["model_providers"]["custom"]["experimental_bearer_token"].as_str(),
+            Some(PROXY_TOKEN_PLACEHOLDER)
+        );
+    }
+}
+
+// ---- 第三方卡片的 GPT 行：本机 Codex 升级后重写目录（上游 #10608） ----
+
+/// 换上「本机 Codex 自带的列表」（`None`：读不到），不联网、不跑本机 Codex；结束时还原。
+struct FakeCodex;
+
+impl FakeCodex {
+    fn install(bundled: Option<&[(&str, i64)]>) -> Self {
+        use crate::services::provider::codex_official_models as models;
+        let bundled = bundled.map(models::testing::native_models);
+        models::set_test_env(models::Env {
+            codex_version: Box::new(|| None),
+            fetch: Box::new(|_, _, _| panic!("no external model requests in this test")),
+            bundled: Box::new(move || bundled.clone().ok_or(models::BundledSkip::NoCli)),
+            keychain: Box::new(|| crate::services::subscription::CodexKeychainLogin::Missing),
+            now: Box::new(|| 0),
+        });
+        Self
+    }
+}
+
+impl Drop for FakeCodex {
+    fn drop(&mut self) {
+        use crate::services::provider::codex_official_models as models;
+        models::reset_test_env();
+        models::take_client_behind();
+        crate::codex_config::clear_codex_bundled_models();
+    }
+}
+
+const OLD_CODEX: &[(&str, i64)] = &[("gpt-5.5", 12)];
+const NEW_CODEX: &[(&str, i64)] = &[("gpt-6.3-astra", 1), ("gpt-5.5", 12)];
+
+/// CC Switch 启动后的第一次检查，升级 Codex 后的那次也一样。
+async fn recheck_codex(state: &AppState) {
+    crate::services::provider::codex_official_models::reload_bundled().await;
+    check_codex_official_models(state).await;
+}
+
+fn codex_gpt_relay(id: &str) -> Provider {
+    let mut row = codex_native_row(id, "", "");
+    row.settings_config["modelCatalog"] = json!({ "models": [{ "model": "gpt-6.3-astra" }] });
+    row.meta = Some(crate::provider::ProviderMeta {
+        api_format: Some("openai_responses".to_string()),
+        ..Default::default()
+    });
+    row
+}
+
+/// 目录里的第一行是不是照搬官方条目（通用模板没有 `comp_hash`）。
+fn mirrors_official() -> bool {
+    codex_catalog_rows()[0]["comp_hash"] == "3000"
+}
+
+fn codex_catalog_bytes() -> Vec<u8> {
+    std::fs::read(crate::codex_config::get_codex_model_catalog_path()).unwrap()
+}
+
+#[tokio::test]
+#[serial]
+async fn codex_direct_catalog_follows_an_upgraded_codex() {
+    use crate::codex_config::{get_codex_config_path, replace_codex_bundled_models};
+    use crate::services::provider::{codex_official_models::testing, ProviderService};
+    let f = Fixture::new();
+    let state = &f.state;
+    let relay = codex_gpt_relay("relay");
+    state.db.save_provider(&AppType::Codex, &relay).unwrap();
+    let _reset = FakeCodex::install(Some(OLD_CODEX));
+    replace_codex_bundled_models(testing::native_models(OLD_CODEX));
+    ProviderService::switch(state, AppType::Codex, "relay").unwrap();
+    assert!(
+        !mirrors_official(),
+        "this Codex does not know the model yet"
+    );
+
+    // 用户在 Codex 里换了模型；列表没变时什么都不写。
+    let config = codex_direct::read_config_text()
+        .unwrap()
+        .replace("relay-model", "picked-in-codex");
+    assert!(config.contains("picked-in-codex"));
+    std::fs::write(get_codex_config_path(), &config).unwrap();
+    let before = codex_catalog_bytes();
+    recheck_codex(state).await;
+    assert_eq!(codex_catalog_bytes(), before);
+
+    // 读不到列表：保留原来的，不退回更差的目录。
+    let _unreadable = FakeCodex::install(None);
+    recheck_codex(state).await;
+    assert_eq!(codex_catalog_bytes(), before);
+
+    // Codex 升级了：不用重启 CC Switch、不用重新切换，只换目录文件。
+    let _upgraded = FakeCodex::install(Some(NEW_CODEX));
+    recheck_codex(state).await;
+    assert!(mirrors_official());
+    assert_eq!(
+        codex_direct::read_config_text().unwrap(),
+        config,
+        "config.toml is left alone"
+    );
+
+    // 之后又读不到了：已经换上的目录留着。
+    let upgraded = codex_catalog_bytes();
+    let _unreadable = FakeCodex::install(None);
+    recheck_codex(state).await;
+    assert_eq!(codex_catalog_bytes(), upgraded);
+}
+
+/// CC Switch 没开的时候 Codex 升级了：直连启动不写客户端文件，第一次检查补上。
+#[tokio::test]
+#[serial]
+async fn codex_direct_catalog_is_checked_after_startup() {
+    use crate::codex_config::{get_codex_config_path, replace_codex_bundled_models};
+    use crate::services::provider::{codex_official_models::testing, ProviderService};
+    let f = Fixture::new();
+    let state = &f.state;
+    let relay = codex_gpt_relay("relay");
+    state.db.save_provider(&AppType::Codex, &relay).unwrap();
+    // 这个线程还没读到过列表：和刚启动的进程一样，切换写的是通用模板。
+    let _reset = FakeCodex::install(Some(NEW_CODEX));
+    ProviderService::switch(state, AppType::Codex, "relay").unwrap();
+    startup(state).await;
+    assert!(!mirrors_official());
+    recheck_codex(state).await;
+    assert!(mirrors_official());
+
+    // 用户把目录指针换成自己的文件：不再碰 CC Switch 的目录。
+    let own = codex_direct::read_config_text()
+        .unwrap()
+        .replace("cc-switch-model-catalog.json", "my-catalog.json");
+    assert!(own.contains("my-catalog.json"));
+    std::fs::write(get_codex_config_path(), &own).unwrap();
+    let before = codex_catalog_bytes();
+    replace_codex_bundled_models(testing::native_models(OLD_CODEX));
+    recheck_codex(state).await;
+    assert_eq!(codex_catalog_bytes(), before);
+    assert_eq!(codex_direct::read_config_text().unwrap(), own);
+}
+
+#[tokio::test]
+#[serial]
+async fn codex_proxy_catalog_follows_an_upgraded_codex() {
+    use crate::codex_config::replace_codex_bundled_models;
+    use crate::services::provider::codex_official_models::testing;
+    let f = codex_stack_fixture(codex_gpt_relay("relay")).await;
+    let state = &f.state;
+    let _reset = FakeCodex::install(Some(OLD_CODEX));
+    replace_codex_bundled_models(testing::native_models(OLD_CODEX));
+    enter(state, &AppType::Codex, Some("relay")).await.unwrap();
+    assert!(!mirrors_official());
+
+    let _upgraded = FakeCodex::install(Some(NEW_CODEX));
+    recheck_codex(state).await;
+    assert!(mirrors_official());
+    assert!(stored_mode(&AppType::Codex).unwrap().attached);
+    exit(state, &AppType::Codex).await.unwrap();
+}
+
 /// 代理路由表由 CC Switch 生成，但压缩偏好（含「OpenAI」名字开关）和 Codex 自己的重试、流空闲
 /// 超时跟着路由那家走（#8339、#8265）；换到没有这些键的一家时一起去掉。
 #[tokio::test]
 #[serial]
 async fn codex_proxy_route_table_keeps_compaction_and_retry_keys() {
-    let route = codex_native_row(
+    let mut route = codex_native_row(
         "a",
         "",
-        "name = \"OpenAI\"\nstream_max_retries = 50\nstream_idle_timeout_ms = 600000\n[model_providers.a.capabilities]\nremote_compaction = false\n",
+        "stream_max_retries = 50\nstream_idle_timeout_ms = 600000\n[model_providers.custom.capabilities]\nremote_compaction = false\n",
     );
+    let config = route.settings_config["config"]
+        .as_str()
+        .unwrap()
+        .replace("name = \"a\"", "name = \"OpenAI\"");
+    route.settings_config["config"] = json!(config);
     let f = codex_stack_fixture(route).await;
     let state = &f.state;
     enter(state, &AppType::Codex, Some("a")).await.unwrap();

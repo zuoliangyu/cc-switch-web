@@ -169,7 +169,7 @@ mod tests {
             .map(|part| part.parse().unwrap())
             .collect();
         // The catalog gate can exceed a model's advertised minimal_client_version.
-        assert!(parts.as_slice() >= [0, 169, 0].as_slice());
+        assert!(parts.as_slice() >= [0, 177, 0].as_slice());
         assert_eq!(request.headers()["version"], version);
         let models = parse_models(json!({"models": [
             {"slug": "gpt-6.1-sol", "minimal_client_version": "0.153.0"},

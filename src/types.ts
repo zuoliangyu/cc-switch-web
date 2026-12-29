@@ -297,6 +297,10 @@ export type CodexApiFormat =
 
 export type CodexCopilotApiFormat = "auto" | "openai_responses" | "openai_chat";
 
+// Codex 用工具的方式（目录行的 `tool_mode`）：直接调用每个工具，或只给一个 exec 工具、
+// 由模型写代码调用其余工具。不选就跟随生成目录的默认值（上游 ff0d1c434）。
+export type CodexToolMode = "direct" | "code_mode_only";
+
 export interface CodexCatalogModel {
   model: string;
   displayName?: string;
@@ -304,6 +308,8 @@ export interface CodexCatalogModel {
   /** 逐行 Fast / Lite（只在原生 Responses 下写进目录），不写时两个都按关 */
   fast?: boolean;
   lite?: boolean;
+  /** 逐行工具模式，同样只在原生 Responses 下写进目录 */
+  toolMode?: CodexToolMode;
   supportsParallelToolCalls?: boolean;
   inputModalities?: string[];
   baseInstructions?: string;

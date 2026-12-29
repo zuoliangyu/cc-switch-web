@@ -235,7 +235,7 @@ export const SessionReaderHeader = memo(function SessionReaderHeader({
               <p className="-mx-1 -mb-1 mt-1 border-t border-border px-3.5 pb-2.5 pt-2 text-xs text-muted-foreground">
                 {t("sessionManager.codexResumeNote", {
                   defaultValue:
-                    "切换过供应商后，旧会话可能无法继续：Codex 按供应商分开保存历史。",
+                    "Codex 会话按它记下的供应商续聊；那个供应商的配置被删掉后就续不上了。",
                 })}
               </p>
             )}

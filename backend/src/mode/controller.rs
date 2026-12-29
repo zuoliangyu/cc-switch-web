@@ -1024,7 +1024,8 @@ fn with_member_switches(
 #[path = "controller_tests.rs"]
 pub(crate) mod tests;
 
-/// 官方缓存更新只重投影当前接入的路由；失败保留重试标记。
+/// 缓存里的官方列表比客户端文件新：代理模式重投影当前接入的路由，直连只重写模型目录。
+/// 失败时标记放回去，下一个检查点再试。
 pub async fn resync_codex_if_behind(state: &AppState) {
     use crate::services::provider::codex_official_models as models;
     if !models::take_client_behind() {
@@ -1035,8 +1036,19 @@ pub async fn resync_codex_if_behind(state: &AppState) {
         let _app = state.proxy_service.lock_switch_for_app("codex").await;
         operation::settle(&state.db, "codex")?;
         let mode = stored_mode(&AppType::Codex)?;
-        if !mode.is_proxy() || !mode.attached {
+        if !mode.is_proxy() {
+            // 旧版接管还没转成新模式时，盘上的目录归代理那份配置，不按直连那家写。
+            let (owned, _) =
+                crate::services::provider::proxy_owns_live_config(state, &AppType::Codex);
+            if !owned {
+                if let Some(row) = current::direct_provider(&state.db, &AppType::Codex)? {
+                    codex_direct::refresh_catalog(&state.db, &row)?;
+                }
+            }
             return Ok::<_, AppError>(());
+        }
+        if !mode.attached {
+            return Ok(());
         }
         let Some(id) = mode.proxy_route else {
             return Ok(());

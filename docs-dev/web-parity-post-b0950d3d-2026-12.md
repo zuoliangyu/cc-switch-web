@@ -1,6 +1,6 @@
 # Web 跟进 cc-switch v4.0.51–v4.0.64 差异清单
 
-> 状态：进行中（2026-12-27 建立台账；443 项：已迁移 183、待迁移 167、已有 6、不适用 87。建账时：待迁移 350、已有 6、不适用 87）。
+> 状态：进行中（2026-12-27 建立台账；443 项：已迁移 200、待迁移 150、已有 6、不适用 87。建账时：待迁移 350、已有 6、不适用 87）。
 > 上游：`upstream` = `git@github.com:farion1231/cc-switch.git`，只读（push URL 为 `DISABLED_READ_ONLY`）。
 > 起点：`b0950d3d`（上一轮冻结目标）；目标：`a26b7be87`（v4.0.64 发行说明，2026-12-27）。
 > 范围：443 个提交（无合并提交），1134 个文件变化（+156993/−29586）。Web 起点为 `e7634ccc2`（3.7.0）。
@@ -69,7 +69,7 @@
 | G2 | 应用页安装渠道 | 9 | `3db0531db` `4da6f08a5` `397b719c0` `2e51075bd` `94ce2d697` `90266a60a` `901a45bc8` `5f62d5ee4` `b19e77be5` | 4 | 已合入：9 项全部已迁移（WorkBuddy 按版本检测留给 W） |
 | W | WorkBuddy 国际版 | 4 | `06984b527` `6b857c090` `8e137c6bc` `f6e583cc9` | 5 | 待执行（`8e137c6bc` 已随第一波提前迁入） |
 | B1 | 价格与计费档位 | 19 | `997108791` `fe60b3a3e` `a27869569` `2a95eae4e` `5c494729b` `2926565cf` `70b2b0b65` `8ffd326c0` `cef2d73a7` `60eb38811` `0b7e5cba5` `310b1c6ce` `db7e77036` `8a859cdef` `c38262344` `19b4ae51f` `212616944` `11ea746c7` `f49d5a221` | 4（原第 5 波，提前） | 已合入：19 项全部已迁移 |
-| C3 | Codex / Grok / Claude 配置写入（前半） | 17 | `ff0d1c434` `f503a6e3d` `688d208d8` `0f72ad485` `5f077d8f8` `3a6a0ab6d` `4b5fb3e15` `c73c633b1` `18d908925` `80ea5b1ee` `33b4f35d3` `8a7606421` `e313900de` `eaecd437f` `1c79a9ec8` `05d978b50` `bc3d5340e` | 5 | 待执行 |
+| C3 | Codex / Grok / Claude 配置写入（前半） | 17 | `ff0d1c434` `f503a6e3d` `688d208d8` `0f72ad485` `5f077d8f8` `3a6a0ab6d` `4b5fb3e15` `c73c633b1` `18d908925` `80ea5b1ee` `33b4f35d3` `8a7606421` `e313900de` `eaecd437f` `1c79a9ec8` `05d978b50` `bc3d5340e` | 5 | 已合入：17 项全部已迁移 |
 | B2 | 推理强度列与各应用用量导入 | 19 | `ae62da59a` `71f5c3565` `4439254ff` `eb3a2ffdd` `5c9b5ca1c` `11321e515` `1bedc2bb1` `4ca942101` `ae7cc91ee` `0629b22c8` `8ef5da9a4` `359f35d59` `029a67b85` `22b5befb9` `0301a64b8` `0b0626ee5` `a21d44c23` `e2c0c3c52` `b9c1f1279` | 5（原第 6 波，提前） | 待执行 |
 | H1 | 额度节奏、授权中心、Codex OAuth | 22 | `633c51163` `83b947a24` `71c8e1440` `0c1f4d334` `be22dca0b` `0aba09f44` `a155cc432` `f9cd0c736` `7761fd228` `c425ebb13` `f1b8f3f6a` `0e0f644f2` `84edb33c1` `78df45512` `9508d0294` `e8307e8a8` `72f99b742` `69d3fdb77` `02362c868` `679410883` `2db68c25c` `4502c0372` | 6 | 待执行 |
 | G3 | 应用页后续：版本源、NVM、OpenCode Desktop 等 | 19 | `4b7132360` `23b86b1d6` `1e39b90f1` `71f10f083` `fc43d2b0d` `c034f2ec7` `45c2265a1` `abbe89552` `c8388dd25` `04d62a086` `45a084dd7` `7e27d5b68` `a8b346e2d` `061cb31c3` `49a032b06` `e8049ce95` `3b01b73f2` `f0da3f930` `3930b0d92` | 6 | 待执行 |
@@ -128,10 +128,10 @@
 | `8a4fb544a` | v4.0.51 | fix(windows): lower the minimum window height to fit scaled screens | — | 只改桌面窗口最小高度（`window_fit.rs`、`tauri.windows.conf.json`）；Web 在浏览器里运行，没有窗口尺寸设置 | 不适用 |
 | `28eff4570` | v4.0.51 | fix(agy): send only x-goog-api-key to Google in routing mode | D | 路由模式下发往 Google 官方地址（或没填地址）的 genai 请求只带 `x-goog-api-key`。Web `proxy/providers/agy.rs` 的 `get_auth_headers` 总是先发 Bearer，问题相同；连带 `auth.rs`、`claude.rs` 的鉴权策略分支。依赖 `722ecd566` 的地址判断；Web 适配器接口不返回 `Result`，需手工合。规模小 | 已迁移 |
 | `a62f95d31` | v4.0.51 | fix(wsl): run tool CLIs with wsl.exe --exec | G | 经 WSL 跑工具命令改用 `--exec`，避免发行版默认 shell 先展开脚本里的变量，导致插件页误报「未安装」；另把 `MINIMAX_DATA_DIR` 转成 Linux 路径。Web 对应 `commands/tool_management.rs:1567`（仍是 `--`）和同文件的路径变量清单；CI 部分不迁。Web 的 OpenCode 模型列表直接跑本机命令，不经这里。规模小 | 已迁移 |
-| `ff0d1c434` | v4.0.51 | feat(codex): let each model choose its tool mode | C | Codex 模型列表每行加 `toolMode`（`direct` / `code_mode_only`），只对原生 Responses 写入目录并留 `cc_switch_tool_mode` 标记，聚合按实际生效的模式分组。改 `codex_config.rs`、`CodexFormFields.tsx`、`ProviderForm.tsx`、`useCodexConfigState.ts`、`types.ts` 与三语文案；Web 已有同类的 Fast / Lite 可照做。说明文字以 `f503a6e3d` 为准。规模中 | 待迁移 |
+| `ff0d1c434` | v4.0.51 | feat(codex): let each model choose its tool mode | C | Codex 模型列表每行加 `toolMode`（`direct` / `code_mode_only`），只对原生 Responses 写入目录并留 `cc_switch_tool_mode` 标记，聚合按实际生效的模式分组。改 `codex_config.rs`、`CodexFormFields.tsx`、`ProviderForm.tsx`、`useCodexConfigState.ts`、`types.ts` 与三语文案；Web 已有同类的 Fast / Lite 可照做。说明文字以 `f503a6e3d` 为准。规模中 | 已迁移 |
 | `993c1c85a` | v4.0.51 | feat(terminal): add OxideTerm on macOS | G | macOS 首选终端加 OxideTerm（应用包内 CLI 的 `terminal --cwd … -- <程序>`，丢弃标准输出以免卡住）。Web 没有 `session_manager/terminal`，开终端与恢复会话都走 `commands/misc.rs` 的 `launch_macos_command_terminal`；另改 `settings.rs` 注释、`TerminalSettings.tsx` 与三语文案。上游注明没在真机试过。规模小 | 已迁移 |
 | `5e269389d` | v4.0.51 | fix(providers): hide universal providers when adding an Antigravity provider | C | 添加 Antigravity 供应商时不再显示统一供应商，改成只列 Claude Code / Codex / Gemini 三个支持的应用。Web `AddProviderDialog.tsx:119` 的排除名单同样漏了 agy，问题相同。规模小 | 已迁移 |
-| `f503a6e3d` | v4.0.51 | fix(codex): shorten the tool mode help text | C | 缩短 `ff0d1c434` 的工具模式说明；随它一起按终态文案迁 `CodexFormFields.tsx` 与 zh / en / ja。规模小 | 待迁移 |
+| `f503a6e3d` | v4.0.51 | fix(codex): shorten the tool mode help text | C | 缩短 `ff0d1c434` 的工具模式说明；随它一起按终态文案迁 `CodexFormFields.tsx` 与 zh / en / ja。规模小 | 已迁移 |
 | `dca8e63bf` | v4.0.51 | docs(manual): cover v4.0.51 changes | — | 只改上游用户手册 | 不适用 |
 | `4427ea04b` | v4.0.51 | chore(release): v4.0.51 | — | 上游版本号与 CHANGELOG | 不适用 |
 | `53d25c999` | v4.0.52 | docs(release): add v4.0.51 release notes | — | 上游发行说明与 whats-new | 不适用 |
@@ -150,7 +150,7 @@
 | `0c1f4d334` | v4.0.52 | fix(quota): show an empty Command Code balance as used up | H | Command Code 三类余额都为 0 且没有消费时按已用完（100）显示，不再显示剩余 100%。Web `services/coding_plan.rs:1007` 同样在总额为 0 时回落到 0，可直接套用并带用例。规模小 | 待迁移 |
 | `c98a9a690` | v4.0.52 | fix(copilot): send MAI Code models to Responses for Claude requests | A | Copilot 的 `mai-` 模型若声明支持 `/responses`，Claude 请求就走 Responses，走 Chat 会 400。Web `proxy/forwarder/copilot.rs` 的 `copilot_api_format_for_model` 只收厂商和端点，要多传模型 id。规模小 | 已迁移 |
 | `bba407d69` | v4.0.52 | fix(proxy): recognise Bedrock's "invalid encrypted reasoning" rejection | A | 不透明状态整流器认出 Bedrock（经 LiteLLM）的 `invalid encrypted reasoning` 报错，去掉别家的推理条目后重试一次。Web `proxy/opaque_state_rectifier.rs` 同源且没有这句，可直接套用。规模小 | 已迁移 |
-| `688d208d8` | v4.0.52 | fix(codex): drop a catalog row's image-input flag when its model changes | C | Codex 模型行换了模型 ID 时清掉旧模型的 `inputModalities`，免得新模型被标成不支持图片。只改 `CodexFormFields.tsx`；Web 会保留旧值（没有看到换模型时清除的代码）。上游用例文件 `CodexFormFields.catalogReorder.test.tsx` Web 没有，用例要另放。规模小 | 待迁移 |
+| `688d208d8` | v4.0.52 | fix(codex): drop a catalog row's image-input flag when its model changes | C | Codex 模型行换了模型 ID 时清掉旧模型的 `inputModalities`，免得新模型被标成不支持图片。只改 `CodexFormFields.tsx`；Web 会保留旧值（没有看到换模型时清除的代码）。上游用例文件 `CodexFormFields.catalogReorder.test.tsx` Web 没有，用例要另放。规模小 | 已迁移 |
 | `aa7a42f5a` | v4.0.52 | fix(agy): stop deleting an aggregated card from deadlocking on its own lock | — | 上游删除 agy 卡时先拿切换锁，再调用会拿同一把锁的 `set_stack_member` 而死锁。Web `ProviderService::delete` 走 agy 时不拿这把锁，也不调用 `set_stack_member`（全仓只有用例和模式接口调用），没有这个死锁。相关差异：Web 删除后不把该卡移出聚合名单 | 不适用 |
 | `6b857c090` | v4.0.52 | fix(workbuddy): switch accounts in the auth dir WorkBuddy 5.13 moved to | H | WorkBuddy 5.13 把登录文件迁到 `~/.workbuddy/auth`，切号要写新目录；旧版仍用原目录，每次调用时判断。Web `services/workbuddy_account/mod.rs` 只认 `CodeBuddyExtension/Data/Public/auth`，在新版上切号会显示成功但不生效。`06984b527` 随后把路径按版本重写，建议一起按终态迁。规模小到中 | 待迁移 |
 | `997108791` | v4.0.52 | fix(usage): price Claude logs against dotted models.dev pricing rows | B | 价格表里带点的 `claude-*` 行也能匹配日志里的短横线写法（只在其他匹配都失败后用），并补 Claude Mythos 5.2 价格。改 `services/usage_stats.rs`、`database/schema.rs` 的价格种子与用例；Web 无 5.2 行也无反向别名。只加种子数据，不改 schema 版本。规模小到中 | 已迁移 |
@@ -187,18 +187,18 @@
 | `3db0531db` | v4.0.53 | fix(windows): upgrade Scoop-installed CLIs with scoop update (#10452) | G | Scoop 装的命令行工具改用 `scoop update <应用>` 升级，认不出时保持「非托管」，不再另装一份 npm 版。Web `tool_lifecycle_command.rs` 只在探测里认 Scoop，升级没有这一支；同源可套补丁。全局安装的 `-g` 在范围后段 `a8b346e2d`。只在 Windows 服务端生效。规模中 | 已迁移 |
 | `0aba09f44` | v4.0.53 | feat(claude): show the plan name Claude Code caches for the default login (#10450) | H | 没绑账号的 Claude 官方卡优先显示 `.claude.json` 缓存的套餐名，并核对与凭据是同一个登录。改 `services/claude_account/{identity,mod,snapshot}`、`services/subscription.rs`、`src/lib/claudePlan.ts`、`ProviderCard.tsx`；Web 没有读这个字段。接在 `be22dca0b` 之后。规模中 | 待迁移 |
 | `452b3bdc3` | v4.0.53 | fix(linux): align X11 tray resizing and startup geometry (#10311) | — | 只改 Linux 桌面窗口与托盘面板的尺寸处理；Web 没有这两样 | 不适用 |
-| `0f72ad485` | v4.0.53 | fix(grok): keep user config.toml on official switch and add the official config editor (#7817) | C | Grok 官方卡编辑页加 config.toml 编辑器，走现有的编辑器保存流程，官方内容只校验语法；后端只加防回归用例。Web `GrokBuildProviderForm.tsx:508` 对官方卡隐藏编辑区，`grok_editor.rs` 已有；上游 `mode_tests.rs`、集成用例改写到 `controller_tests.rs` 等处。`e34b91cfc` 也改这个表单。规模中 | 待迁移 |
+| `0f72ad485` | v4.0.53 | fix(grok): keep user config.toml on official switch and add the official config editor (#7817) | C | Grok 官方卡编辑页加 config.toml 编辑器，走现有的编辑器保存流程，官方内容只校验语法；后端只加防回归用例。Web `GrokBuildProviderForm.tsx:508` 对官方卡隐藏编辑区，`grok_editor.rs` 已有；上游 `mode_tests.rs`、集成用例改写到 `controller_tests.rs` 等处。`e34b91cfc` 也改这个表单。规模中 | 已迁移 |
 | `86f760a9a` | v4.0.53 | test(proxy): lock safeguards passthrough for Claude native proxy path (#7821) | R | 只加用例：Claude 原生路径原样转发 `safeguards` 与 `safeguard_results`（流式、非流式各一条）。加到 Web `backend/src/proxy/server.rs`，供应商与代理配置的构造要按 Web 接口改。规模小 | 已迁移 |
 | `60b157544` | v4.0.53 | fix(codex): stamp commentary/final_answer on Chat→Responses messages (#6718) | A | Chat 转 Responses 时给消息标 `commentary` / `final_answer`，让 Codex 区分进度说明与最终回答。改 `codex_responses_sse.rs`、`streaming_codex_chat.rs`、`transform_codex_chat.rs`；Web 转换代码里没有写 `phase`（只在 `handlers.rs` 的用例数据里出现）。与 `80ffe91ae` 同改流式文件，按顺序迁。规模中 | 已迁移 |
 | `a473a6aab` | v4.0.53 | feat(proxy): add per-provider upstream streaming override | A | 每家供应商可选「强制流式 / 强制非流式」，只改发往上游的请求，再把响应还原成客户端要的形式。新增 `proxy/upstream_stream_mode.rs`（约 990 行）与用例、`UpstreamStreamModeField.tsx`，`provider.rs` 的 meta 加 `upstreamStreamMode`，四个表单加选项；Web 没有。Claude Desktop 部分依赖 `6eac13f70`。规模大，涉及转发主路径 | 已迁移 |
-| `5f077d8f8` | v4.0.53 | fix(codex): drop outdated "sessions are now read-only" copy | C | Codex 0.168 起会话按自己记录的供应商继续，改掉「会话变只读」的切换提示、统一历史开关的确认框与设置说明。Web `src/utils/codexHistorySplitHint.ts` 与三语 `codexHistorySplit` 仍是旧说法。规模小 | 待迁移 |
-| `3a6a0ab6d` | v4.0.53 | fix(codex): keep user-chosen model_provider ids instead of forcing custom | C | 用户自己写的 `model_provider` id 照原样保留，切走时也留着它的表；CC Switch 创建的卡仍写 `custom`，只清理自己拥有的 id。改 `live/project/codex.rs`、`codex_direct.rs`、`codex_editor.rs`、`codex_terminal.rs`；Web 的 `ROUTE_ID` 仍一律是 `custom`。动 Codex 配置写入核心，要带齐用例。规模中，风险较高 | 待迁移 |
-| `4b5fb3e15` | v4.0.53 | fix(codex): track upstream 0.177 provider ids, OAuth version and resume behavior | C | ChatGPT OAuth 请求的客户端版本升到 0.177.3（否则用不了 `gpt-6.3-astra`），`gcp` 列入内置供应商，改会话菜单说明。Web `codex_oauth_auth.rs:75` 仍是 0.169.0，`live/project/codex.rs` 与 `codexConfigUtils.ts` 的保留名单没有 `gcp`；另改 `backendConstants.json` 与三语文案。接在 `3a6a0ab6d` 之后。规模小 | 待迁移 |
+| `5f077d8f8` | v4.0.53 | fix(codex): drop outdated "sessions are now read-only" copy | C | Codex 0.168 起会话按自己记录的供应商继续，改掉「会话变只读」的切换提示、统一历史开关的确认框与设置说明。Web `src/utils/codexHistorySplitHint.ts` 与三语 `codexHistorySplit` 仍是旧说法。规模小 | 已迁移 |
+| `3a6a0ab6d` | v4.0.53 | fix(codex): keep user-chosen model_provider ids instead of forcing custom | C | 用户自己写的 `model_provider` id 照原样保留，切走时也留着它的表；CC Switch 创建的卡仍写 `custom`，只清理自己拥有的 id。改 `live/project/codex.rs`、`codex_direct.rs`、`codex_editor.rs`、`codex_terminal.rs`；Web 的 `ROUTE_ID` 仍一律是 `custom`。动 Codex 配置写入核心，要带齐用例。规模中，风险较高 | 已迁移 |
+| `4b5fb3e15` | v4.0.53 | fix(codex): track upstream 0.177 provider ids, OAuth version and resume behavior | C | ChatGPT OAuth 请求的客户端版本升到 0.177.3（否则用不了 `gpt-6.3-astra`），`gcp` 列入内置供应商，改会话菜单说明。Web `codex_oauth_auth.rs:75` 仍是 0.169.0，`live/project/codex.rs` 与 `codexConfigUtils.ts` 的保留名单没有 `gcp`；另改 `backendConstants.json` 与三语文案。接在 `3a6a0ab6d` 之后。规模小 | 已迁移 |
 | `1375752bf` | v4.0.53 | fix(providers): move the current card off a hidden official account card | C | 当前卡绑的账号本机已没有而被隐藏时，把直连指针移到原生登录的官方卡，不动客户端文件；账号列表读不出来时不当成全部删除。是 `e34b91cfc` 的补丁，Web 不迁 `e34b91cfc` 就没有这个问题，迁则直接按此终态做。规模小 | 已迁移 |
 | `8850c6cdc` | v4.0.53 | fix(proxy): fill Grok Build's missing arguments and sequence numbers | A | 第三方 Responses 上游漏发 `arguments`、`sequence_number` 时给 Grok Build 补上，流式响应没有 Content-Type 时按 SSE 处理。改 `handlers.rs`、`transform_native_responses.rs`、`transform_codex_responses_xai_sanitize.rs`；Web 只补了 annotations。与 `a143c42ce` 同改清洗文件。规模中 | 已迁移 |
 | `2a95eae4e` | v4.0.53 | feat(pricing): seed Qwen4 35B-A3B pricing | B | 价格种子加 `qwen4-35b-a3b`。只改 `backend/src/database/schema.rs` 的种子数据，不改 schema 版本；Web 没有这一行。规模小 | 已迁移 |
 | `7a58baecc` | v4.0.53 | chore(codebuddy): rename the app to CodeBuddy CLI | G | 应用名改为 CodeBuddy CLI（侧栏、应用页、工具列表、后端报错），账号与官方登录预设仍叫 CodeBuddy，用量里的存储值不变。改 `appConfig.tsx`、`useToolManagement.ts`、`AppGlyph.tsx`、`app_config.rs`、`commands/misc.rs`、`tool_lifecycle_command.rs`、`session_usage.rs` 与用例；Web 原生托盘的名称写在 `tray/model.rs:355`，连同 `model_tests.rs` 一起改；三语 README 若改要同步。规模小 | 已迁移 |
-| `c73c633b1` | v4.0.53 | fix(codex): fall back to the ChatGPT desktop's bundled CLI on Linux | C | Linux 上没装独立 Codex 时，退回 ChatGPT 桌面版自带的 `/usr/lib/chatgpt/resources/codex`，插件页和官方模型目录可用。改 `backend/src/codex_config.rs` 的桌面 CLI 候选；Web 没有这条路径。规模小 | 待迁移 |
+| `c73c633b1` | v4.0.53 | fix(codex): fall back to the ChatGPT desktop's bundled CLI on Linux | C | Linux 上没装独立 Codex 时，退回 ChatGPT 桌面版自带的 `/usr/lib/chatgpt/resources/codex`，插件页和官方模型目录可用。改 `backend/src/codex_config.rs` 的桌面 CLI 候选；Web 没有这条路径。规模小 | 已迁移 |
 | `a76caf818` | v4.0.53 | fix(apps): use native separators in home-relative tool search paths | G | 工具搜索路径逐段拼接，Windows 应用页不再显示正反斜杠混用的路径。Web `commands/tool_discovery.rs:554` 仍是 `home.join(".local/bin")` 这类写法，可套补丁。规模小 | 已迁移 |
 | `34b2d9603` | v4.0.53 | fix(proxy): replace compaction when official names a rejected cmp_ item | A | 官方报错里点名 `cmp_` 条目时，重试也把压缩条目换成文本。Web `opaque_state_rectifier.rs:106` 对官方只看报错里有没有 `compaction` 一词，问题相同；与 `bba407d69` 同文件。规模小 | 已迁移 |
 | `ee48eff08` | v4.0.53 | fix(opencode): read and write MCP servers under v2 mcp.servers | E | OpenCode v2 把 MCP 放在 `mcp.servers` 下，读两种布局、按文件现有布局写，跳过 `timeout` 等保留键。Web `opencode_config.rs` 的 `get_mcp_servers` 只认平铺写法，会把 `servers` 当成一个 MCP。只改这一个文件。规模中 | 已迁移 |
@@ -215,9 +215,9 @@
 | `88e801658` | v4.0.54 | perf(agy): optimize Antigravity quota query latency and caching (#10318) | D | agy 额度查询提速：复用近期结果、清理子进程、先给快照再刷新。改 `commands/agy_account.rs`、`commands/subscription.rs`、`subscription_agy.rs` 与前端 `subscription.ts`、`useManagedAuth.ts` 等。Web 没有 `useUsageCacheBridge` 和 `UsageCache`，那部分要改用服务端事件或不迁；`backend/src/tray/usage.rs` 有自己的 agy 节流，需核对。接在 `662e21c58` 之后。规模大 | 已迁移 |
 | `21adc0b5c` | v4.0.54 | fix(agy): explain why quota refresh returns the snapshot while a gateway is in use | D | 网关在用时手动刷新 agy 额度，提示要切回官方卡才能刷新，提示停留 5 秒。改 `AgyAccountQuotaFooter.tsx`、`AccountQuota.tsx` 与三语文案；Web 已有 `gatewayInUse` 字段、没有这个提示。依赖 `d53cba106`、`88e801658` 的终态。规模小 | 已迁移 |
 | `a04a8e2a9` | v4.0.54 | fix(agy): keep a native-login official card so a gateway card can't strand the user | D | 列表里有第三方卡、却没有看得见的官方卡时，自动补一张不绑账号的本机登录卡（`agy-official`），切过去就能关掉网关；网关开着导致登录拿不到链接时，报错指向官方卡。Web 没有 `official_account_cards.rs` / `official_cards_sync.rs`，依赖 `e34b91cfc`（官方账号逐张成卡）与 `1375752bf`；登录报错部分改 `services/agy_account/acp_login.rs`，可单独做。中 | 已迁移 |
-| `18d908925` | v4.0.54 | fix(codex): judge login staleness by the access token's exp, not only last_refresh | C | 先看 access_token 的 JWT `exp` 判断登录是否过期，读不到才退回 `last_refresh` 超过 8 天。Web `backend/src/services/subscription.rs:562` 仍只看 8 天；另改 `codex_official_models.rs:509` 文案与 zh / en / ja 的 `loginStale`。会连带影响额度查询的过期判断。小 | 待迁移 |
-| `80ea5b1ee` | v4.0.54 | fix(codex): stop passing model_supports_reasoning_summaries to the terminal via -c | C | Codex 0.177 起 `-c` 不认这个键，会直接退出。Web `backend/src/services/provider/codex_terminal.rs:403` 仍对 live 里的残留键输出覆盖值；卡片自带该键的那条路径也要一起跳过。补上游用例。小 | 待迁移 |
-| `33b4f35d3` | v4.0.54 | fix(codex): reuse the account's cached official list when the login is stale | C | 登录过期但身份完整时，`OfficialLogin::of` 返回带过期标记的登录，复用同一身份、同一版本的官方列表缓存，不联网也不后台刷新。Web `codex_official_models.rs:86` 仍直接返回 `LoginStale`；用例放 `backend/src/mode/controller_tests.rs`。接在 `18d908925` 之后。小到中 | 待迁移 |
+| `18d908925` | v4.0.54 | fix(codex): judge login staleness by the access token's exp, not only last_refresh | C | 先看 access_token 的 JWT `exp` 判断登录是否过期，读不到才退回 `last_refresh` 超过 8 天。Web `backend/src/services/subscription.rs:562` 仍只看 8 天；另改 `codex_official_models.rs:509` 文案与 zh / en / ja 的 `loginStale`。会连带影响额度查询的过期判断。小 | 已迁移 |
+| `80ea5b1ee` | v4.0.54 | fix(codex): stop passing model_supports_reasoning_summaries to the terminal via -c | C | Codex 0.177 起 `-c` 不认这个键，会直接退出。Web `backend/src/services/provider/codex_terminal.rs:403` 仍对 live 里的残留键输出覆盖值；卡片自带该键的那条路径也要一起跳过。补上游用例。小 | 已迁移 |
+| `33b4f35d3` | v4.0.54 | fix(codex): reuse the account's cached official list when the login is stale | C | 登录过期但身份完整时，`OfficialLogin::of` 返回带过期标记的登录，复用同一身份、同一版本的官方列表缓存，不联网也不后台刷新。Web `codex_official_models.rs:86` 仍直接返回 `LoginStale`；用例放 `backend/src/mode/controller_tests.rs`。接在 `18d908925` 之后。小到中 | 已迁移 |
 | `5a6a69eab` | v4.0.54 | fix(skills): show the in-repo path for same-named skills from one repository | E | 同一仓库里多个 Skill 同名时，仓库列表的行补显示仓库内相对路径；重名集合按全部仓库行计算，不随搜索变化。Web `src/components/skills/SkillsPage.tsx` 没有这段判断，行结构与上游相近，手工加即可。小 | 已迁移 |
 | `07421e82a` | v4.0.54 | feat(sessions): open the Sessions page on all apps from the sidebar | F | 从侧栏进会话页默认看全部应用，只有应用页菜单里的「查看会话」才带应用筛选；没有会话的应用回落到「全部」而不是 Claude。Web `src/App.tsx:1038` 仍把 `activeApp` 作为 key 与 `appId` 传入，`:1412` 是菜单入口，`SessionManagerPage.tsx:177` 回落到 claude。小 | 已迁移 |
 | `3dee8ef96` | v4.0.54 | chore(release): v4.0.54 | — | 上游版本号与 CHANGELOG | 不适用 |
@@ -227,7 +227,7 @@
 | `caf0508ca` | v4.0.55 | feat(minimax): split official presets into Token Plan and payg (#10547) | C | MiniMax 官方预设（国内 / 国际）拆成 Token Plan 与按量付费：Token Plan 加 DeepSeek-Flash 并用作小模型档，按量只留 M4 与 M3.1-Flash。Web 各预设仍只有「MiniMax」「MiniMax en」；改 claude、claudeDesktop、codex、hermes、openclaw、opencode、pi、zcode 预设与 `piModelCatalog.ts`、`presetFamilies.ts`，按 Web 分组与 A–Z 排。中 | 待迁移 |
 | `ff3d1ff9b` | v4.0.55 | fix(i18n): translate remaining English strings in Turkish locale (#10549) | — | 只改土耳其语文案，Web 只有 zh / en / ja | 不适用 |
 | `4ca942101` | v4.0.55 | fix(agy): skip forked parent steps exported in transcripts (#10537) | B | 分叉会话的 transcript 带着父会话的步骤，会重复计用量；上游从原生库认出外来步骤，删掉已导入的行并在 `session_usage_dedup` 留墓碑，游标升到 v7。Web `session_usage_agy.rs:91` 还是 v5，`native_models.rs` 没有这段；依赖 `e2c0c3c52`（原生库补用量），后续 `b87db925a` 又改同文件。不改 schema，会触发一次重扫。中 | 待迁移 |
-| `8a7606421` | v4.0.55 | fix(codex): keep declared audio input in the model catalog | C | 模型行声明了 `audio` 时写进 Codex 目录的 `input_modalities`，没声明不推断；models.dev 填充也带上 audio。Web `codex_config.rs:1711` 的 `codex_catalog_input_modalities` 只出 text / image，`modelMetadataFill.ts` 只取图文。小 | 待迁移 |
+| `8a7606421` | v4.0.55 | fix(codex): keep declared audio input in the model catalog | C | 模型行声明了 `audio` 时写进 Codex 目录的 `input_modalities`，没声明不推断；models.dev 填充也带上 audio。Web `codex_config.rs:1711` 的 `codex_catalog_input_modalities` 只出 text / image，`modelMetadataFill.ts` 只取图文。小 | 已迁移 |
 | `14bb71e43` | v4.0.55 | docs(readme): list all 19 apps and refresh the feature table | — | 上游 README | 不适用 |
 | `99ac0b5bf` | v4.0.55 | docs(guides): point Codex settings at App config and widen aggregation apps | — | 上游指南文档，Web 没有对应文件 | 不适用 |
 | `913099eda` | v4.0.55 | docs(manual): update getting started for 19 apps, tray panel and new settings | — | 上游用户手册 | 不适用 |
@@ -250,12 +250,12 @@
 | `464326c5d` | v4.0.55 | refactor(agy): gate test-only ACP login helpers behind cfg(test) | R | `RunningAcpLogin::start` 与 `start_login_acp` 改为只在测试编译。Web `commands/auth.rs:303` 现在仍在正式路径上调用 `start_login_acp`，要等 `869907db5` 换成带模式的入口之后才能加；`4da6f08a5` 又把 `start` 收窄为仅 Unix 测试，按终态写。小 | 已迁移 |
 | `c340c40d1` | v4.0.55 | fix(clipboard): route inactive-field and switch-error copies through the helper | G | 切换失败提示里的「复制」改用 `copyText`：Web `src/lib/query/mutations.ts:493` 仍直接调 `navigator.clipboard`，非 HTTPS 时点了没反应。`InactiveFieldsPanel` Web 没有（编辑弹窗只列字段名、不能点复制），那部分不适用。随 `b038bf805` 一起做。小 | 已迁移 |
 | `26f884d58` | v4.0.55 | docs(partners): refresh SudoCode sponsor copy | — | README 赞助行与应用内推广文案，Web 不展示 | 不适用 |
-| `e313900de` | v4.0.55 | fix(codex): re-audit the web_search reject list for Chinese vendors | C | 按厂商文档重核不支持托管 `web_search` 的名单：加 teleai.com.cn、ollama.com，去掉 MiniMax 与智谱 / z.ai 的域名和 minimax、glm 模型前缀。Web `backend/src/codex_config.rs:78–117` 仍是旧名单；直连写配置与路由剥离工具两条路径共用，用例一起改。小 | 待迁移 |
+| `e313900de` | v4.0.55 | fix(codex): re-audit the web_search reject list for Chinese vendors | C | 按厂商文档重核不支持托管 `web_search` 的名单：加 teleai.com.cn、ollama.com，去掉 MiniMax 与智谱 / z.ai 的域名和 minimax、glm 模型前缀。Web `backend/src/codex_config.rs:78–117` 仍是旧名单；直连写配置与路由剥离工具两条路径共用，用例一起改。小 | 已迁移 |
 | `ccccbbddf` | v4.0.55 | fix(deeplink): keep the window visible on cold start with silent startup | — | 桌面窗口静默启动与深链冷启动的显示问题，Web 没有窗口 | 不适用 |
 | `ff796d8a2` | v4.0.55 | fix(openclaw): route the Qianwen Token Plan preset through the OpenAI-compatible layer | C | 千问 Token Plan 的 OpenClaw 预设改走 `/compatible-mode/v1` + `openai-completions`，两个 qwen3.8 模型声明思考档位。Web `src/config/openclawProviderPresets.ts:3719` 仍是会 404 的 `/apps/anthropic`，`:3769` 附近的旧注释一起改。已有卡片不变。小 | 待迁移 |
 | `4af308d1f` | v4.0.55 | fix(apps): stop counting a leftover data dir as an installed Claude Desktop on Windows | G | Windows 改查系统卸载列表与 MSIX 包目录，不再把卸载后残留的数据目录当成已安装。Web `backend/src/claude_desktop_config.rs:1550` 的 `detect_installed` 仍按数据目录判断；可复用 `desktop_app::is_installed`，包名提成常量。只影响 Windows 服务端。小 | 已迁移 |
 | `4502c0372` | v4.0.55 | fix(tray): show Codex OAuth quota for cards outside the Codex app | K | 适用于 Web 原生菜单托盘：其他应用里的 Codex OAuth 卡要按绑定的（没绑则默认的）ChatGPT 账号取额度。Web `backend/src/tray/usage.rs:179` 只在 Codex 应用下映射 `ManagedCodex`；`collect.rs:269` 已有账号解析可复用，一个账号都没有时返回空。用例放 `tray/usage_tests.rs`。小 | 待迁移 |
-| `eaecd437f` | v4.0.55 | fix(codex): read the Linux desktop CLI version when picking the official model list version | C | Linux 上只装 ChatGPT 桌面版时，跑一次自带 CLI 的 `--version` 参与选版本，免得少拿新模型。Web `codex_config.rs:2107` 只有 macOS 与 Windows，后端里也没有 `/usr/lib/chatgpt/resources/codex` 这个候选，依赖 `c73c633b1`。Docker 部署下无效果。小 | 待迁移 |
+| `eaecd437f` | v4.0.55 | fix(codex): read the Linux desktop CLI version when picking the official model list version | C | Linux 上只装 ChatGPT 桌面版时，跑一次自带 CLI 的 `--version` 参与选版本，免得少拿新模型。Web `codex_config.rs:2107` 只有 macOS 与 Windows，后端里也没有 `/usr/lib/chatgpt/resources/codex` 这个候选，依赖 `c73c633b1`。Docker 部署下无效果。小 | 已迁移 |
 | `1a3041341` | v4.0.55 | fix(db): fill NULLs with column defaults when rebuilding proxy_config (#10558) | E | 旧库某列为 NULL 时，重建 `proxy_config` 会失败并让整次迁移回滚、程序起不来；拷贝时除主键外都套 `COALESCE(列, 默认值)`。Web `backend/src/database/schema.rs` 的 `rebuild_proxy_config_with_app` 是同样的原样拷贝，v28 → v29 也走它。不升 schema 版本，可直接套用，建议优先。小 | 已迁移 |
 | `7cb3ace1a` | v4.0.55 | fix(plugins): stop reporting non-marketplace Antigravity plugins as up to date | E | 从 GitHub 地址、本地目录装的 agy 插件查不了新版本，改报 `PLUGIN_UPDATE_UNSUPPORTED_SOURCE` 并提示从原来源更新。Web `services/plugin_manager/agy.rs:416` 仍返回 `changed: false`；另改 `plugin_manager/mod.rs`、`src/lib/api/plugins.ts`、`PluginsPage.tsx:403` 与三语文案。小 | 已迁移 |
 | `491dafd30` | v4.0.55 | fix(opencode): accept V1 declarations pasted into the JSON editor | C | 往 OpenCode JSON 编辑框粘贴完整 V1 声明时，按将要保存的 JSON 校验，并把内容同步回结构化字段；npm 下拉忽略空值。Web `ProviderForm.tsx:1543` 仍看结构化状态里的旧模型列表，`useOpencodeFormState.ts` 没有反向同步。与 `019dfc0e9` 改同一段保存校验，先迁本项。中 | 已迁移 |
@@ -273,7 +273,7 @@
 | `019dfc0e9` | v4.0.56 | fix(providers): list every problem at once in the shared provider form | C | 共用表单（Claude、Codex、Gemini、agy、OpenCode、OpenClaw、Hermes、ZCode）换到问题清单，能保存但多半用不了的合并成一个「仍然保存」确认；修 OpenCode / ZCode 改模型 ID 撞名会盖掉另一个模型、Codex auth JSON 不合法时编辑被悄悄丢掉。重写 Web `ProviderForm.tsx`（3287 行，含自有的聚合布局）的保存校验。依赖 `85febea07`、`491dafd30`。大，风险较高 | 已迁移 |
 | `6edfdddcd` | v4.0.56 | fix(providers): keep an unusable model ID on screen instead of reverting it | C | 模型 ID 改成空或重复时保留输入、标红并拦保存，不再悄悄还原；回车只提交改名；翻译 Codex / Gemini 的 JSON 报错。Web 的 `ModelIdInput` 还在 `OpenCodeFormFields.tsx:63` 与 `ZCodeFormFields.tsx:36` 各写一份。表单系列的最后一项，接 `019dfc0e9`，连同 `4096ec373` 起整组按本提交终态迁。中 | 已迁移 |
 | `cef52bfce` | v4.0.56 | fix(zcode): keep the card name when importing providers at startup | C | 导入 ZCode 供应商时，只有用户在 ZCode 里改过显示名才更新卡片名，否则保留 CC Switch 里的名字。Web `backend/src/services/provider/live.rs:1725` 的 `import_zcode_providers_from_live` 仍会用显示名或标识盖掉卡片名，可直接套用。小 | 待迁移 |
-| `1c79a9ec8` | v4.0.56 | fix(codex): keep Persistent Mode when a model row sets reasoning levels | C | 模型行自选思考档位会把官方目录里的 `persistent` 一档一起盖掉，Codex 的持续模式就没了；命中官方条目且是原生 Responses 时补回，反向还原时跳过。Web `codex_config.rs` 没有 persistent 处理，同源可手工合。小 | 待迁移 |
+| `1c79a9ec8` | v4.0.56 | fix(codex): keep Persistent Mode when a model row sets reasoning levels | C | 模型行自选思考档位会把官方目录里的 `persistent` 一档一起盖掉，Codex 的持续模式就没了；命中官方条目且是原生 Responses 时补回，反向还原时跳过。Web `codex_config.rs` 没有 persistent 处理，同源可手工合。小 | 已迁移 |
 | `397b719c0` | v4.0.56 | fix(i18n): localize installation channel labels and clarify link destinations (#10595) | G | 安装命令弹窗的渠道名本地化，并区分下载页、发布页、文档链接。Web 还没有 `InstallCommandsDialog.tsx` / `installCommands.ts`，随 `4da6f08a5` 按终态一起迁，只要 zh / en / ja。小 | 已迁移 |
 | `57eda6c55` | v4.0.56 | fix(sessions): make the session source locations dialog scrollable (#10601) | F | 「会话记录在哪里」弹窗来源多了以后超出高度，关闭按钮跑到卡片外；改为标题与按钮固定、列表滚动，名称列加宽。Web `src/components/sessions/SessionDialogs.tsx:195` 起是同样的不滚动列表。小 | 已迁移 |
 | `2f4ed00fa` | v4.0.56 | feat(sessions): make Markdown copy and export follow the current view | F | 复制 / 导出 Markdown 跟随当前视图（全部、对话、改动），视图为空时禁用。Web `SessionReader.tsx` 已有同样的筛选（`filter === "changes"`），`exportMarkdown.ts` 仍总是写全部步骤，三个文件同源可基本套用，手册部分不适用。小 | 已迁移 |
@@ -287,8 +287,8 @@
 | `2cc9b262f` | v4.0.56 | chore(tsconfig): drop baseUrl so the config survives TypeScript 7 (#7193) | R | 去掉 `baseUrl`，`@/*` 写成 `./src/*`。Web `tsconfig.json:17` 仍有 `baseUrl`，当前用 TypeScript 5.9，不改也不影响，两行即可跟上。小 | 待迁移 |
 | `788c88aff` | v4.0.56 | test(qoder): reduce provider form query overhead (#10609) | R | 纯测试提速：Qoder 表单用例按 role 查找并复用结果。Web 有同名的 `tests/components/QoderProviderForm.test.tsx`，但 `85febea07` 会先改这份用例，随表单系列一起带上即可。小 | 已迁移 |
 | `26ade86e8` | v4.0.56 | fix(proxy): keep Codex tool results next to their calls when a user message lands between | A | Codex 可能在工具调用与结果之间插入用户消息，转 Chat 后顺序不合法，DeepSeek 之类严格上游会一直报 400；转换前把这类消息挪到该批结果之后，没有这种情况的历史逐字节不变。改 Web `backend/src/proxy/providers/transform_codex_chat.rs` 与用例，同源可基本套用。小到中 | 已迁移 |
-| `05d978b50` | v4.0.56 | fix(codex): re-check the restart notice when the window regains focus | C | 「Codex 还在用旧配置」提示在切回一直可见的窗口时要重查。Web 没有 `useProxyStack`，同一份数据来自 `src/hooks/useAppMode.ts` 的模式查询（30 秒 `staleTime`、没有监听回焦），改为对 codex 用 `subscribeWindowFocus` 主动重取；用例写到 Web 的模式面板测试里。小 | 待迁移 |
-| `bc3d5340e` | v4.0.56 | fix(codex): refresh the model catalog after Codex is upgraded | C | 启动后与在应用页升级 Codex 后重读 Codex 自带的官方模型列表，有变化就重写目录；直连只写目录文件、不动用户选的模型。Web `codex_config.rs:2839` 读到一次就一直缓存；要改 `codex_official_models.rs`、`codex_direct.rs`、`mode/controller.rs`，升级钩子接到 `commands/tool_management.rs`。Web 的控制器函数名与上游不同，手工迁。中 | 待迁移 |
+| `05d978b50` | v4.0.56 | fix(codex): re-check the restart notice when the window regains focus | C | 「Codex 还在用旧配置」提示在切回一直可见的窗口时要重查。Web 没有 `useProxyStack`，同一份数据来自 `src/hooks/useAppMode.ts` 的模式查询（30 秒 `staleTime`、没有监听回焦），改为对 codex 用 `subscribeWindowFocus` 主动重取；用例写到 Web 的模式面板测试里。小 | 已迁移 |
+| `bc3d5340e` | v4.0.56 | fix(codex): refresh the model catalog after Codex is upgraded | C | 启动后与在应用页升级 Codex 后重读 Codex 自带的官方模型列表，有变化就重写目录；直连只写目录文件、不动用户选的模型。Web `codex_config.rs:2839` 读到一次就一直缓存；要改 `codex_official_models.rs`、`codex_direct.rs`、`mode/controller.rs`，升级钩子接到 `commands/tool_management.rs`。Web 的控制器函数名与上游不同，手工迁。中 | 已迁移 |
 | `2123c4388` | v4.0.56 | chore(release): v4.0.56 | — | 上游版本号与 CHANGELOG | 不适用 |
 | `9b6e62e8c` | v4.0.57 | docs(release): add v4.0.56 release notes | — | 上游发行说明、手册与 whats-new | 不适用 |
 | `b19e77be5` | v4.0.57 | test(apps): make the install command tests independent of machine speed | R | 只改 `AppsPage.manualCommands.test.tsx`：拆开三合一用例、等弹窗关闭后再重开。Web 现在没有这份用例，随 `4da6f08a5` 迁安装命令弹窗时直接用终态。小 | 已迁移 |
@@ -747,3 +747,26 @@
 - 验证（Windows）：前端 376 个文件 4526 项通过；Rust 5377 项通过、13 项忽略；类型检查、rustfmt、prettier 通过。
 - 合并检查时发现 G2 带来的一条用例时过时不过（`pnpm_only_claude_upgrades_via_pnpm_not_claude_update_or_npm`）：查 pnpm 版本的子进程以主目录为工作目录，别的用例换掉主目录时它起不来。已改为独占主目录；同样的并行条件下，修前 40 次败 12 次，修后 40 次全过。
 - 未做：没有用真实账号、钥匙串和客户端登录试过；只在 Unix 上运行的用例只编译过；没有在浏览器里看界面。
+
+### 2026-12-29 第五波 C3（Codex / Grok / Claude 配置写入前半，17 项）
+
+- Schema 不升版本，没有新增接口。
+- 与上游不同：
+  - 启动时的 Codex 历史迁移和 live 配置归一，只搬 CC Switch 自己用过的 id；Web 原来会把任意 id 搬到 `custom`。
+  - 自有 id 名单比上游多 `a6api`、`ddshub`、`e-flowcode`、`lionccapi`、`newapi`、`x_code`（Web 旧版预设用过）。
+  - Codex 自带的官方模型列表在启动后和应用页升级 Codex 成功后重读，安装后不重读（上游安装后也重读）。旧版接管还没转成新模式时不动目录。
+  - 读 Linux 桌面版自带 CLI 的版本时加了超时。
+  - `0f72ad485`：Web 的 Grok 官方卡本来就有 config.toml 编辑器，只改注释并补 5 条用例。
+- 需留意（与上游一致，按代码推断，没有专门用例）：
+  - 用户自己起的 `model_provider` 切走后，那张表连同里面的 Key 仍留在 `config.toml`。
+  - 卡里是用户自己的 id、而旧版一直写成 `custom` 的，升级后下次直连写入会换回用户的 id；这期间记在 `custom` 下的会话不会跟着走。
+- 发布说明要写：
+  - 自己起的 `model_provider` 名称和表原样保留，不再改成 `custom`。
+  - Codex 每个模型可以选工具模式；声明了音频输入的模型会写进目录；自选思考档位后仍保留持续模式。
+  - MiniMax、智谱不再关闭联网搜索；TeleAI、Ollama Cloud 改为关闭。
+  - 登录是否过期先看令牌的到期时间；过期时沿用同一账号已缓存的官方模型列表。
+  - 升级 Codex 后，第三方卡的 GPT 模型目录自动更新；重启 Codex 后切回页面，「仍在用旧配置」的提示会消失。
+  - 从终端打开 Codex 0.177 不再因 `model_supports_reasoning_summaries` 直接退出。
+  - Linux 上只装 ChatGPT 桌面版时，用它自带的 Codex CLI。
+- 验证（Windows）：前端 376 个文件 4539 项通过；Rust 5401 项通过、13 项忽略；类型检查、rustfmt、prettier 通过。后端 5 处、前端 1 处改回旧行为时，对应用例如期失败。
+- 未做：Linux 桌面版 CLI 的代码没有在 Linux 上运行；升级成功后触发重读的那一步没有真的升级过；`e313900de` 的转发器端到端用例没迁；没有用真实 Codex 和账号试过；没有在浏览器里看界面。

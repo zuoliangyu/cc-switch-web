@@ -399,7 +399,8 @@ export function GrokBuildProviderForm({
     const name = values.name.trim();
 
     // 官方条目：config 快照原样透传（新增时为空），不做自定义模型字段校验，
-    // 也不重建 config —— 新增走 ensure seed，编辑只允许改名称/图标等元信息。
+    // 也不重建 config —— 编辑只允许改名称 / 图标等元信息和 config.toml 里的全局设置
+    // （保存时后端三方比较写 live，行保持快照）；语法不对在 blockSave 里就拦下了。
     if (isOfficial) {
       // 绑了账号的卡：切过来时 Grok CLI 的登录换成这个号；不绑就跟随 Grok CLI 自己的登录
       const baseMeta: ProviderMeta | undefined = initialData?.meta

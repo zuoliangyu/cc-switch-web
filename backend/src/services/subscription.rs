@@ -559,18 +559,24 @@ pub(crate) fn parse_codex_credentials_json(
         }
     };
 
-    if let Some(last_refresh) = auth.last_refresh.as_deref() {
-        if let Ok(datetime) = chrono::DateTime::parse_from_rfc3339(last_refresh) {
-            let age_secs = now_secs().saturating_sub(datetime.timestamp() as u64);
-            if age_secs > 8 * 24 * 3600 {
-                return (
-                    Some(access_token),
-                    tokens.account_id,
-                    CredentialStatus::Expired,
-                    Some("Codex token may be stale (>8 days since last refresh)".to_string()),
-                );
-            }
-        }
+    // 和 Codex 判断要不要刷新一致：access token 的 JWT 带 `exp` 就按它算，读不出 `exp`
+    // 才退回「距上次刷新超过 8 天」。Codex 在 token 没到期时不刷新，`last_refresh` 超过
+    // 8 天而 token 照样能用很常见，只看 8 天会把在用的登录当成过期（#10509）。
+    let now = now_secs() as i64;
+    let stale = match codex_access_token_exp(&access_token) {
+        Some(exp) => exp <= now,
+        None => auth
+            .last_refresh
+            .as_deref()
+            .is_some_and(|last_refresh| is_codex_token_stale(last_refresh, now)),
+    };
+    if stale {
+        return (
+            Some(access_token),
+            tokens.account_id,
+            CredentialStatus::Expired,
+            Some("Codex token may be stale (expired, or >8 days since last refresh)".to_string()),
+        );
     }
 
     (
@@ -579,6 +585,25 @@ pub(crate) fn parse_codex_credentials_json(
         CredentialStatus::Valid,
         None,
     )
+}
+
+/// access token（JWT）里的 `exp`（Unix 秒）。不是 JWT 或没有 `exp` 时为 `None`。
+fn codex_access_token_exp(access_token: &str) -> Option<i64> {
+    use base64::Engine as _;
+    let payload = access_token.split('.').nth(1)?;
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(payload.trim_end_matches('='))
+        .ok()?;
+    serde_json::from_slice::<serde_json::Value>(&bytes)
+        .ok()?
+        .get("exp")?
+        .as_i64()
+}
+
+/// 读不出 `exp` 时的退路：距上次刷新超过 8 天算可能过期（Codex 同样的规则）。
+fn is_codex_token_stale(last_refresh: &str, now_secs: i64) -> bool {
+    chrono::DateTime::parse_from_rfc3339(last_refresh)
+        .is_ok_and(|dt| now_secs.saturating_sub(dt.timestamp()) > 8 * 24 * 3600)
 }
 
 fn read_gemini_credentials() -> (
@@ -1510,6 +1535,48 @@ pub async fn get_subscription_quota(tool: &str) -> Result<SubscriptionQuota, Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn codex_auth_json(access_token: &str, last_refresh: &str) -> String {
+        serde_json::json!({
+            "auth_mode": "chatgpt",
+            "tokens": { "access_token": access_token, "account_id": "ws" },
+            "last_refresh": last_refresh,
+        })
+        .to_string()
+    }
+
+    fn jwt_with_exp(exp: i64) -> String {
+        use base64::Engine as _;
+        let engine = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        format!(
+            "{}.{}.sig",
+            engine.encode(r#"{"alg":"none"}"#),
+            engine.encode(serde_json::json!({ "exp": exp }).to_string())
+        )
+    }
+
+    #[test]
+    fn codex_token_staleness_follows_jwt_exp_before_last_refresh() {
+        let now = now_secs() as i64;
+        let long_ago = "2020-01-01T00:00:00Z";
+        let just_now = chrono::Utc::now().to_rfc3339();
+
+        // 超过 8 天没刷新，但 token 还没到期：照常可用（#10509）。
+        let (_, _, status, _) =
+            parse_codex_credentials_json(&codex_auth_json(&jwt_with_exp(now + 3600), long_ago));
+        assert!(matches!(status, CredentialStatus::Valid));
+
+        // 刚刷新过，但 token 已经到期：算过期。
+        let (_, _, status, _) =
+            parse_codex_credentials_json(&codex_auth_json(&jwt_with_exp(now - 60), &just_now));
+        assert!(matches!(status, CredentialStatus::Expired));
+
+        // 读不出 exp：退回 8 天规则。
+        let (_, _, status, _) = parse_codex_credentials_json(&codex_auth_json("opaque", long_ago));
+        assert!(matches!(status, CredentialStatus::Expired));
+        let (_, _, status, _) = parse_codex_credentials_json(&codex_auth_json("opaque", &just_now));
+        assert!(matches!(status, CredentialStatus::Valid));
+    }
 
     // ── 绑号卡额度：令牌过期时才借 Claude Code 的缓存，太旧的缓存不用（上游 0d6386ed、e29968f5、88c878ac） ──
 

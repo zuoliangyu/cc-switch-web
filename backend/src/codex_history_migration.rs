@@ -9,6 +9,7 @@ use crate::codex_rollout_file;
 use crate::config::{atomic_write, get_app_config_dir, get_home_dir};
 use crate::database::{Database, CODEX_OFFICIAL_PROVIDER_ID};
 use crate::error::AppError;
+use crate::live::project::codex::is_cc_switch_route_id;
 use crate::settings::{
     CodexLegacyOfficialHistoryBucketMigration, CodexOfficialHistoryUnifyMigration,
     CodexProviderTemplateMigration, CodexThirdPartyHistoryProviderBucketMigration,
@@ -31,6 +32,74 @@ pub(crate) const RESTORE_BACKUP_NAME: &str = "codex-official-history-unify-resto
 const OFFICIAL_PROVIDER_ID: &str = "openai";
 const STATE_DB_FILENAME: &str = "state_5.sqlite";
 const STATE_DB_ID_CHUNK: usize = 500;
+
+/// 旧版 CC Switch 自己写过的 provider id：前一段是和桌面端共有的旧预设，最后几个只有 Web
+/// 旧版用过（旧预设，以及通用供应商生成的 `newapi`）。记在这些 id 下的会话归 custom 组；
+/// 别的 id 是用户自己起的，配置和会话都不碰。`azure`、`xai` 也当过预设的 id，但用户自己
+/// 也常这么起名，认不准就按用户的处理。
+const CC_SWITCH_LEGACY_CODEX_MODEL_PROVIDER_IDS: &[&str] = &[
+    "ccswitch",
+    "aicodemirror",
+    "aicoding",
+    "aigocode",
+    "aihubmix",
+    "ark_agentplan",
+    "bailian",
+    "bailing",
+    "byteplus",
+    "claudecn",
+    "compshare",
+    "compshare_coding",
+    "crazyrouter",
+    "ctok",
+    "cubence",
+    "deepseek",
+    "dmxapi",
+    "doubaoseed",
+    "eflowcode",
+    "etok",
+    "kimi",
+    "lemondata",
+    "longcat",
+    "micu",
+    "minimax",
+    "minimax_en",
+    "modelscope",
+    "novita",
+    "nvidia",
+    "openrouter",
+    "packycode",
+    "patewayai",
+    "pipellm",
+    "qianfan_coding",
+    "relaxycode",
+    "rightcode",
+    "runapi",
+    "shengsuanyun",
+    "siliconflow",
+    "siliconflow_en",
+    "sssaicode",
+    "stepfun",
+    "stepfun_en",
+    "therouter",
+    "xiaomi_mimo",
+    "xiaomi_mimo_token_plan",
+    "zhipu_glm",
+    "zhipu_glm_en",
+    "a6api",
+    "ddshub",
+    "e-flowcode",
+    "lionccapi",
+    "newapi",
+    "x_code",
+];
+
+/// 是不是旧版 CC Switch 预设用过的 provider id。
+pub(crate) fn is_known_cc_switch_legacy_codex_model_provider_id(provider_id: &str) -> bool {
+    CC_SWITCH_LEGACY_CODEX_MODEL_PROVIDER_IDS
+        .iter()
+        .any(|known| known.eq_ignore_ascii_case(provider_id))
+}
 
 static OP_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -246,9 +315,9 @@ fn codex_config_selects_provider(config_text: &str, provider_id: &str) -> bool {
 ///
 /// 仅当用户在开启弹窗里勾选了"迁入既有官方会话"（`unify_codex_migrate_existing`）时执行；
 /// 开关关闭时标记与勾选意愿都会被清除（见 `save_settings_internal`）。
-/// 勾选后不只跑一次：开启时一次、之后每次服务启动一次。Codex 桌面版 26.1103（CLI 0.167）起，
-/// 线程记的 provider id 和当前选中的不一致就只读，开关开着（live 选 custom）时之后又落进
-/// openai 桶的会话（开关关过又开、绕过 CC Switch 用过 Codex）也得跟着迁，否则打不开。
+/// 勾选后不只跑一次：开启时一次、之后每次服务启动一次。Codex 续聊用线程自己记的 provider id，
+/// 开关开着（live 选 custom）时之后又落进 openai 桶的会话（开关关过又开、绕过 CC Switch
+/// 用过 Codex）也得跟着迁，否则切到第三方后它们仍走官方，不跟着切换。
 /// 为免每次启动都扫一遍会话目录（几千个文件、还要解压 .zst），先查 state DB：
 /// 没有 openai 线程就跳过；读不到 state DB 时退回「每个 Codex 目录只全扫一次」。
 pub fn maybe_migrate_codex_official_history() -> Result<MigrationOutcome, AppError> {
@@ -331,8 +400,8 @@ pub fn maybe_migrate_codex_official_history() -> Result<MigrationOutcome, AppErr
 }
 
 /// 一次 Codex 切换让新会话换了组（openai ↔ custom），而统一会话开关关着。
-/// Codex 桌面版 26.1103（CLI 0.167）起只允许续聊 provider id 与当前相同的线程，
-/// 原来那组的会话从此只读，前端在「切换成功」提示里带一句。
+/// Codex 0.168 起续聊用线程自己记的 provider id（0.167 是直接只读），所以原来那组的
+/// 旧会话不会跟着换到新供应商，前端在「切换成功」提示里带一句。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CodexHistorySplitHint {
@@ -340,7 +409,7 @@ pub struct CodexHistorySplitHint {
     pub previous_bucket: String,
     /// 切换后新会话记的 provider id
     pub current_bucket: String,
-    /// state DB 里记在切换前那组的线程数（现在会被锁成只读）
+    /// state DB 里记在切换前那组的线程数（这些不会跟着切换）
     pub locked_threads: usize,
 }
 
@@ -749,10 +818,10 @@ fn is_official_codex_provider(provider: &crate::provider::Provider) -> bool {
         || provider.is_codex_oauth()
 }
 
+/// 只收 CC Switch 自己用过的 id：用户自己起的 id 原样写进 config.toml，会话搬走了就续不上。
 fn insert_history_source_provider_id(ids: &mut BTreeSet<String>, provider_id: &str) {
     let provider_id = provider_id.trim();
-    if provider_id.is_empty()
-        || provider_id.eq_ignore_ascii_case(OFFICIAL_PROVIDER_ID)
+    if !is_cc_switch_route_id(provider_id)
         || provider_id.eq_ignore_ascii_case(CC_SWITCH_CODEX_MODEL_PROVIDER_ID)
         || provider_id.eq_ignore_ascii_case(CC_SWITCH_CODEX_OFFICIAL_PROXY_PROVIDER_ID)
     {
@@ -789,9 +858,8 @@ fn insert_trusted_config_provider_id(
     let Some(provider_id) = item.and_then(|item| item.as_str()).map(str::trim) else {
         return;
     };
-    if !provider_id.is_empty()
-        && !provider_id.eq_ignore_ascii_case(OFFICIAL_PROVIDER_ID)
-        && !provider_id.eq_ignore_ascii_case(CC_SWITCH_CODEX_MODEL_PROVIDER_ID)
+    if is_cc_switch_route_id(provider_id)
+        && provider_id != CC_SWITCH_CODEX_MODEL_PROVIDER_ID
         && config_defines_provider(document, provider_id)
     {
         ids.insert(provider_id.to_string());
@@ -1648,7 +1716,7 @@ mod tests {
     }
 
     #[test]
-    fn discovers_all_non_official_history_buckets() {
+    fn discovers_only_history_buckets_cc_switch_used() {
         let temp = tempdir().unwrap();
         let codex_dir = temp.path().join("codex");
         let sessions = codex_dir.join("sessions/2026/08/18");
@@ -1679,6 +1747,7 @@ mod tests {
         conn.execute_batch(
             "CREATE TABLE threads (id TEXT PRIMARY KEY, model_provider TEXT);
              INSERT INTO threads VALUES ('state-custom', 'custom');
+             INSERT INTO threads VALUES ('state-legacy', 'newapi');
              INSERT INTO threads VALUES ('state-manual', 'sub2api');",
         )
         .unwrap();
@@ -1686,9 +1755,10 @@ mod tests {
 
         let ids = collect_history_model_provider_ids(&codex_dir, "").unwrap();
 
+        // yunyi、sub2api 是用户自己起的 id，会话留在原来的组里。
         assert_eq!(
             ids,
-            ["e-flowcode", "sub2api", "yunyi"]
+            ["e-flowcode", "newapi"]
                 .into_iter()
                 .map(str::to_string)
                 .collect()
@@ -1696,8 +1766,8 @@ mod tests {
     }
 
     #[test]
-    fn normalizes_arbitrary_provider_template_and_profile_to_custom() {
-        let config = r#"model_provider = "my-private-relay"
+    fn normalizes_legacy_provider_template_and_profile_but_keeps_user_ids() {
+        let user_config = r#"model_provider = "my-private-relay"
 profile = "work"
 
 [model_providers.my-private-relay]
@@ -1707,8 +1777,14 @@ base_url = "https://relay.example/v1"
 [profiles.work]
 model_provider = "my-private-relay"
 "#;
+        assert_eq!(
+            migrate_provider_config_template_to_custom(user_config).unwrap(),
+            None,
+            "a user-chosen id is never rewritten"
+        );
 
-        let migrated = migrate_provider_config_template_to_custom(config)
+        let config = user_config.replace("my-private-relay", "aihubmix");
+        let migrated = migrate_provider_config_template_to_custom(&config)
             .unwrap()
             .expect("template should migrate");
         let document = migrated.parse::<DocumentMut>().unwrap();

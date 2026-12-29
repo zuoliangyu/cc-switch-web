@@ -487,6 +487,18 @@ experimental_bearer_token = "stale-table-key"
     expect(extractCodexExperimentalBearerToken(input)).toBe("top-level-key");
   });
 
+  it("treats gcp as reserved, matching the backend list", () => {
+    // Codex 0.177 起 gcp 是内置供应商（允许带覆盖表，上游 4b5fb3e15）。
+    const input = `model_provider = "gcp"
+experimental_bearer_token = "top-level-key"
+
+[model_providers.gcp]
+experimental_bearer_token = "stale-table-key"
+`;
+
+    expect(extractCodexExperimentalBearerToken(input)).toBe("top-level-key");
+  });
+
   it("matches the built-in openai id case-sensitively", () => {
     expect(
       hasExplicitNonOpenAiCodexModelProvider('model_provider = "openai"'),

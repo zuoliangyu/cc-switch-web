@@ -54,11 +54,28 @@ fn provider(id: &str, settings: Value) -> Provider {
     provider
 }
 
+/// CC Switch 建的第三方卡（预设、表单都写成 custom）。
 fn row(id: &str) -> Provider {
     provider(
         id,
-        json!({"auth":{"OPENAI_API_KEY":format!("{id}-key")},"config":format!("model = '{id}'\nmodel_provider = '{id}'\n[model_providers.{id}]\nbase_url = 'https://{id}.example/v1'\nwire_api = 'responses'\n")}),
+        json!({"auth":{"OPENAI_API_KEY":format!("{id}-key")},"config":format!("model = '{id}'\nmodel_provider = 'custom'\n[model_providers.custom]\nbase_url = 'https://{id}.example/v1'\nwire_api = 'responses'\n")}),
     )
+}
+
+/// 用户自己写的卡：选路用自己起的 id `mine`。
+const MINE: &str = "model_provider = \"mine\"\nmodel = \"gpt-mine\"\n\n[model_providers.mine]\nname = \"Mine\"\nbase_url = \"https://mine.example/v1\"\nwire_api = \"responses\"\nexperimental_bearer_token = \"sk-mine\"\nstream_max_retries = 7\n";
+
+fn mine_row() -> Provider {
+    Provider::with_id(
+        "default".into(),
+        "default".into(),
+        json!({ "auth": {}, "config": MINE }),
+        None,
+    )
+}
+
+fn live_doc() -> toml::Table {
+    toml::from_str(&live_text()).unwrap()
 }
 fn seed(text: &str) {
     let path = crate::codex_config::get_codex_config_path();
@@ -186,6 +203,211 @@ fn switches_keep_global_comments_and_user_tables_without_backfill() {
             .settings_config,
         row("a").settings_config
     );
+}
+
+/// 用户自己起的 id 和它的表切换时原样保留；只清 CC Switch 能认出是自己写的表；切回用户的
+/// id 时 custom 表改成休眠形态，不留上一家的真实 Key（上游 3a6a0ab6d）。
+#[test]
+#[serial]
+fn codex_switch_keeps_tables_cc_switch_cannot_prove_it_wrote() {
+    let f = Fixture::new();
+    let state = &f.state;
+    seed(&format!(
+        "{MINE}\n[model_providers.cc-switch]\nname = \"Custom\"\nbase_url = \"https://legacy.example/v1\"\nexperimental_bearer_token = \"sk-legacy\"\n\n[model_providers.deepseek]\nname = \"deepseek\"\nbase_url = \"http://127.0.0.1:15721/v1\"\nexperimental_bearer_token = \"PROXY_MANAGED\"\n\n[model_providers.ollama_local]\nname = \"Ollama\"\nbase_url = \"http://localhost:11434/v1\"\n"
+    ));
+    let legacy = provider(
+        "legacy",
+        json!({
+            "auth": { "OPENAI_API_KEY": "sk-legacy" },
+            "config": "model = \"gpt-legacy\"\nopenai_base_url = \"https://legacy.example/v1\"\n",
+        }),
+    );
+    for card in [mine_row(), row("b"), legacy] {
+        state.db.save_provider(&AppType::Codex, &card).unwrap();
+    }
+
+    ProviderService::switch(state, AppType::Codex, "default").unwrap();
+    let doc = live_doc();
+    assert_eq!(doc["model_provider"].as_str(), Some("mine"));
+    assert_eq!(
+        doc["model_providers"]["mine"]["base_url"].as_str(),
+        Some("https://mine.example/v1")
+    );
+    assert!(doc["model_providers"].get("custom").is_none());
+
+    ProviderService::switch(state, AppType::Codex, "b").unwrap();
+    let text = live_text();
+    let doc = live_doc();
+    assert_eq!(doc["model_provider"].as_str(), Some("custom"));
+    let providers = doc["model_providers"].as_table().unwrap();
+    assert_eq!(
+        providers["mine"]["base_url"].as_str(),
+        Some("https://mine.example/v1"),
+        "sessions recorded under the user's id still resume: {text}"
+    );
+    assert_eq!(
+        providers["mine"]["stream_max_retries"].as_integer(),
+        Some(7)
+    );
+    assert!(!providers.contains_key("cc-switch"), "{text}");
+    assert!(!providers.contains_key("deepseek"), "{text}");
+    assert!(providers.contains_key("ollama_local"), "{text}");
+
+    ProviderService::switch(state, AppType::Codex, "default").unwrap();
+    let text = live_text();
+    let doc = live_doc();
+    assert_eq!(doc["model_provider"].as_str(), Some("mine"));
+    assert_eq!(
+        doc["model_providers"]["custom"]["experimental_bearer_token"].as_str(),
+        Some("PROXY_MANAGED")
+    );
+    assert!(!text.contains("b-key"), "{text}");
+}
+
+/// 服务每次启动都跑的归桶迁移：用户自己的 id（live、供应商行、会话）一个字节都不动，
+/// 旧版预设的 id 照旧归到 custom。
+#[test]
+#[serial]
+fn startup_migrations_leave_user_chosen_ids_alone() {
+    let f = Fixture::new();
+    let state = &f.state;
+    seed(MINE);
+    let legacy = provider(
+        "legacy",
+        json!({"auth":{"OPENAI_API_KEY":"k"},"config":"model_provider = \"aihubmix\"\n[model_providers.aihubmix]\nbase_url = \"https://aihubmix.example/v1\"\n"}),
+    );
+    for card in [mine_row(), legacy] {
+        state.db.save_provider(&AppType::Codex, &card).unwrap();
+    }
+    let sessions = crate::codex_config::get_codex_config_dir().join("sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let session = |id: &str| {
+        format!("{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"s-{id}\",\"model_provider\":\"{id}\"}}}}\n")
+    };
+    for id in ["mine", "aihubmix"] {
+        std::fs::write(sessions.join(format!("{id}.jsonl")), session(id)).unwrap();
+    }
+
+    // 每次启动都跑一遍。
+    for _ in 0..2 {
+        crate::codex_history_migration::maybe_migrate_codex_third_party_history_provider_bucket()
+            .unwrap();
+        crate::codex_history_migration::maybe_migrate_codex_provider_template_bucket(&state.db)
+            .unwrap();
+    }
+
+    assert_eq!(live_text(), MINE);
+    assert_eq!(
+        std::fs::read_to_string(sessions.join("mine.jsonl")).unwrap(),
+        session("mine")
+    );
+    assert!(std::fs::read_to_string(sessions.join("aihubmix.jsonl"))
+        .unwrap()
+        .contains("\"model_provider\":\"custom\""));
+    let config_of = |id: &str| {
+        state
+            .db
+            .get_provider_by_id(id, &AppType::Codex)
+            .unwrap()
+            .unwrap()
+            .settings_config["config"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(config_of("default"), MINE);
+    assert!(config_of("legacy").contains("model_provider = \"custom\""));
+}
+
+/// 项目配置来回切换：用户自己的 id 原样写回，另一边的 CC Switch 卡仍是 custom。
+#[tokio::test]
+#[serial]
+async fn project_profiles_restore_user_chosen_ids() {
+    use crate::services::profile::{ProfileScope, ProfileService};
+    let f = Fixture::new();
+    let state = &f.state;
+    seed(MINE);
+    for card in [mine_row(), row("b")] {
+        state.db.save_provider(&AppType::Codex, &card).unwrap();
+    }
+    ProviderService::switch(state, AppType::Codex, "default").unwrap();
+    let mine = ProfileService::create(state, "mine", ProfileScope::Codex).unwrap();
+    ProviderService::switch(state, AppType::Codex, "b").unwrap();
+    let other = ProfileService::create(state, "other", ProfileScope::Codex).unwrap();
+
+    ProfileService::apply(state, &mine.id, ProfileScope::Codex)
+        .await
+        .unwrap();
+    let doc = live_doc();
+    assert_eq!(doc["model_provider"].as_str(), Some("mine"));
+    assert_eq!(
+        doc["model_providers"]["mine"]["base_url"].as_str(),
+        Some("https://mine.example/v1")
+    );
+    assert!(!live_text().contains("b-key"), "{}", live_text());
+
+    ProfileService::apply(state, &other.id, ProfileScope::Codex)
+        .await
+        .unwrap();
+    let doc = live_doc();
+    assert_eq!(doc["model_provider"].as_str(), Some("custom"));
+    assert!(doc["model_providers"].get("mine").is_some());
+}
+
+/// 编辑器显示和存回的都是用户自己的 id，直接保存不改名；当前这张卡改了地址，live 跟着改。
+#[test]
+#[serial]
+fn editor_keeps_a_user_chosen_id_in_the_row_and_live() {
+    let f = Fixture::new();
+    let state = &f.state;
+    seed("approval_policy = \"never\"\n");
+    let mut card = mine_row();
+    card.settings_config = json!({
+        "auth": { "OPENAI_API_KEY": "sk-mine" },
+        "config": MINE.replace("experimental_bearer_token = \"sk-mine\"\n", ""),
+    });
+    state.db.save_provider(&AppType::Codex, &card).unwrap();
+    ProviderService::switch(state, AppType::Codex, "default").unwrap();
+
+    let view = ProviderService::codex_editor_view(state, &card.settings_config, None).unwrap();
+    let shown = view.settings["config"].as_str().unwrap();
+    assert!(shown.contains("model_provider = \"mine\""), "{shown}");
+    assert!(
+        !shown.contains("sk-mine"),
+        "the key has its own box: {shown}"
+    );
+
+    let mut edited = card.clone();
+    edited.settings_config = view.settings.clone();
+    edited.settings_config["config"] =
+        Value::String(shown.replace("https://mine.example/v1", "https://mine-2.example/v1"));
+    ProviderService::save_codex(
+        state,
+        edited,
+        Some(EditorSave {
+            base: view.settings,
+            on_conflict: ConflictPolicy::Refuse,
+        }),
+        false,
+    )
+    .unwrap();
+
+    let saved = state
+        .db
+        .get_provider_by_id("default", &AppType::Codex)
+        .unwrap()
+        .unwrap();
+    let saved: toml::Table =
+        toml::from_str(saved.settings_config["config"].as_str().unwrap()).unwrap();
+    for doc in [&saved, &live_doc()] {
+        assert_eq!(doc["model_provider"].as_str(), Some("mine"));
+        assert_eq!(
+            doc["model_providers"]["mine"]["base_url"].as_str(),
+            Some("https://mine-2.example/v1")
+        );
+        assert!(doc["model_providers"].get("custom").is_none());
+    }
+    assert_eq!(live_doc()["approval_policy"].as_str(), Some("never"));
 }
 
 #[test]

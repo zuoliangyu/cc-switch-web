@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -10,6 +11,7 @@ import type {
 import { proxyApi } from "@/lib/api/proxy";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { appModeQueryKey } from "@/lib/query/appModeKeys";
+import { subscribeWindowFocus } from "@/lib/windowActivity";
 import { invalidateClaudeOfficialLoginCaches } from "@/lib/query/subscription";
 import { appHas } from "@/config/appSpecs";
 
@@ -50,6 +52,16 @@ export function useAppMode(app: AppId) {
     // 其余随窗口重新聚焦重取；切页重挂 30 秒内复用缓存（上游 0663c0da）
     staleTime: 30_000,
   });
+  const { refetch } = query;
+  // Codex 的「仍在用旧配置」随模式视图返回，用户在别的窗口重启 Codex 后要重查才会消失。
+  // refetchOnWindowFocus 只在页面由隐藏变可见时触发（见 windowActivity），且 30 秒内不重取：
+  // 切回一直可见的页面得自己监听。
+  useEffect(() => {
+    if (app !== "codex") return;
+    return subscribeWindowFocus(() => {
+      void refetch({ cancelRefetch: false });
+    });
+  }, [app, refetch]);
   const mutation = useMutation({
     mutationFn: (action: Action): Promise<RouteSwitchResult | void> => {
       if (action.kind === "restartDaemon")

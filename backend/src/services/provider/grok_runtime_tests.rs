@@ -228,6 +228,110 @@ fn write_grok_stash(stash: Value) -> std::path::PathBuf {
     stash_path
 }
 
+/// 上游 0f72ad485（#7724）：用户手写的 config.toml（这台设备没有 CC Switch 的写入记录，指针就在
+/// 官方卡上）切到官方不得清空文件，只拿走 `models.default`，用户的表和其余内容原样保留。
+#[test]
+#[serial]
+fn grok_switch_to_official_keeps_user_content_without_a_write_record() {
+    let fixture = Fixture::new();
+    let state = &fixture.state;
+    seed("# mine\n[ui]\ntheme = \"dark\"\n\n[models]\ndefault = \"mine\"\nweb_search = \"grok-4.6\"\n\n[model.mine]\nmodel = \"m\"\nname = \"Mine\"\n\n[mcp_servers.fs]\ncommand = \"fs\"\n");
+    state
+        .db
+        .save_provider(
+            &AppType::GrokBuild,
+            &grok_official("grokbuild-official", None),
+        )
+        .expect("save");
+
+    ProviderService::switch(state, AppType::GrokBuild, "grokbuild-official").expect("official");
+
+    let text = live_text();
+    assert!(
+        text.starts_with("# mine\n[ui]\ntheme = \"dark\"\n"),
+        "user content before the model tables must survive: {text}"
+    );
+    let doc: toml::Table = toml::from_str(&text).unwrap();
+    assert_eq!(doc["model"]["mine"]["model"].as_str(), Some("m"), "{text}");
+    assert_eq!(
+        doc["models"]["web_search"].as_str(),
+        Some("grok-4.6"),
+        "{text}"
+    );
+    assert!(doc["models"].get("default").is_none(), "{text}");
+    assert!(text.contains("[mcp_servers.fs]"), "{text}");
+}
+
+/// 上游 0f72ad485（#7724）：live 已经是官方态时，切到官方对文件零改动。
+#[test]
+#[serial]
+fn grok_switch_to_official_leaves_an_already_official_live_untouched() {
+    let fixture = Fixture::new();
+    let state = &fixture.state;
+    let user_live = "# mine\n[ui]\ntheme = \"dark\"\n\n[mcp_servers.fs]\ncommand = \"fs\"\n";
+    seed(user_live);
+    state
+        .db
+        .save_provider(
+            &AppType::GrokBuild,
+            &grok_official("grokbuild-official", None),
+        )
+        .expect("save");
+
+    ProviderService::switch(state, AppType::GrokBuild, "grokbuild-official").expect("official");
+
+    assert_eq!(live_text(), user_live);
+}
+
+/// 官方卡编辑器的后端契约（上游 0f72ad485）：显示的是「切到官方之后」的 live 投影，不带
+/// `models.default`；改的全局设置写进 live，行仍是空快照。
+#[test]
+#[serial]
+fn grok_official_editor_shows_live_without_the_default_and_saves_globals() {
+    let fixture = Fixture::new();
+    let state = &fixture.state;
+    seed("# mine\n[ui]\ntheme = \"dark\"\n\n[models]\ndefault = \"mine\"\n\n[model.mine]\nmodel = \"m\"\nname = \"Mine\"\n");
+    let official = grok_official("grokbuild-official", None);
+    state
+        .db
+        .save_provider(&AppType::GrokBuild, &official)
+        .expect("save");
+
+    let base =
+        ProviderService::grok_editor_view(state, &official.settings_config, Some("official"))
+            .expect("editor view")
+            .settings;
+    let shown = base["config"].as_str().expect("config text").to_string();
+    assert!(
+        shown.starts_with("# mine\n[ui]\ntheme = \"dark\"\n"),
+        "{shown}"
+    );
+    assert!(shown.contains("[model.mine]"), "{shown}");
+    assert!(!shown.contains("default"), "{shown}");
+
+    let mut edited = official.clone();
+    edited.settings_config["config"] =
+        json!(shown.replace("theme = \"dark\"", "theme = \"light\""));
+    ProviderService::save_grok(
+        state,
+        edited,
+        Some(EditorSave {
+            base,
+            on_conflict: ConflictPolicy::Refuse,
+        }),
+        false,
+    )
+    .expect("save official card");
+    assert!(live_text().contains("theme = \"light\""), "{}", live_text());
+    assert!(live_text().contains("[model.mine]"), "{}", live_text());
+    let stored = state
+        .db
+        .get_provider_by_id("grokbuild-official", &AppType::GrokBuild)
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.settings_config, json!({ "config": "" }));
+}
+
 /// 切回「跟随 Grok CLI 登录」时，CLI 已经是原来的号：只删登录暂存，不动 auth.json。
 #[test]
 #[serial]

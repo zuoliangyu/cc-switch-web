@@ -91,6 +91,42 @@ describe("Codex 聚合：目录、旧客户端与聚合设置", () => {
     client.clear();
   });
 
+  it("一直可见的页面重新聚焦时重查，重启 Codex 后旧客户端提示消失", async () => {
+    let stale = true;
+    server.use(
+      http.post("http://runtime.local/get_app_mode", () =>
+        HttpResponse.json(
+          modeView(
+            stale
+              ? {
+                  staleClients: {
+                    daemon: false,
+                    others: true,
+                    auth: true,
+                    unverified: true,
+                  },
+                  staleRevision: "r1",
+                }
+              : {},
+            "direct",
+          ),
+        ),
+      ),
+    );
+    const client = renderPanel();
+    await screen.findByText("webMode.staleClients.unverifiedTitle");
+
+    // 只有 focus，没有 visibilitychange：Query 自己的回焦重取不会触发。
+    stale = false;
+    fireEvent.focus(window);
+    await waitFor(() =>
+      expect(
+        screen.queryByText("webMode.staleClients.unverifiedTitle"),
+      ).not.toBeInTheDocument(),
+    );
+    client.clear();
+  });
+
   it("旧客户端提示不分模式；看不到进程时关掉提示会告诉后端，同一份不再显示", async () => {
     let acknowledged = 0;
     let revision = "r1";

@@ -60,6 +60,28 @@ describe("ProviderForm Codex catalog helpers", () => {
     ).toEqual(stored);
   });
 
+  it("round-trips the per-model tool mode and drops unknown values", () => {
+    const save = (models: unknown[]) =>
+      normalizeCodexCatalogModelsForSave(
+        models.map(mapCodexCatalogModelForForm),
+      );
+    const stored = [
+      { model: "gemini", toolMode: "code_mode_only" },
+      { model: "gpt-6-sol", toolMode: "direct" },
+      { model: "unset" },
+    ];
+    expect(save(stored)).toEqual(stored);
+    expect(
+      save([
+        { model: "snake", tool_mode: "code_mode_only" },
+        { model: "unknown", toolMode: "code_mode" },
+      ]),
+    ).toEqual([
+      { model: "snake", toolMode: "code_mode_only" },
+      { model: "unknown" },
+    ]);
+  });
+
   // 卡上旧的「保留官方 Fast 档」换成逐行 Fast：只补没单独设过的 GPT 模型。
   it("turns the legacy card Fast switch into per-model Fast on GPT rows", () => {
     const rows = [

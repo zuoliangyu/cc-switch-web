@@ -119,6 +119,7 @@ fn shown_tray_apps_follow_app_page_order_and_visibility() {
             AppType::Codebuddy,
             AppType::ZCode,
             AppType::Qoder,
+            AppType::StepCode,
             AppType::Codex,
             AppType::GrokBuild,
             AppType::Claude,
@@ -323,6 +324,76 @@ fn official_cards_in_additive_apps_open_the_app_and_are_not_counted_as_models() 
     ));
 }
 
+/// 官方登录卡点了去应用页，不当成一家模型去添加。
+#[test]
+#[serial_test::serial]
+fn stepcode_official_card_opens_app_instead_of_adding_a_model() {
+    let _home = TestHome::new();
+    let _agent = crate::stepcode_config::test_support::TestAgentDir::new();
+    let app = AppType::StepCode;
+    let mut official = provider(serde_json::json!({}), serde_json::json!({}));
+    official.id = "step-login".into();
+    official.category = Some("official".into());
+    let rows = [(official.id.clone(), official.clone())]
+        .into_iter()
+        .collect();
+    let db = crate::database::Database::memory().unwrap();
+    assert_eq!(added_provider_ids(&db, &app, &rows), Some(vec![]));
+    assert!(provider_entry(&app, &official, &TrayAccountLabels::default()).opens_app);
+}
+
+/// 绑定的账号不在这台电脑上的官方卡不进托盘。
+#[test]
+#[serial_test::serial]
+fn stepcode_bound_official_cards_follow_local_accounts_in_tray_snapshot() {
+    let _home = TestHome::new();
+    let _agent = crate::stepcode_config::test_support::TestAgentDir::new();
+    let state = state();
+    let app = AppType::StepCode;
+    for (id, account_id) in [
+        ("step-saved", "acct-saved"),
+        ("step-missing", "acct-missing"),
+    ] {
+        let mut card = provider(
+            serde_json::json!({"authBinding": {
+                "source": "managed_account",
+                "authProvider": "stepcode_oauth",
+                "accountId": account_id
+            }}),
+            serde_json::json!({}),
+        );
+        card.id = id.into();
+        card.category = Some("official".into());
+        state.db.save_provider(&app, &card).unwrap();
+    }
+
+    let data_dir = crate::config::get_app_config_dir();
+    std::fs::create_dir_all(&data_dir).unwrap();
+    std::fs::write(
+        data_dir.join("stepcode_accounts.json"),
+        serde_json::json!({
+            "version": 1,
+            "accounts": {
+                "acct-saved": {
+                    "id": "acct-saved",
+                    "profile": "step_plan",
+                    "login": "saved@step.test",
+                    "auth_entry": {"type": "oauth"},
+                    "authenticated_at": 100
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let accounts = TrayAccountLabels::load_from_disk(&data_dir, Default::default());
+    let snapshot =
+        collect_app_snapshot(&state, &AppSettings::default(), &app, &[], &accounts).unwrap();
+    let ids: Vec<_> = snapshot.providers.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids, ["step-saved"]);
+}
+
 #[test]
 fn hints_prefer_notes_then_the_website_host() {
     let mut row = provider(serde_json::json!({}), serde_json::json!({}));
@@ -430,7 +501,7 @@ fn collect_model_lists_visible_apps_with_their_current_provider_and_projects() {
             "grokbuild": false, "opencode": false, "openclaw": false, "hermes": false,
             "pi": false, "mcode": false, "kimi": false, "agy": false, "omp": false,
             "dsh": false, "copilot": false, "workbuddy": false, "codebuddy": false,
-            "zcode": false, "qoder": false
+            "zcode": false, "qoder": false, "stepcode": false
         }))
         .unwrap()
     };
@@ -506,7 +577,7 @@ fn collect_model_reports_service_down_and_startup_failures() {
         "grokbuild": false, "opencode": false, "openclaw": false, "hermes": false,
         "pi": false, "mcode": false, "kimi": false, "agy": false, "omp": false,
         "dsh": false, "copilot": false, "workbuddy": false, "codebuddy": false,
-        "zcode": false, "qoder": false
+        "zcode": false, "qoder": false, "stepcode": false
     }))
     .unwrap();
     crate::settings::update_settings(AppSettings {

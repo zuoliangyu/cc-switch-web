@@ -103,6 +103,9 @@ pub(crate) fn get_config_dir_internal(
         AppType::Qoder => crate::qoder_config::data_dir(
             qoder_edition.unwrap_or_else(crate::qoder_config::current_edition),
         ),
+        AppType::StepCode => {
+            crate::stepcode_config::get_stepcode_config_root().map_err(|e| e.to_string())?
+        }
     };
 
     Ok(dir.to_string_lossy().to_string())
@@ -172,6 +175,10 @@ pub(crate) fn get_default_config_dir_internal(
         AppType::Qoder => crate::qoder_config::native_data_dir(
             qoder_edition.unwrap_or_else(crate::qoder_config::current_edition),
         ),
+        // 默认 `~/.stepcode`，跟随 `STEP_CODING_AGENT_DIR` / `STEPCODE_CONFIG_DIR`
+        AppType::StepCode => {
+            crate::stepcode_config::get_stepcode_native_config_root().map_err(|e| e.to_string())?
+        }
     };
 
     Ok(dir.to_string_lossy().to_string())

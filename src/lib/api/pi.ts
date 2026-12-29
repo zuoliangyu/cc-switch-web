@@ -2,12 +2,18 @@ import { invoke } from "@/lib/runtime/client/core";
 import type { AppId } from "@/lib/api/types";
 import type { UsageScript } from "@/types";
 
-/** Oh My Pi 是 Pi 的分支，供应商状态和用量脚本走同一套命令 */
-export type PiFamilyAppId = Extract<AppId, "pi" | "omp">;
+/** Oh My Pi、Step Code 沿用 Pi 的供应商表单，供应商状态和用量脚本走同一套命令 */
+export type PiFamilyAppId = Extract<AppId, "pi" | "omp" | "stepcode">;
 
 export interface PiCurrentState {
   enabledProviderIds: string[];
   defaultProviderId: string | null;
+  /** 只有 Step Code 返回 */
+  defaultModel?: string | null;
+  /** 只有 Step Code 返回：凭据存在它自己 auth.json 里的供应商（只有标识，没有凭据内容） */
+  nativeAuthProviderIds?: string[];
+  /** 只有 Step Code 返回：和内置模型路由规则重名、不能设为默认的模型 */
+  reservedDefaultModelIds?: string[];
 }
 
 export type PiPromptFileKind = "system_override" | "system_append";
@@ -35,6 +41,12 @@ export const piApi = {
   /** omp 会不会把这个 apiKey 当环境变量名（服务端环境、omp 的 `.env`）解析成别的值 */
   isOmpApiKeyReference: (value: string) =>
     invoke<boolean>("omp_api_key_is_reference", { value }),
+  /** 设为 Step Code 的默认供应商（和模型）；官方账号卡会同时切换登录 */
+  setStepcodeDefaultModel: (providerId: string, modelId?: string | null) =>
+    invoke<boolean>("set_stepcode_default_model", {
+      providerId,
+      modelId: modelId ?? null,
+    }),
   updateProviderUsageScript: (
     id: string,
     usageScript: UsageScript,

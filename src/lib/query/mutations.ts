@@ -114,7 +114,8 @@ export const useAddProviderMutation = (appId: AppId) => {
         appId === "workbuddy" ||
         appId === "codebuddy" ||
         appId === "zcode" ||
-        appId === "qoder"
+        appId === "qoder" ||
+        appId === "stepcode"
       ) {
         if (
           providerInput.category === "omo" ||

@@ -3293,7 +3293,11 @@ export function ProviderForm(props: ProviderFormProps) {
   if (props.appId === "copilot") return <CopilotProviderForm {...props} />;
   if (props.appId === "workbuddy") return <WorkBuddyProviderForm {...props} />;
   if (props.appId === "codebuddy") return <CodebuddyProviderForm {...props} />;
-  if (props.appId === "pi" || props.appId === "omp") {
+  if (
+    props.appId === "pi" ||
+    props.appId === "omp" ||
+    props.appId === "stepcode"
+  ) {
     return <PiProviderForm {...props} />;
   }
   if (props.appId === "claude-desktop") {

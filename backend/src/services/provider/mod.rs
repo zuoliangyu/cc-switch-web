@@ -50,6 +50,7 @@ mod pi_family;
 pub(crate) mod qoder;
 #[cfg(test)]
 mod qoder_tests;
+mod stepcode;
 #[cfg(test)]
 mod unreadable_tests;
 mod usage;
@@ -81,6 +82,10 @@ pub fn import_pi_providers_from_live(state: &AppState) -> Result<usize, AppError
 
 pub fn import_omp_providers_from_live(state: &AppState) -> Result<usize, AppError> {
     omp::import_from_live(state)
+}
+
+pub fn import_stepcode_providers_from_live(state: &AppState) -> Result<usize, AppError> {
+    stepcode::import_from_live(state)
 }
 
 // Internal re-exports (pub(crate))
@@ -1970,6 +1975,9 @@ impl ProviderService {
         if app_type == AppType::Omp {
             return omp::list(state);
         }
+        if app_type == AppType::StepCode {
+            return stepcode::list(state);
+        }
         if app_type == AppType::Copilot {
             return Self::list_copilot(state);
         }
@@ -2483,6 +2491,9 @@ impl ProviderService {
         if app_type == AppType::Omp {
             return omp::add(state, provider, add_to_live);
         }
+        if app_type == AppType::StepCode {
+            return stepcode::add(state, provider, add_to_live);
+        }
         if app_type == AppType::Qoder {
             return qoder::add(state, provider, add_to_live);
         }
@@ -2861,6 +2872,9 @@ impl ProviderService {
         if app_type == AppType::Omp {
             return omp::update(state, original_id, provider);
         }
+        if app_type == AppType::StepCode {
+            return stepcode::update(state, original_id, provider, None);
+        }
         if app_type == AppType::Qoder {
             return qoder::update(state, original_id, provider);
         }
@@ -3158,6 +3172,25 @@ impl ProviderService {
         qoder::set_default(state, id, model)
     }
 
+    /// Step Code「设为默认」：供应商和模型一起写进 `config.toml`。
+    pub(crate) fn set_stepcode_default_model(
+        state: &AppState,
+        provider_id: &str,
+        model_id: Option<&str>,
+    ) -> Result<(), AppError> {
+        stepcode::set_default_model(state, provider_id, model_id)
+    }
+
+    /// Step Code 编辑器保存：`base` 是打开编辑器时显示的配置，`models.json` 里的内容与它不同
+    /// 就拒绝覆盖（上游走 `update_from_editor`）。
+    pub(crate) fn save_stepcode_editor(
+        state: &AppState,
+        provider: Provider,
+        base: &Value,
+    ) -> Result<bool, AppError> {
+        stepcode::update(state, None, provider, Some(base))
+    }
+
     pub(crate) fn update_pi_usage_script(
         state: &AppState,
         app_type: AppType,
@@ -3184,6 +3217,9 @@ impl ProviderService {
         }
         if app_type == AppType::Omp {
             return omp::delete(state, id);
+        }
+        if app_type == AppType::StepCode {
+            return stepcode::delete(state, id);
         }
         if app_type == AppType::Qoder {
             return qoder::delete(state, id);
@@ -3374,6 +3410,9 @@ impl ProviderService {
         if app_type == AppType::Omp {
             return omp::remove(state, id);
         }
+        if app_type == AppType::StepCode {
+            return stepcode::remove(state, id);
+        }
         if app_type == AppType::Qoder {
             return qoder::remove(state, id);
         }
@@ -3538,6 +3577,9 @@ impl ProviderService {
         }
         if app_type == AppType::Omp {
             return omp::enable(state, id);
+        }
+        if app_type == AppType::StepCode {
+            return stepcode::enable(state, id);
         }
         if app_type == AppType::Qoder {
             return qoder::switch(state, id);
@@ -4489,7 +4531,8 @@ impl ProviderService {
             | AppType::WorkBuddy
             | AppType::Codebuddy
             | AppType::ZCode
-            | AppType::Qoder => Ok(String::new()),
+            | AppType::Qoder
+            | AppType::StepCode => Ok(String::new()),
         }
     }
 
@@ -4518,7 +4561,8 @@ impl ProviderService {
             | AppType::WorkBuddy
             | AppType::Codebuddy
             | AppType::ZCode
-            | AppType::Qoder => Ok(String::new()),
+            | AppType::Qoder
+            | AppType::StepCode => Ok(String::new()),
         }
     }
 
@@ -5143,6 +5187,11 @@ impl ProviderService {
             }
             AppType::Omp => {
                 crate::omp_config::validate_provider(&provider.id, &provider.settings_config)?;
+            }
+            // 官方登录卡只绑定托管账号，不写进 models.json
+            AppType::StepCode if crate::stepcode_config::is_official_provider(provider) => {}
+            AppType::StepCode => {
+                crate::stepcode_config::validate_provider(&provider.id, &provider.settings_config)?;
             }
         }
 

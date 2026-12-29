@@ -17,6 +17,8 @@ import {
   CodexOauthAccountLine,
   CopilotAccountSubtitle,
   CopilotCliOfficialSubtitle,
+  StepcodeOfficialAccountLine,
+  StepcodeOfficialQuota,
   XaiAccountSubtitle,
 } from "@/components/providers/ProviderCardAccountLines";
 import type {
@@ -132,6 +134,11 @@ const extractApiUrl = (provider: Provider, fallbackText: string) => {
 
 function isOfficialProvider(provider: Provider, appId: AppId): boolean {
   if (appId === "kimi") return isKimiOfficialAccount(provider);
+  if (
+    appId === "stepcode" &&
+    provider.meta?.authBinding?.authProvider === "stepcode_oauth"
+  )
+    return true;
   if (provider.category === "official") return true;
   if (appId === "copilot") return !isCopilotByok(provider.settingsConfig);
 
@@ -369,6 +376,11 @@ export function ProviderCard({
   const codebuddyAccountId = isCodebuddyOfficial
     ? resolveManagedAccountId(provider.meta, "codebuddy_oauth")?.trim() || null
     : null;
+  // Step Code 官方 Step Plan 卡：第二行写绑定的账号，右侧写这个号的 Step Plan 额度
+  const isStepcodeOfficial = appId === "stepcode" && isOfficial;
+  const stepcodeAccountId = isStepcodeOfficial
+    ? resolveManagedAccountId(provider.meta, "stepcode_oauth")?.trim() || null
+    : null;
   // Copilot 反代卡和 Codex OAuth 卡同一套写法：副标题（官网地址的位置）写绑定的
   // GitHub 账号，未绑定时回落授权中心的默认账号；账号读不到就保留原来的网址。
   const copilotAccountId = isCopilot
@@ -442,11 +454,16 @@ export function ProviderCard({
               : null
             : appId === "kimi" && isOfficial
               ? ["kimi_oauth", "quota", provider.id]
-              : isOfficial &&
-                  appId !== "claude" &&
-                  (!supportsOfficialSubscription || officialSubscriptionEnabled)
-                ? subscriptionKeys.quota(appId)
-                : null;
+              : isStepcodeOfficial
+                ? stepcodeAccountId
+                  ? ["stepcodeAccountQuota", stepcodeAccountId]
+                  : null
+                : isOfficial &&
+                    appId !== "claude" &&
+                    (!supportsOfficialSubscription ||
+                      officialSubscriptionEnabled)
+                  ? subscriptionKeys.quota(appId)
+                  : null;
   const quotaPlan = useQuotaPlan(
     quotaPlanKey,
     isCopilot || isCopilotCliOfficial ? copilotPlan : undefined,
@@ -602,6 +619,12 @@ export function ProviderCard({
               accountId={codebuddyAccountId}
               manualNote={manualNote}
             />
+          ) : isStepcodeOfficial ? (
+            <StepcodeOfficialAccountLine
+              accountId={stepcodeAccountId}
+              manualNote={manualNote}
+              planSuffix={planSuffix}
+            />
           ) : appId === "workbuddy" && isWorkBuddyOfficial(provider) ? (
             <WorkBuddyOfficialAccountLine provider={provider} />
           ) : isCodexOauth ? (
@@ -721,6 +744,11 @@ export function ProviderCard({
               ) : isCodebuddyOfficial ? (
                 // CodeBuddy 官方登录卡右侧写这个号的套餐积分
                 <CodebuddyOfficialQuota accountId={codebuddyAccountId} />
+              ) : isStepcodeOfficial ? (
+                <StepcodeOfficialQuota
+                  accountId={stepcodeAccountId}
+                  isCurrent={isCurrent}
+                />
               ) : appId === "workbuddy" && isWorkBuddyOfficial(provider) ? (
                 // 官方登录卡的额度按卡上绑定的账号查（只有 WorkBuddy 运行时当前账号能刷新）
                 <WorkBuddyQuotaFooter provider={provider} />
@@ -793,6 +821,7 @@ export function ProviderCard({
               onDuplicate &&
               !isManagedOfficialAccountCard(appId, provider) &&
               !((appId === "kimi" || appId === "qoder") && isOfficial) &&
+              !isStepcodeOfficial &&
               appId !== "codebuddy"
                 ? () => onDuplicate(provider)
                 : undefined

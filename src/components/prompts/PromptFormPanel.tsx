@@ -45,6 +45,7 @@ const PromptFormPanel: React.FC<PromptFormPanelProps> = ({
     zcode: "~/.zcode/AGENTS.md",
     // 按设置里选的版本：国内版在 ~/.qoder-cn
     qoder: "~/.qoder/AGENTS.md",
+    stepcode: "~/.stepcode/agent/AGENTS.md",
   };
   const filename = filenameMap[appId];
   const [name, setName] = useState("");

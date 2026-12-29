@@ -612,11 +612,13 @@ export async function startWebManagedAuthLogin(
   authProvider: string,
   targetAccountId?: string | null,
   loginMethod?: string,
+  githubDomain?: string,
 ): Promise<import("@/lib/api/auth").ManagedAuthDeviceCodeResponse> {
   return requestWithBody("/api/auth/start-login", "POST", {
     authProvider,
     targetAccountId: targetAccountId || null,
     ...(loginMethod ? { loginMethod } : {}),
+    ...(githubDomain ? { githubDomain } : {}),
   });
 }
 
@@ -1212,6 +1214,31 @@ export const codebuddyWeb = {
       `/api/auth/codebuddy/quota?accountId=${encodeURIComponent(accountId)}&lang=${encodeURIComponent(lang)}&force=${force ? "true" : "false"}`,
     ),
   configStatus: <T>() => requestJson<T>("/api/codebuddy/config-status"),
+};
+
+/**
+ * Step Code 账号（`/api/auth/stepcode/*`，账号副本和 `~/.stepcode` 都在服务端这台机器上）与
+ * 默认模型、编辑保存；列表、浏览器登录、切换、删除走通用 `/api/auth/*`（provider `stepcode_oauth`）。
+ */
+export const stepcodeWeb = {
+  live: <T>() => requestJson<T>("/api/auth/stepcode/live"),
+  importCurrent: <T>() =>
+    requestWithBody<T>("/api/auth/stepcode/import-current", "POST"),
+  switchProvider: <T>(providerId: string) =>
+    requestWithBody<T>("/api/auth/stepcode/switch-provider", "POST", {
+      providerId,
+    }),
+  quota: <T>(accountId: string, force: boolean) =>
+    requestJson<T>(
+      `/api/auth/stepcode/quota?accountId=${encodeURIComponent(accountId)}&force=${force ? "true" : "false"}`,
+    ),
+  setDefaultModel: <T>(providerId: string, modelId: string | null) =>
+    requestWithBody<T>("/api/stepcode/default-model", "POST", {
+      providerId,
+      modelId,
+    }),
+  saveEditor: <T>(payload: unknown) =>
+    requestWithBody<T>("/api/providers/stepcode/editor/save", "POST", payload),
 };
 
 /**
@@ -2656,16 +2683,16 @@ export async function deleteWebSessions(
 }
 
 export const getWebPiState = (
-  app: "pi" | "omp" = "pi",
+  app: "pi" | "omp" | "stepcode" = "pi",
 ): Promise<PiCurrentState> => requestJson<PiCurrentState>(`/api/${app}/state`);
 
 /** omp 会不会把这个 apiKey 解析成服务端环境或 `.env` 里的值（深链接导入前检查） */
 export const isWebOmpApiKeyReference = (value: string): Promise<boolean> =>
   requestWithBody<boolean>("/api/omp/api-key-reference", "POST", { value });
 
-/** 只改 Pi / Oh My Pi 供应商的用量脚本（元数据），不重写原生配置文件 */
+/** 只改 Pi / Oh My Pi / Step Code 供应商的用量脚本（元数据），不重写原生配置文件 */
 export const updateWebPiProviderUsageScript = (
-  app: "pi" | "omp",
+  app: "pi" | "omp" | "stepcode",
   id: string,
   usageScript: unknown,
 ): Promise<boolean> =>

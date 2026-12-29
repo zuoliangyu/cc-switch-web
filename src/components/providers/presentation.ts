@@ -775,6 +775,10 @@ export interface AdditiveInput {
   qoderCurrentId?: string | null;
   /** Qoder 官方账号卡：收录的账号、Qoder 现在登着的号 */
   qoderAccounts?: QoderAccountsState;
+  /** Step Code：官方 Step Plan 卡绑定账号的状态（授权中心收录的账号 + Step Code 现在登着的号） */
+  stepcodeAccounts?: StepcodeAccountsState;
+  /** Step Code 启动时强制交给内置账号的模型，不能设为自定义供应商的默认模型 */
+  stepcodeReservedModelIds?: string[];
   /** Copilot CLI：settings.json 的 `model`（`<卡片 id>/<模型>`）所属的自带模型卡。 */
   copilotDefaultId?: string | null;
   /** 「已添加」里列表外另画的卡（DSH 的 DeepSeek 账号卡），计入标题数字 */
@@ -810,6 +814,138 @@ export interface CodebuddyAccountsState {
   accounts: { id: string; requiresReauth: boolean }[];
   /** 正在添加（切号）的卡 */
   switchingId?: string | null;
+}
+
+export interface StepcodeAccountsState {
+  status: "loading" | "error" | "ready";
+  /** Step Code 现在登着的号 */
+  currentAccountId: string | null;
+  accounts: { id: string; requiresReauth: boolean }[];
+  /** 正在切换的卡 */
+  switchingId?: string | null;
+}
+
+/**
+ * Step Code 官方 Step Plan 卡：不写进 models.json，绑定授权中心里的一个 Step Code 账号。
+ * 绑定的号是 Step Code 当前登录、且默认供应商是内置的 `step` 时算「默认」。
+ * 当前登录的卡「移除」不可用（不替 Step Code 登出）；「启用」和「设为默认」都是切到这个号
+ * 并把内置 `step` 设为默认。
+ */
+function stepcodeOfficialItem(
+  t: TFunction,
+  p: Provider,
+  state: StepcodeAccountsState | undefined,
+  defaultModel: AdditiveInput["defaultModel"],
+  switchAccount: ((provider: Provider) => void) | undefined,
+): { added: boolean; item: ProviderSection["items"][number] } {
+  const chips: CardChip[] = [
+    {
+      key: "official",
+      label: t("providerCard.chip.official"),
+      tone: "outline",
+    },
+  ];
+  const accountId = resolveManagedAccountId(p.meta, "stepcode_oauth");
+  const account = state?.accounts.find((item) => item.id === accountId);
+  const isCurrentAccount = Boolean(
+    account &&
+    state?.status === "ready" &&
+    state.currentAccountId === account.id,
+  );
+
+  if (isCurrentAccount) {
+    const isDefault = defaultModel?.providerId === "step";
+    if (isDefault && defaultModel?.model) {
+      chips.push({
+        key: "defaultModel",
+        label: t("providerCard.chip.defaultModel", {
+          model: defaultModel.model,
+        }),
+        tone: "outline",
+      });
+    }
+    return {
+      added: true,
+      item: {
+        provider: p,
+        presentation: {
+          tone: isDefault ? "direct" : undefined,
+          status: isDefault
+            ? { label: t("providerCard.status.default"), dot: "direct" }
+            : undefined,
+          chips,
+          buttons: [
+            {
+              key: "remove",
+              label: t("providerCard.action.remove"),
+              onClick: () => {},
+              disabledReason: t("stepcode.official.removeHint"),
+            },
+          ],
+          menuItems: isDefault
+            ? undefined
+            : [
+                {
+                  key: "setDefault",
+                  label: t("providerCard.action.setDefault"),
+                  onSelect: () => switchAccount?.(p),
+                  disabledReason: account?.requiresReauth
+                    ? t("stepcode.official.expired")
+                    : state?.switchingId
+                      ? t("stepcode.official.switching")
+                      : undefined,
+                },
+              ],
+        },
+      },
+    };
+  }
+
+  let disabledReason: string | undefined;
+  if (!accountId) {
+    disabledReason = t("stepcode.official.unbound");
+  } else if (!state || state.status === "loading") {
+    disabledReason = t("stepcode.official.statusLoading");
+  } else if (state.status === "error") {
+    disabledReason = t("authCenter.stepcode.statusLoadFailed");
+  } else if (!account) {
+    disabledReason = t("stepcode.official.accountDeleted");
+    chips.push({
+      key: "accountDeleted",
+      label: t("stepcode.official.accountDeletedChip"),
+      tone: "warning",
+    });
+  } else if (account.requiresReauth) {
+    disabledReason = t("stepcode.official.expired");
+  } else if (state.switchingId) {
+    disabledReason = t("stepcode.official.switching");
+  }
+  return {
+    added: false,
+    item: {
+      provider: p,
+      presentation: {
+        chips,
+        buttons: [
+          {
+            key: "enable",
+            label: t("providerCard.action.enable"),
+            onClick: () => switchAccount?.(p),
+            disabledReason,
+          },
+        ],
+        menuItems: disabledReason
+          ? undefined
+          : [
+              {
+                key: "setDefault",
+                label: t("providerCard.action.setDefault"),
+                onSelect: () => switchAccount?.(p),
+              },
+            ],
+      },
+    },
+  };
 }
 
 /**
@@ -1208,6 +1344,17 @@ export function buildAdditiveSections(input: AdditiveInput): ProviderSection[] {
       (isAdded ? added : available).push(item);
       continue;
     }
+    if (app === "stepcode" && isOfficialAccount(app, p)) {
+      const { added: isAdded, item } = stepcodeOfficialItem(
+        t,
+        p,
+        input.stepcodeAccounts,
+        input.defaultModel,
+        actions.switchAccount,
+      );
+      (isAdded ? added : available).push(item);
+      continue;
+    }
     if (app === "workbuddy" && isWorkBuddyOfficial(p)) {
       const card = workbuddyOfficialCard(input, p);
       (card.added ? added : available).push({
@@ -1422,28 +1569,48 @@ export function buildAdditiveSections(input: AdditiveInput): ProviderSection[] {
     let isDefault = false;
     let removeReason: string | undefined = piBlocked;
 
-    // OpenCode 的顶层 model 一直允许移走所指的那家，这里不改；OpenClaw 不能
-    if (app === "openclaw" || app === "opencode") {
+    // OpenCode 的顶层 model 一直允许移走所指的那家，这里不改；OpenClaw 不能；Step Code 同 OpenCode
+    // （后端移除时一并清掉默认设置）
+    if (app === "openclaw" || app === "opencode" || app === "stepcode") {
       isDefault = input.defaultModel?.providerId === p.id;
+      const declared = input.defaultModelOptions?.(p) ?? [];
+      const models =
+        app === "stepcode"
+          ? declared.filter(
+              (model) =>
+                !input.stepcodeReservedModelIds?.includes(model.id.trim()),
+            )
+          : declared;
       if (isDefault) {
         status = { label: t("providerCard.status.default"), dot: "direct" };
-        chips.push({
-          key: "defaultModel",
-          label: t("providerCard.chip.defaultModel", {
-            model: input.defaultModel?.model ?? "",
-          }),
-          tone: "outline",
-        });
+        // Step Code 可以只记了默认供应商、没记模型
+        if (app !== "stepcode" || input.defaultModel?.model) {
+          chips.push({
+            key: "defaultModel",
+            label: t("providerCard.chip.defaultModel", {
+              model: input.defaultModel?.model ?? "",
+            }),
+            tone: "outline",
+          });
+        }
         if (app === "openclaw") {
           removeReason = t("providerCard.reason.defaultCannotRemove");
         }
-      } else {
-        const models = input.defaultModelOptions?.(p) ?? [];
-        // 「设为默认」放「更多」菜单，不占卡片上的主操作位；多个模型时展开子菜单选。
-        // OpenCode 内置供应商可以不列模型（运行时才有），给不出选项就不显示
-        if (app === "openclaw" || models.length > 0) {
-          menuItems.push(setDefaultMenuItem(t, p, models, actions.setDefault));
-        }
+      }
+      // 「设为默认」放「更多」菜单，不占卡片上的主操作位；多个模型时展开子菜单选。
+      // OpenCode 内置供应商可以不列模型（运行时才有），给不出选项就不显示。
+      // Step Code 允许在同一家里换模型，也允许修好已经失效的默认模型
+      const canChangeModel =
+        app === "stepcode" &&
+        models.some((model) => model.id.trim() !== input.defaultModel?.model);
+      if (
+        (!isDefault || canChangeModel) &&
+        (app === "openclaw" || models.length > 0)
+      ) {
+        const item = setDefaultMenuItem(t, p, models, actions.setDefault);
+        menuItems.push(
+          app === "stepcode" ? { ...item, disabledReason: piBlocked } : item,
+        );
       }
     }
 

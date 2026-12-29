@@ -26,7 +26,7 @@ import {
   workbuddyEdition as defaultWorkbuddyEdition,
   type WorkBuddyEdition,
 } from "@/config/workbuddy";
-import { useWorkbuddyStatus } from "@/hooks/useAppDisplayOrder";
+import { isToolPresent, useWorkbuddyStatus } from "@/hooks/useAppDisplayOrder";
 import { useToolHostPlatform } from "@/hooks/useToolHostPlatform";
 import type { InstallMethod, ToolInstallationReport } from "@/lib/api/settings";
 import { getToolInstallSourceLabel } from "@/components/settings/ToolInstallRow";
@@ -223,7 +223,9 @@ export function InstallCommandsDialog({
     manualUpdate ||
     (matchesDetectedEnvironment &&
       (environment?.manual_update_only ||
-        report?.unmanaged ||
+        // Step Code 只升级认得出的安装，没装 CLI 时后端也报 unmanaged：那时照常给安装命令
+        (report?.unmanaged &&
+          (tool !== "step" || isToolPresent(environment, report))) ||
         isPrereleaseVersion(environment?.version))),
   );
   const prereleaseUpdate = Boolean(

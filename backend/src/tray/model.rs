@@ -372,6 +372,7 @@ pub(crate) fn app_display_name(app: &AppType) -> &'static str {
         AppType::Codebuddy => "CodeBuddy CLI",
         AppType::ZCode => "ZCode",
         AppType::Qoder => "Qoder CLI",
+        AppType::StepCode => "Step Code",
     }
 }
 

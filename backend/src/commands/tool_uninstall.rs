@@ -465,8 +465,42 @@ fn known_native_install(tool: &str, inst: &ToolInstallation) -> bool {
         }
         // Official install.sh (`~/.local/bin`) / install.ps1 (`%LOCALAPPDATA%\omp`) targets.
         "omp" => normalized.ends_with("/.local/bin/omp") || normalized.ends_with("/omp/omp.exe"),
+        // 官方脚本装到 `~/.stepcode/bin/step[.exe]`，或 `STEP_INSTALL_DIR` 里核实过的 Step Code。
+        // 只删二进制，`~/.stepcode/` 里的配置、登录和会话都留着。
+        "step" => known_step_native_install(inst, std::env::var_os("STEP_INSTALL_DIR").as_deref()),
         _ => false,
     }
+}
+
+fn known_step_native_install(
+    inst: &ToolInstallation,
+    step_install_dir: Option<&std::ffi::OsStr>,
+) -> bool {
+    let is_step_name = inst
+        .real
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.eq_ignore_ascii_case("step") || n.eq_ignore_ascii_case("step.exe"));
+    // 枚举时（预览和确认各一次）已经用 `--help` 核实过；拿不到版本号的不算
+    if !is_step_name || !inst.runnable || inst.version.as_deref().and_then(parse_semver).is_none() {
+        return false;
+    }
+    let norm = inst
+        .real
+        .to_string_lossy()
+        .replace('\\', "/")
+        .to_ascii_lowercase();
+    if norm.ends_with("/.stepcode/bin/step") || norm.ends_with("/.stepcode/bin/step.exe") {
+        return true;
+    }
+    let Some(raw_dir) = step_install_dir.filter(|v| !v.is_empty()) else {
+        return false;
+    };
+    let dir_real = std::fs::canonicalize(raw_dir).unwrap_or_else(|_| PathBuf::from(raw_dir));
+    let Some(parent) = inst.real.parent() else {
+        return false;
+    };
+    std::fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf()) == dir_real
 }
 
 const GROK_PLATFORMS: [&str; 6] = [
@@ -2558,5 +2592,104 @@ mod tests {
             "{}",
             scoop_plan.command
         );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn step_native_uninstall_default_and_custom_dir_removes_only_binary() {
+        struct SavedEnv(Option<std::ffi::OsString>);
+        impl Drop for SavedEnv {
+            fn drop(&mut self) {
+                if let Some(v) = &self.0 {
+                    std::env::set_var("STEP_INSTALL_DIR", v);
+                } else {
+                    std::env::remove_var("STEP_INSTALL_DIR");
+                }
+            }
+        }
+        let _saved = SavedEnv(std::env::var_os("STEP_INSTALL_DIR"));
+        std::env::remove_var("STEP_INSTALL_DIR");
+
+        let (name, magic): (&str, &[u8]) = if cfg!(target_os = "windows") {
+            ("step.exe", b"MZ\x90\x00")
+        } else {
+            ("step", b"\x7fELF")
+        };
+        let reject = |i: &ToolInstallation| {
+            assert!(!known_native_install("step", i) && plan_for_install("step", i).is_err());
+        };
+        let uninstall_only = |bin: &Path, i: &ToolInstallation| {
+            assert!(known_native_install("step", i));
+            let (plan, rem) = plan_and_removals("step", i).unwrap();
+            let p = PathBuf::from(&i.path);
+            let exp = if p == i.real {
+                vec![p]
+            } else {
+                vec![p, i.real.clone()]
+            };
+            assert!(plan.native && rem == exp);
+            remove_native_files(i, &rem).unwrap();
+            assert!(!bin.exists());
+        };
+        let with_ver = |p: &Path, v: &str| ToolInstallation {
+            runnable: true,
+            version: Some(v.into()),
+            ..installation(p)
+        };
+
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = tmp.path().join(".stepcode/bin");
+        let agent = tmp.path().join(".stepcode/agent");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(agent.join("sessions")).unwrap();
+
+        // 1. 默认目录：只删二进制，用户的配置、登录、会话都在
+        let binary = bin.join(name);
+        std::fs::write(&binary, magic).unwrap();
+        let kept = [
+            "models.json",
+            "auth.json",
+            "settings.json",
+            "sessions/s1.jsonl",
+        ];
+        let kept = kept.map(|f| agent.join(f));
+        kept.iter().for_each(|p| std::fs::write(p, "{}\n").unwrap());
+        reject(&installation(&binary));
+        reject(&with_ver(&binary, "unrelated tool"));
+        uninstall_only(&binary, &with_ver(&binary, "0.4.2"));
+        assert!(kept.iter().all(|p| p.exists()));
+
+        // 别处的同名命令、默认目录里的脚本包装，都不删
+        let foreign = tmp.path().join("usr/local/bin").join(name);
+        std::fs::create_dir_all(foreign.parent().unwrap()).unwrap();
+        std::fs::write(&foreign, magic).unwrap();
+        reject(&installation(&foreign));
+        reject(&with_ver(&foreign, "0.4.2"));
+        std::fs::write(&binary, "#!/bin/sh\necho wrapper\n").unwrap();
+        reject(&installation(&binary));
+
+        // 2. STEP_INSTALL_DIR 指向的目录：要核实过才删，也只删二进制
+        let cdir = tmp.path().join("custom-step-bin");
+        std::fs::create_dir_all(&cdir).unwrap();
+        let (cbin, sibling) = (cdir.join(name), cdir.join("other-tool"));
+        std::fs::write(&cbin, magic).unwrap();
+        std::fs::write(&sibling, b"keep-me").unwrap();
+
+        let dir_os = Some(cdir.as_os_str());
+        let verified = with_ver(&cbin, "0.4.2");
+        assert!(!known_step_native_install(&installation(&cbin), dir_os));
+        assert!(!known_step_native_install(
+            &with_ver(&cbin, "Smallstep CLI/0.27.4"),
+            dir_os
+        ));
+        assert!(known_step_native_install(&verified, dir_os));
+        assert!(!known_step_native_install(&verified, None));
+
+        std::env::set_var("STEP_INSTALL_DIR", &cdir);
+        uninstall_only(&cbin, &verified);
+        assert!(sibling.exists() && kept[0].exists());
+
+        std::fs::write(&cbin, "#!/bin/sh\necho 0.4.2\n").unwrap();
+        reject(&with_ver(&cbin, "0.4.2"));
     }
 }

@@ -49,6 +49,8 @@ pub fn prompt_file_path(app: &AppType) -> Result<PathBuf, AppError> {
         AppType::ZCode => crate::zcode_config::get_zcode_dir(),
         // Qoder CLI 读数据目录下的 AGENTS.md，国际版 / 国内版各一个，按设置里选的版本。
         AppType::Qoder => crate::qoder_config::data_dir(crate::qoder_config::current_edition()),
+        // Step Code 读代理目录里的 AGENTS.md（默认 `~/.stepcode/agent`）
+        AppType::StepCode => crate::stepcode_config::get_stepcode_agent_dir()?,
     };
 
     let filename = match app {
@@ -66,10 +68,25 @@ pub fn prompt_file_path(app: &AppType) -> Result<PathBuf, AppError> {
         AppType::Copilot => "copilot-instructions.md",
         AppType::WorkBuddy => "MEMORY.md",
         AppType::Codebuddy => "CODEBUDDY.md",
-        AppType::ZCode | AppType::Qoder => "AGENTS.md",
+        AppType::ZCode | AppType::Qoder | AppType::StepCode => "AGENTS.md",
     };
 
     Ok(base_dir.join(filename))
+}
+
+/// Step Code 会优先读同目录的 `AGENTS.override.md`；它存在时写 `AGENTS.md` 可能不生效，记一条提醒。
+pub(crate) fn warn_if_prompt_shadowed(app: &AppType, target_path: &std::path::Path) {
+    if *app != AppType::StepCode {
+        return;
+    }
+    let override_path = target_path.with_file_name("AGENTS.override.md");
+    if override_path.exists() {
+        log::warn!(
+            "Step Code 优先读取 {}，写入 {} 的内容可能不生效",
+            override_path.display(),
+            target_path.display()
+        );
+    }
 }
 
 fn get_base_dir_with_fallback(primary_path: PathBuf, fallback_dir: &str) -> PathBuf {

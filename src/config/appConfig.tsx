@@ -166,6 +166,19 @@ export const APP_ICON_MAP: Record<AppId, AppConfig> = {
     activeClass: "theme-chip-tertiary",
     badgeClass: "theme-chip-tertiary border-0 gap-1.5",
   },
+  stepcode: {
+    label: "Step Code",
+    icon: (
+      <ProviderIcon
+        icon="stepfun"
+        name="Step Code"
+        size={14}
+        showFallback={false}
+      />
+    ),
+    activeClass: "theme-chip-tertiary",
+    badgeClass: "theme-chip-tertiary border-0 gap-1.5",
+  },
 };
 
 export const DEFAULT_VISIBLE_APPS = Object.fromEntries(

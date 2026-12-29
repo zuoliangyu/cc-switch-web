@@ -242,6 +242,14 @@ impl StreamCheckService {
                 "CodeBuddy providers do not support stream checks".to_string(),
             ));
         }
+        // Step Code 官方卡由 `step` 用自己的登录直连，没有可检测的端点；自带模型卡照常检测。
+        if matches!(app_type, AppType::StepCode)
+            && crate::stepcode_config::is_official_provider(provider)
+        {
+            return Err(AppError::InvalidInput(
+                "Step Code official accounts do not support stream checks".to_string(),
+            ));
+        }
 
         if matches!(
             app_type,
@@ -252,6 +260,7 @@ impl StreamCheckService {
                 | AppType::Omp
                 | AppType::ZCode
                 | AppType::Qoder
+                | AppType::StepCode
         ) {
             return Self::check_once_without_adapter(app_type, provider, config, start).await;
         }
@@ -371,7 +380,8 @@ impl StreamCheckService {
             | AppType::Pi
             | AppType::Mcode
             | AppType::Kimi
-            | AppType::Omp => {
+            | AppType::Omp
+            | AppType::StepCode => {
                 unreachable!("累加模式应用已通过 check_once_without_adapter 处理")
             }
             AppType::Dsh => {
@@ -823,8 +833,8 @@ impl StreamCheckService {
                 )
                 .await
             }
-            // Oh My Pi 的 models.yml 节点与 Pi 的 models.json 同形（baseUrl、apiKey、api）
-            AppType::Pi | AppType::Omp => {
+            // Oh My Pi 的 models.yml、Step Code 的 models.json 节点与 Pi 的同形（baseUrl、apiKey、api）
+            AppType::Pi | AppType::Omp | AppType::StepCode => {
                 Self::check_openclaw_stream(
                     &client,
                     provider,
@@ -1692,6 +1702,7 @@ impl StreamCheckService {
             | AppType::Kimi
             | AppType::Dsh
             | AppType::Omp
+            | AppType::StepCode
             | AppType::WorkBuddy
             | AppType::Codebuddy => {
                 Self::extract_openclaw_model(provider).unwrap_or_else(|| config.codex_model.clone())

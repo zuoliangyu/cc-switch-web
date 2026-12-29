@@ -139,6 +139,7 @@ fn app_names_match_the_sidebar() {
             "CodeBuddy CLI",
             "ZCode",
             "Qoder CLI",
+            "Step Code",
         ]
     );
 }

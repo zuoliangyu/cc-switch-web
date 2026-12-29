@@ -109,7 +109,8 @@ impl Database {
             enabled_workbuddy BOOLEAN NOT NULL DEFAULT 0,
             enabled_codebuddy BOOLEAN NOT NULL DEFAULT 0,
             enabled_zcode BOOLEAN NOT NULL DEFAULT 0,
-            enabled_qoder BOOLEAN NOT NULL DEFAULT 0
+            enabled_qoder BOOLEAN NOT NULL DEFAULT 0,
+            enabled_stepcode BOOLEAN NOT NULL DEFAULT 0
         )",
             [],
         )
@@ -148,6 +149,7 @@ impl Database {
             enabled_codebuddy BOOLEAN NOT NULL DEFAULT 0,
             enabled_zcode BOOLEAN NOT NULL DEFAULT 0,
             enabled_qoder BOOLEAN NOT NULL DEFAULT 0,
+            enabled_stepcode BOOLEAN NOT NULL DEFAULT 0,
             installed_at INTEGER NOT NULL DEFAULT 0,
             content_hash TEXT,
             updated_at INTEGER NOT NULL DEFAULT 0,
@@ -471,6 +473,8 @@ impl Database {
             ("skills", "enabled_zcode"),
             ("mcp_servers", "enabled_qoder"),
             ("skills", "enabled_qoder"),
+            ("mcp_servers", "enabled_stepcode"),
+            ("skills", "enabled_stepcode"),
         ] {
             if Self::table_exists(conn, table)? {
                 Self::add_column_if_missing(conn, table, column, "BOOLEAN NOT NULL DEFAULT 0")?;
@@ -679,6 +683,11 @@ impl Database {
                         log::info!("迁移数据库从 v28 到 v29（添加 Antigravity 代理配置）");
                         Self::migrate_v28_to_v29(conn)?;
                         Self::set_user_version(conn, 29)?;
+                    }
+                    29 => {
+                        log::info!("迁移数据库从 v29 到 v30（MCP/Skills 添加 Step Code 支持）");
+                        Self::migrate_v29_to_v30(conn)?;
+                        Self::set_user_version(conn, 30)?;
                     }
                     _ => {
                         return Err(AppError::Database(format!(
@@ -1750,6 +1759,22 @@ impl Database {
                     conn,
                     table,
                     "enabled_qoder",
+                    "BOOLEAN NOT NULL DEFAULT 0",
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    /// v29 -> v30 迁移：为 mcp_servers、skills 添加 enabled_stepcode 列（Step Code 的 MCP 与
+    /// Skills 开关）。上游 26cc203eb，上游编号 v31 -> v32；缺列才加，可重复执行。
+    pub(crate) fn migrate_v29_to_v30(conn: &Connection) -> Result<(), AppError> {
+        for table in ["mcp_servers", "skills"] {
+            if Self::table_exists(conn, table)? {
+                Self::add_column_if_missing(
+                    conn,
+                    table,
+                    "enabled_stepcode",
                     "BOOLEAN NOT NULL DEFAULT 0",
                 )?;
             }

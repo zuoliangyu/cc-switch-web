@@ -48,6 +48,10 @@ vi.mock("@/components/providers/forms/CodebuddyAccountSection", () => ({
   CodebuddyAccountSection: () => <div />,
 }));
 
+vi.mock("@/components/providers/forms/StepcodeAccountSection", () => ({
+  StepcodeAccountSection: () => <div />,
+}));
+
 vi.mock("@/components/settings/auth/WorkBuddyAccountSection", () => ({
   WorkBuddyAccountSection: () => <div />,
 }));

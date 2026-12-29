@@ -24,6 +24,7 @@ const SESSION_PROVIDER_APPS: Record<string, AppId> = {
   "ZCode (Session)": "zcode",
   "Qoder CLI (Session)": "qoder",
   "Qoder CLI CN (Session)": "qoder",
+  "Step Code (Session)": "stepcode",
   "DeepSeek Harness (Session)": "dsh",
 };
 

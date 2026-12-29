@@ -14,6 +14,7 @@ import { WorkBuddyAccountSection } from "@/components/settings/auth/WorkBuddyAcc
 import { ToggleCard } from "@/components/settings/auth/ToggleCard";
 import { AutoQuotaToggle } from "@/components/settings/auth/AutoQuotaToggle";
 import { CodebuddyAccountSection } from "@/components/providers/forms/CodebuddyAccountSection";
+import { StepcodeAccountSection } from "@/components/providers/forms/StepcodeAccountSection";
 import { QoderAuthSection } from "@/components/providers/QoderAuthSection";
 import { useAuthOpenBrowser, writeAuthOpenBrowser } from "@/lib/authLoginLink";
 import type { AuthCenterTarget } from "@/lib/api";
@@ -101,6 +102,8 @@ const AUTH_CARD_RENDERERS: Record<
   ),
   // Qoder：在服务端这台机器上运行 Qoder CLI 登录，授权链接在浏览器里打开
   qoder_oauth: (helpSide) => <QoderAuthSection helpSide={helpSide} />,
+  // Step Code：在浏览器里登录 StepFun，服务端轮询结果，不需要本机回调
+  stepcode_oauth: (helpSide) => <StepcodeAccountSection helpSide={helpSide} />,
 };
 
 /**

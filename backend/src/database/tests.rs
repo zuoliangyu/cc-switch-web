@@ -2945,9 +2945,9 @@ fn migration_from_v22_adds_copilot_and_workbuddy_flags_without_changing_dsh_stat
     Database::set_user_version(&conn, 22).expect("set user_version=22");
 
     Database::apply_schema_migrations_on_conn(&conn).expect("upgrade v22 database");
-    // v22 → … → v26（ZCode）→ v27（技能仓库主机）→ v28（Qoder）→ v29（agy 代理配置）
+    // v22 → … → v26（ZCode）→ v27（技能仓库主机）→ v28（Qoder）→ v29（agy 代理配置）→ v30（Step Code）
     assert_eq!(Database::get_user_version(&conn).unwrap(), SCHEMA_VERSION);
-    assert_eq!(SCHEMA_VERSION, 29);
+    assert_eq!(SCHEMA_VERSION, 30);
     for table in ["mcp_servers", "skills"] {
         let flags: (bool, bool, bool, bool, bool) = conn
             .query_row(
@@ -2986,6 +2986,7 @@ fn fresh_install_has_dsh_copilot_and_workbuddy_flags_at_current_version() {
             "enabled_codebuddy",
             "enabled_zcode",
             "enabled_qoder",
+            "enabled_stepcode",
         ] {
             assert!(
                 Database::has_column(&conn, table, column).expect("inspect column"),
@@ -3025,6 +3026,77 @@ fn qoder_migration_adds_enabled_qoder_to_v27_and_fresh_databases() -> Result<(),
         assert!(Database::has_column(&fresh, table, "enabled_qoder")?);
     }
     Ok(())
+}
+
+/// 上游 26cc203eb（上游编号 v31 -> v32）：Web v29 库（还没有 Step Code）升级后两张表都有
+/// `enabled_stepcode`，已有行默认 0、别的开关原样；重复打开不改动已经打开的开关。
+#[test]
+fn stepcode_migration_adds_enabled_stepcode_to_v29_databases() -> Result<(), AppError> {
+    let conn = Connection::open_in_memory()?;
+    Database::create_tables_on_conn(&conn)?;
+    for table in ["mcp_servers", "skills"] {
+        conn.execute_batch(&format!(
+            "ALTER TABLE {table} DROP COLUMN enabled_stepcode;"
+        ))?;
+    }
+    conn.execute_batch("INSERT INTO mcp_servers (id, name, server_config, enabled_qoder) VALUES ('m', 'm', '{\"command\":\"echo\"}', 1); INSERT INTO skills (id, name, directory, enabled_qoder) VALUES ('s', 's', 's', 1);")?;
+    Database::set_user_version(&conn, 29)?;
+    Database::apply_schema_migrations_on_conn(&conn)?;
+    assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
+    let flags = |table: &str| {
+        conn.query_row(
+            &format!("SELECT enabled_qoder, enabled_stepcode FROM {table}"),
+            [],
+            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+        )
+    };
+    for table in ["mcp_servers", "skills"] {
+        assert_eq!(flags(table)?, (1, 0), "{table}");
+        conn.execute(&format!("UPDATE {table} SET enabled_stepcode = 1"), [])?;
+    }
+    Database::create_tables_on_conn(&conn)?;
+    Database::apply_schema_migrations_on_conn(&conn)?;
+    for table in ["mcp_servers", "skills"] {
+        assert_eq!(flags(table)?, (1, 1), "{table}");
+    }
+    Ok(())
+}
+
+/// Step Code 的 MCP / Skills 开关与其他应用的开关各自读写，互不影响（列序写错会串到别的应用）。
+#[test]
+fn stepcode_flags_persist_independently_of_other_apps() {
+    let db = Database::memory().expect("memory db");
+    let server: crate::app_config::McpServer = serde_json::from_value(json!({
+        "id": "m", "name": "m", "server": {"command": "echo"},
+        "apps": {"stepcode": true, "pi": true}
+    }))
+    .unwrap();
+    db.save_mcp_server(&server).unwrap();
+    let saved = db.get_all_mcp_servers().unwrap();
+    assert!(saved["m"].apps.stepcode && saved["m"].apps.pi && !saved["m"].apps.qoder);
+    assert_eq!(
+        db.mcp_server_ids_enabled_for(&AppType::StepCode).unwrap(),
+        ["m"]
+    );
+    db.update_mcp_server_app_enabled("m", &AppType::StepCode, false)
+        .unwrap();
+    let saved = db.get_all_mcp_servers().unwrap();
+    assert!(!saved["m"].apps.stepcode && saved["m"].apps.pi);
+
+    let skill: crate::app_config::InstalledSkill = serde_json::from_value(json!({
+        "id": "s", "name": "s", "description": "", "directory": "s",
+        "apps": {"stepcode": true, "claude": true}, "installedAt": 0
+    }))
+    .unwrap();
+    db.save_skill(&skill).unwrap();
+    let saved = db.get_installed_skill("s").unwrap().unwrap();
+    assert!(saved.apps.stepcode && saved.apps.claude && !saved.apps.qoder);
+    let mut apps = saved.apps.clone();
+    apps.stepcode = false;
+    apps.qoder = true;
+    db.update_skill_apps("s", &apps).unwrap();
+    let saved = &db.get_all_installed_skills().unwrap()["s"];
+    assert!(!saved.apps.stepcode && saved.apps.qoder && saved.apps.claude);
 }
 
 /// 上游 d0da1349（workbuddy_fresh_install_has_columns_and_persists_flags_independently）：

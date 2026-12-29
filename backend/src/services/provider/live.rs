@@ -36,6 +36,7 @@ pub(crate) fn provider_exists_in_live_config(
             crate::dsh_config::get_providers().map(|providers| providers.contains_key(provider_id))
         }
         AppType::Omp => Ok(crate::omp_config::get_providers()?.contains_key(provider_id)),
+        AppType::StepCode => crate::stepcode_config::provider_exists(provider_id),
         AppType::Copilot => crate::copilot_config::provider_key_exists(provider_id),
         AppType::WorkBuddy => crate::workbuddy_config::get_providers()
             .map(|providers| providers.contains_key(provider_id)),
@@ -83,6 +84,7 @@ pub(crate) fn remove_provider_from_live(
         | AppType::Agy
         | AppType::Omp
         | AppType::Qoder
+        | AppType::StepCode
         | AppType::Copilot => Err(AppError::Message(format!(
             "App {} does not support remove from live config",
             app_type.as_str()
@@ -435,7 +437,8 @@ fn settings_contain_common_config(app_type: &AppType, settings: &Value, snippet:
         | AppType::WorkBuddy
         | AppType::Codebuddy
         | AppType::ZCode
-        | AppType::Qoder => false,
+        | AppType::Qoder
+        | AppType::StepCode => false,
     }
 }
 
@@ -519,7 +522,8 @@ pub(crate) fn remove_common_config_from_settings(
         | AppType::WorkBuddy
         | AppType::Codebuddy
         | AppType::ZCode
-        | AppType::Qoder => Ok(settings.clone()),
+        | AppType::Qoder
+        | AppType::StepCode => Ok(settings.clone()),
     }
 }
 
@@ -588,7 +592,8 @@ fn apply_common_config_to_settings(
         | AppType::WorkBuddy
         | AppType::Codebuddy
         | AppType::ZCode
-        | AppType::Qoder => Ok(settings.clone()),
+        | AppType::Qoder
+        | AppType::StepCode => Ok(settings.clone()),
     }
 }
 
@@ -1103,6 +1108,11 @@ pub(crate) fn write_live_snapshot(app_type: &AppType, provider: &Provider) -> Re
                 "Oh My Pi providers use the Oh My Pi provider service".to_string(),
             ));
         }
+        AppType::StepCode => {
+            return Err(AppError::InvalidInput(
+                "Step Code providers use the Step Code provider service".to_string(),
+            ));
+        }
         AppType::Copilot => {
             return Err(AppError::Config(
                 "GitHub Copilot CLI providers are written through the Copilot provider service"
@@ -1290,6 +1300,7 @@ pub fn sync_current_to_live(state: &AppState) -> Result<(), AppError> {
                 | AppType::Omp
                 | AppType::Copilot
                 | AppType::Qoder
+                | AppType::StepCode
         ) {
             continue;
         }
@@ -1447,6 +1458,7 @@ pub fn read_live_settings(app_type: AppType) -> Result<Value, AppError> {
         AppType::Kimi => Ok(json!(crate::kimi_config::get_providers()?)),
         AppType::Agy => crate::agy_config::read_live_settings(),
         AppType::Omp => Ok(json!(crate::omp_config::get_providers()?)),
+        AppType::StepCode => Ok(json!(crate::stepcode_config::get_providers()?)),
         AppType::Dsh => Ok(json!(crate::dsh_config::get_providers()?)),
         AppType::WorkBuddy => Ok(json!(crate::workbuddy_config::get_providers()?)),
         AppType::Codebuddy => Ok(json!(crate::codebuddy_config::get_providers()?)),
@@ -1598,7 +1610,8 @@ pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool
         | AppType::WorkBuddy
         | AppType::Codebuddy
         | AppType::ZCode
-        | AppType::Qoder => {
+        | AppType::Qoder
+        | AppType::StepCode => {
             unreachable!("additive mode apps are handled by early return")
         }
     };

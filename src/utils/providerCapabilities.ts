@@ -136,6 +136,13 @@ export function isOfficialAccount(
   // Copilot CLI：没有自带模型（provider 节点，旧版环境变量形状也认）的卡用 Copilot 自己的
   // GitHub 登录（与后端 copilot_direct 一致）
   if (appId === "copilot") return isCopilotOfficialCard(provider);
+  // Step Code：绑了 Step Plan 账号的卡就是官方卡（与后端 stepcode_config::is_official_provider 一致）
+  if (
+    appId === "stepcode" &&
+    provider.meta?.authBinding?.authProvider === "stepcode_oauth"
+  ) {
+    return true;
+  }
   return (
     provider.category === "official" ||
     resolveCodexOfficialIdentity(appId, provider) !== null

@@ -179,6 +179,13 @@ export const providersApi = {
         editor: editorSave,
         add: false,
       });
+    // Step Code：打开编辑器后 models.json 里这一家被改过就拒绝覆盖
+    if (appId === "stepcode" && editorSave)
+      return invoke("save_stepcode_editor", {
+        provider,
+        editor: editorSave,
+        add: false,
+      });
     return await invoke("update_provider", {
       provider,
       app: appId,
@@ -298,6 +305,10 @@ export const providersApi = {
 
   async importOmpFromLive(): Promise<number> {
     return await invoke("import_omp_providers_from_live");
+  },
+
+  async importStepcodeFromLive(): Promise<number> {
+    return await invoke("import_stepcode_providers_from_live");
   },
 
   /**

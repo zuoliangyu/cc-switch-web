@@ -626,6 +626,7 @@ fn provider_name_coalesce(log_alias: &str, provider_alias: &str) -> String {
          WHEN '_mcode_advisor' THEN 'MiniMax Code (Advisor)' \
          WHEN '_pi_session' THEN 'Pi (Session)' \
          WHEN '_omp_session' THEN 'Oh My Pi (Session)' \
+         WHEN '_stepcode_session' THEN 'Step Code (Session)' \
          ELSE {log_alias}.provider_id END)"
     )
 }

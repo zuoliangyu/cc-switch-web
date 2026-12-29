@@ -26,6 +26,7 @@ export const PROVIDER_LINK_APPS: readonly AppId[] = [
   "workbuddy",
   "zcode",
   "qoder",
+  "stepcode",
 ];
 
 /**
@@ -43,6 +44,7 @@ export const MODEL_REQUIRED_LINK_APPS: readonly AppId[] = [
   "workbuddy",
   "zcode",
   "qoder",
+  "stepcode",
 ];
 
 /** 可以通过链接导入提示词的应用 */
@@ -58,6 +60,7 @@ export const PROMPT_LINK_APPS: readonly AppId[] = [
   "pi",
   "mcode",
   "copilot",
+  "stepcode",
 ];
 
 /** MCP 链接 `apps` 里可以出现的应用 */
@@ -79,6 +82,7 @@ export const MCP_LINK_APPS: readonly AppId[] = [
   "zcode",
   "codebuddy",
   "qoder",
+  "stepcode",
 ];
 
 /**
@@ -162,6 +166,12 @@ const NATIVE_VALUES: Partial<
     openai_chat: "openai-completions",
     openai_responses: "openai-responses",
     gemini_native: "google-generative-ai",
+  },
+  // Step Code 的 models.json 只认三种接口，没有 Gemini 原生
+  stepcode: {
+    anthropic: "anthropic-messages",
+    openai_chat: "openai-completions",
+    openai_responses: "openai-responses",
   },
   mcode: {
     anthropic: "anthropic-messages",
@@ -315,7 +325,8 @@ export const checkLinkValues = (
   >,
 ) => {
   if (!isAdditiveLinkApp(request.app)) return;
-  const isPi = request.app === "pi";
+  // Step Code 的 models.json 沿用 Pi 的写法，`!` 命令和 `$NAME` 同样会展开
+  const isPi = request.app === "pi" || request.app === "stepcode";
   const fields: Array<[string, string | undefined]> = [
     ["name", request.name],
     ["endpoint", request.endpoint],

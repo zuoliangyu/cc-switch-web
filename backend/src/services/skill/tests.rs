@@ -641,6 +641,7 @@ fn import_from_apps_respects_explicit_app_selection() {
                 codebuddy: false,
                 zcode: false,
                 qoder: false,
+                stepcode: false,
             },
         }],
     )
@@ -712,6 +713,7 @@ fn sync_to_app_removes_disabled_and_orphaned_ssot_symlinks() {
             codebuddy: false,
             zcode: false,
             qoder: false,
+            stepcode: false,
         },
         installed_at: 0,
         content_hash: Some("disabled-hash".to_string()),
@@ -872,6 +874,7 @@ fn uninstall_skill_creates_backup_before_removing_ssot() {
             codebuddy: false,
             zcode: false,
             qoder: false,
+            stepcode: false,
         },
         installed_at: 123,
         content_hash: Some("backup-hash".to_string()),
@@ -946,6 +949,7 @@ fn restore_skill_backup_restores_files_to_ssot_and_current_app() {
             codebuddy: false,
             zcode: false,
             qoder: false,
+            stepcode: false,
         },
         installed_at: 456,
         content_hash: Some("restore-hash".to_string()),
@@ -1029,6 +1033,7 @@ fn delete_skill_backup_removes_backup_directory() {
             codebuddy: false,
             zcode: false,
             qoder: false,
+            stepcode: false,
         },
         installed_at: 789,
         content_hash: Some("delete-backup-hash".to_string()),
@@ -3047,6 +3052,67 @@ fn pi_family_copy_ownership_is_verified_before_overwrite() {
         SkillService::inspect_update_destination(&AppType::Kimi, &source, &own, "demo").is_err()
     );
     assert!(own.join("SKILL.md").is_file());
+    assert!(
+        SkillService::inspect_update_destination(&AppType::StepCode, &source, &own, "demo")
+            .expect("skipped")
+            .is_none()
+    );
+}
+
+/// 用户自己放进 `~/.stepcode/agent/skills/` 的同名目录：批量同步不删，启用时拒绝覆盖。
+#[test]
+#[serial_test::serial]
+fn stepcode_skills_path_and_safe_sync() {
+    let _home = crate::test_support::TestHome::new();
+    let _agent = crate::stepcode_config::test_support::TestAgentDir::new();
+
+    let expected_dir =
+        crate::stepcode_config::get_stepcode_skills_dir().expect("stepcode skills dir");
+    assert_eq!(
+        SkillService::get_app_skills_dir(&AppType::StepCode).expect("app skills dir"),
+        expected_dir
+    );
+
+    let ssot_dir = SkillService::get_ssot_dir().expect("ssot dir");
+    write_skill(&ssot_dir.join("demo-skill"), "managed");
+
+    let db = Arc::new(Database::memory().expect("memory db"));
+    let mut skill = poisoned_skill("owner/repo:demo", "demo-skill");
+    skill.name = "demo".to_string();
+    skill.apps = SkillApps::default();
+    db.save_skill(&skill).expect("seed skill");
+    let enabled = || {
+        db.get_installed_skill(&skill.id)
+            .unwrap()
+            .unwrap()
+            .apps
+            .stepcode
+    };
+
+    let native_path = expected_dir.join("demo-skill");
+    write_skill(&native_path, "user custom");
+    let own = fs::read_to_string(native_path.join("SKILL.md")).unwrap();
+    SkillService::sync_to_app(&db, &AppType::StepCode).expect("unselected native dir preserved");
+    assert!(
+        SkillService::toggle_app(&db, &skill.id, &AppType::StepCode, true).is_err(),
+        "conflicting unmanaged Step Code skill must not be overwritten"
+    );
+    assert!(!enabled());
+    assert_eq!(
+        fs::read_to_string(native_path.join("SKILL.md")).unwrap(),
+        own
+    );
+
+    // 用户挪走自己的目录后，可以正常启用和停用
+    fs::remove_dir_all(&native_path).unwrap();
+    SkillService::toggle_app(&db, &skill.id, &AppType::StepCode, true)
+        .expect("enable stepcode skill");
+    assert!(native_path.join("SKILL.md").exists() && enabled());
+
+    SkillService::toggle_app(&db, &skill.id, &AppType::StepCode, false)
+        .expect("disable stepcode skill");
+    assert!(!native_path.exists() && !SkillService::is_symlink(&native_path));
+    assert!(!enabled());
 }
 
 #[test]

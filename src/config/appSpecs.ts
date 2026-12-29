@@ -35,7 +35,7 @@ export interface AppCaps {
    * 只算明确绑了号的（没绑的跟着客户端自己的登录）。
    */
   managedAccount: boolean;
-  /** Pi 一族：Oh My Pi 是 Pi 的分支，供应商表单、启用状态和用量脚本命令与 Pi 共用 */
+  /** Pi 一族：Oh My Pi 与 Step Code 沿用 Pi 的供应商表单、启用状态和用量脚本命令 */
   piFamily: boolean;
   /**
    * 官方卡用 `useSubscriptionQuota` 查订阅额度（后端 `get_subscription_quota`），可在「配置用量
@@ -276,6 +276,19 @@ export const APP_SPECS = {
     plugins: false,
     managedAccount: false,
     piFamily: false,
+    officialSubscription: false,
+  },
+  // Step Code：供应商累加写进 ~/.stepcode/models.json；官方账号卡一号一张，添加＝切号。
+  stepcode: {
+    localProxy: false,
+    routeMode: false,
+    stack: false,
+    additive: true,
+    skills: true,
+    mcp: true,
+    plugins: false,
+    managedAccount: true,
+    piFamily: true,
     officialSubscription: false,
   },
 } as const satisfies Record<AppId, AppCaps>;

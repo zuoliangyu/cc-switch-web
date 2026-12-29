@@ -60,6 +60,9 @@ import { isWorkBuddyOfficial } from "@/components/providers/workbuddyOfficial";
 import { useWorkBuddyOfficial } from "@/components/providers/useWorkBuddyOfficial";
 import { useCodebuddyOfficialCards } from "@/lib/query/codebuddy";
 import { useQoderOfficialCards } from "@/lib/query/qoder";
+import { useStepcodeOfficialCards } from "@/lib/query/stepcode";
+import { resolveManagedAccountId } from "@/lib/authBinding";
+import { appHas } from "@/config/appSpecs";
 
 /** 切换式应用（Claude Code / Claude Desktop / Codex / Gemini CLI / Grok Build）由模式面板算好的模式状态与操作 */
 export type SwitchModeProps = Omit<SwitchModeInput, "app" | "t" | "providers">;
@@ -140,11 +143,14 @@ export function ProviderList({
     queryFn: () => providersApi.getPiLiveProviderIds(),
     enabled: appId === "pi",
   });
-  // Oh My Pi：models.yml 里有哪些供应商由后端的当前状态给出
-  const { data: ompState, isPending: ompStatePending } = usePiCurrentState(
-    appId === "omp",
-    "omp",
-  );
+  // Oh My Pi / Step Code：配置里有哪些供应商由后端的当前状态给出
+  const hasFamilyState = appId === "omp" || appId === "stepcode";
+  const {
+    data: familyState,
+    isPending: familyStatePending,
+    error: familyStateError,
+  } = usePiCurrentState(hasFamilyState, hasFamilyState ? appId : "omp");
+  const stepcodeState = appId === "stepcode" ? familyState : undefined;
 
   const {
     data: openclawLiveIds,
@@ -185,6 +191,14 @@ export function ProviderList({
     );
   const { state: qoderAccounts, switchAccount: switchQoderAccount } =
     useQoderOfficialCards(hasQoderOfficial);
+  // Step Code 官方 Step Plan 卡：绑定的号是不是 Step Code 现在登着的号、卡片上的「启用 / 设为默认」
+  const hasStepcodeOfficial =
+    appId === "stepcode" &&
+    Object.values(providers).some((provider) =>
+      isOfficialAccount(appId, provider),
+    );
+  const { state: stepcodeAccounts, switchAccount: switchStepcodeAccount } =
+    useStepcodeOfficialCards(hasStepcodeOfficial);
 
   // 累加应用：供应商是否已写进应用自己的配置
   const isInConfig = useCallback(
@@ -209,7 +223,8 @@ export function ProviderList({
         case "pi":
           return piLiveIds?.includes(provider.id) ?? false;
         case "omp":
-          return ompState?.enabledProviderIds.includes(provider.id) ?? false;
+        case "stepcode":
+          return familyState?.enabledProviderIds.includes(provider.id) ?? false;
         default:
           return true;
       }
@@ -221,7 +236,7 @@ export function ProviderList({
       hermesLiveIds,
       zcodeLiveIds,
       piLiveIds,
-      ompState,
+      familyState,
     ],
   );
 
@@ -317,6 +332,10 @@ export function ProviderList({
         const count = await providersApi.importOmpFromLive();
         return count > 0;
       }
+      if (appId === "stepcode") {
+        const count = await providersApi.importStepcodeFromLive();
+        return count > 0;
+      }
       if (appId === "zcode") {
         const count = await providersApi.importZCodeFromLive();
         return count > 0;
@@ -331,7 +350,7 @@ export function ProviderList({
             queryKey: CLAUDE_DESKTOP_STATUS_QUERY_KEY,
           });
         }
-        if (appId === "pi" || appId === "omp") {
+        if (appHas(appId, "piFamily")) {
           void invalidatePiProviderCaches(queryClient, appId);
         }
         if (appId === "zcode") {
@@ -475,6 +494,20 @@ export function ProviderList({
           ? opencodeDefaultModel
           : null) ?? "";
     const slash = defaultPrimary.indexOf("/");
+    const defaultModel =
+      appId === "stepcode"
+        ? stepcodeState?.defaultProviderId
+          ? {
+              providerId: stepcodeState.defaultProviderId,
+              model: stepcodeState.defaultModel ?? "",
+            }
+          : null
+        : slash > 0
+          ? {
+              providerId: defaultPrimary.slice(0, slash),
+              model: defaultPrimary.slice(slash + 1),
+            }
+          : null;
     return buildAdditiveSections({
       app: appId,
       t,
@@ -482,13 +515,7 @@ export function ProviderList({
       isInConfig,
       currentOmoId,
       currentOmoSlimId,
-      defaultModel:
-        slash > 0
-          ? {
-              providerId: defaultPrimary.slice(0, slash),
-              model: defaultPrimary.slice(slash + 1),
-            }
-          : null,
+      defaultModel,
       defaultModelOptions: (provider) => {
         if (appId === "opencode") {
           return getOpencodeDeclaredModels(
@@ -513,6 +540,10 @@ export function ProviderList({
       kimiCurrentId: currentProviderId,
       workbuddyOfficial,
       codebuddyAccounts,
+      stepcodeAccounts,
+      stepcodeReservedModelIds: stepcodeState?.reservedDefaultModelIds,
+      // 读不到 Step Code 的配置时不能改（写入同样会失败），按钮说明原因
+      piStateUnavailable: appId === "stepcode" && Boolean(familyStateError),
       copilotDefaultId: appId === "copilot" ? currentProviderId : null,
       qoderCurrentId: appId === "qoder" ? currentProviderId : null,
       qoderAccounts,
@@ -533,7 +564,9 @@ export function ProviderList({
             ? switchCodebuddyAccount(provider)
             : appId === "qoder"
               ? switchQoderAccount(provider)
-              : void switchWorkBuddyAccount(provider),
+              : appId === "stepcode"
+                ? switchStepcodeAccount(provider)
+                : void switchWorkBuddyAccount(provider),
         openTerminal: (provider) => onOpenTerminal?.(provider),
       },
     });
@@ -566,6 +599,10 @@ export function ProviderList({
     switchCodebuddyAccount,
     qoderAccounts,
     switchQoderAccount,
+    stepcodeAccounts,
+    switchStepcodeAccount,
+    stepcodeState,
+    familyStateError,
   ]);
 
   const claudeDesktopStatusMessages = useMemo(() => {
@@ -606,7 +643,7 @@ export function ProviderList({
     (appId === "hermes" && hermesLivePending) ||
     (appId === "zcode" && zcodeLivePending) ||
     (appId === "pi" && piLivePending) ||
-    (appId === "omp" && ompStatePending);
+    (hasFamilyState && familyStatePending);
   // 累加式应用读不了 live 配置（如 YAML 写坏了）时，列表和空状态看起来跟没配置过一样，
   // 添加 / 移除又会报错，所以在顶部说清楚
   const liveIdsError =
@@ -618,7 +655,9 @@ export function ProviderList({
           ? hermesLiveIdsError
           : appId === "zcode"
             ? zcodeLiveIdsError
-            : null;
+            : appId === "stepcode"
+              ? familyStateError
+              : null;
   const liveIdsErrorMessage = liveIdsError
     ? extractErrorMessage(liveIdsError)
     : "";
@@ -691,7 +730,16 @@ export function ProviderList({
   // 「当前」只用来决定官方订阅 / OAuth 额度自动刷新：Pi 没有当前项，OMO / Hermes 各看自己的当前项；
   // Copilot CLI 没有「启用」，只有官方卡有额度，额度一律照常显示
   const isCurrentFor = (provider: Provider) => {
-    if (appId === "pi" || appId === "omp") return false;
+    if (appId === "stepcode" && isOfficialAccount(appId, provider)) {
+      const boundId = resolveManagedAccountId(provider.meta, "stepcode_oauth");
+      return Boolean(
+        boundId &&
+        stepcodeAccounts.status === "ready" &&
+        stepcodeAccounts.currentAccountId === boundId &&
+        stepcodeState?.defaultProviderId === "step",
+      );
+    }
+    if (appHas(appId, "piFamily")) return false;
     if (appId === "copilot") return true;
     if (provider.category === "omo") return provider.id === currentOmoId;
     if (provider.category === "omo-slim")

@@ -10,6 +10,9 @@ fn probe_local_version(
 ) -> ShellProbe {
     if let Some(distro) = wsl_distro {
         try_get_version_wsl(tool, distro, wsl_shell, wsl_shell_flag)
+    } else if tool == "step" {
+        // PATH 上直接叫 step 的可能是别的程序，只认核实过的那处
+        scan_cli_version(tool)
     } else {
         #[cfg(target_os = "windows")]
         {
@@ -385,6 +388,7 @@ async fn wsl_latest_version(
     match (tool, npm_package_for_version(tool, local)) {
         ("hermes", _) => fetch_hermes_latest_version(client, local).await,
         ("agy", _) => fetch_agy_latest_version(client).await,
+        ("step", _) => fetch_step_latest_version(client).await,
         ("opencode", Some(package)) => {
             if package == OPENCODE_V2_NPM_PACKAGE {
                 fetch_opencode_v2_npm_with_fallback(client, local).await
@@ -579,6 +583,7 @@ async fn fallback_latest_version(
     match tool {
         "hermes" => fetch_hermes_latest_version(client, local).await,
         "agy" => fetch_agy_latest_version(client).await,
+        "step" => fetch_step_latest_version(client).await,
         _ => {
             let package = fallback_npm_package(tool, local)?;
             if tool == "opencode" && package == OPENCODE_V2_NPM_PACKAGE {
@@ -1266,6 +1271,29 @@ async fn fetch_agy_latest_version(client: &reqwest::Client) -> Option<String> {
         .and_then(release_display_version)
 }
 
+/// Step Code 官方发布清单（安装脚本和 `step update` 也读它）的 `version` 字段。
+fn step_release_version_from_json(json: &serde_json::Value) -> Option<String> {
+    let raw = json.get("version")?.as_str()?.trim();
+    let v = raw.strip_prefix("refs/tags/").unwrap_or(raw);
+    release_display_version(
+        v.strip_prefix("step-v")
+            .or_else(|| v.strip_prefix('v'))
+            .unwrap_or(v),
+    )
+}
+
+async fn fetch_step_latest_version(client: &reqwest::Client) -> Option<String> {
+    let resp = client
+        .get("https://static-openapi.stepfun.com/stepcode/latest.json")
+        .timeout(LATEST_PROBE_TIMEOUT)
+        .send()
+        .await
+        .ok()?
+        .error_for_status()
+        .ok()?;
+    step_release_version_from_json(&resp.json::<serde_json::Value>().await.ok()?)
+}
+
 /// OpenCode 2.x 官方安装脚本就是从这个接口取版本和包名的。
 async fn fetch_opencode_v2_installer_version(client: &reqwest::Client) -> Option<String> {
     let metadata = client
@@ -1548,7 +1576,15 @@ const VERSION_PROBE_SENTINEL: &str = "__CCSWITCH_VERSION__";
 /// 不含单引号，可以直接嵌进外层 `'...'`。
 #[cfg_attr(not(windows), allow(dead_code))]
 fn version_probe_payload(tool: &str) -> String {
-    format!("echo {VERSION_PROBE_SENTINEL}; echo {VERSION_PROBE_SENTINEL} >&2; {tool} --version")
+    // WSL 里没有逐处核实，先看帮助里有没有 Step Code 自己的配置路径，别家的 step 不算
+    let check = if tool == "step" {
+        r#"step --help | grep -F ".stepcode/models.json" >/dev/null && "#
+    } else {
+        ""
+    };
+    format!(
+        "echo {VERSION_PROBE_SENTINEL}; echo {VERSION_PROBE_SENTINEL} >&2; {check}{tool} --version"
+    )
 }
 
 /// 取哨兵**最后一次**出现之后的输出。
@@ -1639,6 +1675,13 @@ pub(super) fn parse_tool_version_output(tool: &str, stdout: &str, stderr: &str) 
     (versions.len() == 1)
         .then(|| versions.into_iter().next())
         .flatten()
+}
+
+/// `step` 也是 Smallstep CLI（`smallstep/cli`）的命令名：它的 `--version` 输出
+/// `Smallstep CLI/<版本> (...)`，Step Code 只输出版本号。认出是 Smallstep 就当没装，
+/// 免得拿它的版本去提示升级，或者把它卸掉。
+pub(super) fn is_foreign_tool_version_output(tool: &str, raw: &str) -> bool {
+    tool == "step" && raw.to_ascii_lowercase().contains("smallstep")
 }
 
 /// 工具未安装时的统一错误文案；WSL 路径会再拼上 `[WSL:{distro}] ` 前缀。
@@ -1845,7 +1888,7 @@ fn try_get_version_wsl(
                 } else {
                     &payload_out
                 };
-                if raw.is_empty() {
+                if raw.is_empty() || is_foreign_tool_version_output(tool, raw) {
                     ShellProbe::NotFound(format!("[WSL:{distro}] {NOT_INSTALLED}"))
                 } else {
                     parse_tool_version_output(tool, &payload_out, &payload_err)
@@ -1866,7 +1909,8 @@ fn try_get_version_wsl(
                 // 文本兜底判别"没装"；其余非零退出视作"装了但 --version 报错"。
                 let not_found = err.is_empty()
                     || out.status.code() == Some(127)
-                    || is_shell_command_missing(&err, tool);
+                    || is_shell_command_missing(&err, tool)
+                    || is_foreign_tool_version_output(tool, &err);
                 if not_found {
                     ShellProbe::NotFound(format!("[WSL:{distro}] {NOT_INSTALLED}"))
                 } else {
@@ -2637,6 +2681,37 @@ mod tests {
             Some(Ordering::Less)
         );
         assert_eq!(compare_semver("false", "1.0.0"), None);
+    }
+
+    #[test]
+    fn step_version_parsing_and_smallstep_disambiguation() {
+        assert!(!version_probe_payload("step").contains('\''));
+        assert_eq!(
+            (extract_version("0.1.0"), extract_version("step-v0.4.2")),
+            ("0.1.0".into(), "0.4.2".into())
+        );
+        assert!(is_foreign_tool_version_output(
+            "step",
+            "Smallstep CLI/0.27.4 (darwin/arm64)\nRelease Date: 2024-09-12T17:58:23Z"
+        ));
+        assert!(!is_foreign_tool_version_output("step", "0.4.2"));
+        assert!(!is_foreign_tool_version_output("step", "step-v0.4.2"));
+        assert!(!is_foreign_tool_version_output(
+            "claude",
+            "Smallstep CLI/0.27.4"
+        ));
+        for (v, exp) in [
+            ("0.4.2", Some("0.4.2")),
+            ("v0.4.2", Some("0.4.2")),
+            ("step-v0.4.2", Some("0.4.2")),
+            ("refs/tags/step-v0.4.2", Some("0.4.2")),
+            ("2026.1.1", None),
+        ] {
+            let p = serde_json::json!({ "version": v });
+            assert_eq!(step_release_version_from_json(&p).as_deref(), exp, "{v}");
+        }
+        assert_eq!(step_release_version_from_json(&serde_json::json!({})), None);
+        assert_eq!(npm_package_for_version("step", Some("1.0.0")), None);
     }
 
     #[test]

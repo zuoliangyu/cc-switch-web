@@ -26,6 +26,8 @@ mod qoder_auth;
 mod session_manager;
 mod settings;
 mod skill;
+mod stepcode;
+mod stepcode_account;
 mod stream_check;
 mod subscription;
 mod sync_support;
@@ -69,6 +71,8 @@ pub(crate) use qoder_auth::*;
 pub(crate) use session_manager::*;
 pub(crate) use settings::*;
 pub(crate) use skill::*;
+pub(crate) use stepcode::*;
+pub(crate) use stepcode_account::*;
 pub(crate) use stream_check::*;
 pub(crate) use subscription::*;
 pub(crate) use sync_support::*;
@@ -80,9 +84,9 @@ pub(crate) use tool_management::tool_discovery::{cached_login_shell_path, merge_
 pub(crate) use tool_management::tool_version::local_tool_version;
 pub(crate) use tool_management::{
     decode_command_output, detected_tool_command, is_safe_tool_command_arg,
-    locate_cli_for_cc_switch_typed, locate_detected_tool, run_detected_tool_command_with_timeout,
-    run_program_with_timeout, terminate_child_tree, tool_runs_in_wsl, CommandDeadline,
-    AGY_CONFIG_DIR_ENV,
+    locate_cli_for_cc_switch_typed, locate_detected_tool, resolve_verified_step_binary,
+    run_detected_tool_command_with_timeout, run_program_with_timeout, terminate_child_tree,
+    tool_runs_in_wsl, CommandDeadline, AGY_CONFIG_DIR_ENV,
 };
 pub(crate) use workbuddy_account::*;
 

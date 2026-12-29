@@ -826,6 +826,8 @@ impl SkillService {
             }
             // Copilot CLI 的个人 Skills：`~/.copilot/skills`（跟随 `COPILOT_HOME`）
             AppType::Copilot => return Ok(crate::copilot_config::skills_dir()),
+            // Step Code：`<代理目录>/skills`（默认 `~/.stepcode/agent/skills`）
+            AppType::StepCode => return Ok(crate::stepcode_config::get_stepcode_skills_dir()?),
             // WorkBuddy 的用户级 Skills：`<data dir>/skills`（默认 `~/.workbuddy/skills`）
             AppType::WorkBuddy => return Ok(crate::workbuddy_config::data_dir().join("skills")),
             // CodeBuddy Code 的用户级 Skills：`<data dir>/skills`（默认 `~/.codebuddy/skills`）
@@ -859,6 +861,7 @@ impl SkillService {
             AppType::Agy => crate::agy_config::customizations_dir().join("skills"),
             AppType::Omp => crate::omp_config::get_omp_agent_dir()?.join("skills"),
             AppType::Copilot => crate::copilot_config::skills_dir(),
+            AppType::StepCode => crate::stepcode_config::get_stepcode_skills_dir()?,
             AppType::WorkBuddy => crate::workbuddy_config::data_dir().join("skills"),
             AppType::Codebuddy => crate::codebuddy_config::data_dir().join("skills"),
             AppType::ZCode => crate::zcode_config::get_zcode_dir().join("skills"),

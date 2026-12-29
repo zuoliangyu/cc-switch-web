@@ -57,6 +57,71 @@ function createWrapper(
 }
 
 describe("useManagedAuth", () => {
+  // Step Code：登录前选站点，重新登录回到账号原来的站点；取消要让服务端也停掉轮询
+  it("signs in to the chosen Step Code site, retries there and cancels on the server", async () => {
+    apiMocks.authStartLogin.mockReset().mockResolvedValue({
+      provider: "stepcode_oauth",
+      device_code: "flow-step",
+      user_code: "",
+      verification_uri: "https://platform.stepfun.com/login",
+      expires_in: 600,
+      interval: 60,
+    });
+    apiMocks.authPollForAccount.mockReset().mockResolvedValue(null);
+    apiMocks.authCancelLogin.mockReset().mockResolvedValue(true);
+
+    const { result, unmount } = renderHook(
+      () =>
+        useManagedAuth("stepcode_oauth", undefined, {
+          loginDomain: "step_plan",
+        }),
+      { wrapper: createWrapper() },
+    );
+    await waitFor(() => expect(result.current.isStatusSuccess).toBe(true));
+    act(() => result.current.addAccount());
+    await waitFor(() => expect(result.current.isPolling).toBe(true));
+    expect(apiMocks.authStartLogin).toHaveBeenLastCalledWith(
+      "stepcode_oauth",
+      undefined,
+      undefined,
+      "step_plan",
+    );
+
+    act(() =>
+      result.current.reauthAccount("2@step_plan_oversea", "step_plan_oversea"),
+    );
+    await waitFor(() =>
+      expect(apiMocks.authStartLogin).toHaveBeenLastCalledWith(
+        "stepcode_oauth",
+        "2@step_plan_oversea",
+        undefined,
+        "step_plan_oversea",
+      ),
+    );
+    act(() => result.current.retryAuth());
+    await waitFor(() =>
+      expect(apiMocks.authStartLogin).toHaveBeenCalledTimes(3),
+    );
+    expect(apiMocks.authStartLogin).toHaveBeenLastCalledWith(
+      "stepcode_oauth",
+      "2@step_plan_oversea",
+      undefined,
+      "step_plan_oversea",
+    );
+
+    await waitFor(() => expect(result.current.isPolling).toBe(true));
+    apiMocks.authCancelLogin.mockClear();
+    act(() => result.current.cancelAuth());
+    await waitFor(() =>
+      expect(apiMocks.authCancelLogin).toHaveBeenCalledWith(
+        "stepcode_oauth",
+        "flow-step",
+      ),
+    );
+    expect(result.current.isPolling).toBe(false);
+    unmount();
+  });
+
   it("reloads the app provider list when login completes", async () => {
     const queryClient = new QueryClient({
       defaultOptions: {

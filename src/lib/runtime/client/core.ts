@@ -244,6 +244,7 @@ import {
   agyWeb,
   workbuddyWeb,
   codebuddyWeb,
+  stepcodeWeb,
   qoderWeb,
   claudeAccountWeb,
   dshWeb,
@@ -563,6 +564,8 @@ export async function invoke<T>(
       )) as T;
     case "save_claude_editor":
       return (await saveWebClaudeEditor(args)) as T;
+    case "save_stepcode_editor":
+      return stepcodeWeb.saveEditor<T>(args);
     case "add_provider":
       return (await addWebProvider(
         args?.app as AppId,
@@ -641,6 +644,8 @@ export async function invoke<T>(
       return (await getWebZCodeConfigStatus()) as T;
     case "import_omp_providers_from_live":
       return (await importWebProvidersFromLive("omp")) as T;
+    case "import_stepcode_providers_from_live":
+      return (await importWebProvidersFromLive("stepcode")) as T;
     case "import_opencode_providers_from_live":
       return (await importWebProvidersFromLive("opencode")) as T;
     case "import_openclaw_providers_from_live":
@@ -747,6 +752,17 @@ export async function invoke<T>(
       );
     case "get_codebuddy_config_status":
       return codebuddyWeb.configStatus<T>();
+    case "stepcode_account_live":
+      return stepcodeWeb.live<T>();
+    case "stepcode_account_import_current":
+      return stepcodeWeb.importCurrent<T>();
+    case "stepcode_account_switch_provider":
+      return stepcodeWeb.switchProvider<T>(args?.providerId as string);
+    case "stepcode_account_quota":
+      return stepcodeWeb.quota<T>(
+        args?.accountId as string,
+        Boolean(args?.force),
+      );
     case "get_qoder_auth_status":
       return qoderWeb.authStatus<T>();
     case "import_current_qoder_account":
@@ -872,6 +888,7 @@ export async function invoke<T>(
         args?.authProvider as string,
         (args?.targetAccountId as string | null | undefined) ?? null,
         args?.loginMethod as string | undefined,
+        args?.githubDomain as string | undefined,
       )) as T;
     case "auth_poll_for_account":
       return (await pollWebManagedAuthAccount(
@@ -1171,11 +1188,18 @@ export async function invoke<T>(
       return (await getWebPiState("pi")) as T;
     case "get_omp_current_state":
       return (await getWebPiState("omp")) as T;
+    case "get_stepcode_current_state":
+      return (await getWebPiState("stepcode")) as T;
+    case "set_stepcode_default_model":
+      return stepcodeWeb.setDefaultModel<T>(
+        args?.providerId as string,
+        (args?.modelId as string | null | undefined) ?? null,
+      );
     case "omp_api_key_is_reference":
       return (await isWebOmpApiKeyReference(String(args?.value ?? ""))) as T;
     case "update_pi_provider_usage_script":
       return (await updateWebPiProviderUsageScript(
-        args?.app as "pi" | "omp",
+        args?.app as "pi" | "omp" | "stepcode",
         args?.id as string,
         args?.usageScript,
       )) as T;

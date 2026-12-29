@@ -72,6 +72,7 @@ const SLUG_ID_APPS = new Set<AppId>([
   "workbuddy",
   "zcode",
   "qoder",
+  "stepcode",
 ]);
 
 /**
@@ -651,13 +652,15 @@ const buildProviderSettings = (
         },
       };
     }
-    case "omp": {
-      // Oh My Pi 的 models.yml 节点：和 Pi 一样只写一个模型，但没有 `name` 字段（显示名在 CC Switch）
+    case "omp":
+    case "stepcode": {
+      // Oh My Pi 的 models.yml 节点：和 Pi 一样只写一个模型，但没有 `name` 字段（显示名在 CC Switch）。
+      // Step Code 的 models.json 节点形状相同，也不写显示名
       const model = requiredLinkModel(request);
       return {
         baseUrl: endpoint,
         apiKey: request.apiKey ?? "",
-        api: nativeProtocol("omp", apiFormat),
+        api: nativeProtocol(request.app, apiFormat),
         models: [{ id: model, name: model }],
       };
     }
@@ -852,6 +855,7 @@ const mergeMcpApps = (apps: string | undefined) => {
     zcode: targets.includes("zcode"),
     codebuddy: targets.includes("codebuddy"),
     qoder: targets.includes("qoder"),
+    stepcode: targets.includes("stepcode"),
   };
 };
 

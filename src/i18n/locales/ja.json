@@ -935,6 +935,7 @@
     "browsePlaceholderMcode": "例: /home/<your-username>/.minimax",
     "browsePlaceholderKimi": "例: /home/<your-username>/.kimi-code",
     "browsePlaceholderOmp": "例: /home/<your-username>/.omp/agent",
+    "browsePlaceholderStepcode": "例: /home/<your-username>/.stepcode",
     "browsePlaceholderDsh": "例: /home/<your-username>/.dsh",
     "browsePlaceholderAgy": "例: /home/<your-username>/.gemini",
     "browsePlaceholderCopilot": "例: /home/<your-username>/.copilot",
@@ -1203,6 +1204,7 @@
     "mcode": "MiniMax Code",
     "agy": "Antigravity",
     "omp": "Oh My Pi",
+    "stepcode": "Step Code",
     "copilot": "Copilot CLI",
     "kimi": "Kimi Code",
     "dsh": "DeepSeek Harness",
@@ -2205,6 +2207,7 @@
       "workbuddy": "WorkBuddy アカウントでログイン",
       "codebuddy": "CodeBuddy アカウントでログイン",
       "qoder": "Qoder アカウントでログイン",
+      "stepcode": "StepFun Step Plan アカウントでログイン",
       "kimi": "Kimi アカウントでログイン",
       "claude": "Claude アカウントでログイン",
       "chatgpt": "ChatGPT アカウントでログイン",
@@ -4823,6 +4826,7 @@
       "agyHelp": "Antigravity デスクトップと CLI（agy）で共有される公式ログインです。同時にログインできるアカウントは 1 つだけです。「切り替え」で選んだアカウントを書き込み、デスクトップ側の古い状態を消去するため、Antigravity を開き直すとそのアカウントが使われます。「アカウントを追加」は CC Switch を実行しているマシンで agy 経由でログインリンクを取得し、ご自身のブラウザで認証してからコードを貼り付けて戻します（そのマシンの agy が古いバージョンの場合はそのマシンでターミナルを開きます。そのマシンに agy がなくデスクトップアプリがある場合は、そのマシンでデスクトップアプリを開き、そこでログインしてもらいます）。残量は agy 自身の /usage で取得するため、確認できるのは現在ログイン中のアカウントだけです。他のアカウントには切り替え前に最後に取得した残量を表示します。",
       "codebuddyHelp": "CodeBuddy の公式ログイン（中国版・国際版の両方）。アカウントのコピー、CodeBuddy のログインファイル、ログイン用ターミナルはすべて CC Switch を実行しているサーバー側のマシンにあります。アカウントを切り替えるには、アカウントの「…」から「CodeBuddy をこのアカウントに切り替え」を選ぶか、プロバイダー一覧でそのアカウントを紐付けた「CodeBuddy 公式ログイン」カードを追加します。「アカウントを追加」はサーバー側でターミナルを開いて codebuddy を起動し、ログイン後ここに自動で追加します。ログイン中の場合はいったんログアウトさせ、やめれば元に戻せます。トークンは CodeBuddy 自身が更新します。",
       "workbuddyHelp": "{{app}} デスクトップ版の公式ログインです。CC Switch は {{app}} に代わってログインできず、{{app}} が現在ログインしているアカウント（ログインファイル一式のスナップショット）を取り込むだけです。アカウントを切り替えるには、アカウントの「…」から「{{app}} をこのアカウントに切り替え」を選ぶか、プロバイダー一覧でそのアカウントを紐付けた「WorkBuddy 公式ログイン」カードを追加してください（追加済みにできる公式カードは同時に 1 枚だけです）。スナップショットはこのコンピューターでのみ有効で、クラウド同期されません。",
+      "stepcodeHelp": "Step Code の公式 Step Plan サインイン（中国版・グローバル版の両方）。アカウントのコピーと Step Code のサインインは CC Switch を実行しているサーバー側のマシンにあります。アカウントを切り替えるには、アカウントの「…」メニューから「Step Code をこのアカウントに切り替え」を選ぶか、プロバイダー一覧で「Step Plan（公式アカウント）」カードを有効にします。「アカウントを追加」はお使いのブラウザーでログインし、完了後に自動で追加します。",
       "qoderHelp": "{{app}} の公式ログイン。中国版と国際版でアカウントは別々です。アカウントのコピーと {{app}} のログインは CC Switch を実行しているサーバー側のマシンにあります。アカウントを切り替えるには、アカウントの「…」から「{{app}} をこのアカウントに切り替え」を選ぶか、プロバイダー一覧でそのアカウントを紐付けた公式カードを追加します。「アカウントを追加」はお使いのブラウザーでログインし、{{app}} の現在のアカウントには影響しません。アカウントを削除しても CC Switch に保存したログイン情報が消えるだけで、{{app}} はログアウトしません。",
       "claudeHelpTerminal": "Claude Code の公式サブスクリプションアカウント（Pro / Max / Team）。設定で Claude の設定フォルダーが上書きされているため、カードを切り替えても Claude Code のログインは変わりません。公式カードでアカウントを選び、カードの「ターミナルを開く」から使ってください。",
       "claudeHelpWsl": "Claude Code の公式サブスクリプションアカウント（Pro / Max / Team）。Claude の設定フォルダーが WSL にある場合はまだ対応していません。",
@@ -4875,6 +4879,22 @@
       "refresh": "残量を更新",
       "refreshAria": "{{login}} の残量を更新",
       "refreshAll": "すべて更新"
+    },
+    "stepcode": {
+      "regionLabel": "Step Plan リージョン",
+      "regionCn": "Step Plan（中国）",
+      "regionOversea": "Step Plan（グローバル）",
+      "expiredNote": "サインインの有効期限が切れました。再度サインインしてください",
+      "imported": "{{login}} を追加しました。",
+      "uncollected": "Step Code は {{login}} でサインインしていますが、まだこの一覧に追加されていません。",
+      "importCurrent": "現在のアカウントを追加",
+      "platformSignIn": "Step Code は Step Platform または API キーでサインインしています。保存済みの Step Plan アカウントに切り替える前に、Step Code でサインアウトしてください。",
+      "invalid": "CC Switch は Step Code のサインイン情報を読み取れないか、形式を認識できませんでした。アカウントを切り替える前に Step Code でサインイン状態を確認してください。",
+      "statusLoadFailed": "Step Code アカウントを読み取れませんでした。再試行してください。",
+      "empty": "Step Code アカウントがまだありません。「アカウントを追加」からサインインするか、現在のサインインを追加してください。",
+      "current": "Step Code で使用中",
+      "removeNote": "CC Switch 内のコピーのみ削除します。Step Code はサインインしたままです。",
+      "localOnly": "アカウントのコピーはサーバー側のマシンにのみ保存され、クラウド同期されません。別のマシンでは取り込み直してください。"
     },
     "agy": {
       "addedOn": "{{date}}に追加",
@@ -5051,6 +5071,46 @@
       "secondaryModelInUse": "Kimi Code のサブエージェントモデルがこのプロバイダーのモデルを使用中です。先に Kimi Code の /secondary-model で変更してください。"
     }
   },
+  "stepcode": {
+    "empty": {
+      "title": "API キープロバイダーはまだありません",
+      "description": "右上の + から、プリセットまたはカスタムプロバイダーを追加できます。"
+    },
+    "provider": {
+      "enabled": "Step Code で有効にしました",
+      "enableFailed": "Step Code でこのプロバイダーを有効にできませんでした",
+      "removed": "Step Code から削除しました"
+    },
+    "current": {
+      "readFailed": "Step Code のプロバイダー設定を読み込めません",
+      "stateUnavailableHint": "CC Switch が Step Code のプロバイダー設定を読み込むまで、プロバイダーの変更は無効です。"
+    },
+    "errors": {
+      "fileTooLarge": "Step Code の設定が 1 MiB の上限を超えています。",
+      "externalChange": "Step Code の設定が外部で変更されました。更新して再試行してください。",
+      "invalidMcp": "Step Code の MCP TOML が無効です。~/.stepcode/config.toml の [mcp_servers] を確認してください。",
+      "invalidJson": "Step Code の models.json が無効です。ルートと providers は JSON オブジェクトである必要があります。",
+      "invalidProvider": "Step Code のプロバイダ設定が無効です。必須項目、API 形式、値の型を確認してください。",
+      "duplicateProvider": "この Step Code プロバイダキーは既に存在します。",
+      "reservedStepKey": "「step」は Step Code の組み込みプロバイダ用に予約されています。別のプロバイダキーを使用してください。",
+      "unavailableDefaultModel": "このモデル ID では Step Code の組み込みアカウントが使われます。別のデフォルトモデルを選択してください。",
+      "renameProvider": "Step Code プロバイダキーは変更できません。",
+      "providerMissing": "この Step Code プロバイダは保存済みリストにありません。"
+    },
+    "official": {
+      "presetName": "Step Plan（公式アカウント）",
+      "accountDeleted": "このアカウントは認証センターから削除されました",
+      "accountDeletedChip": "アカウント削除済み",
+      "unbound": "公式アカウントが連携されていません。認証センターからサインインしてください",
+      "statusLoading": "アカウントを読み込み中…",
+      "expired": "このアカウントのサインイン期限が切れています。認証センターで再サインインしてから有効にしてください。",
+      "switching": "切り替え中…",
+      "switched": "Step Code を {{name}} に切り替えました。",
+      "switchFailed": "切り替えに失敗しました: {{error}}",
+      "removeHint": "Step Code で同時に有効にできる Step Plan アカウントは 1 つだけです。別のカードに切り替えて変更してください。",
+      "noSubscription": "利用可能な Step Plan クォータがありません"
+    }
+  },
   "omp": {
     "empty": {
       "title": "API キープロバイダーはまだありません",
@@ -5207,6 +5267,8 @@
     "piColumnTitle": "Pi は ~/.agents/skills も読み込むため、未選択でもそのパスにあるスキルはそのまま利用できます",
     "piHelpTitle": "Pi の有効の判定",
     "piHelp": "Pi は ~/.agents/skills も読み込むため、未選択でもそのパスにあるスキルはそのまま利用できます。",
+    "stepcodeHelpTitle": "Step Code が実際に読み込むスキル",
+    "stepcodeHelp": "Step Code は ~/.claude/skills と ~/.agents/skills も読み込むため、ここで未選択でも、この 2 つのフォルダーにあるスキルはそのまま利用できます。読み込ませたくない場合は、~/.stepcode/config.toml の先頭に次の行を追加してください：skills = [\"!**/.claude/skills/**\", \"!**/.agents/skills/**\"]",
     "pop": {
       "onlyApp": "{{app}} で有効なものだけ表示",
       "showAll": "すべての Skill を表示"

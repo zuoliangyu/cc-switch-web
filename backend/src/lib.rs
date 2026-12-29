@@ -53,6 +53,7 @@ mod qoder_models;
 mod services;
 mod session_manager;
 mod settings;
+mod stepcode_config;
 mod store;
 mod sync_utils;
 #[cfg(test)]

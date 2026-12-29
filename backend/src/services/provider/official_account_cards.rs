@@ -41,6 +41,10 @@ pub(crate) const OFFICIAL_CARD_APPS: &[(AppType, &str)] = &[
     (AppType::Copilot, copilot_direct::ACCOUNT_AUTH_PROVIDER),
     (AppType::WorkBuddy, "workbuddy_account"),
     (AppType::Codebuddy, "codebuddy_oauth"),
+    (
+        AppType::StepCode,
+        crate::stepcode_config::OFFICIAL_AUTH_PROVIDER,
+    ),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,6 +99,7 @@ fn store_filename(app: &AppType) -> Option<&'static str> {
         AppType::Copilot => "copilot_auth.json",
         AppType::WorkBuddy => crate::services::workbuddy_account::STORE_FILENAME,
         AppType::Codebuddy => crate::services::codebuddy_account::STORE_FILENAME,
+        AppType::StepCode => crate::services::stepcode_account::STORE_FILENAME,
         _ => return None,
     })
 }
@@ -176,6 +181,7 @@ pub(crate) fn is_official_for_app(app: &AppType, provider: &Provider) -> bool {
         AppType::Copilot => copilot_direct::is_official(provider),
         AppType::WorkBuddy => crate::workbuddy_config::is_official_provider(provider),
         AppType::Codebuddy => crate::codebuddy_config::is_official_provider(provider),
+        AppType::StepCode => crate::stepcode_config::is_official_provider(provider),
         _ => false,
     }
 }
@@ -283,6 +289,16 @@ fn build_official_card(
                 Some("https://www.codebuddy.ai".to_string()),
             );
             card.icon = Some("codebuddy".to_string());
+            card
+        }
+        (AppType::StepCode, _) => {
+            let mut card = Provider::with_id(
+                card_id,
+                login.to_string(),
+                json!({}),
+                Some("https://platform.stepfun.com".to_string()),
+            );
+            card.icon = Some("stepfun".to_string());
             card
         }
         (_, Some(seed)) => {

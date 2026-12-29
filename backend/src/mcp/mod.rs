@@ -62,6 +62,7 @@ pub(crate) fn merge_imported_server(
                 codebuddy: false,
                 zcode: false,
                 qoder: false,
+                stepcode: false,
             },
             description: None,
             homepage: None,
@@ -105,5 +106,6 @@ pub(crate) mod mcode;
 pub(crate) mod omp;
 pub(crate) mod pi;
 pub(crate) mod qoder;
+pub(crate) mod stepcode;
 pub(crate) mod workbuddy;
 pub(crate) mod zcode;

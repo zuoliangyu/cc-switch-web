@@ -11,7 +11,8 @@ export type ManagedAuthProvider =
   | "agy_oauth"
   | "workbuddy_account"
   | "codebuddy_oauth"
-  | "claude_official";
+  | "claude_official"
+  | "stepcode_oauth";
 
 /** 授权中心里可以定位到的分组：托管账号之外还有 Kimi Code 与 DeepSeek Harness 的登录 */
 export type AuthCenterTarget =
@@ -82,11 +83,14 @@ export async function authStartLogin(
   authProvider: ManagedAuthProvider,
   targetAccountId?: string,
   loginMethod?: ManagedLoginMethod,
+  /** Step Code 用它选站点（`step_plan` / `step_plan_oversea`）；别的账号不传 */
+  githubDomain?: string,
 ): Promise<ManagedAuthDeviceCodeResponse> {
   return invoke<ManagedAuthDeviceCodeResponse>("auth_start_login", {
     authProvider,
     targetAccountId: targetAccountId || null,
     ...(loginMethod ? { loginMethod } : {}),
+    ...(githubDomain ? { githubDomain } : {}),
   });
 }
 

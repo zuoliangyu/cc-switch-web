@@ -17,7 +17,7 @@ interface ProxyToggleProps {
   className?: string;
   activeApp: Exclude<
     AppId,
-    "pi" | "mcode" | "kimi" | "dsh" | "agy" | "omp" | "copilot"
+    "pi" | "mcode" | "kimi" | "dsh" | "agy" | "omp" | "copilot" | "stepcode"
   >;
 }
 

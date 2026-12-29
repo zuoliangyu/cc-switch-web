@@ -6,7 +6,8 @@
  * 出现在中转站路径或查询串里的域名、`api.z.ai.example.com` 这类伪造后缀都不认。
  * 前端这里用 RegExp 做同效匹配（见 `urlHostPattern`），两边对同一组地址的识别结果由
  * tests/config/backendConstants.test.ts 校验。Web 后端目前支持 Kimi / 智谱 / MiniMax /
- * OpenCode Go / Command Code / Ollama Cloud / 小米 MiMo Token Plan / OpenKodo 八类，新增供应商时改这一处即可
+ * OpenCode Go / Command Code / Ollama Cloud / 小米 MiMo Token Plan / OpenKodo / 阶跃星辰 Step Plan
+ * 九类，新增供应商时改这一处即可
  * （UsageScriptModal 下拉 + useProviderActions 新建自动注入复用）。
  */
 import type { UsageScript } from "@/types";
@@ -25,7 +26,8 @@ export interface CodingPlanProviderEntry {
     | "command_code"
     | "ollama_cloud"
     | "mimo"
-    | "openkodo";
+    | "openkodo"
+    | "stepfun";
   /** UsageScriptModal 下拉显示用 */
   label: string;
   /** base_url 匹配规则 */
@@ -94,6 +96,16 @@ export const CODING_PLAN_PROVIDERS: readonly CodingPlanProviderEntry[] = [
     label: "OpenKodo",
     pattern: urlHostPattern(String.raw`api\.openkodo\.(?:ai|dev)`),
   },
+  {
+    // 阶跃星辰 Step Plan（国内 api.stepfun.com/step_plan，海外 api.stepfun.ai/step_plan）。
+    // 按量付费的 /v1 走余额查询，不在此命中；/step_plan 要是完整的一段，同后端。
+    id: "stepfun",
+    label: "StepFun Step Plan",
+    pattern: urlHostPattern(
+      String.raw`api\.stepfun\.(?:com|ai)`,
+      "/step_plan(?:[/?#]|\\s*$)",
+    ),
+  },
 ] as const;
 
 /** 根据 Base URL 自动检测 Coding Plan 供应商；未命中返回 null */
@@ -147,6 +159,7 @@ export function extractBaseUrlForUsageDetection(
       break;
     case "pi":
     case "omp":
+    case "stepcode":
     case "openclaw":
       raw = settingsConfig.baseUrl;
       break;

@@ -99,6 +99,9 @@ pub(crate) struct Flavor {
     /// carry child usage in `details.results`. That extension runs children
     /// with `--no-session`, so the parent's tool result is their only record.
     pub(crate) subagent_tool_results: bool,
+    /// Step Code 自动压缩的请求记在 `customType == "step-auto-clm-usage"` 的 `custom` 条目里，
+    /// 是否按本会话的用量导入
+    pub(crate) step_auto_clm_usage: bool,
     pub(crate) session_files: fn() -> Result<Vec<PathBuf>, String>,
 }
 
@@ -113,6 +116,7 @@ pub(crate) const PI: Flavor = Flavor {
     model_usage_carrier: false,
     title_slot: false,
     subagent_tool_results: true,
+    step_auto_clm_usage: false,
     session_files: crate::session_manager::providers::pi::session_files,
 };
 
@@ -1118,9 +1122,28 @@ fn parse_usage_record(
         "model_usage" if flavor.model_usage_carrier => {
             ("model_usage", entry.get("usage")?, Some(entry))
         }
+        // Step Code 把自动压缩的模型请求写成 `custom` 条目。`data.sessionId` 必须就是本会话：
+        // 分叉出来的会话会带着父会话的记录，不核对就会重复计。
+        "custom"
+            if flavor.step_auto_clm_usage
+                && entry.get("customType").and_then(Value::as_str)
+                    == Some("step-auto-clm-usage") =>
+        {
+            let data = entry.get("data").filter(|value| value.is_object())?;
+            if data.get("sessionId").and_then(Value::as_str) != Some(session_id) {
+                return None;
+            }
+            let usage = match data.get("usage") {
+                Some(value) if value.is_object() => value,
+                // 失败的压缩可以没有 `usage`；没失败又没有用量的，由下面的零用量判断跳过
+                None | Some(Value::Null) => &Value::Null,
+                Some(_) => return None,
+            };
+            ("step_auto_clm_usage", usage, Some(data))
+        }
         _ => return None,
     };
-    let attributed = matches!(kind, "assistant" | "model_usage");
+    let attributed = matches!(kind, "assistant" | "model_usage" | "step_auto_clm_usage");
 
     let event_timestamp_millis = entry
         .get("timestamp")
@@ -1138,7 +1161,11 @@ fn parse_usage_record(
     let stop_reason = attributed
         .then(|| carrier.and_then(|value| nonempty_string(value.get("stopReason"))))
         .flatten();
-    let failed = matches!(stop_reason, Some("error" | "aborted"));
+    // 自动压缩失败时原因写在 `error`，不一定带 `stopReason`
+    let auto_clm_error = (kind == "step_auto_clm_usage")
+        .then(|| carrier.and_then(|value| nonempty_string(value.get("error"))))
+        .flatten();
+    let failed = matches!(stop_reason, Some("error" | "aborted")) || auto_clm_error.is_some();
     if input_tokens == 0
         && output_tokens == 0
         && cache_read_tokens == 0
@@ -1172,31 +1199,21 @@ fn parse_usage_record(
         .unwrap_or(file_timestamp)
         .clamp(MIN_SQLITE_UNIX_MILLIS / 1000, MAX_SQLITE_UNIX_MILLIS / 1000);
 
-    let (status_code, error_message) = if attributed {
-        match stop_reason {
-            Some("error") | Some("aborted") => {
-                let fallback = if stop_reason == Some("aborted") {
-                    format!("{} request aborted", flavor.label)
-                } else {
-                    format!("{} request failed", flavor.label)
-                };
-                let error: String = carrier
-                    .and_then(|value| nonempty_string(value.get("errorMessage")))
-                    .unwrap_or(&fallback)
-                    .chars()
-                    .take(4096)
-                    .collect();
-                (
-                    if stop_reason == Some("aborted") {
-                        499
-                    } else {
-                        500
-                    },
-                    Some(error),
-                )
-            }
-            _ => (200, None),
-        }
+    // `failed` 只会在 `attributed` 的记录上成立
+    let (status_code, error_message) = if failed {
+        let (status, fallback) = if stop_reason == Some("aborted") {
+            (499, format!("{} request aborted", flavor.label))
+        } else {
+            (500, format!("{} request failed", flavor.label))
+        };
+        let error: String = carrier
+            .and_then(|value| nonempty_string(value.get("errorMessage")))
+            .or(auto_clm_error)
+            .unwrap_or(&fallback)
+            .chars()
+            .take(4096)
+            .collect();
+        (status, Some(error))
     } else {
         (200, None)
     };
@@ -1386,6 +1403,14 @@ fn pi_request_identity(
                 hash_json(&mut hasher, value);
             }
         }
+        if kind == "step_auto_clm_usage" {
+            for key in ["error", "attemptId", "request", "sessionId", "sourceLeafId"] {
+                if let Some(value) = message.get(key) {
+                    hash_field(&mut hasher, key.as_bytes());
+                    hash_json(&mut hasher, value);
+                }
+            }
+        }
         if let Some(content) = message.get("content") {
             hash_field(&mut hasher, b"content");
             hash_json(&mut hasher, content);
@@ -1398,12 +1423,26 @@ fn pi_request_identity(
     hash_json(&mut hasher, usage);
     let semantic_id = format!("{}_semantic:{:x}", flavor.id_prefix, hasher.finalize());
     let entry_id = nonempty_string(entry.get("id"));
-    let request_id = if let Some(entry_id) = entry_id {
+    // 同一次自动压缩可以发几次请求，用 attemptId 加 request 区分；条目可能没有 id
+    let auto_clm = message.filter(|_| kind == "step_auto_clm_usage");
+    let attempt_id = auto_clm.and_then(|data| nonempty_string(data.get("attemptId")));
+    let has_entry_id = entry_id.is_some() || attempt_id.is_some();
+    let request_id = if has_entry_id {
         let request_tag = format!("{}-request-v3", flavor.hash_tag);
         let mut request_hasher = Sha256::new();
         hash_field(&mut request_hasher, request_tag.as_bytes());
         hash_field(&mut request_hasher, kind.as_bytes());
-        hash_field(&mut request_hasher, entry_id.as_bytes());
+        if let Some(entry_id) = entry_id {
+            hash_field(&mut request_hasher, entry_id.as_bytes());
+        }
+        if let Some(attempt_id) = attempt_id {
+            hash_field(&mut request_hasher, b"attemptId");
+            hash_field(&mut request_hasher, attempt_id.as_bytes());
+        }
+        if let Some(request) = auto_clm.and_then(|data| data.get("request")) {
+            hash_field(&mut request_hasher, b"request");
+            hash_json(&mut request_hasher, request);
+        }
         if let Some(timestamp) = entry.get("timestamp") {
             hash_json(&mut request_hasher, timestamp);
         }
@@ -1414,7 +1453,7 @@ fn pi_request_identity(
     PiRequestIdentity {
         request_id,
         semantic_id,
-        has_entry_id: entry_id.is_some(),
+        has_entry_id,
     }
 }
 

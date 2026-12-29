@@ -426,6 +426,34 @@ export const handlers = [
       success({ enabledProviderIds: [], defaultProviderId: null }),
     ),
   ),
+  // Step Code：默认没有启用任何供应商、没有登录
+  http.post(`${RUNTIME_ENDPOINT}/get_stepcode_current_state`, () =>
+    success({
+      enabledProviderIds: [],
+      defaultProviderId: null,
+      defaultModel: null,
+      nativeAuthProviderIds: [],
+      reservedDefaultModelIds: [],
+    }),
+  ),
+  http.post(`${RUNTIME_ENDPOINT}/set_stepcode_default_model`, () =>
+    success(true),
+  ),
+  http.post(`${RUNTIME_ENDPOINT}/stepcode_account_live`, () =>
+    success({ status: "missing", accountId: null, login: null, profile: null }),
+  ),
+  http.post(`${RUNTIME_ENDPOINT}/stepcode_account_quota`, () =>
+    success({
+      tool: "stepcode",
+      credentialStatus: "valid",
+      credentialMessage: null,
+      success: true,
+      tiers: [],
+      extraUsage: null,
+      error: null,
+      queriedAt: Date.now(),
+    }),
+  ),
 
   http.post(`${RUNTIME_ENDPOINT}/get_unreadable_providers`, () => success([])),
   http.post(`${RUNTIME_ENDPOINT}/get_unreadable_mcp_servers`, () =>

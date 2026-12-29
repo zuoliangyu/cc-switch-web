@@ -100,6 +100,7 @@ describe("useDirectorySettings", () => {
       codebuddy: "/remote/opencode",
       zcode: "/remote/zcode",
       qoder: "/remote/opencode",
+      stepcode: "/remote/opencode",
     });
   });
 
@@ -124,6 +125,7 @@ describe("useDirectorySettings", () => {
     ["zcode", "zcodeConfigDir"],
     // 中文界面没选版本：Qoder 是国内版，目录字段是 qoderCnConfigDir
     ["qoder", "qoderCnConfigDir"],
+    ["stepcode", "stepcodeConfigDir"],
   ] as const)(
     "syncs the %s display when form drafts are discarded",
     async (app, field) => {
@@ -285,6 +287,7 @@ describe("useDirectorySettings", () => {
     ["codebuddy", "codebuddyConfigDir"],
     ["zcode", "zcodeConfigDir"],
     ["qoder", "qoderCnConfigDir"],
+    ["stepcode", "stepcodeConfigDir"],
   ] as const)(
     "resets the %s directory to the backend default",
     async (app, field) => {

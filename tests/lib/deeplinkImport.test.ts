@@ -1021,8 +1021,8 @@ describe("Claude Desktop 与 Pi 系应用的供应商链接", () => {
     return buildProviderFromRequest(parseDeepLinkUrl(url.toString()));
   };
 
-  it("mcode、kimi、dsh、omp 链接带模型时可以解析，没模型时当场拒绝", () => {
-    for (const app of ["mcode", "kimi", "dsh", "omp"]) {
+  it("mcode、kimi、dsh、omp、stepcode 链接带模型时可以解析，没模型时当场拒绝", () => {
+    for (const app of ["mcode", "kimi", "dsh", "omp", "stepcode"]) {
       expect(parseDeepLinkUrl(providerLink(app)).app).toBe(app);
       const url = new URL(providerLink(app));
       url.searchParams.delete("model");
@@ -1156,6 +1156,15 @@ describe("Claude Desktop 与 Pi 系应用的供应商链接", () => {
       models: [{ id: "example-model", name: "example-model" }],
     });
     expect(
+      buildFromLink("stepcode", { apiFormat: "openai_responses" })
+        .settingsConfig,
+    ).toEqual({
+      baseUrl: "https://api.example.com/v1",
+      apiKey: "sk-test",
+      api: "openai-responses",
+      models: [{ id: "example-model", name: "example-model" }],
+    });
+    expect(
       buildFromLink("dsh", { apiFormat: "openai_responses" }).settingsConfig
         .api,
     ).toBe("openai-responses");
@@ -1189,7 +1198,7 @@ describe("Claude Desktop 与 Pi 系应用的供应商链接", () => {
   });
 
   it("Pi 系链接的 ID 是 ASCII slug", () => {
-    for (const app of ["mcode", "kimi", "dsh", "omp"]) {
+    for (const app of ["mcode", "kimi", "dsh", "omp", "stepcode"]) {
       const provider = buildProviderFromRequest({
         ...parseDeepLinkUrl(providerLink(app)),
         name: "Relay 中转",

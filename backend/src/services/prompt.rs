@@ -5,7 +5,7 @@ use crate::app_config::AppType;
 use crate::config::write_text_file;
 use crate::error::AppError;
 use crate::prompt::Prompt;
-use crate::prompt_files::{prompt_file_path, validate_prompt_content};
+use crate::prompt_files::{prompt_file_path, validate_prompt_content, warn_if_prompt_shadowed};
 use crate::services::pi_prompt_files::PiAgentsFileGuard;
 use crate::store::AppState;
 
@@ -61,8 +61,8 @@ impl PromptService {
         if app == AppType::Pi {
             return upsert_pi_prompt(state, id, prompt);
         }
-        if app == AppType::Mcode {
-            return upsert_mcode_prompt(state, id, prompt, &prompt_file_path(&app)?);
+        if matches!(app, AppType::Mcode | AppType::StepCode) {
+            return upsert_atomic_prompt(state, &app, id, prompt, &prompt_file_path(&app)?);
         }
         validate_prompt_content(&app, &prompt.content)?;
         let prompts = state.db.get_prompts(&app)?;
@@ -92,11 +92,7 @@ impl PromptService {
         if app == AppType::Pi {
             return delete_pi_prompt(state, id);
         }
-        let _guard = if app == AppType::Mcode {
-            Some(crate::sync_utils::lock_file_operation(&MCODE_PROMPT_LOCK))
-        } else {
-            None
-        };
+        let _guard = prompt_write_lock(&app).map(crate::sync_utils::lock_file_operation);
         let prompts = state.db.get_prompts(&app)?;
 
         if let Some(prompt) = prompts.get(id) {
@@ -113,8 +109,8 @@ impl PromptService {
         if app == AppType::Pi {
             return enable_pi_prompt(state, id);
         }
-        if app == AppType::Mcode {
-            return enable_mcode_prompt(state, id, &prompt_file_path(&app)?);
+        if matches!(app, AppType::Mcode | AppType::StepCode) {
+            return enable_atomic_prompt(state, &app, id, &prompt_file_path(&app)?);
         }
         // 回填当前 live 文件内容到已启用的提示词，或创建备份
         let target_path = prompt_file_path(&app)?;
@@ -277,16 +273,43 @@ impl PromptService {
 }
 
 static MCODE_PROMPT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static STEPCODE_PROMPT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-fn upsert_mcode_prompt(
+/// 提示词文件和数据库要一起提交的应用，各用一把锁。
+fn prompt_write_lock(app: &AppType) -> Option<&'static std::sync::Mutex<()>> {
+    match app {
+        AppType::Mcode => Some(&MCODE_PROMPT_LOCK),
+        AppType::StepCode => Some(&STEPCODE_PROMPT_LOCK),
+        _ => None,
+    }
+}
+
+/// 先写文件再提交数据库，提交失败时把文件还原。
+fn write_and_commit_prompt(
+    app: &AppType,
+    target_path: &Path,
+    content: &str,
+    commit: impl FnOnce() -> Result<(), AppError>,
+) -> Result<(), AppError> {
+    validate_prompt_content(app, content)?;
+    warn_if_prompt_shadowed(app, target_path);
+    crate::mcode_config::write_and_commit(
+        target_path,
+        || write_text_file(target_path, content),
+        commit,
+    )
+}
+
+fn upsert_atomic_prompt(
     state: &AppState,
+    app: &AppType,
     id: &str,
     prompt: Prompt,
     target_path: &Path,
 ) -> Result<(), AppError> {
-    let _guard = crate::sync_utils::lock_file_operation(&MCODE_PROMPT_LOCK);
-    validate_prompt_content(&AppType::Mcode, &prompt.content)?;
-    let prompts = state.db.get_prompts(&AppType::Mcode)?;
+    let _guard = prompt_write_lock(app).map(crate::sync_utils::lock_file_operation);
+    validate_prompt_content(app, &prompt.content)?;
+    let prompts = state.db.get_prompts(app)?;
     let clear_live = !prompt.enabled
         && prompts.get(id).is_some_and(|previous| previous.enabled)
         && !prompts
@@ -294,22 +317,28 @@ fn upsert_mcode_prompt(
             .any(|(key, prompt)| key != id && prompt.enabled)
         && target_path.exists();
     if !prompt.enabled && !clear_live {
-        return state.db.save_prompt(&AppType::Mcode, &prompt);
+        return state.db.save_prompt(app, &prompt);
     }
-    crate::mcode_config::write_and_commit(
+    write_and_commit_prompt(
+        app,
         target_path,
-        || write_text_file(target_path, if clear_live { "" } else { &prompt.content }),
-        || state.db.save_prompt(&AppType::Mcode, &prompt),
+        if clear_live { "" } else { &prompt.content },
+        || state.db.save_prompt(app, &prompt),
     )
 }
 
-fn enable_mcode_prompt(state: &AppState, id: &str, target_path: &Path) -> Result<(), AppError> {
-    let _guard = crate::sync_utils::lock_file_operation(&MCODE_PROMPT_LOCK);
-    let mut prompts = state.db.get_prompts(&AppType::Mcode)?;
+fn enable_atomic_prompt(
+    state: &AppState,
+    app: &AppType,
+    id: &str,
+    target_path: &Path,
+) -> Result<(), AppError> {
+    let _guard = prompt_write_lock(app).map(crate::sync_utils::lock_file_operation);
+    let mut prompts = state.db.get_prompts(app)?;
     let target = prompts
         .get(id)
         .ok_or_else(|| AppError::InvalidInput(format!("提示词 {id} 不存在")))?;
-    validate_prompt_content(&AppType::Mcode, &target.content)?;
+    validate_prompt_content(app, &target.content)?;
 
     let live_content = match std::fs::read_to_string(target_path) {
         Ok(content) => content,
@@ -346,13 +375,9 @@ fn enable_mcode_prompt(state: &AppState, id: &str, target_path: &Path) -> Result
     for (key, prompt) in &mut prompts {
         prompt.enabled = key == id;
     }
-    let content = &prompts[id].content;
-    validate_prompt_content(&AppType::Mcode, content)?;
-    crate::mcode_config::write_and_commit(
-        target_path,
-        || write_text_file(target_path, content),
-        || state.db.save_mcode_prompts(&prompts),
-    )
+    write_and_commit_prompt(app, target_path, &prompts[id].content, || {
+        state.db.save_prompts_in_transaction(app, &prompts)
+    })
 }
 
 fn pi_active_prompt_id(
@@ -793,6 +818,61 @@ mod tests {
         assert_eq!(
             state.db.get_prompts(&AppType::Pi).unwrap()[&previous.id].content,
             previous.content
+        );
+    }
+
+    /// Step Code：数据库写不进时提示词文件保持原样；可写后能正常切换并回填原内容。
+    #[test]
+    #[serial]
+    fn stepcode_prompt_atomic_write_and_commit_rolls_back_on_db_failure() {
+        let _home = crate::test_support::TestHome::new();
+        let _agent = crate::stepcode_config::test_support::TestAgentDir::new();
+        let path = prompt_file_path(&AppType::StepCode).unwrap();
+        assert_eq!(
+            path,
+            crate::stepcode_config::get_stepcode_agent_dir()
+                .unwrap()
+                .join("AGENTS.md")
+        );
+        std::fs::write(path.with_file_name("AGENTS.override.md"), "override").unwrap();
+
+        let prompt = |id: &str, content: &str, enabled: bool| -> Prompt {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "name": id, "content": content, "enabled": enabled
+            }))
+            .unwrap()
+        };
+        let state = memory_state();
+        let query_only = |on: bool| {
+            let sql = format!("PRAGMA query_only = {}", if on { "ON" } else { "OFF" });
+            state.db.conn.lock().unwrap().execute_batch(&sql).unwrap();
+        };
+        for item in [
+            prompt("active", "original", true),
+            prompt("target", "switched", false),
+        ] {
+            state.db.save_prompt(&AppType::StepCode, &item).unwrap();
+        }
+        std::fs::write(&path, "native original").unwrap();
+
+        query_only(true);
+        let edited = prompt("active", "edited", true);
+        assert!(PromptService::upsert_prompt(&state, AppType::StepCode, "active", edited).is_err());
+        assert!(PromptService::enable_prompt(&state, AppType::StepCode, "target").is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "native original");
+        assert!(!state.db.get_prompts(&AppType::StepCode).unwrap()["target"].enabled);
+
+        query_only(false);
+        PromptService::enable_prompt(&state, AppType::StepCode, "target").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "switched");
+        let saved = state.db.get_prompts(&AppType::StepCode).unwrap();
+        assert!(!saved["active"].enabled);
+        assert_eq!(saved["active"].content, "native original");
+        assert!(saved["target"].enabled);
+        // 用户自己的覆盖文件只提醒，不改动
+        assert_eq!(
+            std::fs::read_to_string(path.with_file_name("AGENTS.override.md")).unwrap(),
+            "override"
         );
     }
 

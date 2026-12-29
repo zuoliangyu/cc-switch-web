@@ -65,6 +65,11 @@ vi.mock("@/components/providers/QoderAuthSection", () => ({
     <div data-testid="qoder" data-help-side={helpSide} />
   ),
 }));
+vi.mock("@/components/providers/forms/StepcodeAccountSection", () => ({
+  StepcodeAccountSection: ({ helpSide }: { helpSide?: string }) => (
+    <div data-testid="stepcode" data-help-side={helpSide} />
+  ),
+}));
 vi.mock("@/components/settings/auth/AutoQuotaToggle", () => ({
   AutoQuotaToggle: () => null,
 }));
@@ -182,7 +187,7 @@ describe("AuthCenterPanel scroll target", () => {
 });
 
 const CARD_TEST_ID =
-  /^(claude|copilot|codex|xai|kimi|dsh|agy|workbuddy|codebuddy|qoder)$/;
+  /^(claude|copilot|codex|xai|kimi|dsh|agy|workbuddy|codebuddy|qoder|stepcode)$/;
 
 const renderedCards = () => screen.queryAllByTestId(CARD_TEST_ID);
 
@@ -219,6 +224,7 @@ describe("AuthCenterPanel card order and visibility", () => {
       "workbuddy",
       "codebuddy",
       "qoder",
+      "stepcode",
     ]);
   });
 
@@ -240,6 +246,7 @@ describe("AuthCenterPanel card order and visibility", () => {
       "workbuddy",
       "codebuddy",
       "qoder",
+      "stepcode",
       "claude",
     ]);
   });
@@ -264,6 +271,7 @@ describe("AuthCenterPanel card order and visibility", () => {
       "workbuddy",
       "codebuddy",
       "qoder",
+      "stepcode",
     ]);
   });
 
@@ -324,7 +332,8 @@ describe("AuthCenterPanel card order and visibility", () => {
       ["agy", "bottom"],
       ["workbuddy", "bottom"],
       ["codebuddy", "bottom"],
-      ["qoder", "top"],
+      ["qoder", "bottom"],
+      ["stepcode", "top"],
     ]);
 
     // 拖拽排序后：Antigravity 排在最前改为向下弹，Claude 排在最后改为向上弹

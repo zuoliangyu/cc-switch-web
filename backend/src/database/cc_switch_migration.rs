@@ -457,6 +457,52 @@ mod tests {
         assert!(Database::has_column(&conn, "mcp_servers", "enabled_pi").unwrap());
     }
 
+    /// 桌面端 v30、v31 版本号不低于 Web，却还没有 enabled_stepcode（上游 v32 才加）；
+    /// v32 已经打开的开关要原样带过来。
+    #[test]
+    #[serial]
+    fn automatic_migration_handles_stepcode_flags_in_desktop_v30_to_v32_snapshots() {
+        for (version, has_flag) in [(30, false), (31, false), (32, true)] {
+            let home = tempdir().unwrap();
+            let _home = TestHome::set(home.path());
+            let source_db = create_source_database(home.path(), version, "桌面端供应商");
+            let source = Connection::open(&source_db).unwrap();
+            source
+                .execute_batch(
+                    "INSERT INTO mcp_servers (id, name, server_config, enabled_pi, enabled_stepcode)
+                     VALUES ('m', 'm', '{\"command\":\"echo\"}', 1, 1);
+                     INSERT INTO skills (id, name, directory, enabled_kimi, enabled_stepcode)
+                     VALUES ('s', 's', 's', 1, 1);",
+                )
+                .unwrap();
+            if !has_flag {
+                source
+                    .execute_batch(
+                        "ALTER TABLE mcp_servers DROP COLUMN enabled_stepcode;
+                         ALTER TABLE skills DROP COLUMN enabled_stepcode;",
+                    )
+                    .unwrap();
+            }
+            drop(source);
+
+            assert!(migrate_default_data_dir_if_needed().unwrap());
+
+            let conn =
+                Connection::open(home.path().join(".cc-switch-web").join(DATABASE_FILE)).unwrap();
+            assert_eq!(Database::get_user_version(&conn).unwrap(), SCHEMA_VERSION);
+            for (table, other) in [("mcp_servers", "enabled_pi"), ("skills", "enabled_kimi")] {
+                let flags: (bool, bool) = conn
+                    .query_row(
+                        &format!("SELECT {other}, enabled_stepcode FROM {table}"),
+                        [],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .unwrap();
+                assert_eq!(flags, (true, has_flag), "桌面版 v{version} 的 {table}");
+            }
+        }
+    }
+
     /// 桌面端快照版本号被改写为 Web 当前版本、不再走 v21 -> v22，用量维度列仍要补上
     #[test]
     #[serial]

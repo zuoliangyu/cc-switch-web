@@ -52,6 +52,35 @@ describe("AppsPage concurrent CLI upgrades", () => {
     );
   });
 
+  it("offers a first Step Code install without an anchored update command", async () => {
+    const host = onHost("macos");
+    try {
+      missing.add("step");
+      mocks.getToolInstallationReports.mockImplementation(
+        async (tools: string[]) =>
+          tools.map((tool) =>
+            report(
+              tool,
+              tool === "step"
+                ? { unmanaged: true, command: "", anchored: false }
+                : {},
+            ),
+          ),
+      );
+      await renderApps();
+      fireEvent.click(
+        card("Step Code").getByRole("button", { name: "settings.toolInstall" }),
+      );
+      expect(
+        await screen.findByRole("button", {
+          name: "settings.toolInstall curl",
+        }),
+      ).toBeEnabled();
+    } finally {
+      host.mockRestore();
+    }
+  });
+
   it("groups apps into installed and not installed sections", async () => {
     missing.add("codex");
     await renderApps();
@@ -307,6 +336,7 @@ describe("AppsPage concurrent CLI upgrades", () => {
         "opencode",
         "pi",
         "qoder",
+        "stepcode",
         "workbuddy",
         "zcode",
       ],

@@ -1,6 +1,6 @@
 # Web 跟进 cc-switch v4.0.51–v4.0.64 差异清单
 
-> 状态：进行中（2026-12-27 建立台账；443 项：已迁移 319、待迁移 31、已有 6、不适用 87。建账时：待迁移 350、已有 6、不适用 87）。
+> 状态：进行中（2026-12-27 建立台账；443 项：已迁移 322、待迁移 28、已有 6、不适用 87。建账时：待迁移 350、已有 6、不适用 87）。
 > 上游：`upstream` = `git@github.com:farion1231/cc-switch.git`，只读（push URL 为 `DISABLED_READ_ONLY`）。
 > 起点：`b0950d3d`（上一轮冻结目标）；目标：`a26b7be87`（v4.0.64 发行说明，2026-12-27）。
 > 范围：443 个提交（无合并提交），1134 个文件变化（+156993/−29586）。Web 起点为 `e7634ccc2`（3.7.0）。
@@ -76,7 +76,7 @@
 | C3b | Codex / Claude 配置写入（后半）、深链 | 17 | `f22d739bc` `348e90d86` `1ec76c073` `e2bb4567a` `d2317442b` `ec229fe02` `574d5497e` `6c791142c` `2540a2e91` `35d57ce75` `bb5fa9b59` `ac35fdabc` `fa97fce7d` `8e730f4de` `f463a59e5` `c85273670` `cef52bfce` | 6 | 已合入：17 项全部已迁移 |
 | C4 | 预设与 OpenKodo 用量 | 29 | `dd5fbbd9d` `5a402b226` `ea47bb832` `caf0508ca` `8a1297404` `ab1e2af67` `ff796d8a2` `20edb1bc8` `89102015a` `193ac16b4` `4af4b48d9` `a40a62c92` `b69c327f7` `9f8bed5d2` `2e40ec83d` `57faa2102` `b04fbe30b` `c3598f121` `c80de12e9` `a7ef6eedb` `4100eb334` `255625801` `5e9758126` `db9f65cce` `3f612792e` `1127f2e4a` `edb2bfd33` `a7dd9b940` `26adc9b8c` | 7 | 已合入：29 项全部已迁移 |
 | D2 | agy 后续修正 | 10 | `4badb5c2e` `25fba4ff8` `55d00f76c` `82d89314f` `5a0af9f22` `e8b20d36e` `fc26151cb` `b4d66c4f1` `7b9dc3c5f` `6182d5519` | 7 | 已合入：10 项全部已迁移 |
-| J | Step Code 新应用（按终态整体移植） | 3 | `26cc203eb` `819948434` `81da150fe`（另含 `ae7cc91ee` 的 Step Code 部分） | 8 | 待执行 |
+| J | Step Code 新应用（按终态整体移植） | 3 | `26cc203eb` `819948434` `81da150fe`（另含 `ae7cc91ee` 的 Step Code 部分） | 8 | 已合入：3 项全部已迁移 |
 | G4 | 一键重启桌面版（只限本机访问） | 1 | `d510f7652` | 8 | 待执行 |
 | I | 应用 / 功能开关与引导（按 `3ee13f8ff` 终态一次迁） | 17 | `61868129c` `e09654c6c` `200e2d12e` `1e0b2aea6` `f512ded92` `ed9ba3326` `dbea42aa4` `704b6ef43` `6002ea0e3` `6e89f6310` `9e3c0cdf3` `13e4ac42e` `ed90c6391` `44e31ce24` `fc1db2db1` `0b3053eeb` `3ee13f8ff` | 9 | 待执行 |
 | Z | 清理与测试 | 10 | `2cc9b262f` `1acd9133d` `c50eb5b97` `7e0c4ed70` `ad85d850c` `1c2b2c4e0` `1e523155c` `c940f09cb` `42f9e7cc3` `ccb3eba1c` | 10 | 待执行 |
@@ -503,7 +503,7 @@
 | `2c8741340` | v4.0.63 | chore(release): v4.0.63 | — | 上游版本号与 CHANGELOG | 不适用 |
 | `8bd49eb59` | v4.0.64 | docs(release): add v4.0.63 release notes | — | 上游发行说明、手册与 `src/whats-new/4.0.63.json` | 不适用 |
 | `6738a51ed` | v4.0.64 | fix(database): 分批回收 SQLite 空闲页，避免启动时长时间阻塞供应商列表 (#11040) | E | 空闲页按每批 512 页回收，批次之间放开数据库连接，让列表读写能插进来。Web `database/mod.rs` 的 `incremental_vacuum_on_conn` 仍一次收完，`backup.rs` 的定期维护调用它，期间会占住连接。改这两个文件与 `tests.rs`；`7946f7e8d` 也改 `backup.rs`。规模小 | 已迁移 |
-| `26cc203eb` | v4.0.64 | feat(stepcode): add Step Code CLI support (#10279) | J | 第 20 个应用，166 个文件约 1 万行：供应商、MCP、Skills、提示词、会话、用量、深链、托盘、安装升级、Step Plan 账号与额度。Web 完全没有，需整体移植并加 HTTP 路由、运行时客户端、原生托盘；深链走 `src/lib/deeplink/`。MCP / Skills 加 `enabled_stepcode` 列（上游 31→32，Web 从 29 起按合入顺序编号）。依赖 `e34b91cfc`、`4da6f08a5`、`f9cd0c736`，终态含 `819948434`。README 不适用。规模大 | 待迁移 |
+| `26cc203eb` | v4.0.64 | feat(stepcode): add Step Code CLI support (#10279) | J | 第 20 个应用，166 个文件约 1 万行：供应商、MCP、Skills、提示词、会话、用量、深链、托盘、安装升级、Step Plan 账号与额度。Web 完全没有，需整体移植并加 HTTP 路由、运行时客户端、原生托盘；深链走 `src/lib/deeplink/`。MCP / Skills 加 `enabled_stepcode` 列（上游 31→32，Web 从 29 起按合入顺序编号）。依赖 `e34b91cfc`、`4da6f08a5`、`f9cd0c736`，终态含 `819948434`。README 不适用。规模大 | 已迁移 |
 | `ac35fdabc` | v4.0.64 | feat(codex): add a 500K context window preset (#11054) | C | Codex 表单在 1M 旁加 500K 勾选（窗口 500000、自动压缩 450000），两者互斥；取消勾选时一并撤掉未提交的压缩上限。Web `CodexConfigSections.tsx` 只有 1M；同文件另有 `019dfc0e9` 在前。加三语文案与用例。规模小 | 已迁移 |
 | `61868129c` | v4.0.64 | feat(apps): let users disable apps they don't use | I | 应用页开关由「侧栏隐藏」变成「停用」：`managedApps` 白名单，停用后后端不读写该应用文件、不导入用量。Web 需新增 `scope.rs` 与 `set_app_managed` 接口，改 MCP / Skills / 提示词 / 会话 / 用量 / 供应商、`web_server.rs` 启动导入、`tray/collect.rs`、`App.tsx`、`AppsPage.tsx`、`WebSidebar.tsx`。整组的基础，终态到 `3ee13f8ff`。规模大 | 待迁移 |
 | `e09654c6c` | v4.0.64 | feat(features): let users turn off features they don't use | I | 设置 → 通用加「功能」开关（`disabledFeatures`），关掉后入口消失、后端不为它读写文件。Web 新增 `config/features.ts`、`FeatureToggles.tsx`，扩 `scope.rs` 与 `commands/settings.rs`，改 MCP / Skills / 提示词 / 会话 / 用量 / 项目切换；侧栏是 `WebSidebar.tsx`，深链门控放前端与接口两侧。托盘面板不适用。依赖 `61868129c`。规模大 | 待迁移 |
@@ -547,8 +547,8 @@
 | `f34d55b77` | v4.0.64 | fix(skills): keep an app's own skill of the same name | E | 同步或卸载时只删 CC Switch 自己放的链接或内容一致的副本。Web `skill/sync.rs:442` 仍会直接删掉未勾选应用里的同名目录，`uninstall` 也对所有应用执行删除；九个 Pi 类应用已有归属检查，Codex / Claude 等没有。会删用户自己的 Skill，建议最先迁，不依赖停用功能。规模小 | 已迁移 |
 | `0b3053eeb` | v4.0.64 | fix(profiles): leave turned-off features out of project snapshots | I | 切换项目保存快照时，跳过已关闭的功能，保留该项目原有的 MCP / Skills / 提示词选择。Web 改 `services/profile.rs`，依赖 `e09654c6c`，并入本组。规模小 | 待迁移 |
 | `3ee13f8ff` | v4.0.64 | fix(onboarding): keep apps in use checked when they are not detected | I | 教程默认勾选也包含在路由中、有当前供应商或添加过供应商的应用（`get_apps_in_use`）。对 Web 尤其重要：Docker 里探测不到客户端，缺了它老用户一路点下去会停用在用的应用。改 `commands/settings.rs`、`InitialSetupChoices.tsx`、`lib/api/settings.ts`，必须与 `6002ea0e3` 同批。规模小 | 待迁移 |
-| `819948434` | v4.0.64 | feat(apps): add Step Code download links and restore its install button (#11051) | J | 没装 Step Code 时恢复安装按钮（命令名 `step` 可能属于 Smallstep，后端报为不受管），并加桌面版下载与源码安装链接。Web 改 `AppsPage.tsx`；`InstallCommandsDialog.tsx`、`installCommands.ts` 来自 `4da6f08a5`。随 `26cc203eb` 迁终态。规模小 | 待迁移 |
-| `81da150fe` | v4.0.64 | test(apps): pin the platform in the Step Code install test | J | 纯用例，固定 Step Code 安装用例的平台，随 `819948434` 带入 `tests/components/AppsPage.test.tsx`。规模小 | 待迁移 |
+| `819948434` | v4.0.64 | feat(apps): add Step Code download links and restore its install button (#11051) | J | 没装 Step Code 时恢复安装按钮（命令名 `step` 可能属于 Smallstep，后端报为不受管），并加桌面版下载与源码安装链接。Web 改 `AppsPage.tsx`；`InstallCommandsDialog.tsx`、`installCommands.ts` 来自 `4da6f08a5`。随 `26cc203eb` 迁终态。规模小 | 已迁移 |
+| `81da150fe` | v4.0.64 | test(apps): pin the platform in the Step Code install test | J | 纯用例，固定 Step Code 安装用例的平台，随 `819948434` 带入 `tests/components/AppsPage.test.tsx`。规模小 | 已迁移 |
 | `4190e2475` | v4.0.64 | chore(release): v4.0.64 | — | 上游版本号与 CHANGELOG | 不适用 |
 | `a26b7be87` | 未发布 | docs(release): add v4.0.64 release notes | — | 上游发行说明与手册，在 v4.0.64 版本提交之后 | 不适用 |
 
@@ -922,3 +922,23 @@
   - 打开终端的弹窗说明每张卡单独保存权限规则。
 - 验证（Windows）：前端 391 个文件 4910 项通过；Rust 5696 项通过、0 失败、13 忽略；类型检查、rustfmt、prettier 通过。撤掉切号前先停查询、统一会话版本检查、保存前先补完、首个文件发布前出错撤销 4 处后，共 9 条用例如期失败。
 - 未做：只在 macOS / Linux 编译的用例没有跑；没有用真实的 `agy`、钥匙串和 Google 登录试过；没有在浏览器里看界面。
+
+### 2026-12-29 第八波 J（Step Code 新应用，3 项）
+
+- 3 项都已迁移，按上游终态整体移植，另含 `ae7cc91ee` 里 Step Code 会话用量的部分。没有带入 `managedApps`、功能开关和一键重启桌面版。
+- 数据库升到 v30：`mcp_servers`、`skills` 各加 `enabled_stepcode`，默认 0。上游 v30、v31 的库没有这一列，迁入时靠「按列兜底补齐」加上；上游 v32 已打开的开关保留。
+- 新接口都在访问密钥和来源检查的保护范围内：`/api/stepcode/state`、`/api/stepcode/default-model`、`/api/providers/stepcode/editor/save`、`/api/auth/stepcode/{live,quota,import-current,switch-provider}`。账号表 `stepcode_accounts.json` 只存本机，不进云同步、导出和备份。
+- 与上游不同：
+  - 登录轮询间隔用服务端给的值，上游固定 1.5 秒。每次轮询都会请求 StepFun。
+  - 编辑供应商时以打开编辑器那一刻的配置为比对基准，期间文件被别处改过就拒绝覆盖。
+  - 文案里的「本机」写明是运行 CC Switch 的服务端机器。
+  - 没迁 `piDefaultProviderWarning`（Web 没有这个提示）、用例 `step_skips_node_requirement_gate` 和 `step_wsl_override_resolves_distro_and_reports_unmanaged_update`。
+- 合并时与 C4 的 OpenKodo 在 4 个文件里各加了相邻的行，两边都保留；前端识别 Step Plan 地址改为要求 `/step_plan` 是完整的一段，与后端一致，两侧共用的样本加了 `/step_planner`。
+- 发布说明要写：
+  - 新增应用 Step Code：供应商、MCP、Skills、提示词、会话、用量、Step Plan 官方账号与额度、导入链接，以及安装、升级、卸载。
+  - `step` 也是 Smallstep CLI 的命令名：认不出是 Step Code 的不升级、不卸载，没装时仍给安装按钮。
+  - 切换 Step Plan 账号会同时改 Step Code 的登录、默认供应商和默认模型，任一步失败都恢复原样；当前登录还没收录时拒绝切换。
+  - 其他应用填了 StepFun Step Plan 地址的卡，也能查套餐额度。
+- 审查时发现的旧缺口（不是本批引入）：「复制提示词到其他应用」的目标是写死的 9 个应用，后来新增的应用都不在里面；上游按可见应用列出。并入 Z 处理。
+- 验证（Windows）：前端 393 个文件 4944 项通过；Rust 5758 项通过、0 失败、13 忽略；类型检查、rustfmt、prettier 通过。同时撤掉兜底补列、外部修改时拒绝覆盖、Smallstep 判断、切换账号回滚、保留别家凭据、不覆盖用户同名 Skill 6 处后，共 9 条用例如期失败。
+- 未做：没有用真实的 Step Code、StepFun 账号试过登录、切号、额度和安装升级；只在 macOS / Linux 编译的用例没有跑；没有在浏览器里看界面。

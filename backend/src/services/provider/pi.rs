@@ -69,24 +69,24 @@ pub(super) fn add(
     Ok(true)
 }
 
-// Pi、Omp 的用量脚本只更新数据库，避免用旧快照覆盖外部修改过的原生配置。
+// Pi、Omp、Step Code 的用量脚本只更新数据库，避免用旧快照覆盖外部修改过的原生配置。
 pub(super) fn update_usage_script(
     state: &AppState,
     app_type: AppType,
     id: &str,
     script: UsageScript,
 ) -> Result<bool, AppError> {
-    // Pi 的增删改走本模块的锁，Omp 走切换锁（与 omp.rs 一致）
+    // Pi 的增删改走本模块的锁，Omp、Step Code 走切换锁（与 omp.rs、stepcode.rs 一致）
     let _pi_guard = match app_type {
         AppType::Pi => Some(lock()?),
-        AppType::Omp => None,
+        AppType::Omp | AppType::StepCode => None,
         _ => {
             return Err(AppError::InvalidInput(
-                "Usage metadata updates only support Pi and Omp".into(),
+                "Usage metadata updates only support Pi, Omp and Step Code".into(),
             ))
         }
     };
-    let _switch_guard = (app_type == AppType::Omp).then(|| {
+    let _switch_guard = (app_type != AppType::Pi).then(|| {
         futures::executor::block_on(state.proxy_service.lock_switch_for_app(app_type.as_str()))
     });
     super::validate_usage_script(&script)?;

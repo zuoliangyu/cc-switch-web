@@ -292,6 +292,17 @@ describe("UnifiedSkillsPanel", () => {
     );
   });
 
+  it("explains where Step Code also reads Skills from in its column", async () => {
+    m.visibleApps = ["claude", "stepcode"];
+    m.installed = [makeSkill({ apps: { claude: true, stepcode: true } })];
+    renderPanel();
+    expect(columns()).toHaveLength(2);
+    await userEvent.click(columns()[1]);
+    expect(
+      (await screen.findAllByText("skillsPage.stepcodeHelpTitle")).length,
+    ).toBeGreaterThan(0);
+  });
+
   it("hides the Pi column only when Pi is hidden on the Apps page", () => {
     m.visibleApps = ["claude", "codex"];
     m.installed = [makeSkill()];
@@ -1290,6 +1301,7 @@ describe("UnifiedSkillsPanel", () => {
           copilot: false,
           zcode: true,
           qoder: false,
+          stepcode: false,
         },
       },
     ]);

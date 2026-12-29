@@ -3596,6 +3596,220 @@ fn custom_npm_prefix_and_external_managers_classify_consistently() {
     ));
 }
 
+#[test]
+fn step_search_paths_prioritize_install_dir_and_default_bin() {
+    let home = Path::new("/Users/tester");
+    let custom = PathBuf::from("/opt/custom-step/bin");
+    let default = home.join(".stepcode").join("bin");
+    assert_eq!(
+        step_extra_search_paths(home, Some(custom.clone().into())),
+        vec![custom, default.clone()]
+    );
+    assert_eq!(
+        step_extra_search_paths(home, Some("".into())),
+        vec![default]
+    );
+}
+
+/// 只认 `--help` 核实过的 Step Code：版本号像、名字像都不够，列表、升级、卸载、恢复会话
+/// 都不能碰别家的 `step`。
+#[cfg(unix)]
+#[test]
+#[serial_test::serial]
+fn step_discovery_rejects_smallstep_cli() {
+    use std::os::unix::fs::PermissionsExt;
+    let _home = crate::test_support::TestHome::new();
+    struct SavedEnv(Option<std::ffi::OsString>);
+    impl Drop for SavedEnv {
+        fn drop(&mut self) {
+            match &self.0 {
+                Some(v) => std::env::set_var("STEP_INSTALL_DIR", v),
+                None => std::env::remove_var("STEP_INSTALL_DIR"),
+            }
+        }
+    }
+    let _saved = SavedEnv(std::env::var_os("STEP_INSTALL_DIR"));
+    std::env::remove_var("STEP_INSTALL_DIR");
+
+    let mk = |path: &Path, out: &str, help: &str| {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            path,
+            format!(
+                "#!/bin/sh\nif [ \"$1\" = --help ]; then echo '{help}'; else echo '{out}'; fi\n"
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    // 1. Homebrew 的 step 配方是 Smallstep，连探测都不做
+    let cellar = dir.path().join("Cellar/step/0.27.4/bin/step");
+    mk(&cellar, "Smallstep CLI/0.27.4 (darwin/arm64)", "other tool");
+    let brew = dir.path().join("homebrew/bin");
+    std::fs::create_dir_all(&brew).unwrap();
+    std::os::unix::fs::symlink(&cellar, brew.join("step")).unwrap();
+    assert!(tool_executable_candidates("step", &brew).is_empty());
+
+    // 2. 别处的 Smallstep 不算，PATH 后面真正的 Step Code 照样找到
+    let f_bin = dir.path().join("usr-local/bin");
+    let s_bin = dir.path().join(".stepcode/bin");
+    let (f_step, r_step) = (f_bin.join("step"), s_bin.join("step"));
+    mk(&f_step, "Smallstep CLI/0.27.4 (linux/amd64)", "other tool");
+    mk(&r_step, "0.4.2", "step config --session");
+
+    let f_only = [f_bin.clone()];
+    let mixed = [f_bin.clone(), s_bin];
+    let p_foreign = scan_cli_version_in("step", &ToolSearchPaths::shared(&f_only));
+    assert!(matches!(p_foreign, ShellProbe::NotFound(_)));
+    let p_mixed = scan_cli_version_in("step", &ToolSearchPaths::shared(&mixed));
+    assert!(matches!(p_mixed, ShellProbe::Found(v) if v == "0.4.2"));
+
+    // 3. 只有 Smallstep 时：概览、枚举、定位、升级都没有目标
+    let f_real = std::fs::canonicalize(&f_step).unwrap();
+    let f_def = || {
+        Some(ResolvedPathDefault {
+            launcher: f_step.clone(),
+            real: f_real.clone(),
+        })
+    };
+    let locate = |p: &[PathBuf]| {
+        locate_tool_installations_in("step", ToolSearchPaths::shared(p), Ok(f_def()), None)
+    };
+    let list = |p: &[PathBuf]| {
+        let (located, default, error) = locate(p);
+        tool_install_locations("step", located, default, error).0
+    };
+    let enums = |p: &[PathBuf]| probe_tool_installations("step", locate(p).0);
+    assert!(list(&f_only).is_empty());
+    let f_inst = enums(&f_only);
+    assert!(f_inst.is_empty() && resolve_verified_step_binary_in(&f_only).is_none());
+    assert!(locate_enabled_tool_in("step", None, &[], f_def(), &f_only, |_| true).is_err());
+    assert_eq!(
+        resolve_update_command("step", &f_inst),
+        UpdateCommand::Unmanaged
+    );
+
+    // 只输出一个版本号，也证明不了它是 Step Code
+    mk(&f_step, "1.2.3", "other tool");
+    assert!(matches!(
+        scan_cli_version_in("step", &ToolSearchPaths::shared(&f_only)),
+        ShellProbe::NotFound(_)
+    ));
+    assert!(list(&f_only).is_empty() && enums(&f_only).is_empty());
+    assert!(resolve_verified_step_binary_in(&f_only).is_none());
+    mk(&f_step, "Smallstep CLI/0.27.4 (linux/amd64)", "other tool");
+
+    // 4. 两个都有时，处处都指向真正的 Step Code
+    let r_str = r_step.display().to_string();
+    let ov = list(&mixed);
+    assert!(ov.len() == 1 && ov[0].path == r_str);
+    let inst = enums(&mixed);
+    assert!(inst.len() == 1 && inst[0].path == r_str && inst[0].runnable);
+    assert_eq!(inst[0].version.as_deref(), Some("0.4.2"));
+    assert_eq!(
+        resolve_verified_step_binary_in(&mixed),
+        Some(r_step.clone())
+    );
+    assert_eq!(
+        locate_enabled_tool_in("step", None, &[], f_def(), &mixed, |_| true).unwrap(),
+        r_step
+    );
+    let exp_def = format!("{} update", quote_path_if_spaced(&r_str));
+    assert_eq!(
+        resolve_update_command("step", &inst),
+        UpdateCommand::Anchored(exp_def)
+    );
+
+    // 5. 装在自定义目录时，升级命令带上 STEP_INSTALL_DIR
+    let c_bin = dir.path().join("custom-step/bin");
+    let c_step = c_bin.join("step");
+    mk(&c_step, "0.4.3", "step config --session");
+    let c_paths = [f_bin, c_bin.clone()];
+    let c_inst = enums(&c_paths);
+    assert!(c_inst.len() == 1 && c_inst[0].path == c_step.display().to_string());
+    assert_eq!(
+        resolve_verified_step_binary_in(&c_paths),
+        Some(c_step.clone())
+    );
+    let c_real = std::fs::canonicalize(&c_bin).unwrap();
+    let exp_custom = format!(
+        "STEP_INSTALL_DIR={} {} update",
+        shell_single_quote(&c_real.display().to_string()),
+        quote_path_if_spaced(&c_step.display().to_string()),
+    );
+    let plan = plan_selected_tool_update("step", &c_inst[0]).unwrap();
+    assert_eq!(plan.command, exp_custom);
+    assert_eq!(
+        resolve_update_command("step", &c_inst),
+        UpdateCommand::Anchored(exp_custom)
+    );
+}
+
+/// 同一件事的 Windows 版（本机跑得到）：用 .cmd 冒充两种 step。
+#[cfg(target_os = "windows")]
+#[test]
+#[serial_test::serial]
+fn step_discovery_rejects_smallstep_cli_on_windows() {
+    let _home = crate::test_support::TestHome::new();
+    let _env = crate::test_support::EnvVars::new().remove("STEP_INSTALL_DIR");
+    let mk = |path: &Path, out: &str, help: &str| {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            path,
+            format!("@echo off\r\nif \"%~1\"==\"--help\" (echo {help}) else (echo {out})\r\n"),
+        )
+        .unwrap();
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let foreign = dir.path().join("foreign");
+    let real = dir.path().join("real");
+    mk(
+        &foreign.join("step.cmd"),
+        "Smallstep CLI/0.27.4",
+        "other tool",
+    );
+    mk(&real.join("step.cmd"), "0.4.2", "step config --session");
+
+    let f_only = [foreign.clone()];
+    let mixed = [foreign.clone(), real.clone()];
+    let enums = |p: &[PathBuf]| {
+        let (located, _, _) =
+            locate_tool_installations_in("step", ToolSearchPaths::shared(p), Ok(None), None);
+        probe_tool_installations("step", located)
+    };
+    for output in ["Smallstep CLI/0.27.4", "1.2.3"] {
+        mk(&foreign.join("step.cmd"), output, "other tool");
+        assert!(matches!(
+            scan_cli_version_in("step", &ToolSearchPaths::shared(&f_only)),
+            ShellProbe::NotFound(_)
+        ));
+        let installs = enums(&f_only);
+        assert!(installs.is_empty(), "{output}");
+        assert!(resolve_verified_step_binary_in(&f_only).is_none());
+        assert_eq!(
+            resolve_update_command("step", &installs),
+            UpdateCommand::Unmanaged
+        );
+    }
+    let installs = enums(&mixed);
+    assert_eq!(installs.len(), 1);
+    assert_eq!(
+        installs[0].path,
+        real.join("step.cmd").display().to_string()
+    );
+    assert_eq!(installs[0].version.as_deref(), Some("0.4.2"));
+    assert_eq!(
+        resolve_verified_step_binary_in(&mixed),
+        Some(real.join("step.cmd"))
+    );
+    assert!(matches!(
+        resolve_update_command("step", &installs),
+        UpdateCommand::Anchored(_)
+    ));
+}
+
 #[cfg(target_os = "windows")]
 #[test]
 #[serial_test::serial]

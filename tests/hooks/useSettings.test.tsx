@@ -336,6 +336,7 @@ describe("useSettings hook", () => {
     ["zcodeConfigDir", 1],
     ["qoderConfigDir", 0],
     ["qoderCnConfigDir", 0],
+    ["stepcodeConfigDir", 0],
   ] as const)(
     "saves a changed %s and projects providers %i time(s)",
     async (field, syncCalls) => {
@@ -400,6 +401,34 @@ describe("useSettings hook", () => {
         ["providers", "qoder"],
         ["qoder"],
         ["config-status", "qoder"],
+        ["skills", "installed"],
+        ["sessions"],
+      ]),
+    );
+  });
+
+  it("invalidates Step Code caches when stepcodeConfigDir changes", async () => {
+    serverSettings = { ...serverSettings, stepcodeConfigDir: "/old/stepcode" };
+    useSettingsQueryMock.mockReturnValue({
+      data: serverSettings,
+      isLoading: false,
+    });
+    settingsFormMock = createSettingsFormMock({
+      settings: { ...serverSettings, stepcodeConfigDir: "/new/stepcode" },
+    });
+
+    const { result } = renderHook(() => useSettings());
+    await act(async () => {
+      await result.current.saveSettings(undefined, { silent: true });
+    });
+
+    const keys = invalidateQueriesMock.mock.calls.map(
+      ([filters]) => (filters as { queryKey: unknown[] }).queryKey,
+    );
+    expect(keys).toEqual(
+      expect.arrayContaining([
+        ["managed-auth-status", "stepcode_oauth"],
+        ["stepcodeAccountLive"],
         ["skills", "installed"],
         ["sessions"],
       ]),

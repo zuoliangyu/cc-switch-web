@@ -158,6 +158,12 @@ pub(crate) async fn collect_saved_accounts(state: &AppState, app: &AppType) -> S
             .into_iter()
             .map(|account| entry(account.id.clone(), account.label()))
             .collect(),
+        AppType::StepCode => crate::commands::stepcode_account_manager()
+            .list_accounts()
+            .await
+            .into_iter()
+            .map(|account| entry(account.id, account.login))
+            .collect(),
         _ => return SavedAccounts::default(),
     };
     saved_accounts(&crate::config::get_app_config_dir(), app, entries)

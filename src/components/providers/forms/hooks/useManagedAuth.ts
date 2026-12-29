@@ -31,6 +31,7 @@ type LoginRequest = {
   targetAccountId?: string;
   generation: number;
   loginMethod?: ManagedLoginMethod;
+  domain?: string;
 };
 
 export interface CompletedManagedLogin {
@@ -43,6 +44,8 @@ export interface ManagedAuthOptions {
   onLoginComplete?: (account: ManagedAuthAccount) => void;
   /** 状态缓存键再加一段（WorkBuddy：当前版本），换版本后不会先显示另一版的账号 */
   queryKeyScope?: string;
+  /** 登录到哪个站点（Step Code：国内 / 海外）；重新登录可以另外指定 */
+  loginDomain?: string;
 }
 
 export function useManagedAuth(
@@ -53,6 +56,7 @@ export function useManagedAuth(
   const queryClient = useQueryClient();
   const { t } = useTranslation();
   const queryKeyScope = options?.queryKeyScope;
+  const loginDomain = options?.loginDomain;
   const queryKey = queryKeyScope
     ? ["managed-auth-status", authProvider, queryKeyScope]
     : ["managed-auth-status", authProvider];
@@ -73,6 +77,7 @@ export function useManagedAuth(
   const flowGenerationRef = useRef(0);
   const activeDeviceCodeRef = useRef<string | null>(null);
   const retryTargetAccountIdRef = useRef<string | undefined>(undefined);
+  const retryDomainRef = useRef<string | undefined>(undefined);
   const flowTransitionRef = useRef<Promise<void>>(Promise.resolve());
 
   const {
@@ -99,7 +104,8 @@ export function useManagedAuth(
         ? false
         : authProvider === "xai_oauth" ||
             authProvider === "codebuddy_oauth" ||
-            authProvider === "agy_oauth"
+            authProvider === "agy_oauth" ||
+            authProvider === "stepcode_oauth"
           ? 15_000
           : authProvider === "workbuddy_account"
             ? 5_000
@@ -135,7 +141,8 @@ export function useManagedAuth(
         (authProvider !== "codex_oauth" &&
           authProvider !== "agy_oauth" &&
           authProvider !== "codebuddy_oauth" &&
-          authProvider !== "claude_official") ||
+          authProvider !== "claude_official" &&
+          authProvider !== "stepcode_oauth") ||
         !deviceCode
       )
         return true;
@@ -193,10 +200,16 @@ export function useManagedAuth(
   }, [cancelBackendFlow, stopPolling]);
 
   const startLoginMutation = useMutation({
-    mutationFn: ({ targetAccountId, loginMethod: method }: LoginRequest) =>
-      method
-        ? authApi.authStartLogin(authProvider, targetAccountId, method)
-        : authApi.authStartLogin(authProvider, targetAccountId),
+    mutationFn: ({
+      targetAccountId,
+      loginMethod: method,
+      domain,
+    }: LoginRequest) =>
+      domain
+        ? authApi.authStartLogin(authProvider, targetAccountId, method, domain)
+        : method
+          ? authApi.authStartLogin(authProvider, targetAccountId, method)
+          : authApi.authStartLogin(authProvider, targetAccountId),
     onSuccess: async (response, request) => {
       if (request.generation !== flowGenerationRef.current) {
         void cancelBackendFlow(response.device_code);
@@ -229,10 +242,14 @@ export function useManagedAuth(
 
       // Add a small buffer on top of GitHub's suggested interval to avoid
       // hitting slow_down responses too aggressively during device polling.
-      // 浏览器登录只是等服务端本机的回调落地，不必按设备码那样放慢
-      const interval = browserFlow
-        ? 1500
-        : Math.max((response.interval || 5) + 3, 8) * 1000;
+      // 浏览器登录只是等服务端本机的回调落地，不必按设备码那样放慢；Step Code 每次轮询都会
+      // 请求 StepFun，按它给的间隔来
+      const interval =
+        authProvider === "stepcode_oauth"
+          ? Math.max(response.interval || 2, 1) * 1000
+          : browserFlow
+            ? 1500
+            : Math.max((response.interval || 5) + 3, 8) * 1000;
       let pollInFlight = false;
       const expiresAt = Date.now() + response.expires_in * 1000;
 
@@ -456,12 +473,13 @@ export function useManagedAuth(
   });
 
   const beginLogin = useCallback(
-    (targetAccountId?: string) => {
+    (targetAccountId?: string, domain?: string) => {
       const previousDeviceCode = activeDeviceCodeRef.current;
       activeDeviceCodeRef.current = null;
       const generation = flowGenerationRef.current + 1;
       flowGenerationRef.current = generation;
       retryTargetAccountIdRef.current = targetAccountId;
+      retryDomainRef.current = domain;
       setPollingState("idle");
       setDeviceCode(null);
       setError(null);
@@ -469,24 +487,35 @@ export function useManagedAuth(
       stopPolling();
       void queueBackendCancellation(previousDeviceCode).then(() => {
         if (generation !== flowGenerationRef.current) return;
-        startLoginMutation.mutate({ targetAccountId, generation, loginMethod });
+        startLoginMutation.mutate({
+          targetAccountId,
+          generation,
+          loginMethod,
+          domain: domain ?? loginDomain,
+        });
       });
     },
-    [queueBackendCancellation, startLoginMutation, stopPolling, loginMethod],
+    [
+      queueBackendCancellation,
+      startLoginMutation,
+      stopPolling,
+      loginMethod,
+      loginDomain,
+    ],
   );
 
   const startAuth = useCallback(() => beginLogin(), [beginLogin]);
 
   // 定向重登：新 token 覆盖指定账号，而不是新增账号
   const reauthAccount = useCallback(
-    (accountId: string) => {
-      beginLogin(accountId);
+    (accountId: string, domain?: string) => {
+      beginLogin(accountId, domain);
     },
     [beginLogin],
   );
 
   const retryAuth = useCallback(
-    () => beginLogin(retryTargetAccountIdRef.current),
+    () => beginLogin(retryTargetAccountIdRef.current, retryDomainRef.current),
     [beginLogin],
   );
 
@@ -496,6 +525,7 @@ export function useManagedAuth(
     const previousDeviceCode = activeDeviceCodeRef.current;
     activeDeviceCodeRef.current = null;
     retryTargetAccountIdRef.current = undefined;
+    retryDomainRef.current = undefined;
     stopPolling();
     setPollingState("idle");
     setDeviceCode(null);

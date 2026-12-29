@@ -117,13 +117,23 @@ export function EditProviderDialog({
             : "claude",
     provider?.category,
   );
+  // 默认使用传入的 provider.settingsConfig，若当前编辑对象是"当前生效供应商"，则尝试读取实时配置替换初始值。
+  // 与 formSessionToken 绑定：同一宿主里换供应商或换应用时，不残留上一个供应商的 liveSettings
+  // （上游 9b6a9a0b；Claude / Codex / Gemini / Grok Build / agy 的编辑视图由 useProviderEditorView 按身份隔离）
+  const [liveState, setLiveState] = useState<{
+    token: number;
+    settings: Record<string, unknown> | null;
+  }>({ token: formSessionToken, settings: null });
+  const liveSettings =
+    liveState.token === formSessionToken ? liveState.settings : null;
   const editorReady =
     (appId !== "claude" &&
       appId !== "codex" &&
       appId !== "gemini" &&
       appId !== "grokbuild" &&
-      appId !== "agy") ||
-    !!providerEditor.view;
+      appId !== "agy" &&
+      appId !== "stepcode") ||
+    (appId === "stepcode" ? !!liveSettings : !!providerEditor.view);
   // 表单里「添加或管理账号」打开的授权中心（盖在表单上，关掉回到表单）
   const [authSettingsTarget, setAuthSettingsTarget] =
     useState<AuthCenterTarget | null>(null);
@@ -138,15 +148,6 @@ export function EditProviderDialog({
     onOpenChange(false);
   }, [authSettingsTarget, onOpenChange]);
 
-  // 默认使用传入的 provider.settingsConfig，若当前编辑对象是"当前生效供应商"，则尝试读取实时配置替换初始值。
-  // 与 formSessionToken 绑定：同一宿主里换供应商或换应用时，不残留上一个供应商的 liveSettings
-  // （上游 9b6a9a0b；Claude / Codex / Gemini / Grok Build / agy 的编辑视图由 useProviderEditorView 按身份隔离）
-  const [liveState, setLiveState] = useState<{
-    token: number;
-    settings: Record<string, unknown> | null;
-  }>({ token: formSessionToken, settings: null });
-  const liveSettings =
-    liveState.token === formSessionToken ? liveState.settings : null;
   // 同一编辑会话只加载一次，避免编辑期间重渲染覆盖表单
   const loadedSessionTokenRef = useRef<number | null>(null);
   const isProxyTakeoverRef = useRef(isProxyTakeover);
@@ -190,6 +191,13 @@ export function EditProviderDialog({
       // 因此直接回退到 SSOT（数据库）配置，避免用户困惑与误保存
       if (isProxyTakeoverRef.current) {
         commitLiveState(true, null);
+        return;
+      }
+
+      // Step Code 的列表已经把 models.json 里的内容带回来：打开时的配置就是保存时的比对基准，
+      // 期间文件被别处改过，后端会拒绝覆盖
+      if (appId === "stepcode") {
+        commitLiveState(true, asRecord(provider.settingsConfig) ?? {});
         return;
       }
 
@@ -342,7 +350,9 @@ export function EditProviderDialog({
                   onConflict: policy,
                 },
               }
-            : {}),
+            : appId === "stepcode" && liveSettings
+              ? { editorSave: { base: liveSettings, onConflict: policy } }
+              : {}),
           provider: updatedProvider,
           originalId: provider.id,
         }),
@@ -357,6 +367,7 @@ export function EditProviderDialog({
       onOpenChange,
       provider,
       providerEditor.view,
+      liveSettings,
       editorConflict.run,
       formSessionToken,
     ],

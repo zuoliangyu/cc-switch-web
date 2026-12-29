@@ -50,11 +50,13 @@ macro_rules! app_flags {
             pub zcode: bool,
             #[serde(default)]
             pub qoder: bool,
+            #[serde(default)]
+            pub stepcode: bool,
         }
 
         impl $name {
             /// [`Self::enabled_apps`] 的顺序：同步、移除都按它走，不要随意调整
-            const ORDER: [AppType; 17] = [
+            const ORDER: [AppType; 18] = [
                 AppType::Claude,
                 AppType::Codex,
                 AppType::Gemini,
@@ -72,6 +74,7 @@ macro_rules! app_flags {
                 AppType::Dsh,
                 AppType::ZCode,
                 AppType::Qoder,
+                AppType::StepCode,
             ];
 
             fn slot(&mut self, app: &AppType) -> Option<&mut bool> {
@@ -93,6 +96,7 @@ macro_rules! app_flags {
                     AppType::Codebuddy => Some(&mut self.codebuddy),
                     AppType::ZCode => Some(&mut self.zcode),
                     AppType::Qoder => Some(&mut self.qoder),
+                    AppType::StepCode => Some(&mut self.stepcode),
                     AppType::OpenClaw | AppType::ClaudeDesktop => None,
                 }
             }
@@ -336,6 +340,7 @@ pub enum AppType {
     Codebuddy,
     ZCode,
     Qoder,
+    StepCode,
 }
 
 /// 一个应用支持哪些功能。每个应用都在 [`AppType::spec`] 里写全每一项，新增应用时漏写
@@ -499,6 +504,14 @@ impl AppType {
                 route_mode: false,
                 stack: false,
             },
+            // 供应商写进 `~/.stepcode/models.json`（结构同 Pi），默认模型写进 `config.toml`。
+            AppType::StepCode => AppSpec {
+                id: "stepcode",
+                additive: true,
+                local_proxy: false,
+                route_mode: false,
+                stack: false,
+            },
         }
     }
 
@@ -507,7 +520,7 @@ impl AppType {
     }
 
     /// 所有应用（含 Claude Desktop），按默认顺序（与上游一致）。
-    pub const ALL: [AppType; 19] = [
+    pub const ALL: [AppType; 20] = [
         AppType::Claude,
         AppType::ClaudeDesktop,
         AppType::Codex,
@@ -527,6 +540,7 @@ impl AppType {
         AppType::Codebuddy,
         AppType::ZCode,
         AppType::Qoder,
+        AppType::StepCode,
     ];
 
     /// 通用 CLI 同步目标：[`Self::ALL`] 去掉 Claude Desktop（它用独立的 profile 写入入口）。
@@ -572,10 +586,11 @@ impl FromStr for AppType {
             "codebuddy" | "codebuddy-code" | "codebuddy_code" => Ok(AppType::Codebuddy),
             "zcode" | "z-code" | "z_code" => Ok(AppType::ZCode),
             "qoder" | "qoder-cli" | "qodercli" => Ok(AppType::Qoder),
+            "stepcode" | "step-code" | "step_code" => Ok(AppType::StepCode),
             other => Err(AppError::localized(
                 "unsupported_app",
-                format!("不支持的应用标识: '{other}'。可选值: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy, codebuddy, zcode, qoder。"),
-                format!("Unsupported app id: '{other}'. Allowed: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy, codebuddy, zcode, qoder."),
+                format!("不支持的应用标识: '{other}'。可选值: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy, codebuddy, zcode, qoder, stepcode。"),
+                format!("Unsupported app id: '{other}'. Allowed: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy, codebuddy, zcode, qoder, stepcode."),
             )),
         }
     }
@@ -920,7 +935,8 @@ impl MultiAppConfig {
             | AppType::WorkBuddy
             | AppType::Codebuddy
             | AppType::ZCode
-            | AppType::Qoder => return Ok(false),
+            | AppType::Qoder
+            | AppType::StepCode => return Ok(false),
         };
 
         prompts.insert(id, prompt);
@@ -975,7 +991,8 @@ impl MultiAppConfig {
                 | AppType::WorkBuddy
                 | AppType::Codebuddy
                 | AppType::ZCode
-                | AppType::Qoder => continue,
+                | AppType::Qoder
+                | AppType::StepCode => continue,
             };
 
             for (id, entry) in old_servers {
@@ -1159,6 +1176,16 @@ mod tests {
         assert_eq!("ohmypi".parse::<AppType>().unwrap(), AppType::Omp);
         assert_eq!("OMP".parse::<AppType>().unwrap(), AppType::Omp);
         assert_eq!(AppType::Omp.as_str(), "omp");
+    }
+
+    #[test]
+    fn app_type_parses_stepcode_aliases() {
+        for alias in ["stepcode", "step-code", "step_code", "STEPCODE"] {
+            assert_eq!(alias.parse::<AppType>().unwrap(), AppType::StepCode);
+        }
+        assert_eq!(AppType::StepCode.as_str(), "stepcode");
+        // `step` 是命令名，也是内置供应商标识，不当应用标识认
+        assert!("step".parse::<AppType>().is_err());
     }
 
     fn write_prompt_file(app: AppType, content: &str) {

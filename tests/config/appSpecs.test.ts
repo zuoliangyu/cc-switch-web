@@ -55,5 +55,5 @@ it("treats unknown app ids as lacking every capability", () => {
   expect(appHas("open-code", "mcp")).toBe(false);
   expect(appHas("toString", "mcp")).toBe(false);
   expect(appHas("pi", "piFamily")).toBe(true);
-  expect(APP_IDS_WITH.piFamily).toEqual(["pi", "omp"]);
+  expect(APP_IDS_WITH.piFamily).toEqual(["pi", "omp", "stepcode"]);
 });

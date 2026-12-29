@@ -53,7 +53,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 /// 当前 Schema 版本号
 /// 每次修改表结构时递增，并在 schema.rs 中添加相应的迁移逻辑
-pub(crate) const SCHEMA_VERSION: i32 = 29;
+pub(crate) const SCHEMA_VERSION: i32 = 30;
 
 /// 设为 1（也认 true / yes / on）时，升级前备份失败也继续升级。上游用弹窗让用户选择，
 /// 服务端没有弹窗；库已损坏时备份永远通不过完整性检查，需要这个出口。

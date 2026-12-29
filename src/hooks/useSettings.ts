@@ -530,6 +530,16 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
           invalidate(["config-status", "qoder"]);
           invalidateSkillsAndSessions = true;
         }
+        if (dirChanged("stepcodeConfigDir")) {
+          // 供应商状态、技能、会话，以及账号登录都在 Step Code 的目录里
+          invalidations.push(
+            invalidatePiDirectoryCaches(queryClient, "stepcode").then(
+              () => undefined,
+            ),
+          );
+          invalidate(["managed-auth-status", "stepcode_oauth"]);
+          invalidate(["stepcodeAccountLive"]);
+        }
         if (invalidateSkillsAndSessions) {
           invalidate(["skills", "installed"]);
           invalidate(["sessions"]);

@@ -9,7 +9,9 @@ import {
 } from "@/lib/query/managedAuth";
 import { agyAuthStatusQuery } from "@/lib/query/subscription";
 import CodebuddyAccountQuotaFooter from "@/components/CodebuddyAccountQuotaFooter";
+import StepcodeAccountQuotaFooter from "@/components/StepcodeAccountQuotaFooter";
 import { codebuddyRegion } from "@/components/providers/forms/CodebuddyLogin";
+import { useStepcodeRegionLabel } from "@/lib/query/stepcode";
 
 /*
  * 供应商卡片上各应用的托管账号行（上游 f29d0804）：每个应用的账号查询只在对应卡片上挂载，
@@ -162,6 +164,103 @@ export function CodebuddyOfficialQuota({
   }
 
   return <CodebuddyAccountQuotaFooter accountId={account.id} />;
+}
+
+/** Step Code 官方 Step Plan 卡副标题：绑定账号 + 国内 / 海外站；没绑或已移除时只作提示。 */
+export function StepcodeOfficialAccountLine({
+  accountId,
+  manualNote,
+  planSuffix,
+}: {
+  accountId: string | null;
+  manualNote?: string;
+  planSuffix: ReactNode;
+}) {
+  const { t } = useTranslation();
+  const regionLabel = useStepcodeRegionLabel();
+  const { data, isSuccess, isError } = useQuery(
+    managedAuthStatusQuery("stepcode_oauth"),
+  );
+  const account = accountId
+    ? data?.accounts.find((item) => item.id === accountId)
+    : undefined;
+  const region = regionLabel(account?.github_domain || account?.account_kind);
+
+  return (
+    <div className="mt-0.5 flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+      {account ? (
+        <>
+          <span
+            className="min-w-0 truncate"
+            title={manualNote ?? account.login}
+          >
+            {manualNote ?? [account.login, region].filter(Boolean).join(" · ")}
+          </span>
+          {planSuffix}
+          {account.requires_reauth && (
+            <span
+              className={`inline-flex shrink-0 items-center gap-1 ${WARNING_TEXT}`}
+            >
+              <AlertTriangle className="h-3.5 w-3.5" />
+              {t("authCenter.needsReauth", {
+                defaultValue: "需要重新登录",
+              })}
+            </span>
+          )}
+        </>
+      ) : isError ? (
+        <span
+          className={`inline-flex min-w-0 items-center gap-1 ${WARNING_TEXT}`}
+        >
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">
+            {t("authCenter.stepcode.statusLoadFailed")}
+          </span>
+        </span>
+      ) : isSuccess || !accountId ? (
+        <span
+          className={`inline-flex min-w-0 items-center gap-1 ${WARNING_TEXT}`}
+        >
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">
+            {accountId
+              ? t("stepcode.official.accountDeleted")
+              : t("stepcode.official.unbound")}
+          </span>
+        </span>
+      ) : (
+        <span className="min-w-0 truncate">
+          {t("stepcode.official.statusLoading")}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** Step Code 官方 Step Plan 卡右侧额度列，与副标题、授权中心共用同一份 React Query 缓存。 */
+export function StepcodeOfficialQuota({
+  accountId,
+  isCurrent = false,
+}: {
+  accountId: string | null;
+  isCurrent?: boolean;
+}) {
+  const { data } = useQuery(managedAuthStatusQuery("stepcode_oauth"));
+  const account = accountId
+    ? data?.accounts.find((item) => item.id === accountId)
+    : undefined;
+
+  if (!account || account.requires_reauth) {
+    return null;
+  }
+
+  return (
+    <StepcodeAccountQuotaFooter
+      accountId={account.id}
+      inline
+      isCurrent={isCurrent}
+    />
+  );
 }
 
 /**

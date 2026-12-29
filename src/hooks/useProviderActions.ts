@@ -21,7 +21,11 @@ import {
   useDeleteProviderMutation,
   useSwitchProviderMutation,
 } from "@/lib/query";
-import { extractErrorMessage } from "@/utils/errorUtils";
+import {
+  extractErrorMessage,
+  translatePiProviderMutationError,
+} from "@/utils/errorUtils";
+import { invalidatePiProviderCaches } from "@/lib/query/pi";
 import { routeSwitchNotification } from "@/utils/routeSwitchNotification";
 import { injectBalanceUsageScript } from "@/config/balanceProviders";
 import { injectCodingPlanUsageScript } from "@/config/codingPlanProviders";
@@ -380,8 +384,8 @@ export function useProviderActions(
           },
         };
 
-        // Pi / Oh My Pi 的用量脚本只存在数据库元数据里，不重写原生配置文件
-        if (activeApp === "pi" || activeApp === "omp") {
+        // Pi / Oh My Pi / Step Code 的用量脚本只存在数据库元数据里，不重写原生配置文件
+        if (appHas(activeApp, "piFamily")) {
           await piApi.updateProviderUsageScript(provider.id, script, activeApp);
         } else {
           await providersApi.update(updatedProvider, activeApp);
@@ -491,6 +495,30 @@ export function useProviderActions(
           await queryClient.invalidateQueries({
             queryKey: ["providers", "qoder"],
           });
+        }
+        return;
+      }
+      if (activeApp === "stepcode") {
+        // 供应商和模型一起写进 Step Code 的 config.toml；没选就由后端用这家的第一个可用模型
+        try {
+          await piApi.setStepcodeDefaultModel(provider.id, modelId ?? null);
+          toast.success(
+            t("notifications.openclawDefaultModelSet", {
+              defaultValue: "已设为默认模型",
+            }),
+            { closeButton: true },
+          );
+        } catch (error) {
+          const detail = extractErrorMessage(error);
+          toast.error(
+            translatePiProviderMutationError(detail, t) ||
+              detail ||
+              t("notifications.openclawDefaultModelSetFailed", {
+                defaultValue: "设置默认模型失败",
+              }),
+          );
+        } finally {
+          await invalidatePiProviderCaches(queryClient, "stepcode");
         }
         return;
       }

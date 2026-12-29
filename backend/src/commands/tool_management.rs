@@ -202,7 +202,7 @@ const OPENCODE_V2_NPM_PACKAGE: &str = "@opencode/cli";
 const KIMI_V2_NPM_PACKAGE: &str = "@moonshot-ai/kimi";
 
 /// 顺序即「应用」页与批量安装 / 升级的顺序。
-static TOOLS: [ToolSpec; 17] = [
+static TOOLS: [ToolSpec; 18] = [
     ToolSpec::npm("claude", "Claude Code", "@anthropic-ai/claude-code")
         .npm_install_args(
             " --ignore-scripts=false --include=optional --allow-scripts=@anthropic-ai/claude-code",
@@ -247,6 +247,8 @@ static TOOLS: [ToolSpec; 17] = [
     // `qoderEdition` 只管其中一个。新装走官方原生 installer；旧的 npm 安装照常锚定升级。
     ToolSpec::npm("qoder", "Qoder CLI", "@qoder-ai/qodercli").official_update("update"),
     ToolSpec::npm("qodercn", "Qoder CLI CN", "@qodercn-ai/qoderclicn").official_update("update"),
+    // 不在 npm 上；`step` 也可能是 Smallstep CLI，只对核实过的那处用 `step update`。
+    ToolSpec::not_on_npm("step", "Step Code").official_update("update"),
 ];
 
 /// 工具 ID 对应的可执行文件名。Qoder 的 `qoder` / `qodercn` 是和 IDE 共用的分发器，
@@ -2559,7 +2561,15 @@ async fn tool_installation_reports(
                 let update_plan = default_install(&installs)
                     .and_then(|install| plan_selected_tool_update(tool, install));
                 let (update, needs_confirmation) = if uses_wsl {
-                    (UpdateCommand::Static(String::new()), false)
+                    // 发行版里的升级命令这里不展示；给不出命令的（Step Code）才标成不代为升级
+                    #[cfg(target_os = "windows")]
+                    let update = wsl_tool_action_shell_command(tool, ToolLifecycleAction::Update)
+                        .map_or(UpdateCommand::Unmanaged, |_| {
+                            UpdateCommand::Static(String::new())
+                        });
+                    #[cfg(not(target_os = "windows"))]
+                    let update = UpdateCommand::Static(String::new());
+                    (update, false)
                 } else {
                     plan_command_for(tool, &installs)
                 };
@@ -2925,6 +2935,11 @@ pub async fn get_official_workbuddy_installation(
     None
 }
 
+/// 本机核实过的 Step Code 可执行文件（同名的 Smallstep CLI 等不算）。
+pub(crate) fn resolve_verified_step_binary() -> Option<PathBuf> {
+    tool_discovery::locate_verified_step_binary()
+}
+
 #[cfg(target_os = "windows")]
 fn wsl_distro_for_tool(tool: &str) -> Option<String> {
     // 工具名按应用 ID 解析（`grok` 是 Grok Build 的别名）；目录覆盖按应用统一取（上游 #9619）。
@@ -2936,6 +2951,7 @@ fn wsl_distro_for_tool(tool: &str) -> Option<String> {
         "qodercn" => {
             crate::settings::get_qoder_override_dir(crate::qoder_config::QoderEdition::Cn)?
         }
+        "step" => crate::settings::get_override_dir(&crate::app_config::AppType::StepCode)?,
         _ => {
             let app = tool.parse::<crate::app_config::AppType>().ok()?;
             crate::settings::get_override_dir(&app)?
@@ -4136,6 +4152,7 @@ mod tests {
             "omp",
             "copilot",
             "codebuddy",
+            "step",
         ] {
             assert!(!supports_cli_preference(tool), "{tool}");
         }
@@ -4359,7 +4376,7 @@ mod tests {
     }
 
     /// 官方提供 PowerShell 安装脚本的应用。
-    const WINDOWS_POWERSHELL_APPS: [&str; 13] = [
+    const WINDOWS_POWERSHELL_APPS: [&str; 14] = [
         "claude",
         "codebuddy",
         "codex",
@@ -4373,6 +4390,7 @@ mod tests {
         "omp",
         "qoder",
         "qodercn",
+        "step",
     ];
 
     #[test]

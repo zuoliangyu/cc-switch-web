@@ -20,6 +20,7 @@ const AUTH_PROVIDER_AGY_OAUTH: &str = "agy_oauth";
 const AUTH_PROVIDER_WORKBUDDY_ACCOUNT: &str = "workbuddy_account";
 const AUTH_PROVIDER_CODEBUDDY_OAUTH: &str = "codebuddy_oauth";
 const AUTH_PROVIDER_CLAUDE_OFFICIAL: &str = "claude_official";
+const AUTH_PROVIDER_STEPCODE_OAUTH: &str = crate::stepcode_config::OFFICIAL_AUTH_PROVIDER;
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct ManagedAuthAccount {
@@ -84,6 +85,7 @@ fn ensure_auth_provider(auth_provider: &str) -> Result<&str, String> {
         AUTH_PROVIDER_WORKBUDDY_ACCOUNT => Ok(AUTH_PROVIDER_WORKBUDDY_ACCOUNT),
         AUTH_PROVIDER_CODEBUDDY_OAUTH => Ok(AUTH_PROVIDER_CODEBUDDY_OAUTH),
         AUTH_PROVIDER_CLAUDE_OFFICIAL => Ok(AUTH_PROVIDER_CLAUDE_OFFICIAL),
+        AUTH_PROVIDER_STEPCODE_OAUTH => Ok(AUTH_PROVIDER_STEPCODE_OAUTH),
         _ => Err(format!("Unsupported auth provider: {auth_provider}")),
     }
 }
@@ -225,6 +227,29 @@ fn map_claude_account(
     }
 }
 
+/// Step Code 的 Step Plan 账号：`github_domain` 和 `account_kind` 都放站点（`step_plan` 国内 /
+/// `step_plan_oversea` 海外）。只挑显示字段，凭据不出这里。
+pub(crate) fn map_stepcode_account(
+    account: crate::services::stepcode_account::StepCodeAccount,
+    current_account_id: Option<&str>,
+) -> ManagedAuthAccount {
+    ManagedAuthAccount {
+        is_default: current_account_id == Some(account.id.as_str()),
+        login: account.login,
+        avatar_url: None,
+        authenticated_at: account.authenticated_at,
+        github_domain: account.profile.clone(),
+        reauth_required: account.requires_reauth,
+        requires_reauth: account.requires_reauth,
+        account_kind: Some(account.profile),
+        login_expires_at: None,
+        plan: None,
+        rate_limit_tier: None,
+        provider: AUTH_PROVIDER_STEPCODE_OAUTH.to_string(),
+        id: account.id,
+    }
+}
+
 fn map_device_code_response(
     provider: &str,
     response: GitHubDeviceCodeResponse,
@@ -244,6 +269,8 @@ pub(crate) async fn auth_start_login_internal(
     auth_provider: &str,
     target_account_id: Option<&str>,
     login_method: Option<&str>,
+    // Step Code 用它选站点（`step_plan` / `step_plan_oversea`）；别的账号不看
+    region: Option<&str>,
     copilot_state: &Arc<RwLock<crate::proxy::providers::copilot_auth::CopilotAuthManager>>,
     codex_state: &Arc<RwLock<crate::proxy::providers::codex_oauth_auth::CodexOAuthManager>>,
     xai_state: &Arc<RwLock<crate::proxy::providers::xai_oauth_auth::XaiOAuthManager>>,
@@ -425,6 +452,22 @@ pub(crate) async fn auth_start_login_internal(
                 login_surface: None,
             })
         }
+        // 云端轮询：授权页由用户的浏览器打开，间隔和有效期都用服务端给的
+        AUTH_PROVIDER_STEPCODE_OAUTH => {
+            let start = crate::commands::stepcode_account_manager()
+                .start_login(region)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(ManagedAuthDeviceCodeResponse {
+                provider: auth_provider.to_string(),
+                device_code: start.flow_id,
+                user_code: String::new(),
+                verification_uri: start.verification_uri,
+                expires_in: start.expires_in,
+                interval: start.interval,
+                login_surface: None,
+            })
+        }
         _ => unreachable!(),
     }
 }
@@ -537,6 +580,18 @@ pub(crate) async fn auth_poll_for_account_internal(
             }
             Ok(account.map(map_claude_account))
         }
+        AUTH_PROVIDER_STEPCODE_OAUTH => {
+            let manager = crate::commands::stepcode_account_manager();
+            let Some(account) = manager
+                .poll_login(device_code)
+                .await
+                .map_err(|e| e.to_string())?
+            else {
+                return Ok(None);
+            };
+            let current = manager.active_account_id().await;
+            Ok(Some(map_stepcode_account(account, current.as_deref())))
+        }
         _ => unreachable!(),
     }
 }
@@ -564,6 +619,11 @@ pub(crate) async fn auth_cancel_login_internal(
             .cancel_login(device_code)
             .await
             .map_err(|e| e.to_string());
+    }
+    if auth_provider == AUTH_PROVIDER_STEPCODE_OAUTH {
+        return Ok(crate::commands::stepcode_account_manager()
+            .cancel_login(device_code)
+            .await);
     }
     if auth_provider != AUTH_PROVIDER_CODEX_OAUTH {
         return Err("Login cancellation is only supported for Codex OAuth".to_string());
@@ -696,6 +756,26 @@ pub(crate) async fn auth_get_status_internal(
                     .collect(),
             })
         }
+        // 「默认账号」在这里是 Step Code 当前登录的那个号
+        AUTH_PROVIDER_STEPCODE_OAUTH => {
+            let status = crate::commands::stepcode_account_manager()
+                .status()
+                .await
+                .map_err(|e| e.to_string())?;
+            let current = status.current_account_id;
+            Ok(ManagedAuthStatus {
+                provider: auth_provider.to_string(),
+                authenticated: !status.accounts.is_empty(),
+                default_account_id: current.clone(),
+                migration_error: None,
+                uncollected_login: None,
+                accounts: status
+                    .accounts
+                    .into_iter()
+                    .map(|account| map_stepcode_account(account, current.as_deref()))
+                    .collect(),
+            })
+        }
         AUTH_PROVIDER_CLAUDE_OFFICIAL => {
             let accounts = crate::commands::claude_account_manager().list().await;
             Ok(ManagedAuthStatus {
@@ -804,6 +884,11 @@ async fn remove_account_and_cards(
             .remove(account_id)
             .await
             .map_err(|e| e.to_string())?,
+        // 只删 CC Switch 的副本，不替 Step Code 登出
+        AppType::StepCode => crate::commands::stepcode_account_manager()
+            .remove_account(account_id)
+            .await
+            .map_err(|e| e.to_string())?,
         // 删目录和钥匙串条目（不吊销、不登出）
         AppType::Claude => crate::commands::claude_account_manager()
             .remove(account_id)
@@ -899,6 +984,17 @@ pub(crate) async fn auth_set_default_account_internal(
             .switch_to(account_id)
             .await
             .map_err(|e| e.to_string()),
+        // 切 Step Code 的登录（auth.json 的 `step` 一项和 step-login.json），默认供应商和模型一起写
+        AUTH_PROVIDER_STEPCODE_OAUTH => {
+            let _guard = app_state
+                .proxy_service
+                .lock_switch_for_app(AppType::StepCode.as_str())
+                .await;
+            crate::commands::stepcode_account_manager()
+                .switch_to(account_id)
+                .await
+                .map_err(|e| e.to_string())
+        }
         AUTH_PROVIDER_CLAUDE_OFFICIAL => {
             let _ = account_id;
             Err("Claude accounts are used through the official provider card bound to them".into())
@@ -956,6 +1052,7 @@ pub(crate) async fn auth_logout_internal(
         AUTH_PROVIDER_WORKBUDDY_ACCOUNT => Err("WorkBuddy 账号请逐个删除".to_string()),
         // CodeBuddy 账号只能逐个删除，没有「删除全部」
         AUTH_PROVIDER_CODEBUDDY_OAUTH => Err("CodeBuddy 账号请逐个删除".to_string()),
+        AUTH_PROVIDER_STEPCODE_OAUTH => Err("Step Code 账号请逐个删除".to_string()),
         AUTH_PROVIDER_CLAUDE_OFFICIAL => {
             crate::commands::claude_account_manager()
                 .remove_all()

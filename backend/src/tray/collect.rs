@@ -69,6 +69,7 @@ fn is_visible(visible: &VisibleApps, app: &AppType) -> bool {
         AppType::Codebuddy => visible.codebuddy,
         AppType::ZCode => visible.zcode,
         AppType::Qoder => visible.qoder,
+        AppType::StepCode => visible.stepcode,
     }
 }
 
@@ -362,6 +363,7 @@ pub(crate) fn provider_opens_app(app: &AppType, provider: &Provider) -> bool {
         AppType::WorkBuddy => crate::workbuddy_config::is_official_provider(provider),
         AppType::Codebuddy => crate::codebuddy_config::is_official_provider(provider),
         AppType::Qoder => crate::services::provider::qoder::is_official(provider),
+        AppType::StepCode => crate::stepcode_config::is_official_provider(provider),
         _ => false,
     }
 }
@@ -414,6 +416,8 @@ pub(crate) fn added_provider_ids(
         AppType::Omp => {
             crate::omp_config::get_providers().map(|providers| providers.keys().cloned().collect())
         }
+        AppType::StepCode => crate::stepcode_config::get_providers()
+            .map(|providers| providers.keys().cloned().collect()),
         AppType::ZCode => crate::zcode_config::get_providers()
             .map(|providers| providers.keys().cloned().collect()),
         // 两个版本共用卡片，按当前版本的 models.json 现算（上游 06984b52）；官方登录卡在下面排除

@@ -551,6 +551,9 @@ struct AuthStartLoginRequest {
     target_account_id: Option<String>,
     #[serde(default)]
     login_method: Option<String>,
+    /// Step Code 选站点用（`step_plan` / `step_plan_oversea`）；字段名沿用上游。
+    #[serde(default)]
+    github_domain: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1217,6 +1220,116 @@ async fn get_omp_state(
         .map_err(|error| ApiError::internal(format!("failed to load Oh My Pi state: {error}")))
 }
 
+/// Step Code：哪些供应商已写进 models.json、默认供应商和模型、哪些供应商在 Step Code 里另存了
+/// 凭据（只给标识）。
+async fn get_stepcode_state(
+    State(state): State<WebApiState>,
+) -> Result<Json<crate::commands::StepCodeCurrentState>, ApiError> {
+    blocking_json(move || {
+        crate::commands::get_stepcode_current_state_internal(state.app_state.as_ref())
+    })
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StepCodeDefaultModelRequest {
+    provider_id: String,
+    #[serde(default)]
+    model_id: Option<String>,
+}
+
+/// 卡片上的「设为默认」：供应商和默认模型一起写进 Step Code 的 config.toml。
+async fn stepcode_set_default_model(
+    State(state): State<WebApiState>,
+    Json(payload): Json<StepCodeDefaultModelRequest>,
+) -> Result<Json<bool>, ApiError> {
+    blocking_json(move || {
+        crate::commands::set_stepcode_default_model_internal(
+            state.app_state.as_ref(),
+            &payload.provider_id,
+            payload.model_id.as_deref(),
+        )
+    })
+    .await
+}
+
+/// 编辑器保存：`editor.base` 是打开编辑器时显示的配置，models.json 里已经变了就拒绝覆盖。
+async fn save_stepcode_editor(
+    State(state): State<WebApiState>,
+    Json(payload): Json<ClaudeEditorSaveRequest>,
+) -> Result<Json<bool>, ApiError> {
+    if payload.add {
+        return Err(ApiError::bad_request(
+            "Step Code providers are added through /api/providers/stepcode",
+        ));
+    }
+    blocking_json(move || {
+        crate::services::provider::ProviderService::save_stepcode_editor(
+            state.app_state.as_ref(),
+            payload.provider,
+            &payload.editor.base,
+        )
+    })
+    .await
+}
+
+/// Step Code 现在登着哪个账号（授权中心用；只有显示字段）。
+async fn stepcode_account_live(
+) -> Result<Json<crate::services::stepcode_account::StepCodeLiveSummary>, ApiError> {
+    crate::commands::stepcode_account_live_internal()
+        .await
+        .map(Json)
+        .map_err(ApiError::internal)
+}
+
+async fn stepcode_account_import_current(
+    State(state): State<WebApiState>,
+) -> Result<Json<crate::commands::ManagedAuthAccount>, ApiError> {
+    let account = crate::commands::stepcode_account_import_current_internal()
+        .await
+        .map_err(ApiError::bad_request)?;
+    sync_account_cards(&state, crate::stepcode_config::OFFICIAL_AUTH_PROVIDER).await;
+    Ok(Json(account))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StepCodeSwitchProviderRequest {
+    provider_id: String,
+}
+
+/// 官方登录卡的「设为默认」：切到卡片绑定的账号，返回账号 ID。
+async fn stepcode_account_switch_provider(
+    State(state): State<WebApiState>,
+    Json(payload): Json<StepCodeSwitchProviderRequest>,
+) -> Result<Json<String>, ApiError> {
+    crate::commands::stepcode_account_switch_provider_internal(
+        state.app_state.as_ref(),
+        &payload.provider_id,
+    )
+    .await
+    .map(Json)
+    .map_err(ApiError::bad_request)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StepCodeQuotaQuery {
+    account_id: String,
+    #[serde(default)]
+    force: bool,
+}
+
+async fn stepcode_account_quota(
+    Query(query): Query<StepCodeQuotaQuery>,
+) -> Result<Json<crate::services::subscription::SubscriptionQuota>, ApiError> {
+    crate::commands::stepcode_account_quota_internal(&query.account_id, query.force)
+        .await
+        .map(Json)
+        .map_err(ApiError::internal)
+}
+
 #[derive(Deserialize)]
 struct OmpApiKeyReferenceRequest {
     value: String,
@@ -1314,6 +1427,8 @@ async fn get_live_provider_ids(Path(app): Path<String>) -> Result<Json<Vec<Strin
             .map(|providers| providers.keys().cloned().collect()),
         Ok(AppType::Pi) => crate::pi_config::read_pi_native_providers()
             .map(|providers| providers.keys().cloned().collect()),
+        Ok(AppType::StepCode) => crate::stepcode_config::get_providers()
+            .map(|providers| providers.keys().cloned().collect()),
         Ok(AppType::ZCode) => crate::zcode_config::get_providers()
             .map(|providers| providers.keys().cloned().collect()),
         // Qoder：所选版本 settings.json 的 providers（列表读取时已导入成卡片）
@@ -1350,6 +1465,9 @@ async fn import_providers_from_live(
         }
         Ok(AppType::Omp) => {
             crate::services::provider::import_omp_providers_from_live(state.app_state.as_ref())
+        }
+        Ok(AppType::StepCode) => {
+            crate::services::provider::import_stepcode_providers_from_live(state.app_state.as_ref())
         }
         Ok(AppType::ZCode) => {
             crate::services::provider::import_zcode_providers_from_live(state.app_state.as_ref())
@@ -4298,6 +4416,7 @@ async fn auth_start_login(
         &payload.auth_provider,
         payload.target_account_id.as_deref(),
         payload.login_method.as_deref(),
+        payload.github_domain.as_deref(),
         &state.copilot_auth_state,
         &state.codex_oauth_state,
         &state.xai_oauth_state,
@@ -4381,10 +4500,10 @@ async fn auth_get_status(
     )
     .await
     .map_err(|e| ApiError::internal(format!("failed to load auth status: {e}")))?;
-    // 这三个应用查看状态时会读客户端当前登录，可能更新账号表或当前账号
+    // 这几个应用查看状态时会读客户端当前登录，可能更新账号表或当前账号
     if matches!(
         auth_provider.as_str(),
-        "agy_oauth" | "workbuddy_account" | "codebuddy_oauth"
+        "agy_oauth" | "workbuddy_account" | "codebuddy_oauth" | "stepcode_oauth"
     ) {
         if let Some(app) =
             crate::services::provider::official_account_cards::app_for_auth_provider(&auth_provider)
@@ -6596,6 +6715,10 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
             "/api/providers/claude/editor/save",
             post(save_claude_editor),
         )
+        .route(
+            "/api/providers/stepcode/editor/save",
+            post(save_stepcode_editor),
+        )
         .route("/api/providers/:app", get(get_providers).post(add_provider))
         .route("/api/providers/:app/current", get(get_current_provider))
         .route(
@@ -6849,6 +6972,21 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
         .route("/api/prompts/:app/:id/enable", post(enable_prompt))
         .route("/api/pi/state", get(get_pi_state))
         .route("/api/omp/state", get(get_omp_state))
+        .route("/api/stepcode/state", get(get_stepcode_state))
+        .route(
+            "/api/stepcode/default-model",
+            post(stepcode_set_default_model),
+        )
+        .route("/api/auth/stepcode/live", get(stepcode_account_live))
+        .route(
+            "/api/auth/stepcode/import-current",
+            post(stepcode_account_import_current),
+        )
+        .route(
+            "/api/auth/stepcode/switch-provider",
+            post(stepcode_account_switch_provider),
+        )
+        .route("/api/auth/stepcode/quota", get(stepcode_account_quota))
         .route("/api/omp/api-key-reference", post(omp_api_key_is_reference))
         .route(
             "/api/dsh/account",
@@ -7059,7 +7197,7 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
     // 导入按 id 幂等：新 id 导入，已有 id 更新配置与显示名，所以每次启动都跑是安全的；
     // 没有原生配置文件时走 Ok(0)。失败只记警告，不挡启动。列表上的导入按钮保留。
     type LiveImport = fn(&crate::store::AppState) -> Result<usize, crate::error::AppError>;
-    let live_imports: [(&str, &str, LiveImport); 6] = [
+    let live_imports: [(&str, &str, LiveImport); 7] = [
         (
             "OpenCode",
             "live",
@@ -7084,6 +7222,11 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
             "Oh My Pi",
             "native",
             crate::services::provider::import_omp_providers_from_live,
+        ),
+        (
+            "Step Code",
+            "native",
+            crate::services::provider::import_stepcode_providers_from_live,
         ),
         (
             "ZCode",

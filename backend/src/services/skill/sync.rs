@@ -111,6 +111,7 @@ impl SkillService {
                 | AppType::Copilot
                 | AppType::WorkBuddy
                 | AppType::Codebuddy
+                | AppType::StepCode
         )
     }
 
@@ -459,7 +460,7 @@ impl SkillService {
             .map(|skill| (skill.directory.to_lowercase(), skill))
             .collect();
 
-        // Unselected MCode / Kimi / DSH / agy / Copilot CLI / WorkBuddy / CodeBuddy directories may have been
+        // Unselected MCode / Kimi / DSH / agy / Copilot CLI / WorkBuddy / CodeBuddy / Step Code directories may have been
         // installed outside CC Switch. Explicit disable/uninstall handles removal of managed deployments.
         if app_dir.exists()
             && !matches!(
@@ -471,6 +472,7 @@ impl SkillService {
                     | AppType::Copilot
                     | AppType::WorkBuddy
                     | AppType::Codebuddy
+                    | AppType::StepCode
             )
         {
             for entry in fs::read_dir(&app_dir)? {

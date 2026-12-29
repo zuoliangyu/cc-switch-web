@@ -340,6 +340,38 @@ describe("EditProviderDialog 会话状态隔离（上游 9b6a9a0b）", () => {
     expect(getLiveProvider).toHaveBeenCalledTimes(2);
   });
 
+  it("列表刷新后 Step Code 仍用打开时的配置作基准，文件被外部改过时才拦得住", async () => {
+    const opened = { api: "openai-completions", baseUrl: "https://a.test/v1" };
+    const props = {
+      appId: "stepcode" as const,
+      onSubmit: vi.fn().mockResolvedValue(undefined),
+      onOpenChange: vi.fn(),
+    };
+    const card = { id: "relay", name: "Relay", settingsConfig: opened };
+    const { rerender } = render(
+      <EditProviderDialog open {...props} provider={card} />,
+    );
+    await waitFor(() => expect(saveButton()).toBeEnabled());
+
+    // 编辑期间列表刷新，带回外部改过的配置
+    rerender(
+      <EditProviderDialog
+        open
+        {...props}
+        provider={{
+          ...card,
+          settingsConfig: { ...opened, baseUrl: "https://b.test/v1" },
+        }}
+      />,
+    );
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(props.onSubmit).toHaveBeenCalledTimes(1));
+    expect(props.onSubmit.mock.calls[0][0]).toMatchObject({
+      provider: { id: "relay", settingsConfig: opened },
+      editorSave: { base: opened, onConflict: "refuse" },
+    });
+  });
+
   it("编辑中代理接管状态变化不重读实时配置", async () => {
     const { openclawApi } = await import("@/lib/api");
     const getLiveProvider = vi.mocked(openclawApi.getLiveProvider);

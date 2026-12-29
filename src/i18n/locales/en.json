@@ -935,6 +935,7 @@
     "browsePlaceholderMcode": "e.g., /home/<your-username>/.minimax",
     "browsePlaceholderKimi": "e.g., /home/<your-username>/.kimi-code",
     "browsePlaceholderOmp": "e.g., /home/<your-username>/.omp/agent",
+    "browsePlaceholderStepcode": "e.g., /home/<your-username>/.stepcode",
     "browsePlaceholderDsh": "e.g., /home/<your-username>/.dsh",
     "browsePlaceholderAgy": "e.g., /home/<your-username>/.gemini",
     "browsePlaceholderCopilot": "e.g., /home/<your-username>/.copilot",
@@ -1203,6 +1204,7 @@
     "mcode": "MiniMax Code",
     "agy": "Antigravity",
     "omp": "Oh My Pi",
+    "stepcode": "Step Code",
     "copilot": "Copilot CLI",
     "kimi": "Kimi Code",
     "dsh": "DeepSeek Harness",
@@ -2205,6 +2207,7 @@
       "workbuddy": "Sign in with a WorkBuddy account",
       "codebuddy": "Sign in with a CodeBuddy account",
       "qoder": "Sign in with a Qoder account",
+      "stepcode": "Sign in with a StepFun Step Plan account",
       "kimi": "Sign in with a Kimi account",
       "claude": "Sign in with a Claude account",
       "chatgpt": "Sign in with a ChatGPT account",
@@ -4823,6 +4826,7 @@
       "agyHelp": "The shared official sign-in for Antigravity Desktop and CLI (agy). Only one account can be signed in at a time. Switch writes the selected account and clears stale desktop scope state so reopening Antigravity uses it. Add account fetches a sign-in link via agy on the machine running CC Switch; authorize it in your own browser and paste the code back (if agy on that machine is an older version, a terminal opens there instead; if that machine has the Desktop app but not agy, it opens the Desktop there for you to sign in). Quota is queried via agy's own /usage, so only the currently signed-in account can be checked; other accounts show the last cached quota.",
       "codebuddyHelp": "The official sign-in for CodeBuddy (both the China and international sites). Account copies, CodeBuddy's sign-in file and the sign-in terminal are all on the server machine running CC Switch. To switch accounts, choose \"Switch CodeBuddy to this account\" in the account's … menu, or add the \"CodeBuddy Official Sign-in\" card linked to it in the provider list. \"Add account\" opens a terminal running codebuddy on the server and adds the account here once you finish; if CodeBuddy is already signed in, it's signed out for now and can be restored if you give up. CodeBuddy refreshes its own tokens.",
       "workbuddyHelp": "The official sign-in of the {{app}} desktop app. CC Switch can't sign in to {{app}} for you; it can only save the account {{app}} is signed in with (a snapshot of its sign-in files). To switch accounts, choose “Switch {{app}} to this account” in the account's … menu, or add the WorkBuddy Official Sign-in card linked to it in the provider list (only one official card is added at a time). Snapshots only work on this computer and are not synced.",
+      "stepcodeHelp": "Official Step Plan sign-ins for Step Code (China and Global sites). Account copies and Step Code's sign-in are on the server machine running CC Switch. To switch accounts, choose \"Switch Step Code to this account\" in the account's … menu, or activate a \"Step Plan (Official Account)\" card in the provider list. \"Add account\" signs in through your browser and adds the account here once you finish.",
       "qoderHelp": "The official sign-in for {{app}}. The China and international editions each have their own accounts. Account copies and {{app}}'s sign-in are on the server machine running CC Switch. To switch accounts, choose \"Switch {{app}} to this account\" in the account's … menu, or add the official card linked to it in the provider list. \"Add account\" signs in through your browser and leaves {{app}}'s current account as it is. Deleting an account only removes the sign-in saved in CC Switch; {{app}} stays signed in.",
       "claudeHelpTerminal": "Official Claude Code subscription accounts (Pro / Max / Team). The Claude config folder is overridden in Settings, so switching cards doesn't change Claude Code's sign-in. Pick an account on an official card and use Open Terminal on the card.",
       "claudeHelpWsl": "Official Claude Code subscription accounts (Pro / Max / Team). Not supported yet while the Claude config folder is in WSL.",
@@ -4875,6 +4879,22 @@
       "refresh": "Refresh quota",
       "refreshAria": "Refresh quota for {{login}}",
       "refreshAll": "Refresh all"
+    },
+    "stepcode": {
+      "regionLabel": "Step Plan region",
+      "regionCn": "Step Plan (China)",
+      "regionOversea": "Step Plan (Global)",
+      "expiredNote": "Sign-in expired, sign in again",
+      "imported": "Added {{login}}.",
+      "uncollected": "Step Code is signed in as {{login}}, which isn't in this list yet.",
+      "importCurrent": "Add current account",
+      "platformSignIn": "Step Code is using a Step Platform or API key sign-in. Sign out in Step Code before switching to a saved Step Plan account.",
+      "invalid": "CC Switch couldn't read or recognize Step Code's sign-in. Check the sign-in in Step Code before switching accounts.",
+      "statusLoadFailed": "Couldn't read Step Code accounts. Try again.",
+      "empty": "No Step Code accounts yet. Click Add account to sign in, or add the account Step Code is signed in with.",
+      "current": "In use by Step Code",
+      "removeNote": "Only removes CC Switch's copy. Step Code stays signed in.",
+      "localOnly": "Account copies are kept only on the server machine and are not synced. Add accounts again on another machine."
     },
     "agy": {
       "addedOn": "Added {{date}}",
@@ -5051,6 +5071,46 @@
       "secondaryModelInUse": "Kimi Code's subagent model uses a model from this provider. Change it with /secondary-model in Kimi Code first."
     }
   },
+  "stepcode": {
+    "empty": {
+      "title": "No API key providers yet",
+      "description": "Use the + button in the top-right corner to add a preset or custom provider."
+    },
+    "provider": {
+      "enabled": "Enabled in Step Code",
+      "enableFailed": "Could not enable this provider in Step Code",
+      "removed": "Removed from Step Code"
+    },
+    "current": {
+      "readFailed": "Could not read Step Code's provider configuration",
+      "stateUnavailableHint": "Provider changes are disabled until CC Switch can read Step Code's provider configuration."
+    },
+    "errors": {
+      "fileTooLarge": "Step Code configuration exceeds the 1 MiB limit.",
+      "externalChange": "Step Code configuration changed outside CC Switch. Refresh and try again.",
+      "invalidMcp": "Invalid Step Code MCP TOML. Check [mcp_servers] in ~/.stepcode/config.toml.",
+      "invalidJson": "Invalid Step Code models.json. The root and providers must be JSON objects.",
+      "invalidProvider": "Invalid Step Code provider. Check required fields, API format and field types.",
+      "duplicateProvider": "This Step Code provider key already exists.",
+      "reservedStepKey": "\"step\" is reserved for Step Code's built-in provider. Use another provider key.",
+      "unavailableDefaultModel": "Step Code uses its built-in account for this model ID. Choose a different default model.",
+      "renameProvider": "Step Code provider keys cannot be renamed.",
+      "providerMissing": "This Step Code provider is no longer saved."
+    },
+    "official": {
+      "presetName": "Step Plan (Official Account)",
+      "accountDeleted": "This account has been removed from the Auth Center",
+      "accountDeletedChip": "Account removed",
+      "unbound": "No official account linked. Please sign in from the Auth Center",
+      "statusLoading": "Loading accounts…",
+      "expired": "This account's sign-in has expired. Sign in again in the Auth Center before activating it.",
+      "switching": "Switching…",
+      "switched": "Step Code is now signed in to {{name}}.",
+      "switchFailed": "Couldn't switch: {{error}}",
+      "removeHint": "Step Code uses one active Step Plan account at a time. Switch to another card to change it.",
+      "noSubscription": "No Step Plan quota available"
+    }
+  },
   "omp": {
     "empty": {
       "title": "No API key providers yet",
@@ -5207,6 +5267,8 @@
     "piColumnTitle": "Pi also reads ~/.agents/skills, so unchecked skills in that path are still directly available",
     "piHelpTitle": "How Pi counts as enabled",
     "piHelp": "Pi also reads ~/.agents/skills, so unchecked skills in that path are still directly available.",
+    "stepcodeHelpTitle": "Which skills Step Code actually loads",
+    "stepcodeHelp": "Step Code also reads ~/.claude/skills and ~/.agents/skills, so skills in those folders stay available even when unchecked here. To stop loading them, add this line at the top of ~/.stepcode/config.toml: skills = [\"!**/.claude/skills/**\", \"!**/.agents/skills/**\"]",
     "pop": {
       "onlyApp": "Show only ones enabled in {{app}}",
       "showAll": "Show all Skills"

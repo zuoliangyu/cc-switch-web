@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -52,6 +53,18 @@ import {
   ompProviderPresets,
   type OmpProviderPreset,
 } from "@/config/ompProviderPresets";
+import {
+  STEPCODE_API_FORMATS,
+  STEPCODE_OFFICIAL_AUTH_PROVIDER,
+  stepcodeProviderPresets,
+} from "@/config/stepcodeProviderPresets";
+import { resolveManagedAccountId } from "@/lib/authBinding";
+import type { ProviderFormData } from "@/lib/schemas/provider";
+import {
+  OfficialAccountAddForm,
+  OfficialAccountManagedInfo,
+  useOfficialAccountAddStep,
+} from "./shared/OfficialAccountManaged";
 import {
   yamlNodeFromText,
   yamlNodeToText,
@@ -166,19 +179,28 @@ export function PiProviderForm({
   onSubmit,
   onCancel,
   onSubmittingChange,
+  onAccountLoginChange,
+  onManageAuthAccounts,
   initialData,
   showButtons = true,
 }: ProviderFormProps) {
   const { t } = useTranslation();
   // Oh My Pi 是 Pi 的分支：同一张表单，预设、文件格式和几处 schema 规则不同
   const isOmp = appId === "omp";
+  // Step Code 的 models.json 和 Pi 同一种写法；另有一种绑定账号的官方卡
+  const isStepCode = appId === "stepcode";
   const presets: readonly PiFamilyPreset[] = isOmp
     ? ompProviderPresets
-    : piProviderPresets;
-  // omp 的 models.yml schema 不认 Pi 独有的协议（如 mistral-conversations），下拉里不给
+    : isStepCode
+      ? stepcodeProviderPresets
+      : piProviderPresets;
+  // omp 的 models.yml schema 不认 Pi 独有的协议（如 mistral-conversations），下拉里不给；
+  // Step Code 只认三种
   const apiFormats = isOmp
     ? PI_API_FORMATS.filter((format) => OMP_API_FORMATS.includes(format))
-    : PI_API_FORMATS;
+    : isStepCode
+      ? STEPCODE_API_FORMATS
+      : PI_API_FORMATS;
   // 预设交给共用的分组选择器（添加页第 1 步）；id 按预设文件里的位置编，与上游一致
   const presetEntries = useMemo(
     () =>
@@ -221,14 +243,38 @@ export function PiProviderForm({
   );
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const isEdit = Boolean(initialData);
-  // 还写在实际配置里的卡不能改标识；从配置里移除后可以改（上游 ceca75fd4）
+  // Step Code 官方卡：不写 models.json，只绑定授权中心的一个账号；新增时去授权中心登录
+  const isStepcodeOfficial =
+    isStepCode &&
+    ((initialData?.category ?? selectedPreset?.category) === "official" ||
+      initialData?.meta?.authBinding?.authProvider ===
+        STEPCODE_OFFICIAL_AUTH_PROVIDER);
+  const isOfficialAccountAdd = !isEdit && isStepcodeOfficial;
+  const { showOfficialAccountAdd } = useOfficialAccountAddStep(
+    isOfficialAccountAdd,
+    onAccountLoginChange,
+  );
+  // 这张表单自己管字段；只有「前往授权中心」那一页的外壳要一个 form
+  const officialAddForm = useForm<ProviderFormData>();
+  // 还写在实际配置里的卡不能改标识；从配置里移除后可以改（上游 ceca75fd4）。
+  // Step Code 的标识编辑时一律不能改；新建时也要读状态，看这个标识有没有自带的登录
   const { data: piCurrentState, isLoading: isPiCurrentStateLoading } =
-    usePiCurrentState(isEdit, isOmp ? "omp" : "pi");
+    usePiCurrentState(
+      isEdit || isStepCode,
+      isStepCode ? "stepcode" : isOmp ? "omp" : "pi",
+    );
   const isProviderKeyLocked =
-    isEdit && providerId
-      ? (piCurrentState?.enabledProviderIds.includes(providerId) ?? false)
-      : false;
-  const { data: existingProviders } = useProvidersQuery(isOmp ? "omp" : "pi");
+    isEdit &&
+    (isStepCode ||
+      Boolean(
+        providerId && piCurrentState?.enabledProviderIds.includes(providerId),
+      ));
+  const { data: existingProviders } = useProvidersQuery(
+    isStepCode ? "stepcode" : isOmp ? "omp" : "pi",
+  );
+  // `step` 是 Step Code 内置供应商的标识，不分大小写都不能用
+  const isReservedStepKey =
+    !isEdit && isStepCode && providerKey.trim().toLowerCase() === "step";
   // 预设自带标识；同一家加第二次时会撞上已有的卡，在字段下直接提示（上游 1e2559ef）。
   const isDuplicateProviderKey =
     (!isEdit || providerKey.trim() !== providerId) &&
@@ -388,40 +434,80 @@ export function PiProviderForm({
   const apiKeyRequired = isOmp
     ? !ompNeedsNoKey &&
       (hasModels || !canSkipModels || (!isEdit && selectedPreset !== null))
-    : !isEdit && selectedPreset !== null;
-  const issues: FormIssue[] = !isDraftReadable
-    ? [
-        {
-          field: CONFIG_FIELD,
-          // omp 的编辑框自己会显示原因
-          message: isOmp ? "" : t("pi.provider.invalidJson"),
-          live: true,
-        },
-      ]
-    : [
-        ...providerKeyIssues(t, "pi-provider-key", {
-          value: providerKey.trim(),
-          valid: true,
-          duplicate: isDuplicateProviderKey,
-        }),
-        ...nameIssues(t, name),
-        ...(baseUrlRequired || baseUrl.trim()
-          ? urlIssues(t, BASE_URL_FIELD, baseUrl)
-          : []),
-        ...apiKeyIssues(t, API_KEY_FIELD, !apiKeyRequired || apiKey.length > 0),
-        ...(models
-          ? piModelIssues(t, models, {
-              canSkipModels,
-              initialModels: isEdit ? initialModels : [],
-              checkThinking: !isOmp,
-            })
-          : [piModelsJsonIssue]),
-      ];
+    : isStepCode
+      ? // Step Code 要求写了模型的供应商自带 Key；`auth.json` 里已有这家登录的除外
+        (!isEdit || hasModels) &&
+        !piCurrentState?.nativeAuthProviderIds?.includes(providerKey.trim())
+      : !isEdit && selectedPreset !== null;
+  const issues: FormIssue[] = isStepcodeOfficial
+    ? nameIssues(t, name)
+    : !isDraftReadable
+      ? [
+          {
+            field: CONFIG_FIELD,
+            // omp 的编辑框自己会显示原因
+            message: isOmp ? "" : t("pi.provider.invalidJson"),
+            live: true,
+          },
+        ]
+      : [
+          ...(isReservedStepKey
+            ? [
+                {
+                  field: "pi-provider-key",
+                  message: t("stepcode.errors.reservedStepKey"),
+                  live: true,
+                },
+              ]
+            : providerKeyIssues(t, "pi-provider-key", {
+                value: providerKey.trim(),
+                valid: true,
+                duplicate: isDuplicateProviderKey,
+              })),
+          ...nameIssues(t, name),
+          ...(baseUrlRequired || baseUrl.trim()
+            ? urlIssues(t, BASE_URL_FIELD, baseUrl)
+            : []),
+          ...apiKeyIssues(
+            t,
+            API_KEY_FIELD,
+            !apiKeyRequired || (isStepCode ? apiKey.trim() : apiKey).length > 0,
+          ),
+          ...(models
+            ? piModelIssues(t, models, {
+                canSkipModels,
+                initialModels: isEdit ? initialModels : [],
+                checkThinking: !isOmp,
+              })
+            : [piModelsJsonIssue]),
+        ];
   const { errorFor, blockSave } = useFormIssues(issues, selectedPresetId ?? "");
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (submitting || blockSave() || !parsedConfig || !models) return;
+    if (submitting || blockSave()) return;
+    if (isStepcodeOfficial) {
+      setSubmitting(true);
+      onSubmittingChange?.(true);
+      try {
+        await onSubmit({
+          name: name.trim(),
+          notes: notes.trim() || undefined,
+          websiteUrl: websiteUrl.trim() || undefined,
+          settingsConfig: "{}",
+          icon: initialData?.icon || "stepfun",
+          iconColor: initialData?.iconColor || "",
+          providerKey: providerId,
+          presetCategory: "official",
+          meta: initialData?.meta,
+        });
+      } finally {
+        setSubmitting(false);
+        onSubmittingChange?.(false);
+      }
+      return;
+    }
+    if (!parsedConfig || !models) return;
     const key = providerKey.trim();
 
     const settingsConfig = mergePiProviderSettings(
@@ -472,16 +558,106 @@ export function PiProviderForm({
     }
   };
 
+  const presetSelector = !initialData && (
+    <ProviderPresetSelector
+      selectedPresetId={selectedPresetId}
+      presetEntries={presetEntries}
+      onPresetChange={selectPreset}
+      category={selectedPreset?.category ?? "custom"}
+    />
+  );
+
+  const nameField = (
+    <div className="space-y-2">
+      <Label htmlFor="pi-provider-name" className={REQUIRED_LABEL}>
+        {t("provider.name")}
+      </Label>
+      <ImeSafeInput
+        id="pi-provider-name"
+        name={NAME_FIELD}
+        value={name}
+        onValueChange={(value) => {
+          setName(value);
+          if (!isOmp && !isStepcodeOfficial)
+            setStructuredConfig({ name: value });
+        }}
+        {...fieldErrorProps("pi-provider-name", errorFor(NAME_FIELD))}
+      />
+      <FieldError field="pi-provider-name" message={errorFor(NAME_FIELD)} />
+    </div>
+  );
+  const websiteField = (
+    <div className="space-y-2">
+      <Label htmlFor="pi-provider-website">{t("provider.websiteUrl")}</Label>
+      <ImeSafeInput
+        id="pi-provider-website"
+        value={websiteUrl}
+        onValueChange={setWebsiteUrl}
+      />
+    </div>
+  );
+  const notesField = (
+    <div className="space-y-2">
+      <Label htmlFor="pi-provider-notes">{t("provider.notes")}</Label>
+      <ImeSafeInput
+        id="pi-provider-notes"
+        value={notes}
+        onValueChange={setNotes}
+      />
+    </div>
+  );
+  const buttons = showButtons && (
+    <div className="flex justify-end gap-2">
+      <Button type="button" variant="outline" onClick={onCancel}>
+        {t("common.cancel")}
+      </Button>
+      <Button type="submit" disabled={submitting}>
+        {submitLabel}
+      </Button>
+    </div>
+  );
+
+  if (isOfficialAccountAdd) {
+    return (
+      <OfficialAccountAddForm
+        form={officialAddForm}
+        presetSelector={presetSelector}
+        showPanel={showOfficialAccountAdd}
+        authProvider={STEPCODE_OFFICIAL_AUTH_PROVIDER}
+        onManageAuthAccounts={onManageAuthAccounts}
+      />
+    );
+  }
+
+  // 官方卡只能改名称、网址和备注；用哪个账号由卡片固定
+  if (isStepcodeOfficial) {
+    return (
+      <form
+        id="provider-form"
+        onSubmit={handleSubmit}
+        className="space-y-5 pb-6"
+      >
+        <div className="grid min-w-0 gap-4 sm:grid-cols-2">
+          {nameField}
+          {websiteField}
+        </div>
+        {notesField}
+        <OfficialAccountManagedInfo
+          authProvider={STEPCODE_OFFICIAL_AUTH_PROVIDER}
+          accountId={resolveManagedAccountId(
+            initialData?.meta,
+            STEPCODE_OFFICIAL_AUTH_PROVIDER,
+          )}
+          onManageAuthAccounts={onManageAuthAccounts}
+        />
+        {buttons}
+      </form>
+    );
+  }
+
   return (
     <form id="provider-form" onSubmit={handleSubmit} className="space-y-5 pb-6">
-      {!initialData && (
-        <ProviderPresetSelector
-          selectedPresetId={selectedPresetId}
-          presetEntries={presetEntries}
-          onPresetChange={selectPreset}
-          category={selectedPreset?.category ?? "custom"}
-        />
-      )}
+      {presetSelector}
 
       {!isDraftReadable && (
         <p role="alert" className="text-sm text-destructive">
@@ -506,22 +682,7 @@ export function PiProviderForm({
               : t("opencode.providerKeyHint")
           }
         />
-        <div className="space-y-2">
-          <Label htmlFor="pi-provider-name" className={REQUIRED_LABEL}>
-            {t("provider.name")}
-          </Label>
-          <ImeSafeInput
-            id="pi-provider-name"
-            name={NAME_FIELD}
-            value={name}
-            onValueChange={(value) => {
-              setName(value);
-              if (!isOmp) setStructuredConfig({ name: value });
-            }}
-            {...fieldErrorProps("pi-provider-name", errorFor(NAME_FIELD))}
-          />
-          <FieldError field="pi-provider-name" message={errorFor(NAME_FIELD)} />
-        </div>
+        {nameField}
         <div className="space-y-2">
           <Label
             htmlFor={BASE_URL_FIELD}
@@ -580,26 +741,10 @@ export function PiProviderForm({
             </SelectContent>
           </Select>
         </div>
-        <div className="space-y-2">
-          <Label htmlFor="pi-provider-website">
-            {t("provider.websiteUrl")}
-          </Label>
-          <ImeSafeInput
-            id="pi-provider-website"
-            value={websiteUrl}
-            onValueChange={setWebsiteUrl}
-          />
-        </div>
+        {websiteField}
       </fieldset>
 
-      <div className="space-y-2">
-        <Label htmlFor="pi-provider-notes">{t("provider.notes")}</Label>
-        <ImeSafeInput
-          id="pi-provider-notes"
-          value={notes}
-          onValueChange={setNotes}
-        />
-      </div>
+      {notesField}
 
       <div className="space-y-2">
         <Label className={canSkipModels ? undefined : REQUIRED_LABEL}>
@@ -739,16 +884,7 @@ export function PiProviderForm({
         </div>
       )}
 
-      {showButtons && (
-        <div className="flex justify-end gap-2">
-          <Button type="button" variant="outline" onClick={onCancel}>
-            {t("common.cancel")}
-          </Button>
-          <Button type="submit" disabled={submitting}>
-            {submitLabel}
-          </Button>
-        </div>
-      )}
+      {buttons}
     </form>
   );
 }

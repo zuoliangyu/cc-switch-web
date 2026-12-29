@@ -43,6 +43,7 @@ import {
   type AuthCenterTarget,
 } from "@/lib/api";
 import { piApi } from "@/lib/api/pi";
+import { piStateKey } from "@/lib/query/pi";
 import {
   ENV_CHECK_APPS,
   checkAllEnvConflicts,
@@ -412,6 +413,7 @@ function App() {
     codebuddy: true,
     zcode: true,
     qoder: true,
+    stepcode: true,
   };
 
   // 默认打开的应用跟应用页拖出来的顺序走
@@ -585,6 +587,7 @@ function App() {
     activeApp === "gemini" ||
     activeApp === "pi" ||
     activeApp === "omp" ||
+    activeApp === "stepcode" ||
     activeApp === "mcode" ||
     activeApp === "dsh";
 
@@ -848,7 +851,8 @@ function App() {
       activeApp === "hermes" ||
       activeApp === "zcode" ||
       activeApp === "pi" ||
-      activeApp === "omp"
+      activeApp === "omp" ||
+      activeApp === "stepcode"
     ) {
       let liveProviderIds: string[] = [];
       try {
@@ -873,11 +877,11 @@ function App() {
                       queryKey: zcodeKeys.liveProviderIds,
                       queryFn: () => providersApi.getZCodeLiveProviderIds(),
                     })
-                  : activeApp === "omp"
+                  : activeApp === "omp" || activeApp === "stepcode"
                     ? (
                         await queryClient.ensureQueryData({
-                          queryKey: ["omp", "state"],
-                          queryFn: () => piApi.getCurrentState("omp"),
+                          queryKey: piStateKey(activeApp),
+                          queryFn: () => piApi.getCurrentState(activeApp),
                         })
                       ).enabledProviderIds
                     : await queryClient.ensureQueryData({
@@ -1174,7 +1178,8 @@ function App() {
                           onSetAsDefault={
                             activeApp === "openclaw" ||
                             activeApp === "opencode" ||
-                            activeApp === "qoder"
+                            activeApp === "qoder" ||
+                            activeApp === "stepcode"
                               ? setAsDefaultModel
                               : activeApp === "hermes" || activeApp === "kimi"
                                 ? (provider: Provider) =>
@@ -1308,7 +1313,7 @@ function App() {
               </div>
             ) : (
               <div className="flex items-center gap-2">
-                {activeApp !== "pi" && activeApp !== "omp" && (
+                {!appHas(activeApp, "piFamily") && (
                   <RoutingActivationBrand
                     active={isProxyRunning && isCurrentAppTakeoverActive}
                     contextKey={activeApp}
@@ -1358,6 +1363,7 @@ function App() {
               activeApp !== "workbuddy" &&
               activeApp !== "codebuddy" &&
               activeApp !== "qoder" &&
+              activeApp !== "stepcode" &&
               (settingsData?.showProfileSwitcher ?? false) && (
                 <div className="flex shrink-0 items-center">
                   <ProfileSwitcher activeApp={activeApp} />

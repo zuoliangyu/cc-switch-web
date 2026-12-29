@@ -481,7 +481,8 @@ impl ProxyService {
             | AppType::WorkBuddy
             | AppType::Codebuddy
             | AppType::ZCode
-            | AppType::Qoder => return Err("该应用不支持代理功能".to_string()),
+            | AppType::Qoder
+            | AppType::StepCode => return Err("该应用不支持代理功能".to_string()),
         };
 
         self.sync_live_config_to_provider(app_type, &live_config)
@@ -755,7 +756,8 @@ impl ProxyService {
             | AppType::WorkBuddy
             | AppType::Codebuddy
             | AppType::ZCode
-            | AppType::Qoder => {}
+            | AppType::Qoder
+            | AppType::StepCode => {}
         }
 
         Ok(())
@@ -858,7 +860,8 @@ impl ProxyService {
             | AppType::WorkBuddy
             | AppType::Codebuddy
             | AppType::ZCode
-            | AppType::Qoder => return Err("该应用不支持代理功能".to_string()),
+            | AppType::Qoder
+            | AppType::StepCode => return Err("该应用不支持代理功能".to_string()),
         };
 
         if Self::live_has_proxy_placeholder_for_app(&self.db, app_type, &config) {
@@ -1241,7 +1244,8 @@ impl ProxyService {
             | AppType::WorkBuddy
             | AppType::Codebuddy
             | AppType::ZCode
-            | AppType::Qoder => return Err("该应用不支持代理功能".to_string()),
+            | AppType::Qoder
+            | AppType::StepCode => return Err("该应用不支持代理功能".to_string()),
         }
 
         Ok(())
@@ -1313,7 +1317,8 @@ impl ProxyService {
             | AppType::WorkBuddy
             | AppType::Codebuddy
             | AppType::ZCode
-            | AppType::Qoder => {}
+            | AppType::Qoder
+            | AppType::StepCode => {}
         }
 
         Ok(())
@@ -1456,7 +1461,8 @@ impl ProxyService {
             | AppType::WorkBuddy
             | AppType::Codebuddy
             | AppType::ZCode
-            | AppType::Qoder => Err("该应用不支持代理功能".to_string()),
+            | AppType::Qoder
+            | AppType::StepCode => Err("该应用不支持代理功能".to_string()),
         }
     }
 
@@ -1501,7 +1507,8 @@ impl ProxyService {
             | AppType::WorkBuddy
             | AppType::Codebuddy
             | AppType::ZCode
-            | AppType::Qoder => false,
+            | AppType::Qoder
+            | AppType::StepCode => false,
         }
     }
 
@@ -1583,7 +1590,8 @@ impl ProxyService {
             | AppType::WorkBuddy
             | AppType::Codebuddy
             | AppType::ZCode
-            | AppType::Qoder => Ok(()),
+            | AppType::Qoder
+            | AppType::StepCode => Ok(()),
         }
     }
 
@@ -1914,7 +1922,8 @@ impl ProxyService {
             | AppType::WorkBuddy
             | AppType::Codebuddy
             | AppType::ZCode
-            | AppType::Qoder => {
+            | AppType::Qoder
+            | AppType::StepCode => {
                 return Err(format!("未知的应用类型: {app_type}"));
             }
         };

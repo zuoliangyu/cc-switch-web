@@ -1536,7 +1536,8 @@ function ToolRow({
       ? null
       : showManualUpdate
         ? "manual-update"
-        : reportUnmanaged
+        : // Step Code 没装时后端也报 unmanaged（认不出 `step` 是谁的），照常给安装按钮
+          reportUnmanaged && (tool !== "step" || installed)
           ? null
           : !installed
             ? "install"

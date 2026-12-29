@@ -1567,16 +1567,21 @@ fn detect_installed(paths: &ClaudeDesktopPaths, app_markers: Option<&[PathBuf]>)
     }
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_app_bundle_candidates() -> Vec<PathBuf> {
+    vec![
+        PathBuf::from("/Applications/Claude.app"),
+        get_home_dir().join("Applications").join("Claude.app"),
+    ]
+}
+
 /// 装着时才有的目录：macOS 是应用包；Windows 是 MSIX 包的数据目录（卸载时系统一并删掉），
 /// exe / MSI 安装由 [`installed_on_this_device`] 查卸载列表。
 #[allow(clippy::needless_return)]
 fn app_install_markers() -> Option<Vec<PathBuf>> {
     #[cfg(target_os = "macos")]
     {
-        return Some(vec![
-            PathBuf::from("/Applications/Claude.app"),
-            get_home_dir().join("Applications").join("Claude.app"),
-        ]);
+        return Some(macos_app_bundle_candidates());
     }
     #[cfg(windows)]
     {
@@ -1592,6 +1597,21 @@ fn app_install_markers() -> Option<Vec<PathBuf>> {
 
 fn is_supported_platform() -> bool {
     cfg!(any(target_os = "macos", windows, target_os = "linux"))
+}
+
+/// Claude Desktop 启动时读的配置文件（切换、保存供应商会改的那几个）。
+pub(crate) fn client_config_files() -> Vec<PathBuf> {
+    current_platform_paths().map_or_else(
+        |_| Vec::new(),
+        |paths| {
+            vec![
+                paths.normal_config_path,
+                paths.threep_config_path,
+                paths.profile_path,
+                paths.meta_path,
+            ]
+        },
+    )
 }
 
 #[allow(clippy::needless_return)]

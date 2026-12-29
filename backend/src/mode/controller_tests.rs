@@ -4,7 +4,7 @@ use crate::proxy::provider_router::ProviderRouter;
 use crate::settings::{get_settings, update_settings, AppSettings};
 use serde_json::{json, Value};
 use serial_test::serial;
-use std::{ffi::OsString, sync::Arc};
+use std::sync::Arc;
 
 /// 启动、退出、重写路由按这个顺序处理各应用：本地路由的在前（含 Antigravity），Claude Desktop
 /// 在最后。
@@ -320,22 +320,24 @@ async fn agy_v1_models_passes_through_outside_openai_member_discovery() {
 
 pub(crate) struct Fixture {
     pub(crate) state: AppState,
-    previous_home: Option<OsString>,
     previous_settings: AppSettings,
+    _env: crate::test_support::EnvVars,
     _dir: tempfile::TempDir,
 }
 
 impl Fixture {
     pub(crate) fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let previous_home = std::env::var_os("CC_SWITCH_TEST_HOME");
-        std::env::set_var("CC_SWITCH_TEST_HOME", dir.path());
+        // 启动、退出会遍历到 Claude Desktop，它的配置目录不跟主目录走
+        let env = crate::test_support::EnvVars::new()
+            .set("CC_SWITCH_TEST_HOME", dir.path())
+            .app_dirs_under(dir.path());
         let previous_settings = get_settings();
         update_settings(AppSettings::default()).unwrap();
         Self {
             state: AppState::new(Arc::new(Database::memory().unwrap())),
-            previous_home,
             previous_settings,
+            _env: env,
             _dir: dir,
         }
     }
@@ -344,12 +346,8 @@ impl Fixture {
 impl Drop for Fixture {
     fn drop(&mut self) {
         crate::mode::operation::failpoint::crash_at(None);
-        // 在临时 HOME 内恢复缓存，避免恢复 settings 时写入真实目录。
+        // 在临时 HOME 内恢复缓存，避免恢复 settings 时写入真实目录（环境变量随后由 `_env` 还原）。
         update_settings(self.previous_settings.clone()).unwrap();
-        match &self.previous_home {
-            Some(home) => std::env::set_var("CC_SWITCH_TEST_HOME", home),
-            None => std::env::remove_var("CC_SWITCH_TEST_HOME"),
-        }
     }
 }
 

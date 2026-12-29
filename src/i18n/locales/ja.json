@@ -538,6 +538,7 @@
     "launchOnStartup": "起動時に自動実行",
     "launchOnStartupDescription": "システム起動時に CC Switch Web のローカルサービスを自動起動します",
     "autoLaunchFailed": "自動起動の設定に失敗しました",
+    "confirmDesktopRestart": "デスクトップアプリの再起動前に確認",
     "copilotVscode": {
       "enable": "VS Code Copilot 拡張機能に適用",
       "description": "CLI に追加したモデルと API キーを、CC Switch サーバーが動いているマシンで検出したすべての VS Code プロファイルに自動で適用します。プロバイダーの変更も自動で同期されます。",
@@ -1130,7 +1131,8 @@
       "visibleApps": "サイドバーに表示するアプリ",
       "goToApps": "「アプリ」を開く",
       "startupAndTerminal": "起動とターミナル",
-      "terminalHelp": "プロバイダーカードの「ターミナルを開く」で使うターミナルです。使えない場合はシステムの既定のターミナルを使います。"
+      "terminalHelp": "プロバイダーカードの「ターミナルを開く」で使うターミナルです。使えない場合はシステムの既定のターミナルを使います。",
+      "confirmDesktopRestartHelp": "オフにすると、「アプリを再起動」をクリックした際に確認ダイアログを省略し、CC Switch を実行しているこのコンピューター上で起動中のデスクトップアプリをすぐに再起動します。このブラウザーにのみ適用されます。"
     },
     "sections": {
       "general": "一般",
@@ -4379,7 +4381,7 @@
     "startupFailed": "モードの復元に失敗しました：{{error}}。設定を修正してから、必要なモードを再度有効にしてください。",
     "loadFailed": "動作モードを読み込めません",
     "restartDaemon": "Codex デーモンを再起動",
-    "restartDaemonConfirm": "実行中のタスクの終了を待ち、管理対象の Codex デーモンを再起動して新しいモデル一覧を読み込みます。数分かかる場合があります。デスクトップ版とエディター拡張は手動で終了して開き直してください。",
+    "restartDaemonConfirm": "実行中のタスクの終了を待ち、管理対象の Codex デーモンを再起動して新しいモデル一覧を読み込みます。数分かかる場合があります。デスクトップ版とエディター拡張は一緒に再起動されないため、別途開き直してください。",
     "notice": {
       "routeOwnsCatalog": "既定のプロバイダーが独自のモデル一覧を管理しているため、他のメンバーは公開されません。",
       "officialModelsBundled": "Codex 同梱のモデル一覧を使用中です。アカウント専用モデルが含まれない場合があります。",
@@ -4408,7 +4410,8 @@
       "unverifiedTitle": "切り替え前から開いている Codex は、以前のアカウントやモデル一覧を使い続けている可能性があります",
       "unverifiedHint": "CC Switch からはデスクトップ版やエディター拡張が起動中かどうか確認できません。開いていなければ、この通知を閉じてください。",
       "daemon": "CLI：codex を開き直すだけでは反映されません。バックグラウンドのデーモンを再起動する必要があります。",
-      "others": "デスクトップ版：完全に終了してから開き直してください（macOS では ⌘Q。ウィンドウを閉じるだけでは不十分です）。エディター拡張：エディターのウィンドウを開き直してください。"
+      "others": "デスクトップ版：完全に終了してから開き直してください（macOS では ⌘Q。ウィンドウを閉じるだけでは不十分です）。エディター拡張：エディターのウィンドウを開き直してください。",
+      "restartDesktop": "Codex デスクトップを再起動"
     },
     "toast": {
       "routeRemembered": "プロバイダー {{provider}} を記録しました。クライアントがルーティングまたは集約で接続したときに使用します。",
@@ -5715,7 +5718,16 @@
     }
   },
   "appPage": {
-    "configDirectory": "設定ディレクトリ"
+    "configDirectory": "設定ディレクトリ",
+    "desktopApp": {
+      "restartApp": "アプリを再起動",
+      "restarted": "{{name}} を再起動しました",
+      "restartFailed": "{{name}} の再起動に失敗しました：{{error}}",
+      "confirmRestartTitle": "{{name}} を再起動しますか？",
+      "confirmRestartMessage": "CC Switch を実行しているこのコンピューター上の {{name}} を再起動します。終了すると実行中のタスクが中断されます。このまま再起動しますか？",
+      "confirmRestart": "再起動",
+      "dontAskAgain": "次回から表示しない"
+    }
   },
   "unreadableEntry": {
     "title": "「{{name}}」のデータを読み取れません",

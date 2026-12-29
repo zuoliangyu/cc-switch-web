@@ -2325,7 +2325,7 @@ pub(crate) struct CodexDesktopInstallation {
 }
 
 #[cfg(target_os = "macos")]
-fn codex_macos_bundle_installation(bundle: &Path) -> Option<CodexDesktopInstallation> {
+pub(crate) fn codex_macos_bundle_installation(bundle: &Path) -> Option<CodexDesktopInstallation> {
     let info = bundle.join("Contents/Info.plist");
     let id = crate::desktop_app::info_plist_string(&info, "CFBundleIdentifier")?;
     if id != "com.openai.codex"
@@ -2682,31 +2682,10 @@ fn collect_windows_msix_codex_cli_candidates_from_roots(roots: &[PathBuf]) -> Ve
 /// 当前用户装的 `OpenAI.Codex_*` MSIX 包的安装目录（注册表 AppModel 仓库里的 `PackageRootFolder`）。
 #[cfg(windows)]
 fn windows_msix_codex_package_roots() -> Vec<PathBuf> {
-    use winreg::enums::HKEY_CURRENT_USER;
-    use winreg::RegKey;
-
-    const PACKAGES_SUBKEY: &str = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
-    let Ok(packages) = RegKey::predef(HKEY_CURRENT_USER).open_subkey(PACKAGES_SUBKEY) else {
-        return Vec::new();
-    };
-
-    let mut roots = Vec::new();
-    for subkey_name in packages.enum_keys().filter_map(Result::ok) {
-        if !is_windows_msix_codex_package_name(&subkey_name) {
-            continue;
-        }
-        let Ok(pkg_key) = packages.open_subkey(&subkey_name) else {
-            continue;
-        };
-        let Ok(root) = pkg_key.get_value::<String, _>("PackageRootFolder") else {
-            continue;
-        };
-        let trimmed = root.trim();
-        if !trimmed.is_empty() {
-            roots.push(PathBuf::from(trimmed));
-        }
-    }
-    roots
+    crate::desktop_app::windows_package_roots(is_windows_msix_codex_package_name)
+        .into_iter()
+        .map(|(_, root)| root)
+        .collect()
 }
 
 /// 从 `codex --version` 的输出里取版本号（如 `codex-cli 0.171.0-alpha.13.2`、`codex v0.167.2`）。

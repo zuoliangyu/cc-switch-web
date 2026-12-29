@@ -23,6 +23,8 @@ describe("APP_SPECS matches the backend AppType::spec", () => {
       localProxy: caps.localProxy,
       routeMode: caps.routeMode,
       stack: caps.stack,
+      desktopApp: caps.desktopApp,
+      restartToApply: caps.restartToApply,
     }).toEqual(spec);
   });
 });

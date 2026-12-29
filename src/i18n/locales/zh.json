@@ -538,6 +538,7 @@
     "launchOnStartup": "开机自启",
     "launchOnStartupDescription": "随系统启动自动运行 CC Switch Web 本地服务",
     "autoLaunchFailed": "设置开机自启失败",
+    "confirmDesktopRestart": "重启桌面应用前确认",
     "copilotVscode": {
       "enable": "应用到 VS Code Copilot 插件",
       "description": "开启后自动将 CLI 中已添加的模型和密钥应用到 CC Switch 服务端所在机器上检测到的全部 VS Code 配置，后续供应商改动自动同步。",
@@ -1130,7 +1131,8 @@
       "visibleApps": "在侧栏显示哪些应用",
       "goToApps": "前往「应用」",
       "startupAndTerminal": "启动与终端",
-      "terminalHelp": "点供应商卡片上的「打开终端」时用哪个终端。选的终端不可用时，改用系统默认终端。"
+      "terminalHelp": "点供应商卡片上的「打开终端」时用哪个终端。选的终端不可用时，改用系统默认终端。",
+      "confirmDesktopRestartHelp": "关闭后，点「重启应用」会跳过确认框，直接重启运行 CC Switch 的这台电脑上正在运行的桌面应用。只在这个浏览器里生效。"
     },
     "sections": {
       "general": "通用",
@@ -4379,7 +4381,7 @@
     "startupFailed": "启动恢复失败：{{error}}。请修正配置后重新启用所需模式。",
     "loadFailed": "无法读取运行模式",
     "restartDaemon": "重启 Codex 守护进程",
-    "restartDaemonConfirm": "将等待运行中的任务收尾，再重启 Codex 托管守护进程以读取新模型列表，最长可能需要数分钟。桌面版和编辑器插件仍需手动退出再打开。",
+    "restartDaemonConfirm": "将等待运行中的任务收尾，再重启 Codex 托管守护进程以读取新模型列表，最长可能需要数分钟。桌面版和编辑器插件不会跟着重启，要另外重开。",
     "notice": {
       "routeOwnsCatalog": "默认供应商使用自己的模型目录，暂不发布其他成员的模型。",
       "officialModelsBundled": "暂用 Codex 自带的官方模型列表，可能缺少账号专属模型。",
@@ -4408,7 +4410,8 @@
       "unverifiedTitle": "切换前就开着的 Codex 可能还在用之前的账号或模型列表",
       "unverifiedHint": "CC Switch 看不到桌面版和编辑器插件是否在运行；没开着的话直接关掉这条提示即可。",
       "daemon": "命令行：重开 codex 不够，要重启后台的守护进程。",
-      "others": "桌面版：要彻底退出再重开（macOS 上按 ⌘Q，只关窗口不行）；编辑器插件要重开编辑器窗口。"
+      "others": "桌面版：要彻底退出再重开（macOS 上按 ⌘Q，只关窗口不行）；编辑器插件要重开编辑器窗口。",
+      "restartDesktop": "重启 Codex 桌面版"
     },
     "toast": {
       "routeRemembered": "已记住供应商 {{provider}}，客户端接入路由或聚合后使用。",
@@ -5715,7 +5718,16 @@
     }
   },
   "appPage": {
-    "configDirectory": "配置目录"
+    "configDirectory": "配置目录",
+    "desktopApp": {
+      "restartApp": "重启应用",
+      "restarted": "已重启 {{name}}",
+      "restartFailed": "重启 {{name}} 失败：{{error}}",
+      "confirmRestartTitle": "重启 {{name}}？",
+      "confirmRestartMessage": "将重启运行 CC Switch 的这台电脑上的 {{name}}。关闭它会中断正在进行的任务，是否继续立即重启？",
+      "confirmRestart": "立即重启",
+      "dontAskAgain": "不再提示"
+    }
   },
   "unreadableEntry": {
     "title": "「{{name}}」的数据无法读取",

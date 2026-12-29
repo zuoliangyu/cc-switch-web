@@ -135,6 +135,7 @@ describe("useAddProviderMutation", () => {
     expect(outcome).toEqual({
       provider: officialProvider,
       alreadyExisted: true,
+      clientConfigChanged: false,
     });
     expect(toastInfoMock).toHaveBeenCalledWith(
       "notifications.officialProviderExists",

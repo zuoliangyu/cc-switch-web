@@ -536,6 +536,9 @@ pub(crate) fn stage_write(
     let resolved = resolve_symlink_target(path);
     let path = resolved.as_path();
 
+    #[cfg(test)]
+    crate::test_support::assert_not_real_user_file(path);
+
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
     }

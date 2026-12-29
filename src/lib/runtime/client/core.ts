@@ -242,6 +242,7 @@ import {
   addWebProviderToLiveConfig,
   kimiOAuthWeb,
   agyWeb,
+  desktopAppWeb,
   workbuddyWeb,
   codebuddyWeb,
   stepcodeWeb,
@@ -695,6 +696,13 @@ export async function invoke<T>(
       return agyWeb.dshDesktopStatus<T>();
     case "get_opencode_desktop_status":
       return agyWeb.opencodeDesktopStatus<T>();
+    case "get_desktop_app_status":
+      return desktopAppWeb.status<T>(
+        args?.app as AppId,
+        args?.forceRefresh as boolean | undefined,
+      );
+    case "restart_desktop_app":
+      return desktopAppWeb.restart<T>(args?.app as AppId);
     case "get_official_claude_desktop_installation":
       return agyWeb.officialClaudeDesktop<T>();
     case "get_agy_admin_gateway_path":

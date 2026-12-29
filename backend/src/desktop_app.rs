@@ -369,6 +369,41 @@ pub(crate) fn sanitize_version(raw: &str) -> Option<String> {
     .then(|| version.to_string())
 }
 
+/// 当前用户装的 MSIX 包里名字符合 `filter` 的那些：包全名和安装目录（注册表 AppModel 仓库里的
+/// `PackageRootFolder`）。
+#[cfg(windows)]
+pub(crate) fn windows_package_roots(filter: impl Fn(&str) -> bool) -> Vec<(String, PathBuf)> {
+    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::RegKey;
+
+    const SUBKEY: &str = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
+    let Ok(parent) = RegKey::predef(HKEY_CURRENT_USER).open_subkey(SUBKEY) else {
+        return Vec::new();
+    };
+    let mut packages = Vec::new();
+    for full_name in parent.enum_keys().flatten() {
+        if !filter(&full_name) {
+            continue;
+        }
+        let Ok(item) = parent.open_subkey(&full_name) else {
+            continue;
+        };
+        let Ok(root) = item.get_value::<String, _>("PackageRootFolder") else {
+            continue;
+        };
+        let trimmed = root.trim();
+        if !trimmed.is_empty() {
+            packages.push((full_name, PathBuf::from(trimmed)));
+        }
+    }
+    packages
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn is_macos_bundle(path: &Path) -> bool {
+    path.join("Contents/Info.plist").is_file()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

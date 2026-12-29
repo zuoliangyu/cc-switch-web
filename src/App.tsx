@@ -1,3 +1,4 @@
+import { DesktopAppRestartHost } from "@/components/shell/DesktopAppRestartHost";
 import { WebSidebar } from "@/components/shell/WebSidebar";
 import type { SettingsSection } from "@/components/settings/settingsSections";
 import type { ProviderEditorSave } from "@/lib/api/providers";
@@ -1874,6 +1875,7 @@ function App() {
           setCurrentView(page === "auth" ? "accounts" : page);
         }}
       />
+      <DesktopAppRestartHost />
       <Suspense fallback={null}>
         <DeepLinkImportDialog />
       </Suspense>

@@ -19,6 +19,7 @@ use tower_http::services::ServeDir;
 
 use crate::app_config::{AppType, McpServer};
 use crate::database::{Database, FailoverQueueItem, Profile};
+use crate::live::client_files::ProviderSaveResult;
 use crate::prompt::Prompt;
 use crate::provider::Provider;
 use crate::proxy::providers::codex_oauth_auth::{CodexOAuthError, CodexOAuthManager};
@@ -4962,6 +4963,23 @@ async fn blocking_json<T: Send + 'static, E: std::fmt::Display + Send + 'static>
         .map_err(|e| ApiError::internal(e.to_string()))
 }
 
+/// 增、改、删供应商：除了做完，还报告有没有改到要重启客户端才生效的配置。
+async fn save_provider_json<T, E>(
+    state: WebApiState,
+    app: impl AsRef<str> + Send + 'static,
+    work: impl FnOnce(&AppState) -> Result<T, E> + Send + 'static,
+) -> Result<Json<ProviderSaveResult>, ApiError>
+where
+    T: 'static,
+    E: std::fmt::Display + Send + 'static,
+{
+    blocking_json(move || {
+        let app_state = state.app_state.as_ref();
+        crate::live::client_files::track(&app_state.db, app.as_ref(), || work(app_state))
+    })
+    .await
+}
+
 async fn gemini_editor_view(
     State(state): State<WebApiState>,
     Json(payload): Json<GeminiEditorViewRequest>,
@@ -4996,10 +5014,10 @@ async fn gemini_editor_view(
 async fn save_gemini_editor(
     State(state): State<WebApiState>,
     Json(payload): Json<ClaudeEditorSaveRequest>,
-) -> Result<Json<bool>, ApiError> {
-    blocking_json(move || {
+) -> Result<Json<ProviderSaveResult>, ApiError> {
+    save_provider_json(state, "gemini", move |state| {
         crate::services::provider::ProviderService::save_gemini(
-            state.app_state.as_ref(),
+            state,
             payload.provider,
             Some(payload.editor),
             payload.add,
@@ -5045,10 +5063,10 @@ async fn codex_editor_view(
 async fn save_codex_editor(
     State(state): State<WebApiState>,
     Json(payload): Json<ClaudeEditorSaveRequest>,
-) -> Result<Json<bool>, ApiError> {
-    blocking_json(move || {
+) -> Result<Json<ProviderSaveResult>, ApiError> {
+    save_provider_json(state, "codex", move |state| {
         crate::services::provider::ProviderService::save_codex(
-            state.app_state.as_ref(),
+            state,
             payload.provider,
             Some(payload.editor),
             payload.add,
@@ -5091,10 +5109,10 @@ async fn grok_editor_view(
 async fn save_grok_editor(
     State(state): State<WebApiState>,
     Json(payload): Json<ClaudeEditorSaveRequest>,
-) -> Result<Json<bool>, ApiError> {
-    blocking_json(move || {
+) -> Result<Json<ProviderSaveResult>, ApiError> {
+    save_provider_json(state, "grokbuild", move |state| {
         crate::services::provider::ProviderService::save_grok(
-            state.app_state.as_ref(),
+            state,
             payload.provider,
             Some(payload.editor),
             payload.add,
@@ -5138,10 +5156,10 @@ async fn agy_editor_view(
 async fn save_agy_editor(
     State(state): State<WebApiState>,
     Json(payload): Json<ClaudeEditorSaveRequest>,
-) -> Result<Json<bool>, ApiError> {
-    blocking_json(move || {
+) -> Result<Json<ProviderSaveResult>, ApiError> {
+    save_provider_json(state, "agy", move |state| {
         crate::services::provider::ProviderService::save_agy(
-            state.app_state.as_ref(),
+            state,
             payload.provider,
             Some(payload.editor),
             payload.add,
@@ -5166,10 +5184,10 @@ async fn claude_editor_view(
 async fn save_claude_editor(
     State(state): State<WebApiState>,
     Json(payload): Json<ClaudeEditorSaveRequest>,
-) -> Result<Json<bool>, ApiError> {
-    blocking_json(move || {
+) -> Result<Json<ProviderSaveResult>, ApiError> {
+    save_provider_json(state, "claude", move |state| {
         crate::services::provider::ProviderService::save_claude(
-            state.app_state.as_ref(),
+            state,
             payload.provider,
             Some(payload.editor),
             payload.add,
@@ -5182,21 +5200,16 @@ async fn add_provider(
     State(state): State<WebApiState>,
     Path(app): Path<String>,
     Json(payload): Json<AddProviderRequest>,
-) -> Result<Json<bool>, ApiError> {
-    blocking_json(move || {
+) -> Result<Json<ProviderSaveResult>, ApiError> {
+    save_provider_json(state, app.clone(), move |state| {
         if payload.without_switching {
             return crate::commands::add_provider_without_switching_internal(
-                state.app_state.as_ref(),
+                state,
                 app,
                 payload.provider,
             );
         }
-        crate::commands::add_provider_internal(
-            state.app_state.as_ref(),
-            app,
-            payload.provider,
-            payload.add_to_live,
-        )
+        crate::commands::add_provider_internal(state, app, payload.provider, payload.add_to_live)
     })
     .await
 }
@@ -5205,9 +5218,9 @@ async fn update_provider(
     State(state): State<WebApiState>,
     Path((app, id)): Path<(String, String)>,
     Json(provider): Json<Provider>,
-) -> Result<Json<bool>, ApiError> {
-    blocking_json(move || {
-        crate::commands::update_provider_internal(state.app_state.as_ref(), app, Some(id), provider)
+) -> Result<Json<ProviderSaveResult>, ApiError> {
+    save_provider_json(state, app.clone(), move |state| {
+        crate::commands::update_provider_internal(state, app, Some(id), provider)
     })
     .await
 }
@@ -5215,9 +5228,9 @@ async fn update_provider(
 async fn delete_provider(
     State(state): State<WebApiState>,
     Path((app, id)): Path<(String, String)>,
-) -> Result<Json<bool>, ApiError> {
-    blocking_json(move || {
-        crate::commands::delete_provider_internal(state.app_state.as_ref(), app, id)
+) -> Result<Json<ProviderSaveResult>, ApiError> {
+    save_provider_json(state, app.clone(), move |state| {
+        crate::commands::delete_provider_internal(state, app, id)
     })
     .await
 }
@@ -6563,6 +6576,7 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
             get(get_agy_admin_gateway_path),
         )
         .route("/api/desktop-app/installed", get(is_desktop_app_installed))
+        .merge(crate::web_desktop_app::router())
         .route("/api/auth/agy/supported", get(agy_account_supported))
         .route(
             "/api/auth/workbuddy/live-state",
@@ -7252,7 +7266,11 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
     ));
     let mut listener = listener;
     loop {
-        let result = axum::serve(listener, app.clone())
+        // 带上对端地址：重启桌面版的接口靠它判断请求是不是来自本机
+        let service = app
+            .clone()
+            .into_make_service_with_connect_info::<SocketAddr>();
+        let result = axum::serve(listener, service)
             .with_graceful_shutdown(shutdown_signal())
             .await;
         // 「添加账号」登到一半就退出：写回被临时清空的 agy 登录（上游在 `cleanup_before_exit` 里做）

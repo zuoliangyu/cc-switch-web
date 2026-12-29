@@ -1,9 +1,11 @@
 import type { ReactNode } from "react";
-import { renderHook, act } from "@testing-library/react";
+import { renderHook, act, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { http, HttpResponse } from "msw";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { useProviderActions } from "@/hooks/useProviderActions";
 import type { Provider, UsageScript } from "@/types";
+import { server } from "../msw/server";
 
 const toastSuccessMock = vi.fn();
 const toastErrorMock = vi.fn();
@@ -229,6 +231,49 @@ describe("useProviderActions", () => {
       expect(toastSuccessMock).toHaveBeenCalledWith("切换成功！", {
         closeButton: true,
       });
+    },
+  );
+
+  // 直连切换会改写客户端配置；路由下只有真的改写了（或 agy 桌面版的模型列表变了）才给重启
+  it.each([
+    ["codex", undefined, true],
+    ["claude-desktop", undefined, true],
+    ["agy", undefined, true],
+    ["codex", { kind: "route", clientConfigChanged: true }, true],
+    ["codex", { kind: "route", clientConfigChanged: false }, false],
+    ["codex", { kind: "remembered", clientConfigChanged: false }, false],
+    ["agy", { kind: "route", clientConfigChanged: false }, true],
+    ["gemini", undefined, false],
+  ] as const)(
+    "switching %s with route %o offers a desktop restart: %s",
+    async (app, route, offered) => {
+      server.use(
+        http.post("http://runtime.local/get_desktop_app_status", () =>
+          HttpResponse.json({
+            supported: true,
+            installed: true,
+            running: true,
+          }),
+        ),
+      );
+      switchProviderMutateAsync.mockResolvedValueOnce({ warnings: [], route });
+      const { wrapper } = createWrapper();
+      const { result } = renderHook(() => useProviderActions(app), { wrapper });
+      await act(async () => {
+        await result.current.switchProvider(
+          createProvider({ category: "custom" }),
+        );
+      });
+      if (offered) {
+        await waitFor(() => expect(toastSuccessMock).toHaveBeenCalledTimes(2));
+        expect(toastSuccessMock.mock.calls[1][1]).toMatchObject({
+          action: { label: "appPage.desktopApp.restartApp" },
+        });
+      } else {
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        expect(toastSuccessMock).toHaveBeenCalledTimes(1);
+        expect(toastSuccessMock.mock.calls[0][1]).not.toHaveProperty("action");
+      }
     },
   );
 

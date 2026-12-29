@@ -1,6 +1,6 @@
 # Web 跟进 cc-switch v4.0.51–v4.0.64 差异清单
 
-> 状态：进行中（2026-12-27 建立台账；443 项：已迁移 322、待迁移 28、已有 6、不适用 87。建账时：待迁移 350、已有 6、不适用 87）。
+> 状态：进行中（2026-12-27 建立台账；443 项：已迁移 323、待迁移 27、已有 6、不适用 87。建账时：待迁移 350、已有 6、不适用 87）。
 > 上游：`upstream` = `git@github.com:farion1231/cc-switch.git`，只读（push URL 为 `DISABLED_READ_ONLY`）。
 > 起点：`b0950d3d`（上一轮冻结目标）；目标：`a26b7be87`（v4.0.64 发行说明，2026-12-27）。
 > 范围：443 个提交（无合并提交），1134 个文件变化（+156993/−29586）。Web 起点为 `e7634ccc2`（3.7.0）。
@@ -77,7 +77,7 @@
 | C4 | 预设与 OpenKodo 用量 | 29 | `dd5fbbd9d` `5a402b226` `ea47bb832` `caf0508ca` `8a1297404` `ab1e2af67` `ff796d8a2` `20edb1bc8` `89102015a` `193ac16b4` `4af4b48d9` `a40a62c92` `b69c327f7` `9f8bed5d2` `2e40ec83d` `57faa2102` `b04fbe30b` `c3598f121` `c80de12e9` `a7ef6eedb` `4100eb334` `255625801` `5e9758126` `db9f65cce` `3f612792e` `1127f2e4a` `edb2bfd33` `a7dd9b940` `26adc9b8c` | 7 | 已合入：29 项全部已迁移 |
 | D2 | agy 后续修正 | 10 | `4badb5c2e` `25fba4ff8` `55d00f76c` `82d89314f` `5a0af9f22` `e8b20d36e` `fc26151cb` `b4d66c4f1` `7b9dc3c5f` `6182d5519` | 7 | 已合入：10 项全部已迁移 |
 | J | Step Code 新应用（按终态整体移植） | 3 | `26cc203eb` `819948434` `81da150fe`（另含 `ae7cc91ee` 的 Step Code 部分） | 8 | 已合入：3 项全部已迁移 |
-| G4 | 一键重启桌面版（只限本机访问） | 1 | `d510f7652` | 8 | 待执行 |
+| G4 | 一键重启桌面版（只限本机访问） | 1 | `d510f7652` | 8 | 已合入：1 项已迁移 |
 | I | 应用 / 功能开关与引导（按 `3ee13f8ff` 终态一次迁） | 17 | `61868129c` `e09654c6c` `200e2d12e` `1e0b2aea6` `f512ded92` `ed9ba3326` `dbea42aa4` `704b6ef43` `6002ea0e3` `6e89f6310` `9e3c0cdf3` `13e4ac42e` `ed90c6391` `44e31ce24` `fc1db2db1` `0b3053eeb` `3ee13f8ff` | 9 | 待执行 |
 | Z | 清理与测试 | 10 | `2cc9b262f` `1acd9133d` `c50eb5b97` `7e0c4ed70` `ad85d850c` `1c2b2c4e0` `1e523155c` `c940f09cb` `42f9e7cc3` `ccb3eba1c` | 10 | 待执行 |
 | 合计 | | 350 | | | |
@@ -384,7 +384,7 @@
 | `e3685f655` | v4.0.60 | chore(github): list all supported apps in the issue templates (#10862) | — | 只改上游 Issue 模板；Web 仓库没有 `.github/ISSUE_TEMPLATE` | 不适用 |
 | `56ac21cf1` | v4.0.60 | fix(proxy): drop tool_choice from Codex requests without tools | A | 发往第三方原生 Responses、没有可调用工具且 `tool_choice` 为 auto 时去掉 `tool_choice` 与 `parallel_tool_calls`，严格上游不再让压缩失败。Web `proxy/forwarder.rs`、`codex_compaction.rs` 只有带 `compaction_trigger` 的重试；依赖 `8b57c574d` 的 `request_has_tools`。规模小 | 已迁移 |
 | `7f64fc268` | v4.0.60 | fix(codex): leave instruction examples alone when editing context limits | C | 顶层整数读写跳过多行字符串，`developer_instructions` 里的示例不再被改写或删除；另认负数、十六 / 八 / 二进制整数。Web `src/utils/codexConfigUtils.ts` 有同样问题（会改坏用户文本）；作为 `d2d5744a7` 的终态一起迁。规模小 | 已迁移 |
-| `d510f7652` | v4.0.60 | feat(desktop): offer one-click restart for Codex, Claude Desktop and Antigravity (#10569) | G | 改写配置后提供「重启应用」：检测桌面端进程、先请求退出、超时才结束，增删改接口改返回是否写了客户端配置。Web 有 `desktop_app.rs` 但没有 `services/desktop_app/`，进程只在服务端机器上，需新 HTTP 路由，远程与 Docker 要隐藏按钮；`tauri` 打开方式要改写。远程重启他人桌面程序要不要做需用户定。约 5000 行，规模大 | 待迁移 |
+| `d510f7652` | v4.0.60 | feat(desktop): offer one-click restart for Codex, Claude Desktop and Antigravity (#10569) | G | 改写配置后提供「重启应用」：检测桌面端进程、先请求退出、超时才结束，增删改接口改返回是否写了客户端配置。Web 有 `desktop_app.rs` 但没有 `services/desktop_app/`，进程只在服务端机器上，需新 HTTP 路由，远程与 Docker 要隐藏按钮；`tauri` 打开方式要改写。远程重启他人桌面程序要不要做需用户定。约 5000 行，规模大 | 已迁移 |
 | `25fba4ff8` | v4.0.60 | docs(agy): explain per-card permissions when opening a terminal from an API key card (#10758) | D | 手册与 agy 设计文档不适用；适用部分是打开终端弹窗给 agy Key 卡单独说明「权限规则单独保存，可能还需确认」。Web `OpenTerminalDialog.tsx` 现在用通用 `isolationBody`，加 `isolationBodyAgy` 分支与 zh / en / ja 文案、用例。规模小 | 已迁移 |
 | `55d00f76c` | v4.0.60 | fix(agy): ignore stale model lookups and validate gateway address and model IDs (#10766) | D | 地址、协议、Key 改过后丢弃迟到的模型列表；OpenAI 协议必须填地址；第一个有 ID 的行为默认；重复模型 ID 保存时指出。Web `AgyGatewayFields.tsx` 与改前基本一致，`ProviderForm.tsx`、`GeminiFormFields.tsx` 的字段级报错依赖前两段 `85febea07`、`019dfc0e9`。规模中 | 已迁移 |
 | `411687cdb` | v4.0.60 | fix(openclaw): read live sessions from the per-agent SQLite store (#10866) | F | 新版 OpenClaw 会话在每个 agent 的 SQLite 里，按活动记录索引读取、解 zstd 事件、可搜索与展开，冷存储给提示，库内会话不许删。Web `session_manager/providers/openclaw.rs` 只读 JSONL，会话页会是空的；同改 `content.rs`、`mod.rs`、`search_revision.rs`、`pi_blocks.rs` 与前端 `utils.ts`、文案。`zstd` 已有。规模大 | 已迁移 |
@@ -942,3 +942,27 @@
 - 审查时发现的旧缺口（不是本批引入）：「复制提示词到其他应用」的目标是写死的 9 个应用，后来新增的应用都不在里面；上游按可见应用列出。并入 Z 处理。
 - 验证（Windows）：前端 393 个文件 4944 项通过；Rust 5758 项通过、0 失败、13 忽略；类型检查、rustfmt、prettier 通过。同时撤掉兜底补列、外部修改时拒绝覆盖、Smallstep 判断、切换账号回滚、保留别家凭据、不覆盖用户同名 Skill 6 处后，共 9 条用例如期失败。
 - 未做：没有用真实的 Step Code、StepFun 账号试过登录、切号、额度和安装升级；只在 macOS / Linux 编译的用例没有跑；没有在浏览器里看界面。
+
+### 2026-12-30 第八波 G4（一键重启桌面版，1 项）
+
+- `d510f7652` 已迁移。新接口：`GET /api/desktop-app/:app/status`、`POST /api/desktop-app/:app/restart`。Schema 不变。
+- 只给在运行服务端的这台电脑上打开的网页用（用户决定）：对端是回环地址、访问地址是 `localhost` 或回环 IP、没有转发头、不在容器里、`Origin` / `Referer` 也是本机地址，全部满足才算。其余情况状态接口答「不支持」，前端不显示按钮；重启接口拒绝执行。
+- 与上游不同：
+  - 要不要提示重启，看保存前后客户端配置文件的内容有没有变；上游编辑了在用的卡就提示，改名、改备注也会。
+  - 没有桌面会话时（Windows 服务、root 运行、Linux 没有图形会话）按不支持处理。Windows 只处理同一登录会话的进程，macOS 只处理当前用户的。
+  - 同一应用并发重启合并成一次；浏览器断开后仍会做完。macOS 的等待时间从发出退出请求算起。
+  - 打开桌面版前清掉服务端自己的环境变量（`CC_SWITCH_*`、代理、cargo / Rust 等）。
+  - Linux 的 AppImage：进程的程序在 `APPDIR` 挂载目录里才算桌面版。上游只看继承来的 `APPIMAGE` 变量，会把从桌面版里打开的终端、编辑器一起结束。
+  - 「重启前确认」开关只在支持时显示；采用模型目录后的提示也带重启按钮。没带上游用例 `macos_codex_bundle_requires_codex_resources_for_chatgpt_app` 和 `showScopedSuccess`。
+- 原有差异，没有改：删除供应商时不先移出聚合名单；增删聚合成员没有成功提示。
+- 发布说明要写：
+  - 切换供应商、换模式或保存后，Codex、Claude Desktop、Antigravity 的配置变了时，成功提示里可以直接「重启应用」。要在运行 CC Switch 的电脑上用 `localhost` 或 `127.0.0.1` 打开网页才有。
+  - 应用正在运行时先确认，可选「不再提示」；设置里能改回来，只对当前浏览器生效。Codex 的过期提示新增「重启 Codex 桌面版」。
+  - 接口变化：新增、修改、删除供应商的返回值由 `true` 改为 `{"clientConfigChanged": true/false}`。
+  - 已知限制：经 SSH 端口转发访问时分辨不出来，按钮照常显示，重启的是服务端那台电脑上的应用。
+- 事故与处理：本批一个用例没有隔离 `LOCALAPPDATA`，在开发机上把测试地址和假密钥写进了真实的 Claude Desktop 配置（`Claude-3p\configLibrary`），文件随后已恢复。现在：
+  - `TestHome`、`TempUserHome` 和模式控制器的 `Fixture` 把 `LOCALAPPDATA`、`APPDATA`、`XDG_CONFIG_HOME` 一起指到临时目录。
+  - 用例经 `config::stage_write` 写文件时，目标在真实用户目录里就直接失败、不写。直接调 `std::fs` 的管不到。
+  - 本次全量另把进程的 `LOCALAPPDATA`、`APPDATA` 指到临时目录；跑前跑后对比真实配置文件的修改时间，没有变化。
+- 验证（Windows）：前端 398 个文件 4997 项通过；Rust 5805 项通过、0 失败、13 忽略；类型检查、rustfmt、prettier 通过。合并前改坏后端 5 处、前端 2 处，分别有 9 项、4 项用例如期失败。Linux / macOS 交叉 `cargo check` 在合并前通过，之后改的 AppImage 判断和测试隔离没有再跑。
+- 未做：没有真的重启过桌面版；AppImage 判断没有在 Linux 上跑过；只在 macOS / Linux 编译的用例没有跑；没有在浏览器里看界面。

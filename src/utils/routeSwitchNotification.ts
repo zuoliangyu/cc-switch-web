@@ -1,16 +1,18 @@
 import type { TFunction } from "i18next";
+import { appHas } from "@/config/appSpecs";
 import type { AppId } from "@/lib/api/types";
 import type { RouteSwitchResult } from "@/types/proxy";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 
-/** 这几个客户端只在启动时读配置：改写了客户端文件才提示重启（Claude Code 会自己重读）。 */
-const RESTART_TO_APPLY = new Set<AppId>([
-  "codex",
-  "gemini",
-  "grokbuild",
-  "claude-desktop",
-  "agy",
-]);
+/** 这次路由切换要不要重启客户端才看得到：和下面提示里说没说「重启」一致 */
+export function routeSwitchNeedsRestart(
+  result: RouteSwitchResult,
+  app: AppId,
+): boolean {
+  if (result.kind === "remembered") return false;
+  if (result.clientConfigChanged && appHas(app, "restartToApply")) return true;
+  return result.kind === "route" && app === "agy";
+}
 
 /**
  * 路由切换的提示按后端实际生效的结果给出：路由当场换上游，和客户端启动时读的配置无关；
@@ -39,7 +41,7 @@ export function routeSwitchNotification(
   if (
     result.kind !== "remembered" &&
     result.clientConfigChanged &&
-    RESTART_TO_APPLY.has(app)
+    appHas(app, "restartToApply")
   ) {
     message += t("webMode.toast.clientConfigChanged", {
       app: APP_DISPLAY_NAME[app],

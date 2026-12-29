@@ -60,6 +60,7 @@ mod sync_utils;
 mod test_support;
 mod usage_script;
 mod web_auth;
+mod web_desktop_app;
 mod web_origin;
 mod web_server;
 mod workbuddy_config;

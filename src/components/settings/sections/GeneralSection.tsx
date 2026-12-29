@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ChevronRight, Monitor, Moon, Sun } from "lucide-react";
 import type { SettingsFormState } from "@/hooks/useSettings";
@@ -27,6 +28,11 @@ import {
   SettingsSwitchRow,
 } from "@/components/settings/SettingsLayout";
 import { LANGUAGES, type Language } from "@/i18n/languages";
+import { desktopAppApi, desktopAppStatusKey } from "@/lib/api/desktopApp";
+import {
+  setSkipDesktopRestartConfirm,
+  useSkipDesktopRestartConfirm,
+} from "@/utils/desktopRestartToast";
 
 interface GeneralSectionProps {
   settings: SettingsFormState;
@@ -47,6 +53,14 @@ export function GeneralSection({
   const { t } = useTranslation();
   const { theme, setTheme } = useTheme();
   const { density } = useInterfacePrefs();
+  const skipDesktopRestartConfirm = useSkipDesktopRestartConfirm();
+  // 只看能不能一键重启（和装没装无关）：远程访问、容器里用不了，就不显示这个开关
+  const { data: desktop } = useQuery({
+    queryKey: desktopAppStatusKey("codex"),
+    queryFn: () => desktopAppApi.getStatus("codex"),
+    retry: false,
+    staleTime: 10_000,
+  });
 
   return (
     <>
@@ -274,6 +288,19 @@ export function GeneralSection({
               />
             }
           />
+          {desktop?.supported && (
+            <SettingsSwitchRow
+              label={t("settings.confirmDesktopRestart")}
+              help={{
+                title: t("settings.confirmDesktopRestart"),
+                body: t("settings.general.confirmDesktopRestartHelp"),
+              }}
+              checked={!skipDesktopRestartConfirm}
+              onCheckedChange={(checked) =>
+                setSkipDesktopRestartConfirm(!checked)
+              }
+            />
+          )}
         </SettingsCard>
       </SettingsBlock>
 

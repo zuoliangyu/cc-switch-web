@@ -89,7 +89,7 @@ import type {
   SkillUninstallResult,
   UnmanagedSkill,
 } from "@/lib/api/skills";
-import type { SwitchResult } from "@/lib/api/providers";
+import type { ProviderMutationResult, SwitchResult } from "@/lib/api/providers";
 import type {
   AppProxyConfig,
   FailoverQueueItem,
@@ -1099,6 +1099,16 @@ export async function fetchWebModelInfoDev(): Promise<unknown> {
   return requestJson<unknown>("/api/usage/modelinfo-dev");
 }
 
+/** 一键重启这台电脑上的桌面应用；后端只接受本机访问 */
+export const desktopAppWeb = {
+  status: <T>(app: AppId, forceRefresh = false) =>
+    requestJson<T>(
+      `/api/desktop-app/${app}/status${forceRefresh ? "?forceRefresh=true" : ""}`,
+    ),
+  restart: <T>(app: AppId) =>
+    requestWithBody<T>(`/api/desktop-app/${app}/restart`, "POST"),
+};
+
 /** Antigravity 官方账号（只有服务端是 macOS 时能用）与模型列表 */
 export const agyWeb = {
   /** `force` 时跳过后端短时缓存（上游 d1ccdfc4），`maxAgeSecs` 限定后端复用上次结果的窗口 */
@@ -1878,7 +1888,7 @@ export async function getWebCodexEditorView(payload: unknown) {
   );
 }
 export async function saveWebCodexEditor(payload: unknown) {
-  return requestWithBody<boolean>(
+  return requestWithBody<ProviderMutationResult>(
     "/api/providers/codex/editor/save",
     "POST",
     payload,
@@ -1892,7 +1902,7 @@ export async function getWebGrokEditorView(payload: unknown) {
   );
 }
 export async function saveWebGrokEditor(payload: unknown) {
-  return requestWithBody<boolean>(
+  return requestWithBody<ProviderMutationResult>(
     "/api/providers/grokbuild/editor/save",
     "POST",
     payload,
@@ -1906,7 +1916,7 @@ export async function getWebAgyEditorView(payload: unknown) {
   );
 }
 export async function saveWebAgyEditor(payload: unknown) {
-  return requestWithBody<boolean>(
+  return requestWithBody<ProviderMutationResult>(
     "/api/providers/agy/editor/save",
     "POST",
     payload,
@@ -1920,7 +1930,7 @@ export async function getWebGeminiEditorView(payload: unknown) {
   );
 }
 export async function saveWebGeminiEditor(payload: unknown) {
-  return requestWithBody<boolean>(
+  return requestWithBody<ProviderMutationResult>(
     "/api/providers/gemini/editor/save",
     "POST",
     payload,
@@ -1936,7 +1946,7 @@ export async function getWebClaudeEditorView(
   );
 }
 export async function saveWebClaudeEditor(payload: unknown) {
-  return requestWithBody<boolean>(
+  return requestWithBody<ProviderMutationResult>(
     "/api/providers/claude/editor/save",
     "POST",
     payload,
@@ -1948,21 +1958,25 @@ export async function addWebProvider(
   provider: Provider,
   addToLive?: boolean,
   withoutSwitching?: boolean,
-): Promise<boolean> {
-  return requestWithBody<boolean>(`/api/providers/${appId}`, "POST", {
-    provider,
-    addToLive,
-    // 只保存行、不切换（深链接导入关掉「导入后立即切换」时）
-    ...(withoutSwitching ? { withoutSwitching: true } : {}),
-  });
+): Promise<ProviderMutationResult> {
+  return requestWithBody<ProviderMutationResult>(
+    `/api/providers/${appId}`,
+    "POST",
+    {
+      provider,
+      addToLive,
+      // 只保存行、不切换（深链接导入关掉「导入后立即切换」时）
+      ...(withoutSwitching ? { withoutSwitching: true } : {}),
+    },
+  );
 }
 
 export async function updateWebProvider(
   appId: AppId,
   provider: Provider,
   originalId?: string,
-): Promise<boolean> {
-  return requestWithBody<boolean>(
+): Promise<ProviderMutationResult> {
+  return requestWithBody<ProviderMutationResult>(
     `/api/providers/${appId}/${encodeURIComponent(originalId ?? provider.id)}`,
     "PUT",
     provider,
@@ -1972,8 +1986,11 @@ export async function updateWebProvider(
 export async function deleteWebProvider(
   appId: AppId,
   id: string,
-): Promise<boolean> {
-  return requestWithBody<boolean>(`/api/providers/${appId}/${id}`, "DELETE");
+): Promise<ProviderMutationResult> {
+  return requestWithBody<ProviderMutationResult>(
+    `/api/providers/${appId}/${id}`,
+    "DELETE",
+  );
 }
 
 export async function switchWebProvider(

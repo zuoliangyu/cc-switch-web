@@ -674,7 +674,7 @@ fn catalog_pointer_value_for(config_dir: &Path, in_container: bool) -> String {
 }
 
 /// 是否运行在 Docker / Podman 容器里（看容器运行时放下的标记文件），进程内只判断一次。
-fn running_in_container() -> bool {
+pub(crate) fn running_in_container() -> bool {
     static IN_CONTAINER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *IN_CONTAINER.get_or_init(|| {
         cfg!(target_os = "linux")

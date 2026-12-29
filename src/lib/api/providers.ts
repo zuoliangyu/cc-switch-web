@@ -37,6 +37,12 @@ export interface SwitchResult {
   codexHistorySplit?: CodexHistorySplitHint;
 }
 
+/** 新增、编辑、删除供应商的结果 */
+export interface ProviderMutationResult {
+  /** 这次保存改写了客户端自己的配置：只在启动时读配置的客户端要重启 */
+  clientConfigChanged: boolean;
+}
+
 export interface OpenTerminalOptions {
   cwd?: string;
   /** 只给这一次启动加跳过权限确认的参数 */
@@ -95,7 +101,7 @@ export const providersApi = {
     appId: AppId,
     addToLive?: boolean,
     editorSave?: ProviderEditorSave,
-  ): Promise<boolean> {
+  ): Promise<ProviderMutationResult> {
     if (appId === "codex" && editorSave)
       return invoke("save_codex_editor", {
         provider,
@@ -136,7 +142,7 @@ export const providersApi = {
   async addWithoutSwitching(
     provider: Provider,
     appId: AppId,
-  ): Promise<boolean> {
+  ): Promise<ProviderMutationResult> {
     return await invoke("add_provider_without_switching", {
       provider,
       app: appId,
@@ -148,7 +154,7 @@ export const providersApi = {
     appId: AppId,
     originalId?: string,
     editorSave?: ProviderEditorSave,
-  ): Promise<boolean> {
+  ): Promise<ProviderMutationResult> {
     if (appId === "codex" && editorSave)
       return invoke("save_codex_editor", {
         provider,
@@ -193,7 +199,7 @@ export const providersApi = {
     });
   },
 
-  async delete(id: string, appId: AppId): Promise<boolean> {
+  async delete(id: string, appId: AppId): Promise<ProviderMutationResult> {
     return await invoke("delete_provider", { id, app: appId });
   },
 

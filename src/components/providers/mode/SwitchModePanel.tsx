@@ -17,7 +17,11 @@ import { useSettingsQuery } from "@/lib/query/queries";
 import { settingsApi } from "@/lib/api/settings";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { getRoutingReason } from "@/utils/routingReason";
-import { routeSwitchNotification } from "@/utils/routeSwitchNotification";
+import {
+  routeSwitchNeedsRestart,
+  routeSwitchNotification,
+} from "@/utils/routeSwitchNotification";
+import { showDesktopRestartableToast } from "@/utils/desktopRestartToast";
 import { cn } from "@/lib/utils";
 import { sortProvidersByName } from "@/utils/providerSort";
 import { Button } from "@/components/ui/button";
@@ -88,15 +92,6 @@ interface SwitchModePanelProps extends ListCallbacks {
   needsRouteRequest?: { providerId: string; nonce: number };
   onNeedsRouteHandled?: () => void;
 }
-
-/** 这几个客户端只在启动时读配置：改写了客户端文件要提示重启（Claude Code 会自己重读）。 */
-const RESTART_TO_APPLY = new Set<AppId>([
-  "codex",
-  "gemini",
-  "grokbuild",
-  "claude-desktop",
-  "agy",
-]);
 
 /** Gemini CLI、Grok Build 没有聚合模式：那一格隐藏，前两格位置不变。 */
 const modesFor = (app: AppId): ModeView[] =>
@@ -208,14 +203,31 @@ export function SwitchModePanel({
     [queue],
   );
 
+  /** 客户端配置改了的成功提示：装了桌面版的可以在提示里直接重启 */
+  const showConfigChanged = (message: string, appendRestartHint = false) => {
+    const options = { closeButton: true };
+    if (appHas(app, "desktopApp")) {
+      showDesktopRestartableToast({
+        app,
+        message,
+        t,
+        options,
+        queryClient,
+        appendRestartHint,
+      });
+    } else {
+      toast.success(message, options);
+    }
+  };
+
   const setDefault = (provider: Provider) => {
     void state
       .setRoute(provider.id)
-      .then((result) =>
-        toast.success(routeSwitchNotification(result, app, provider.name, t), {
-          closeButton: true,
-        }),
-      )
+      .then((result) => {
+        const message = routeSwitchNotification(result, app, provider.name, t);
+        if (routeSwitchNeedsRestart(result, app)) showConfigChanged(message);
+        else toast.success(message, { closeButton: true });
+      })
       .catch(() => {});
   };
 
@@ -284,7 +296,7 @@ export function SwitchModePanel({
       ? Boolean(directId && providers[directId])
       : attached && Boolean(routeId && providers[routeId]);
 
-  const restartHint = RESTART_TO_APPLY.has(app)
+  const restartHint = appHas(app, "restartToApply")
     ? t("mode.toast.restartHint", { app: appName })
     : "";
 
@@ -334,14 +346,15 @@ export function SwitchModePanel({
       route: pick,
       quiet: true,
     });
-    toast.success(
+    // Desktop 的模型列表也换成了路由那家的，要重启才看得到；Antigravity 的网关设置 CLI 和
+    // 桌面版都只在启动时读
+    const routeHintInMessage = app === "claude-desktop" || app === "agy";
+    showConfigChanged(
       target === "route"
-        ? // Desktop 的模型列表也换成了路由那家的，要重启才看得到；Antigravity 的网关
-          // 设置 CLI 和桌面版都只在启动时读
-          t("mode.toast.enteredRoute", {
+        ? t("mode.toast.enteredRoute", {
             app: appName,
             provider: nameOf(pick),
-          }) + (app === "claude-desktop" || app === "agy" ? restartHint : "")
+          }) + (routeHintInMessage ? restartHint : "")
         : t(
             app === "codex"
               ? "mode.toast.enteredStack"
@@ -351,7 +364,7 @@ export function SwitchModePanel({
                 : "mode.toast.enteredStackLive",
             { app: appName },
           ),
-      { closeButton: true },
+      target === "route" && !routeHintInMessage,
     );
   };
 
@@ -360,17 +373,11 @@ export function SwitchModePanel({
     // 回到直连后改用另一家：直连切换到它
     const target = useProviderId ? providers[useProviderId] : undefined;
     if (target && useProviderId !== directId) await onSwitch(target);
-    toast.success(
-      [
-        t("mode.toast.exited", {
-          app: appName,
-          provider: nameOf(useProviderId ?? directId),
-        }),
-        restartHint,
-      ]
-        .filter(Boolean)
-        .join(""),
-      { closeButton: true },
+    showConfigChanged(
+      t("mode.toast.exited", {
+        app: appName,
+        provider: nameOf(useProviderId ?? directId),
+      }) + restartHint,
     );
   };
 
@@ -437,7 +444,7 @@ export function SwitchModePanel({
               onClick={() => {
                 void state
                   .change({ kind: "adoptCatalog" })
-                  .then(() => toast.success(t("webMode.adoptCatalogDone")))
+                  .then(() => showConfigChanged(t("webMode.adoptCatalogDone")))
                   .catch(() => {});
               }}
             >

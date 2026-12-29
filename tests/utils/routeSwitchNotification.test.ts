@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { createInstance } from "i18next";
-import { routeSwitchNotification } from "@/utils/routeSwitchNotification";
+import {
+  routeSwitchNeedsRestart,
+  routeSwitchNotification,
+} from "@/utils/routeSwitchNotification";
 import type { RouteSwitchResult } from "@/types/proxy";
 import type { AppId } from "@/lib/api/types";
 import en from "@/i18n/locales/en.json";
@@ -22,6 +25,24 @@ async function translate(locale = "zh") {
 }
 
 describe("route switch notifications", () => {
+  it.each([
+    ["route", true, "codex", true],
+    ["stack", true, "claude-desktop", true],
+    ["route", false, "codex", false],
+    ["remembered", true, "codex", false],
+    ["route", true, "claude", false],
+    // genai 的模型表由路由给出，桌面版只在启动时取一次
+    ["route", false, "agy", true],
+    ["stack", false, "agy", false],
+  ] as const)(
+    "%s with clientConfigChanged=%s for %s needs a restart: %s",
+    (kind, clientConfigChanged, app, expected) => {
+      expect(routeSwitchNeedsRestart({ kind, clientConfigChanged }, app)).toBe(
+        expected,
+      );
+    },
+  );
+
   it.each([
     "codex",
     "gemini",

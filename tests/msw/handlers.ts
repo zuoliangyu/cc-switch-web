@@ -83,7 +83,7 @@ export const handlers = [
     }>(request);
     if (add) addProvider("codex", provider);
     else updateProvider("codex", provider);
-    return success(true);
+    return success({ clientConfigChanged: false });
   }),
   http.post(`${RUNTIME_ENDPOINT}/get_grok_editor_view`, async ({ request }) => {
     const { settings } = await withJson<{ settings: Record<string, unknown> }>(
@@ -98,7 +98,7 @@ export const handlers = [
     }>(request);
     if (add) addProvider("grokbuild", provider);
     else updateProvider("grokbuild", provider);
-    return success(true);
+    return success({ clientConfigChanged: false });
   }),
   http.post(`${RUNTIME_ENDPOINT}/get_agy_editor_view`, async ({ request }) => {
     const { settings } = await withJson<{ settings: Record<string, unknown> }>(
@@ -113,7 +113,7 @@ export const handlers = [
     }>(request);
     if (add) addProvider("agy", provider);
     else updateProvider("agy", provider);
-    return success(true);
+    return success({ clientConfigChanged: false });
   }),
   http.post(
     `${RUNTIME_ENDPOINT}/get_gemini_editor_view`,
@@ -134,7 +134,7 @@ export const handlers = [
     }>(request);
     if (add) addProvider("gemini", provider);
     else updateProvider("gemini", provider);
-    return success(true);
+    return success({ clientConfigChanged: false });
   }),
   http.post(
     `${RUNTIME_ENDPOINT}/get_claude_editor_view`,
@@ -152,7 +152,7 @@ export const handlers = [
     }>(request);
     if (add) addProvider("claude", provider);
     else updateProvider("claude", provider);
-    return success(true);
+    return success({ clientConfigChanged: false });
   }),
   http.post(`${RUNTIME_ENDPOINT}/fetch_models_dev`, () =>
     HttpResponse.json({}),
@@ -208,7 +208,7 @@ export const handlers = [
 
     const newId = provider.id ?? `mock-${Date.now()}`;
     addProvider(app, { ...provider, id: newId });
-    return success(true);
+    return success({ clientConfigChanged: false });
   }),
 
   http.post(`${RUNTIME_ENDPOINT}/update_provider`, async ({ request }) => {
@@ -217,13 +217,13 @@ export const handlers = [
       app: AppId;
     }>(request);
     updateProvider(app, provider);
-    return success(true);
+    return success({ clientConfigChanged: false });
   }),
 
   http.post(`${RUNTIME_ENDPOINT}/delete_provider`, async ({ request }) => {
     const { id, app } = await withJson<{ id: string; app: AppId }>(request);
     deleteProvider(app, id);
-    return success(true);
+    return success({ clientConfigChanged: false });
   }),
 
   http.post(`${RUNTIME_ENDPOINT}/import_default_config`, async () => {
@@ -727,6 +727,10 @@ export const handlers = [
       version: null,
       installPath: null,
     }),
+  ),
+  // 默认当作远程访问：不提供一键重启桌面版
+  http.post(`${RUNTIME_ENDPOINT}/get_desktop_app_status`, () =>
+    success({ supported: false, installed: false, running: false }),
   ),
   // 不是 macOS，或没装官方 Claude Desktop
   http.post(

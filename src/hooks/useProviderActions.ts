@@ -26,7 +26,11 @@ import {
   translatePiProviderMutationError,
 } from "@/utils/errorUtils";
 import { invalidatePiProviderCaches } from "@/lib/query/pi";
-import { routeSwitchNotification } from "@/utils/routeSwitchNotification";
+import {
+  routeSwitchNeedsRestart,
+  routeSwitchNotification,
+} from "@/utils/routeSwitchNotification";
+import { showDesktopRestartableToast } from "@/utils/desktopRestartToast";
 import { injectBalanceUsageScript } from "@/config/balanceProviders";
 import { injectCodingPlanUsageScript } from "@/config/codingPlanProviders";
 import { getOpencodeDeclaredModels } from "@/components/providers/forms/helpers/opencodeFormUtils";
@@ -291,12 +295,29 @@ export function useProviderActions(
         const splitExtras = result?.codexHistorySplit
           ? codexHistorySplitToastExtras(result.codexHistorySplit, t)
           : undefined;
+        const toastOptions = { closeButton: true, ...splitExtras };
+        // 客户端要重启才看得到这次切换时，装了桌面版的可以在提示里直接重启
+        const showSwitched = (message: string) => {
+          if (
+            appHas(activeApp, "desktopApp") &&
+            (!result?.route || routeSwitchNeedsRestart(result.route, activeApp))
+          ) {
+            showDesktopRestartableToast({
+              app: activeApp,
+              message,
+              t,
+              options: toastOptions,
+              queryClient,
+            });
+          } else {
+            toast.success(message, toastOptions);
+          }
+        };
 
         // 根据供应商类型显示不同的成功提示
         if (result?.route) {
-          toast.success(
+          showSwitched(
             routeSwitchNotification(result.route, activeApp, provider.name, t),
-            { closeButton: true, ...splitExtras },
           );
         } else if (
           activeApp === "claude" &&
@@ -323,12 +344,11 @@ export function useProviderActions(
           );
         } else if (activeApp === "agy") {
           // CLI 每次启动都读 config.json；桌面版只在启动时读（上游 28a4dfc4）
-          toast.success(
+          showSwitched(
             t("notifications.agyRestartRequired", {
               defaultValue:
                 "切换成功。新开的 agy 立即生效，Antigravity 桌面版重启后生效",
             }),
-            { closeButton: true, ...splitExtras },
           );
         } else {
           // 普通供应商：显示切换成功
@@ -345,10 +365,7 @@ export function useProviderActions(
             ? "已添加到配置"
             : "切换成功！";
 
-          toast.success(t(messageKey, { defaultValue: defaultMessage }), {
-            closeButton: true,
-            ...splitExtras,
-          });
+          showSwitched(t(messageKey, { defaultValue: defaultMessage }));
         }
       } catch {
         // 错误提示由 mutation 处理
@@ -360,6 +377,7 @@ export function useProviderActions(
       activeApp,
       isProxyRunning,
       isProxyTakeover,
+      queryClient,
       t,
     ],
   );

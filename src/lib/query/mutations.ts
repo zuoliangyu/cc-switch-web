@@ -9,7 +9,8 @@ import { toast } from "sonner";
 import { providersApi, sessionsApi, settingsApi, type AppId } from "@/lib/api";
 import { copyText } from "@/lib/clipboard";
 import type { DeleteSessionOptions } from "@/lib/api/sessions";
-import type { SwitchResult } from "@/lib/api/providers";
+import type { ProviderMutationResult, SwitchResult } from "@/lib/api/providers";
+import { showDesktopRestartableToast } from "@/utils/desktopRestartToast";
 import type { Provider, SessionMeta, Settings } from "@/types";
 import type { SubscriptionQuota } from "@/types/subscription";
 import {
@@ -35,9 +36,45 @@ import {
 } from "./subscription";
 import { invalidateWorkBuddyCaches } from "./workbuddy";
 
+/** 没有返回结果对象时看不出有没有改到客户端配置，当作没改 */
+function clientConfigChanged(
+  result: ProviderMutationResult | boolean | undefined,
+): boolean {
+  return typeof result === "object" && Boolean(result?.clientConfigChanged);
+}
+
+/**
+ * 新增、编辑、删除供应商的成功提示。这次改写了客户端配置、而客户端只在启动时读配置时，
+ * 装了桌面版的可以在提示里直接重启；只改名称、备注、图标不会出现重启的内容。
+ */
+function useProviderSavedToast(app: AppId) {
+  const queryClient = useQueryClient();
+  const { t } = useTranslation();
+  return (message: string, configChanged: boolean) => {
+    const options = { closeButton: true };
+    if (
+      configChanged &&
+      appHas(app, "desktopApp") &&
+      appHas(app, "restartToApply")
+    ) {
+      showDesktopRestartableToast({
+        app,
+        message,
+        t,
+        options,
+        queryClient,
+        appendRestartHint: true,
+      });
+    } else {
+      toast.success(message, options);
+    }
+  };
+}
+
 export const useAddProviderMutation = (appId: AppId) => {
   const queryClient = useQueryClient();
   const { t } = useTranslation();
+  const showSaved = useProviderSavedToast(appId);
 
   return useMutation({
     mutationFn: async (
@@ -72,17 +109,18 @@ export const useAddProviderMutation = (appId: AppId) => {
         if (!officialProvider) {
           throw new Error("Grok Build official provider was not created");
         }
-        if (editorSave) {
-          await providersApi.update(
-            { ...officialProvider, ...rest, id: officialProvider.id },
-            appId,
-            undefined,
-            editorSave,
-          );
-        }
+        const saved = editorSave
+          ? await providersApi.update(
+              { ...officialProvider, ...rest, id: officialProvider.id },
+              appId,
+              undefined,
+              editorSave,
+            )
+          : undefined;
         return {
           provider: officialProvider,
           alreadyExisted: existedBefore && !editorSave,
+          clientConfigChanged: clientConfigChanged(saved),
         };
       }
 
@@ -91,7 +129,12 @@ export const useAddProviderMutation = (appId: AppId) => {
         const existing = (await providersApi.getAll(appId))[
           CLAUDE_DESKTOP_OFFICIAL_PROVIDER_ID
         ];
-        if (existing) return { provider: existing, alreadyExisted: true };
+        if (existing)
+          return {
+            provider: existing,
+            alreadyExisted: true,
+            clientConfigChanged: false,
+          };
       }
 
       let id: string;
@@ -147,10 +190,14 @@ export const useAddProviderMutation = (appId: AppId) => {
       };
       delete (newProvider as any).providerKey;
 
-      if (editorSave)
-        await providersApi.add(newProvider, appId, liveTarget, editorSave);
-      else await providersApi.add(newProvider, appId, liveTarget);
-      return { provider: newProvider, alreadyExisted: false };
+      const saved = editorSave
+        ? await providersApi.add(newProvider, appId, liveTarget, editorSave)
+        : await providersApi.add(newProvider, appId, liveTarget);
+      return {
+        provider: newProvider,
+        alreadyExisted: false,
+        clientConfigChanged: clientConfigChanged(saved),
+      };
     },
     onSuccess: async (result) => {
       await queryClient.invalidateQueries({ queryKey: ["providers", appId] });
@@ -198,13 +245,11 @@ export const useAddProviderMutation = (appId: AppId) => {
           },
         );
       } else {
-        toast.success(
+        showSaved(
           t("notifications.providerAdded", {
             defaultValue: "供应商已添加",
           }),
-          {
-            closeButton: true,
-          },
+          result.clientConfigChanged,
         );
       }
     },
@@ -251,6 +296,7 @@ export const useAddProviderMutation = (appId: AppId) => {
 export const useUpdateProviderMutation = (appId: AppId) => {
   const queryClient = useQueryClient();
   const { t } = useTranslation();
+  const showSaved = useProviderSavedToast(appId);
 
   return useMutation({
     mutationFn: async ({
@@ -262,12 +308,12 @@ export const useUpdateProviderMutation = (appId: AppId) => {
       originalId?: string;
       editorSave?: ProviderEditorSave;
     }) => {
-      if (editorSave)
-        await providersApi.update(provider, appId, originalId, editorSave);
-      else await providersApi.update(provider, appId, originalId);
-      return provider;
+      const saved = editorSave
+        ? await providersApi.update(provider, appId, originalId, editorSave)
+        : await providersApi.update(provider, appId, originalId);
+      return { provider, clientConfigChanged: clientConfigChanged(saved) };
     },
-    onSuccess: async () => {
+    onSuccess: async (result) => {
       await queryClient.invalidateQueries({ queryKey: ["providers", appId] });
       if (appId === "openclaw") {
         await queryClient.invalidateQueries({
@@ -283,13 +329,11 @@ export const useUpdateProviderMutation = (appId: AppId) => {
       if (appHas(appId, "piFamily")) {
         await invalidatePiProviderCaches(queryClient, appId);
       }
-      toast.success(
+      showSaved(
         t("notifications.updateSuccess", {
           defaultValue: "供应商更新成功",
         }),
-        {
-          closeButton: true,
-        },
+        result.clientConfigChanged,
       );
     },
     onError: (error: Error) => {
@@ -339,12 +383,12 @@ export const useUpdateProviderMutation = (appId: AppId) => {
 export const useDeleteProviderMutation = (appId: AppId) => {
   const queryClient = useQueryClient();
   const { t } = useTranslation();
+  const showSaved = useProviderSavedToast(appId);
 
   return useMutation({
-    mutationFn: async (providerId: string) => {
-      await providersApi.delete(providerId, appId);
-    },
-    onSuccess: async () => {
+    mutationFn: async (providerId: string) =>
+      clientConfigChanged(await providersApi.delete(providerId, appId)),
+    onSuccess: async (configChanged) => {
       await queryClient.invalidateQueries({ queryKey: ["providers", appId] });
 
       if (appId === "opencode") {
@@ -379,13 +423,11 @@ export const useDeleteProviderMutation = (appId: AppId) => {
         await invalidatePiProviderCaches(queryClient, appId);
       }
 
-      toast.success(
+      showSaved(
         t("notifications.deleteSuccess", {
           defaultValue: "供应商已删除",
         }),
-        {
-          closeButton: true,
-        },
+        configChanged,
       );
     },
     onError: (error: Error) => {

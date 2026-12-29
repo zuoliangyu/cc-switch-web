@@ -538,6 +538,7 @@
     "launchOnStartup": "Launch on Startup",
     "launchOnStartupDescription": "Automatically run the CC Switch Web local service when the system starts",
     "autoLaunchFailed": "Failed to set auto-launch",
+    "confirmDesktopRestart": "Confirm before restarting desktop apps",
     "copilotVscode": {
       "enable": "Apply to VS Code Copilot extension",
       "description": "Automatically apply the CLI's added models and API keys to all VS Code profiles detected on the machine running the CC Switch server. Provider changes sync automatically.",
@@ -1130,7 +1131,8 @@
       "visibleApps": "Apps shown in the sidebar",
       "goToApps": "Open Apps",
       "startupAndTerminal": "Startup & terminal",
-      "terminalHelp": "The terminal used by “Open terminal” on provider cards. If it isn't available, the system default terminal is used."
+      "terminalHelp": "The terminal used by “Open terminal” on provider cards. If it isn't available, the system default terminal is used.",
+      "confirmDesktopRestartHelp": "When off, clicking “Restart app” skips the confirmation dialog and immediately restarts the desktop app running on the computer that runs CC Switch. Applies to this browser only."
     },
     "sections": {
       "general": "General",
@@ -4379,7 +4381,7 @@
     "startupFailed": "Mode restoration failed: {{error}}. Fix the configuration, then activate the desired mode again.",
     "loadFailed": "Unable to load app mode",
     "restartDaemon": "Restart Codex daemon",
-    "restartDaemonConfirm": "Wait for running tasks to finish, then restart the managed Codex daemon to load the new model list. This can take several minutes. Desktop apps and editor extensions must still be closed and reopened manually.",
+    "restartDaemonConfirm": "Wait for running tasks to finish, then restart the managed Codex daemon to load the new model list. This can take several minutes. Desktop apps and editor extensions aren't restarted by this and must be reopened separately.",
     "notice": {
       "routeOwnsCatalog": "The default provider manages its own catalog; other members are not published.",
       "officialModelsBundled": "Using the models bundled with Codex; account-specific models may be missing.",
@@ -4408,7 +4410,8 @@
       "unverifiedTitle": "Codex apps that were open before the switch may still use the previous account or model list",
       "unverifiedHint": "CC Switch can't tell whether the desktop app or editor extensions are running. If they aren't open, just close this notice.",
       "daemon": "CLI: reopening codex isn't enough; its background daemon needs a restart.",
-      "others": "Desktop app: quit it completely and reopen it (⌘Q on macOS; closing the window isn't enough). Editor extensions: reopen the editor window."
+      "others": "Desktop app: quit it completely and reopen it (⌘Q on macOS; closing the window isn't enough). Editor extensions: reopen the editor window.",
+      "restartDesktop": "Restart Codex desktop"
     },
     "toast": {
       "routeRemembered": "Provider {{provider}} saved for when the client connects through routing or aggregation.",
@@ -5715,7 +5718,16 @@
     }
   },
   "appPage": {
-    "configDirectory": "Config directory"
+    "configDirectory": "Config directory",
+    "desktopApp": {
+      "restartApp": "Restart app",
+      "restarted": "Restarted {{name}}",
+      "restartFailed": "Failed to restart {{name}}: {{error}}",
+      "confirmRestartTitle": "Restart {{name}}?",
+      "confirmRestartMessage": "This restarts {{name}} on the computer running CC Switch. Closing it will interrupt any running tasks. Continue and restart it now?",
+      "confirmRestart": "Restart",
+      "dontAskAgain": "Don't ask again"
+    }
   },
   "unreadableEntry": {
     "title": "“{{name}}” can't be read",

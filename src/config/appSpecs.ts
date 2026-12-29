@@ -4,8 +4,8 @@ import type { AppId } from "@/lib/api/types";
  * 每个应用支持哪些功能，全部写在这一张表里。新增应用时 `satisfies` 要求它把每一项都写成
  * true 或 false，漏写一项就是类型错误；下面的应用列表和类型都从这张表派生，不要再手写应用清单。
  *
- * `localProxy`、`routeMode`、`stack`、`additive` 和后端 `AppType::spec` 是同一份事实，
- * `tests/config/appSpecs.json` 由后端测试生成，`tests/config/appSpecs.test.ts` 比对两边。
+ * `localProxy`、`routeMode`、`stack`、`additive`、`desktopApp`、`restartToApply` 和后端
+ * `AppType::spec` 是同一份事实，`tests/config/appSpecs.json` 由后端测试生成，`tests/config/appSpecs.test.ts` 比对两边。
  *
  * 与上游不同：Web 没有上游的提示词应用清单与编辑器投影清单，表里不列 `prompts`、`editorView`。
  */
@@ -43,6 +43,10 @@ export interface AppCaps {
    * 绑了授权中心账号时按账号查（`AgyAccountQuotaFooter`）。
    */
   officialSubscription: boolean;
+  /** 能检测、重启桌面版，只给改了配置必须重启的桌面版做（后端 `AppSpec::desktop_app`） */
+  desktopApp: boolean;
+  /** 改写客户端配置后要提示重启才能生效，累加式一律为 false（后端 `AppSpec::restart_to_apply`） */
+  restartToApply: boolean;
 }
 
 /** 键的顺序就是应用的默认顺序（侧栏、应用页）。 */
@@ -58,6 +62,8 @@ export const APP_SPECS = {
     managedAccount: true,
     piFamily: false,
     officialSubscription: true,
+    desktopApp: false,
+    restartToApply: false,
   },
   "claude-desktop": {
     localProxy: false,
@@ -70,6 +76,8 @@ export const APP_SPECS = {
     managedAccount: true,
     piFamily: false,
     officialSubscription: false,
+    desktopApp: true,
+    restartToApply: true,
   },
   codex: {
     localProxy: true,
@@ -82,6 +90,8 @@ export const APP_SPECS = {
     managedAccount: true,
     piFamily: false,
     officialSubscription: true,
+    desktopApp: true,
+    restartToApply: true,
   },
   gemini: {
     localProxy: true,
@@ -94,6 +104,8 @@ export const APP_SPECS = {
     managedAccount: false,
     piFamily: false,
     officialSubscription: true,
+    desktopApp: false,
+    restartToApply: true,
   },
   grokbuild: {
     localProxy: true,
@@ -106,6 +118,8 @@ export const APP_SPECS = {
     managedAccount: true,
     piFamily: false,
     officialSubscription: true,
+    desktopApp: false,
+    restartToApply: true,
   },
   opencode: {
     localProxy: false,
@@ -118,6 +132,8 @@ export const APP_SPECS = {
     managedAccount: false,
     piFamily: false,
     officialSubscription: false,
+    desktopApp: false,
+    restartToApply: false,
   },
   openclaw: {
     localProxy: false,
@@ -130,6 +146,8 @@ export const APP_SPECS = {
     managedAccount: false,
     piFamily: false,
     officialSubscription: false,
+    desktopApp: false,
+    restartToApply: false,
   },
   hermes: {
     localProxy: false,
@@ -142,6 +160,8 @@ export const APP_SPECS = {
     managedAccount: false,
     piFamily: false,
     officialSubscription: false,
+    desktopApp: false,
+    restartToApply: false,
   },
   pi: {
     localProxy: false,
@@ -154,6 +174,8 @@ export const APP_SPECS = {
     managedAccount: false,
     piFamily: true,
     officialSubscription: false,
+    desktopApp: false,
+    restartToApply: false,
   },
   mcode: {
     localProxy: false,
@@ -166,6 +188,8 @@ export const APP_SPECS = {
     managedAccount: false,
     piFamily: false,
     officialSubscription: false,
+    desktopApp: false,
+    restartToApply: false,
   },
   kimi: {
     localProxy: false,
@@ -178,6 +202,8 @@ export const APP_SPECS = {
     managedAccount: false,
     piFamily: false,
     officialSubscription: false,
+    desktopApp: false,
+    restartToApply: false,
   },
   dsh: {
     localProxy: false,
@@ -190,6 +216,8 @@ export const APP_SPECS = {
     managedAccount: false,
     piFamily: false,
     officialSubscription: false,
+    desktopApp: false,
+    restartToApply: false,
   },
   agy: {
     localProxy: true,
@@ -203,6 +231,8 @@ export const APP_SPECS = {
     piFamily: false,
     // 同上游：官方卡的额度走「配置用量查询」里的官方订阅额度（没配置过时默认开）
     officialSubscription: true,
+    desktopApp: true,
+    restartToApply: true,
   },
   omp: {
     localProxy: false,
@@ -215,6 +245,8 @@ export const APP_SPECS = {
     managedAccount: false,
     piFamily: true,
     officialSubscription: false,
+    desktopApp: false,
+    restartToApply: false,
   },
   copilot: {
     localProxy: false,
@@ -227,6 +259,8 @@ export const APP_SPECS = {
     managedAccount: true,
     piFamily: false,
     officialSubscription: false,
+    desktopApp: false,
+    restartToApply: false,
   },
   workbuddy: {
     localProxy: false,
@@ -239,6 +273,8 @@ export const APP_SPECS = {
     managedAccount: true,
     piFamily: false,
     officialSubscription: false,
+    desktopApp: false,
+    restartToApply: false,
   },
   codebuddy: {
     localProxy: false,
@@ -251,6 +287,8 @@ export const APP_SPECS = {
     managedAccount: true,
     piFamily: false,
     officialSubscription: false,
+    desktopApp: false,
+    restartToApply: false,
   },
   zcode: {
     localProxy: false,
@@ -263,6 +301,8 @@ export const APP_SPECS = {
     managedAccount: false,
     piFamily: false,
     officialSubscription: false,
+    desktopApp: false,
+    restartToApply: false,
   },
   // Qoder CLI：国际版 / 国内版是同一个应用，设置里的 qoderEdition 决定读写哪个目录。
   // 累加式：卡片「添加」写进当前版本 settings.json 的 providers；官方账号卡一号一张，添加＝切号。
@@ -277,6 +317,8 @@ export const APP_SPECS = {
     managedAccount: false,
     piFamily: false,
     officialSubscription: false,
+    desktopApp: false,
+    restartToApply: false,
   },
   // Step Code：供应商累加写进 ~/.stepcode/models.json；官方账号卡一号一张，添加＝切号。
   stepcode: {
@@ -290,6 +332,8 @@ export const APP_SPECS = {
     managedAccount: true,
     piFamily: true,
     officialSubscription: false,
+    desktopApp: false,
+    restartToApply: false,
   },
 } as const satisfies Record<AppId, AppCaps>;
 

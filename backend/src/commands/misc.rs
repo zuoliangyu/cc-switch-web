@@ -1968,7 +1968,7 @@ fn macos_otty_cli_candidates() -> Vec<std::path::PathBuf> {
 }
 
 #[cfg_attr(target_os = "windows", allow(dead_code))]
-pub(super) fn is_executable_file(path: &Path) -> bool {
+pub(crate) fn is_executable_file(path: &Path) -> bool {
     let Ok(metadata) = path.metadata() else {
         return false;
     };

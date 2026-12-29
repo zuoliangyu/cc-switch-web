@@ -23,6 +23,7 @@ import {
 } from "@/lib/query";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { routeSwitchNotification } from "@/utils/routeSwitchNotification";
+import { injectBalanceUsageScript } from "@/config/balanceProviders";
 import { injectCodingPlanUsageScript } from "@/config/codingPlanProviders";
 import { getOpencodeDeclaredModels } from "@/components/providers/forms/helpers/opencodeFormUtils";
 import { openclawKeys } from "@/hooks/useOpenClaw";
@@ -86,8 +87,12 @@ export function useProviderActions(
         editorSave?: ProviderEditorSave;
       },
     ) => {
-      // 命中 Coding Plan 路由表的新供应商自动启用套餐用量查询（上游 cc-switch 270a4ff3）
-      const enhanced = injectCodingPlanUsageScript(activeApp, provider);
+      // 命中 Coding Plan 路由表的新供应商自动启用套餐用量查询（上游 cc-switch 270a4ff3）；
+      // 不是套餐时，88API 这类默认启用的余额供应商自动启用余额查询
+      const enhanced = injectBalanceUsageScript(
+        activeApp,
+        injectCodingPlanUsageScript(activeApp, provider),
+      );
       await addProviderMutation.mutateAsync(enhanced);
 
       // OpenClaw: register models to allowlist after adding provider

@@ -2,6 +2,7 @@ import { useTranslation } from "react-i18next";
 import { ChevronRight, Monitor, Moon, Sun } from "lucide-react";
 import type { SettingsFormState } from "@/hooks/useSettings";
 import { useTheme } from "@/components/theme-provider";
+import { showsQuotaPace } from "@/components/quota/useQuotaPaceDisplay";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import {
   setDensity,
@@ -146,6 +147,35 @@ export function GeneralSection({
                   {
                     value: "used",
                     label: t("settings.general.quotaDisplayUsed"),
+                  },
+                ]}
+              />
+            }
+          />
+          <SettingsRow
+            label={t("settings.general.quotaPaceDisplay")}
+            help={{
+              title: t("settings.general.quotaPaceDisplay"),
+              body: t("settings.general.quotaPaceDisplayHelp"),
+            }}
+            control={
+              <SegmentedControl<"all" | "off">
+                size="sm"
+                aria-label={t("settings.general.quotaPaceDisplay")}
+                value={
+                  showsQuotaPace(settings.quotaPaceDisplay) ? "all" : "off"
+                }
+                onValueChange={(value) =>
+                  void onAutoSave({ quotaPaceDisplay: value })
+                }
+                items={[
+                  {
+                    value: "all",
+                    label: t("settings.general.quotaPaceDisplayOn"),
+                  },
+                  {
+                    value: "off",
+                    label: t("settings.general.quotaPaceDisplayOff"),
                   },
                 ]}
               />

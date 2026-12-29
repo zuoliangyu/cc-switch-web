@@ -1,6 +1,6 @@
 //! 供应商余额查询服务
 //!
-//! 支持 DeepSeek、StepFun、SiliconFlow、OpenRouter、Novita AI、小米 MiMo 的账户余额查询；
+//! 支持 DeepSeek、StepFun、SiliconFlow、OpenRouter、Novita AI、小米 MiMo、88API 的账户余额查询；
 //! 智谱 GLM 的余额只作为套餐查询的回落（见 `query_zhipu_balance`），不参与自动检测。
 //!
 //! 发送与回复处理走 [`super::usage_http::send_for_json`]。Web 的余额查询不区分瞬时错误：
@@ -8,7 +8,7 @@
 
 use super::usage_http::{parse_f64, send_for_json, JsonReply};
 use crate::codex_config::codex_url_host_matches_any;
-use crate::provider::{UsageData, UsageResult};
+use crate::provider::{RemainingKind, UsageData, UsageResult};
 use std::time::Duration;
 
 enum BalanceProvider {
@@ -21,6 +21,10 @@ enum BalanceProvider {
     /// 小米 MiMo 按量付费（`api.xiaomimimo.com`，`sk-` Key）。Token Plan 是另一套
     /// 地址和 `tp-` Key，走套餐额度查询。
     Mimo,
+    /// 88API（New API 部署）。保存请求地址的 origin：88api.ai 和大陆直连域名
+    /// 88api.net（及其子域名）都提供同一个余额接口，Codex 等应用的地址还带 `/v1`；
+    /// 查询沿用用户填的域名，用 .net 的大陆用户就查 .net。
+    Api88(String),
 }
 
 fn detect_provider(base_url: &str) -> Option<BalanceProvider> {
@@ -40,8 +44,25 @@ fn detect_provider(base_url: &str) -> Option<BalanceProvider> {
     } else if host_is(&["api.xiaomimimo.com"]) {
         Some(BalanceProvider::Mimo)
     } else {
-        None
+        api88_origin(base_url).map(BalanceProvider::Api88)
     }
+}
+
+/// 只认 HTTPS 下的 88api.ai、88api.net 及其子域名（按 host 标签边界匹配），不认
+/// 88api.ai.example.com 这类伪造后缀或出现在路径里的域名，避免把 Key 发给别的站。
+fn api88_origin(base_url: &str) -> Option<String> {
+    let url = url::Url::parse(base_url.trim()).ok()?;
+    if url.scheme() != "https" {
+        return None;
+    }
+    let host = url.host_str()?.trim_end_matches('.').to_ascii_lowercase();
+    if !codex_url_host_matches_any(&host, &["88api.ai", "88api.net"]) {
+        return None;
+    }
+    Some(match url.port() {
+        Some(port) => format!("https://{host}:{port}"),
+        None => format!("https://{host}"),
+    })
 }
 
 /// 按地址认出的余额供应商 id，取值与前端 `BALANCE_PROVIDERS` 的 `id` 一致（两站点的硅基流动同为 `siliconflow`）。
@@ -54,6 +75,7 @@ pub(crate) fn detect_provider_id(base_url: &str) -> Option<&'static str> {
         BalanceProvider::OpenRouter => "openrouter",
         BalanceProvider::NovitaAI => "novita",
         BalanceProvider::Mimo => "mimo",
+        BalanceProvider::Api88(_) => "88api",
     })
 }
 
@@ -75,6 +97,8 @@ fn make_auth_error(status: reqwest::StatusCode) -> UsageResult {
             used: None,
             unit: None,
             is_valid: Some(false),
+            pace_window: Default::default(),
+            remaining_kind: None,
             invalid_message: Some(format!("Authentication failed (HTTP {status})")),
             extra: None,
         }]),
@@ -119,6 +143,8 @@ fn parse_deepseek_balance(body: &serde_json::Value) -> UsageResult {
                 used: None,
                 unit: Some(currency.to_string()),
                 is_valid: Some(true),
+                pace_window: Default::default(),
+                remaining_kind: None,
                 invalid_message: None,
                 extra: None,
             });
@@ -163,6 +189,8 @@ async fn query_stepfun(api_key: &str) -> UsageResult {
             used: None,
             unit: Some("CNY".to_string()),
             is_valid: Some(true),
+            pace_window: Default::default(),
+            remaining_kind: None,
             invalid_message: None,
             extra: None,
         }]),
@@ -212,6 +240,8 @@ async fn query_siliconflow(api_key: &str, is_cn: bool) -> UsageResult {
             used: None,
             unit: Some(unit.to_string()),
             is_valid: Some(true),
+            pace_window: Default::default(),
+            remaining_kind: None,
             invalid_message: None,
             extra: None,
         }]),
@@ -219,11 +249,42 @@ async fn query_siliconflow(api_key: &str, is_cn: bool) -> UsageResult {
     }
 }
 
+// ── OpenRouter ──────────────────────────────────────────────
+// 账户所有者和组织管理员的 Key 能读 GET /credits，得到账户余额。
+// 普通推理 Key 在 /credits 收到 403，改读 GET /key：
+// Response: { data: { limit, limit_remaining, usage, ... } }，limit_remaining 是这个 Key
+// 自己的剩余上限，不是账户余额，用 `RemainingKind::KeyLimit` 标出来。
+
+const OPENROUTER_API_BASE: &str = "https://openrouter.ai/api/v1";
+
 async fn query_openrouter(api_key: &str) -> UsageResult {
-    let client = crate::proxy::http_client::get();
+    query_openrouter_at(OPENROUTER_API_BASE, api_key).await
+}
+
+async fn query_openrouter_at(base_url: &str, api_key: &str) -> UsageResult {
+    let base_url = base_url.trim_end_matches('/');
+    let client = crate::proxy::http_client::get_for_url(base_url);
+    let request = client
+        .get(format!("{base_url}/credits"))
+        .header("Authorization", format!("Bearer {api_key}"))
+        .header("Accept", "application/json")
+        .timeout(Duration::from_secs(10));
+
+    match send_for_json(request).await {
+        Ok(JsonReply::Body(body)) => parse_openrouter_credits_balance(&body),
+        Ok(JsonReply::Denied(reqwest::StatusCode::FORBIDDEN)) => {
+            query_openrouter_key(base_url, api_key).await
+        }
+        Ok(JsonReply::Denied(status)) => make_auth_error(status),
+        Ok(JsonReply::Failed(message)) | Err(message) => make_error(message),
+    }
+}
+
+async fn query_openrouter_key(base_url: &str, api_key: &str) -> UsageResult {
+    let client = crate::proxy::http_client::get_for_url(base_url);
 
     let request = client
-        .get("https://openrouter.ai/api/v1/credits")
+        .get(format!("{base_url}/key"))
         .header("Authorization", format!("Bearer {api_key}"))
         .header("Accept", "application/json")
         .timeout(Duration::from_secs(10));
@@ -233,11 +294,67 @@ async fn query_openrouter(api_key: &str) -> UsageResult {
         Ok(JsonReply::Failed(message)) | Err(message) => return make_error(message),
     };
 
-    parse_openrouter_balance(&body)
+    parse_openrouter_key_balance(&body)
 }
 
-// /key 的 limit_remaining 是消费上限而不是账户余额，所以读 /credits。
-fn parse_openrouter_balance(body: &serde_json::Value) -> UsageResult {
+fn parse_openrouter_key_balance(body: &serde_json::Value) -> UsageResult {
+    let Some(data) = body
+        .get("data")
+        .filter(|value| value.is_object())
+        .or_else(|| body.is_object().then_some(body))
+    else {
+        return make_error("Missing OpenRouter key data".to_string());
+    };
+
+    let Some(usage) = parse_f64_field(data, "usage").filter(|value| value.is_finite()) else {
+        return make_error("Missing or invalid OpenRouter key usage".to_string());
+    };
+    let total = match data.get("limit") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(value) => match parse_f64(value).filter(|value| value.is_finite()) {
+            Some(limit) => Some(limit),
+            None => return make_error("Invalid OpenRouter key limit".to_string()),
+        },
+    };
+    let remaining = match data.get("limit_remaining") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(value) => match parse_f64(value).filter(|value| value.is_finite()) {
+            Some(limit_remaining) => Some(limit_remaining),
+            None => return make_error("Invalid OpenRouter key limit_remaining".to_string()),
+        },
+    };
+    if total.is_some() != remaining.is_some() {
+        return make_error("Inconsistent OpenRouter key limit fields".to_string());
+    }
+    // `usage` 是累计值，上限会按周期重置，所以有上限时按「上限 − 剩余」算本期已用
+    let used = match (total, remaining) {
+        (Some(total), Some(remaining)) => total - remaining,
+        _ => usage,
+    };
+    if !used.is_finite() {
+        return make_error("Invalid OpenRouter key usage window".to_string());
+    }
+
+    UsageResult {
+        success: true,
+        data: Some(vec![UsageData {
+            pace_window: Default::default(),
+            remaining_kind: total.is_some().then_some(RemainingKind::KeyLimit),
+            plan_name: Some("OpenRouter".to_string()),
+            remaining,
+            total,
+            used: Some(used),
+            unit: Some("USD".to_string()),
+            // 上限用完或没有用量都不代表 Key 失效
+            is_valid: Some(true),
+            invalid_message: None,
+            extra: None,
+        }]),
+        error: None,
+    }
+}
+
+fn parse_openrouter_credits_balance(body: &serde_json::Value) -> UsageResult {
     let data = body.get("data").unwrap_or(body);
     let (Some(total_credits), Some(total_usage)) = (
         parse_f64_field(data, "total_credits").filter(|v| v.is_finite()),
@@ -262,6 +379,8 @@ fn parse_openrouter_balance(body: &serde_json::Value) -> UsageResult {
             // account can have no credits and still use free models; let the
             // UI show the balance without marking the key as expired.
             is_valid: Some(true),
+            pace_window: Default::default(),
+            remaining_kind: None,
             invalid_message: None,
             extra: None,
         }]),
@@ -306,9 +425,102 @@ fn parse_novita_balance(body: &serde_json::Value) -> UsageResult {
             // 余额为 0 或负数不代表 key 失效：交给 UI 按余额红字显示，
             // 而不是标成套餐已过期（同 OpenRouter，#8175）
             is_valid: Some(true),
+            pace_window: Default::default(),
+            remaining_kind: None,
             invalid_message: None,
             extra: None,
         }]),
+        error: None,
+    }
+}
+
+// ── 88API ───────────────────────────────────────────────────
+// GET {origin}/api/usage/token/，用推理用的 API Key（Bearer）认证。
+// Response: { code: true, message, data: { unlimited_quota, total_available, total_used,
+//   total_granted, user_quota?: { total_available, total_used } } }
+// - user_quota 是 Key 所属账户的钱包，只有在 88API 控制台给这个 Key 打开
+//   「允许查询用户额度」后才返回
+// - 其余字段是 Key 自己的额度，只有设了上限（unlimited_quota=false）才有意义
+// 额度单位：500000 = ¥1，站点按人民币结算。
+
+const API88_QUOTA_PER_CNY: f64 = 500000.0;
+
+async fn query_88api(origin: &str, api_key: &str) -> UsageResult {
+    let client = crate::proxy::http_client::get_for_url(origin);
+
+    let request = client
+        .get(format!("{origin}/api/usage/token/"))
+        .header("Authorization", format!("Bearer {api_key}"))
+        .header("Accept", "application/json")
+        .timeout(Duration::from_secs(15));
+    let body = match send_for_json(request).await {
+        Ok(JsonReply::Body(body)) => body,
+        Ok(JsonReply::Denied(status)) => return make_auth_error(status),
+        Ok(JsonReply::Failed(message)) | Err(message) => return make_error(message),
+    };
+
+    parse_88api_balance(&body)
+}
+
+fn parse_88api_balance(body: &serde_json::Value) -> UsageResult {
+    let ok = body.get("code").and_then(|v| v.as_bool()) == Some(true);
+    let Some(data) = body.get("data").filter(|d| ok && d.is_object()) else {
+        let message = body
+            .get("message")
+            .and_then(|v| v.as_str())
+            .filter(|m| !m.is_empty())
+            .unwrap_or("Invalid 88API balance response");
+        return make_error(message.to_string());
+    };
+    let amount = |obj: &serde_json::Value, field: &str| {
+        parse_f64_field(obj, field)
+            .map(|v| v / API88_QUOTA_PER_CNY)
+            .filter(|v| v.is_finite())
+    };
+
+    let mut rows = Vec::new();
+    if let Some(wallet) = data.get("user_quota").filter(|v| v.is_object()) {
+        let Some(remaining) = amount(wallet, "total_available") else {
+            return make_error("Missing or invalid 88API wallet balance".to_string());
+        };
+        rows.push(UsageData {
+            pace_window: Default::default(),
+            remaining_kind: None,
+            plan_name: Some("88API".to_string()),
+            remaining: Some(remaining),
+            total: None,
+            used: None,
+            unit: Some("CNY".to_string()),
+            // 余额用完不代表 Key 失效（同 OpenRouter，#8175）
+            is_valid: Some(true),
+            invalid_message: None,
+            extra: None,
+        });
+    }
+    if data.get("unlimited_quota").and_then(|v| v.as_bool()) == Some(false) {
+        rows.push(UsageData {
+            pace_window: Default::default(),
+            remaining_kind: None,
+            plan_name: Some("88API Key".to_string()),
+            remaining: amount(data, "total_available"),
+            total: amount(data, "total_granted"),
+            used: amount(data, "total_used"),
+            unit: Some("CNY".to_string()),
+            is_valid: Some(true),
+            invalid_message: None,
+            extra: None,
+        });
+    }
+    if rows.is_empty() {
+        // 不限额的 Key 又没开「允许查询用户额度」：没有可显示的数字，说明原因
+        return make_error(
+            "Turn on \"Allow querying user quota\" for this key in the 88API console to show the wallet balance"
+                .to_string(),
+        );
+    }
+    UsageResult {
+        success: true,
+        data: Some(rows),
         error: None,
     }
 }
@@ -377,6 +589,8 @@ fn parse_zhipu_balance(body: &serde_json::Value, is_cn: bool) -> UsageResult {
             unit: Some(if is_cn { "CNY" } else { "USD" }.to_string()),
             // 余额为 0 不代表 Key 失效，交给 UI 按余额红字显示（同 OpenRouter，#8175）
             is_valid: Some(true),
+            pace_window: Default::default(),
+            remaining_kind: None,
             invalid_message: None,
             extra: None,
         }]),
@@ -433,6 +647,8 @@ fn parse_mimo_balance(body: &serde_json::Value) -> UsageResult {
                 used: None,
                 unit: Some(currency.to_string()),
                 is_valid: Some(true),
+                pace_window: Default::default(),
+                remaining_kind: None,
                 invalid_message: None,
                 extra: None,
             })
@@ -477,6 +693,7 @@ pub async fn get_balance(base_url: &str, api_key: &str) -> Result<UsageResult, S
         BalanceProvider::OpenRouter => query_openrouter(api_key).await,
         BalanceProvider::NovitaAI => query_novita(api_key).await,
         BalanceProvider::Mimo => query_mimo(api_key).await,
+        BalanceProvider::Api88(origin) => query_88api(&origin, api_key).await,
     };
 
     Ok(result)
@@ -486,6 +703,367 @@ pub async fn get_balance(base_url: &str, api_key: &str) -> Result<UsageResult, S
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::io::{Read, Write};
+    use std::sync::{Arc, Mutex};
+
+    fn http_response(status_line: &str, body: &str) -> String {
+        format!(
+            "HTTP/1.1 {status_line}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    /// 本机服务器：按顺序返回给定的回复，并记下每个请求的原文。
+    fn spawn_capture_server(
+        responses: Vec<Option<String>>,
+    ) -> (String, Arc<Mutex<Vec<String>>>, std::thread::JoinHandle<()>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind local listener");
+        let port = listener.local_addr().expect("local addr").port();
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let captured_clone = captured.clone();
+        let handle = std::thread::spawn(move || {
+            for response in responses {
+                if let Ok((mut stream, _)) = listener.accept() {
+                    let mut buf = [0u8; 4096];
+                    let read = stream.read(&mut buf).unwrap_or(0);
+                    captured_clone
+                        .lock()
+                        .unwrap()
+                        .push(String::from_utf8_lossy(&buf[..read]).into_owned());
+                    if let Some(response) = response {
+                        let _ = stream.write_all(response.as_bytes());
+                        let _ = stream.flush();
+                    }
+                }
+            }
+        });
+        (format!("http://127.0.0.1:{port}"), captured, handle)
+    }
+
+    fn request_paths(captured: &Arc<Mutex<Vec<String>>>) -> Vec<String> {
+        captured
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|request| {
+                request
+                    .lines()
+                    .next()
+                    .and_then(|line| line.split_whitespace().nth(1))
+                    .unwrap_or_default()
+                    .to_string()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn openrouter_key_balance_maps_limit_remaining_and_current_window_usage() {
+        for (limit, remaining, usage, expected_used) in [
+            (0.0, 0.0, 0.0, 0.0),
+            (100.0, 100.0, 0.0, 0.0),
+            (100.0, 0.0, 100.0, 100.0),
+            (100.0, -5.0, 105.0, 105.0),
+            (100.0, 74.5, 25.5, 25.5),
+            (10.0, 8.0, 32.0, 2.0),
+        ] {
+            let result = parse_openrouter_key_balance(&json!({
+                "data": {
+                    "label": "sk-or-v1-test",
+                    "limit": limit,
+                    "limit_remaining": remaining,
+                    "usage": usage,
+                    "is_free_tier": false
+                }
+            }));
+            assert!(result.success);
+            assert!(result.error.is_none());
+            let data = result.data.unwrap();
+            assert_eq!(data.len(), 1);
+            let balance = &data[0];
+            assert_eq!(balance.plan_name.as_deref(), Some("OpenRouter"));
+            assert_eq!(balance.unit.as_deref(), Some("USD"));
+            assert_eq!(balance.total, Some(limit));
+            assert_eq!(balance.used, Some(expected_used));
+            assert_eq!(balance.remaining, Some(remaining));
+            assert_eq!(balance.remaining_kind, Some(RemainingKind::KeyLimit));
+            assert_eq!(balance.is_valid, Some(true));
+            assert!(balance.invalid_message.is_none());
+        }
+    }
+
+    #[test]
+    fn openrouter_key_without_spending_limit_reports_usage_only() {
+        let result = parse_openrouter_key_balance(&json!({
+            "data": { "limit": null, "limit_remaining": null, "usage": 12.5 }
+        }));
+        assert!(result.success);
+        let balance = result.data.unwrap().remove(0);
+        assert_eq!(balance.total, None);
+        assert_eq!(balance.remaining, None);
+        assert_eq!(balance.remaining_kind, None);
+        assert_eq!(balance.used, Some(12.5));
+        assert_eq!(balance.is_valid, Some(true));
+    }
+
+    #[test]
+    fn openrouter_key_limit_serializes_remaining_kind_for_frontend() {
+        // 数字串、没有 data 外层也认
+        let result = parse_openrouter_key_balance(&json!({
+            "limit": "50.00", "limit_remaining": "42.50", "usage": "49.0"
+        }));
+        let data = result.data.unwrap();
+        let balance = serde_json::to_value(&data[0]).unwrap();
+        assert_eq!(balance["total"].as_f64(), Some(50.0));
+        assert_eq!(balance["used"].as_f64(), Some(7.5));
+        assert_eq!(balance["remaining"].as_f64(), Some(42.5));
+        assert_eq!(balance["remainingKind"], json!("keyLimit"));
+
+        let credits = parse_openrouter_credits_balance(&json!({
+            "data": { "total_credits": 50.0, "total_usage": 7.5 }
+        }));
+        let data = credits.data.unwrap();
+        let credits = serde_json::to_value(&data[0]).unwrap();
+        assert!(credits.get("remainingKind").is_none());
+        assert!(credits.get("paceWindow").is_none());
+    }
+
+    #[test]
+    fn openrouter_key_balance_rejects_missing_or_invalid_fields() {
+        for body in [
+            json!({}),
+            json!({ "data": null }),
+            json!({ "data": {} }),
+            json!({ "data": { "limit": 100, "limit_remaining": 75 } }),
+            json!({ "data": { "limit": 100, "limit_remaining": 75, "usage": null } }),
+            json!({ "data": { "limit": 100, "limit_remaining": 75, "usage": "invalid" } }),
+            json!({ "data": { "limit": 100, "limit_remaining": 75, "usage": "NaN" } }),
+            json!({ "data": { "limit": 100, "usage": 25 } }),
+            json!({ "data": { "limit": null, "limit_remaining": 75, "usage": 25 } }),
+            json!({ "data": { "limit": "NaN", "limit_remaining": 75, "usage": 25 } }),
+            json!({ "data": { "limit": 100, "limit_remaining": "inf", "usage": 25 } }),
+            json!({ "data": { "limit": 1e308, "limit_remaining": -1e308, "usage": 0 } }),
+        ] {
+            let result = parse_openrouter_key_balance(&body);
+            assert!(!result.success, "unexpected success for {body}");
+            assert!(result.data.is_none());
+            assert!(result.error.is_some());
+        }
+    }
+
+    #[tokio::test]
+    async fn openrouter_account_balance_uses_credits_endpoint_and_bearer_auth() {
+        let body = json!({ "data": { "total_credits": 50.0, "total_usage": 7.5 } }).to_string();
+        let (base, captured, handle) =
+            spawn_capture_server(vec![Some(http_response("200 OK", &body))]);
+
+        let result = query_openrouter_at(&format!("{base}/api/v1/"), "sk-or-test").await;
+        handle.join().unwrap();
+
+        assert_eq!(request_paths(&captured), vec!["/api/v1/credits"]);
+        let request = captured.lock().unwrap().remove(0).to_ascii_lowercase();
+        assert!(request.contains("authorization: bearer sk-or-test"));
+        assert!(result.success);
+        let balance = result.data.unwrap().remove(0);
+        assert_eq!(balance.remaining, Some(42.5));
+        assert_eq!(balance.remaining_kind, None);
+    }
+
+    #[tokio::test]
+    async fn openrouter_non_admin_key_falls_back_to_key_endpoint() {
+        let body = json!({
+            "data": { "limit": 50.0, "limit_remaining": 42.5, "usage": 49.0 }
+        })
+        .to_string();
+        let (base, captured, handle) = spawn_capture_server(vec![
+            Some(http_response("403 Forbidden", "{}")),
+            Some(http_response("200 OK", &body)),
+        ]);
+
+        let result = query_openrouter_at(&format!("{base}/api/v1/"), "sk-or-inference").await;
+        handle.join().unwrap();
+
+        assert_eq!(
+            request_paths(&captured),
+            vec!["/api/v1/credits", "/api/v1/key"]
+        );
+        for request in captured.lock().unwrap().iter() {
+            assert!(request
+                .to_ascii_lowercase()
+                .contains("authorization: bearer sk-or-inference"));
+        }
+        assert!(result.success);
+        let balance = result.data.unwrap().remove(0);
+        assert_eq!(balance.total, Some(50.0));
+        assert_eq!(balance.remaining, Some(42.5));
+        assert_eq!(balance.used, Some(7.5));
+        assert_eq!(balance.remaining_kind, Some(RemainingKind::KeyLimit));
+    }
+
+    #[tokio::test]
+    async fn openrouter_invalid_key_and_network_failures_are_readable() {
+        // 401 是 Key 失效，不再去读 /key
+        let (base, captured, handle) =
+            spawn_capture_server(vec![Some(http_response("401 Unauthorized", "{}"))]);
+        let result = query_openrouter_at(&base, "sk-or-invalid").await;
+        handle.join().unwrap();
+        assert_eq!(request_paths(&captured), vec!["/credits"]);
+        assert!(!result.success);
+        assert!(result.error.unwrap().contains("Authentication failed"));
+
+        let (base, captured, handle) = spawn_capture_server(vec![
+            Some(http_response("403 Forbidden", "{}")),
+            Some(http_response("403 Forbidden", "{}")),
+        ]);
+        let result = query_openrouter_at(&base, "sk-or-invalid").await;
+        handle.join().unwrap();
+        assert_eq!(request_paths(&captured), vec!["/credits", "/key"]);
+        assert!(!result.success);
+        assert!(result.error.unwrap().contains("Authentication failed"));
+        assert_eq!(result.data.unwrap()[0].is_valid, Some(false));
+
+        // Web 的余额查询把断线也写成 success:false
+        let (base, _, handle) = spawn_capture_server(vec![None]);
+        let result = query_openrouter_at(&base, "sk-or-test").await;
+        handle.join().unwrap();
+        assert!(!result.success);
+        assert!(result.data.is_none());
+        assert!(result.error.unwrap().contains("Network error"));
+    }
+
+    #[test]
+    fn api88_detection_uses_the_https_origin_of_88api_hosts_only() {
+        for (base_url, origin) in [
+            ("https://api.88api.ai", "https://api.88api.ai"),
+            ("https://api.88api.ai/v1", "https://api.88api.ai"),
+            ("https://88api.ai/v1/", "https://88api.ai"),
+            ("HTTPS://API.88API.AI", "https://api.88api.ai"),
+            ("https://api.88api.net/v1", "https://api.88api.net"),
+            ("https://88api.net./v1", "https://88api.net"),
+            ("https://api.88api.net:443/v1", "https://api.88api.net"),
+        ] {
+            assert_eq!(
+                api88_origin(base_url).as_deref(),
+                Some(origin),
+                "{base_url}"
+            );
+        }
+        for base_url in [
+            "http://api.88api.ai",
+            "https://88api.ai.example.com",
+            "https://example.com/88api.ai",
+            "https://not88api.ai",
+            "http://api.88api.net/v1",
+            "https://88api.net.example.com/v1",
+            "https://example.com/88api.net/v1",
+            "https://api.88api.net@example.com/v1",
+            "api.88api.net/v1",
+            "",
+        ] {
+            assert!(api88_origin(base_url).is_none(), "{base_url}");
+        }
+        assert!(matches!(
+            detect_provider("https://api.88api.net/v1"),
+            Some(BalanceProvider::Api88(origin)) if origin == "https://api.88api.net"
+        ));
+    }
+
+    #[tokio::test]
+    async fn api88_queries_token_usage_on_the_given_origin() {
+        let body = json!({
+            "code": true,
+            "data": { "unlimited_quota": true, "user_quota": { "total_available": 500000 } }
+        })
+        .to_string();
+        let (base, captured, handle) =
+            spawn_capture_server(vec![Some(http_response("200 OK", &body))]);
+        let result = query_88api(&base, "sk-88-test").await;
+        handle.join().unwrap();
+        assert_eq!(request_paths(&captured), vec!["/api/usage/token/"]);
+        assert!(captured.lock().unwrap()[0]
+            .to_ascii_lowercase()
+            .contains("authorization: bearer sk-88-test"));
+        assert_eq!(result.data.unwrap()[0].remaining, Some(1.0));
+    }
+
+    #[test]
+    fn api88_unlimited_key_shows_the_account_wallet_in_cny() {
+        // 上游 2026-10-23 线上实测的回复形状（Key 开了「允许查询用户额度」，不限额）
+        let result = parse_88api_balance(&json!({
+            "code": true,
+            "data": {
+                "name": "test",
+                "object": "token_usage",
+                "total_available": -14386383,
+                "total_granted": 0,
+                "total_used": 14386383,
+                "unlimited_quota": true,
+                "user_quota": { "total_available": 392024117933_i64, "total_used": 2702615323_i64 }
+            },
+            "message": "ok"
+        }));
+        assert!(result.success);
+        let data = result.data.unwrap();
+        assert_eq!(data.len(), 1);
+        assert_eq!(data[0].plan_name.as_deref(), Some("88API"));
+        assert_eq!(data[0].remaining, Some(784048.235866));
+        assert_eq!(data[0].unit.as_deref(), Some("CNY"));
+        assert_eq!(data[0].is_valid, Some(true));
+    }
+
+    #[test]
+    fn api88_limited_key_adds_its_own_quota_after_the_wallet() {
+        let result = parse_88api_balance(&json!({
+            "code": true,
+            "data": {
+                "unlimited_quota": false,
+                "total_available": 2500000,
+                "total_used": "2500000",
+                "total_granted": 5000000,
+                "user_quota": { "total_available": 500000, "total_used": 0 }
+            }
+        }));
+        let data = result.data.unwrap();
+        assert_eq!(data.len(), 2);
+        assert_eq!(data[0].remaining, Some(1.0));
+        assert_eq!(data[1].plan_name.as_deref(), Some("88API Key"));
+        assert_eq!(data[1].remaining, Some(5.0));
+        assert_eq!(data[1].used, Some(5.0));
+        assert_eq!(data[1].total, Some(10.0));
+
+        // 没开「允许查询用户额度」时只剩 Key 自己的额度
+        let result = parse_88api_balance(&json!({
+            "code": true,
+            "data": { "unlimited_quota": false, "total_available": 500000, "total_used": 0, "total_granted": 500000 }
+        }));
+        let data = result.data.unwrap();
+        assert_eq!(data.len(), 1);
+        assert_eq!(data[0].plan_name.as_deref(), Some("88API Key"));
+    }
+
+    #[test]
+    fn api88_reports_why_no_balance_can_be_shown() {
+        let result = parse_88api_balance(&json!({
+            "code": true,
+            "data": { "unlimited_quota": true, "total_available": -100 }
+        }));
+        assert!(!result.success);
+        assert!(result.data.is_none());
+        assert!(result.error.unwrap().contains("Allow querying user quota"));
+
+        for body in [
+            json!({ "code": true, "data": null }),
+            json!({ "code": true, "data": { "user_quota": { "total_available": "inf" } } }),
+            json!({}),
+        ] {
+            let result = parse_88api_balance(&body);
+            assert!(!result.success, "unexpected success for {body}");
+            assert!(result.error.is_some());
+        }
+        let msg = parse_88api_balance(&json!({ "success": false, "message": "无效的令牌" }))
+            .error
+            .unwrap();
+        assert_eq!(msg, "无效的令牌");
+    }
 
     #[test]
     fn openrouter_balance_does_not_determine_key_validity() {
@@ -497,7 +1075,7 @@ mod tests {
             (100.0, 105.0, -5.0),
             (100.0, 25.5, 74.5),
         ] {
-            let result = parse_openrouter_balance(&json!({
+            let result = parse_openrouter_credits_balance(&json!({
                 "data": { "total_credits": credits, "total_usage": usage }
             }));
             assert!(result.success);
@@ -517,7 +1095,7 @@ mod tests {
 
     #[test]
     fn openrouter_balance_accepts_numeric_strings_and_unwrapped_response() {
-        let result = parse_openrouter_balance(&json!({
+        let result = parse_openrouter_credits_balance(&json!({
             "total_credits": "100.00", "total_usage": "25.50"
         }));
         assert!(result.success);
@@ -541,7 +1119,7 @@ mod tests {
             json!({ "data": { "total_credits": 100, "total_usage": "inf" } }),
             json!({ "data": { "total_credits": 1e308, "total_usage": -1e308 } }),
         ] {
-            let result = parse_openrouter_balance(&body);
+            let result = parse_openrouter_credits_balance(&body);
             assert!(!result.success, "unexpected success for {body}");
             assert!(result.data.is_none());
             assert!(result.error.is_some());

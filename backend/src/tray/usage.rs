@@ -38,7 +38,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TrayUsageSource {
-    /// 绑了授权中心 ChatGPT 账号的 Codex 官方卡：按账号取。
+    /// 授权中心的 ChatGPT 账号（绑了账号的 Codex 官方卡、其他应用里的 Codex OAuth 卡）：按账号取。
     ManagedCodex(String),
     /// 绑了账号的 Claude 官方卡：按绑定的账号取，不读客户端默认登录的应用级缓存。
     ClaudeAccount(String),
@@ -82,6 +82,26 @@ fn xai_oauth_account_id(provider: &Provider) -> Option<String> {
     )
     .or_else(|| {
         crate::proxy::providers::xai_oauth_auth::labels_on_disk(
+            &crate::config::get_app_config_dir(),
+        )
+        .1
+    })
+}
+
+/// Codex OAuth 卡（Claude Code、Claude Desktop 等经路由用授权中心 ChatGPT 账号的卡）的额度属于
+/// 哪个账号：绑定的账号，没绑时同卡片（`CodexOauthQuotaFooter`）用授权中心的默认账号。
+fn codex_oauth_account_id(provider: &Provider) -> Option<String> {
+    if !provider.is_codex_oauth() {
+        return None;
+    }
+    trimmed(
+        provider
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.managed_account_id_for("codex_oauth")),
+    )
+    .or_else(|| {
+        crate::proxy::providers::codex_oauth_auth::labels_on_disk(
             &crate::config::get_app_config_dir(),
         )
         .1
@@ -170,13 +190,17 @@ pub(crate) fn tray_usage_source(app: &AppType, provider: &Provider) -> Option<Tr
     if is_copilot_proxy(app, provider) {
         return Some(TrayUsageSource::Script);
     }
-    // 绑了托管账号的卡（Codex、Claude 官方、Grok 官方、xAI OAuth）按账号取额度
+    // 绑了托管账号的卡（Codex、Claude 官方、Grok 官方、xAI / Codex OAuth）按账号取额度
     let bound = match app {
         // xAI OAuth 卡在哪个应用下都按 xAI 账号取（同卡片），聚合成员也一样
         _ if provider.is_xai_oauth() => {
             xai_oauth_account_id(provider).map(TrayUsageSource::XaiAccount)
         }
         AppType::Codex => managed_codex_account_id(provider).map(TrayUsageSource::ManagedCodex),
+        // 其他应用里的 Codex OAuth 卡（含聚合成员）按 ChatGPT 账号取，同卡片
+        _ if provider.is_codex_oauth() => {
+            codex_oauth_account_id(provider).map(TrayUsageSource::ManagedCodex)
+        }
         AppType::GrokBuild => crate::services::provider::grok_direct::bound_account(provider)
             .map(TrayUsageSource::XaiAccount),
         _ => claude_bound_account_id(app, provider).map(TrayUsageSource::ClaudeAccount),
@@ -190,6 +214,11 @@ pub(crate) fn tray_usage_source(app: &AppType, provider: &Provider) -> Option<Tr
             .map(|script| script.enabled)
             .unwrap_or(true);
         return enabled.then_some(source);
+    }
+    // Codex OAuth 卡的额度只属于授权中心的 ChatGPT 账号，卡片也没有用量查询入口：一个账号都
+    // 没有时不显示，不读所在应用的客户端订阅或脚本缓存。
+    if provider.is_codex_oauth() && *app != AppType::Codex {
+        return None;
     }
     // xAI OAuth 的额度属于 SuperGrok 账号，不是所在应用的客户端登录：授权中心里一个账号都没有
     // 时退回脚本路径，不读应用级订阅缓存。

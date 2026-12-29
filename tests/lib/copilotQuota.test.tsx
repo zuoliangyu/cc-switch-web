@@ -217,4 +217,22 @@ describe("copilotQuotaRows", () => {
       'free · subscription.copilotCount {"remaining":"50","total":"50"}',
     );
   });
+
+  it("uses used and total counts in the hover detail when display is used", () => {
+    const rows = copilotQuotaRows(
+      t,
+      [
+        tier("premium", 20000, 19500),
+        tier("completions", 300, -50),
+        tier("chat", 300, 320),
+      ],
+      { display: "used", locale: "en-US", plan: "Pro" },
+    );
+    // 超额照写，剩余多于总数时已用算 0
+    expect(rows.map((row) => row.line.detail)).toEqual([
+      'Pro · subscription.copilotCountUsed {"used":"500","total":"20,000"}',
+      'Pro · subscription.copilotCountUsed {"used":"350","total":"300"}',
+      'Pro · subscription.copilotCountUsed {"used":"0","total":"300"}',
+    ]);
+  });
 });

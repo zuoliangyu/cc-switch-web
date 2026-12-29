@@ -54,6 +54,7 @@ export interface EndpointCandidate {
 import type { AppId } from "./lib/api/types";
 import type { TemplateType } from "./config/constants";
 import type { Language } from "./i18n/languages";
+import type { PaceWindow } from "./types/subscription";
 
 // 用量查询脚本配置
 export interface UsageScript {
@@ -88,7 +89,12 @@ export interface UsageData {
   used?: number; // 已用额度（可选）
   remaining?: number; // 剩余额度（可选）
   unit?: string; // 单位（可选）
+  paceWindow?: PaceWindow; // 这一档周期的时长（算消耗节奏用；没有时按档名推断）
+  remainingKind?: RemainingKind; // `remaining` 不是账户余额时说明是什么
 }
+
+/** `remaining` 的含义；缺省是账户余额，`keyLimit` 是这个 Key 自己的剩余上限 */
+export type RemainingKind = "keyLimit";
 
 // 用量查询结果（支持多套餐）
 export interface UsageResult {
@@ -486,6 +492,9 @@ export interface Settings {
   effectiveWorkbuddyEdition?: "global" | "cn";
   // 按档的额度百分比写剩余还是已用（默认剩余；余额、Credits 不受影响）
   quotaDisplay?: "left" | "used";
+  // 额度消耗节奏（快慢标签与进度条时间基准线，默认显示）。Web 没有托盘面板，只写 all / off；
+  // tray、main 是桌面版写下的值，分别按关、开处理
+  quotaPaceDisplay?: "all" | "tray" | "main" | "off";
   // 官方账号额度只在手动刷新时查询（授权中心「自动查询额度」开关；默认自动查询）
   officialQuotaManualOnly?: boolean;
 
@@ -493,6 +502,10 @@ export interface Settings {
   visibleApps?: VisibleApps;
   // 应用页和侧栏的应用顺序（应用 ID，拖动排序后写入；缺的应用按默认顺序插回）
   appOrder?: string[];
+  // 授权中心里用户自己隐藏的服务（AuthCenterTarget）
+  hiddenAuthSections?: string[];
+  // 授权中心里各服务的顺序；没列出的按默认顺序排在后面
+  authSectionOrder?: string[];
   // 只读：每个命令行工具选定的安装（服务端上的绝对路径，或 "bundled"），缺省为自动选择。
   // 只能经 set_preferred_tool_installation 修改，保存设置时后端忽略这两项
   preferredCliPaths?: Record<string, string>;

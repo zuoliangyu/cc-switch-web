@@ -17,8 +17,7 @@ import { CodebuddyAccountSection } from "@/components/providers/forms/CodebuddyA
 import { QoderAuthSection } from "@/components/providers/QoderAuthSection";
 import { useAuthOpenBrowser, writeAuthOpenBrowser } from "@/lib/authLoginLink";
 import type { AuthCenterTarget } from "@/lib/api";
-import type { AppId } from "@/lib/api/types";
-import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
+import { resolveAuthSections } from "@/components/settings/auth/authSectionOrder";
 import { useSettingsQuery } from "@/lib/query";
 
 interface AuthCenterPanelProps {
@@ -70,112 +69,71 @@ function OpenBrowserToggle() {
 
 type HelpSide = "top" | "bottom";
 
-interface AuthCard {
-  target: AuthCenterTarget;
-  /**
-   * 用到这个账号的应用。卡片排在其中侧栏最靠前的那个的位置；全部隐藏了才隐藏卡片
-   * （Copilot、ChatGPT、xAI 也能在 Claude Code 等应用里当供应商用，只看一个应用会把还在用的卡藏掉）。
-   */
-  apps: readonly AppId[];
-  /** helpSide：说明卡弹出方向，由卡片在列表里的位置决定（最后一张向上，其余向下） */
-  render: (helpSide: HelpSide) => ReactNode;
-  /** 只在服务端支持时显示（目前只有 Antigravity：要服务端能切 agy 的登录） */
-  needsAgySupport?: boolean;
-}
-
-/** 没拖过侧栏顺序时按这张表的顺序排；排在同一位置的卡片之间也按它排 */
-const AUTH_CARDS: readonly AuthCard[] = [
-  {
-    // Claude 官方账号在服务端跑 `claude auth login`：浏览器回不到服务端本机时，登录块里可粘贴代码
-    target: "claude_official",
-    apps: ["claude"],
-    render: (helpSide) => <ClaudeOfficialSection helpSide={helpSide} />,
-  },
-  {
-    target: "github_copilot",
-    apps: ["copilot", "claude", "claude-desktop", "codex"],
-    render: (helpSide) => <CopilotAuthSection helpSide={helpSide} />,
-  },
-  {
-    target: "codex_oauth",
-    apps: ["codex", "claude", "claude-desktop"],
-    render: (helpSide) => (
-      <CodexOAuthSection showAccountQuota helpSide={helpSide} />
-    ),
-  },
-  {
-    target: "xai_oauth",
-    apps: ["grokbuild", "claude", "claude-desktop", "codex"],
-    render: (helpSide) => <XaiOAuthSection mode="manage" helpSide={helpSide} />,
-  },
-  {
-    target: "kimi_oauth",
-    apps: ["kimi"],
-    render: (helpSide) => <KimiAccountLogin helpSide={helpSide} />,
-  },
-  {
-    // DeepSeek 账号的登录回调也落在服务端本机：浏览器要和服务端在同一台机器上
-    target: "dsh_account",
-    apps: ["dsh"],
-    render: (helpSide) => <DshAccountLogin helpSide={helpSide} />,
-  },
-  {
-    // 切号要服务端的钥匙串：服务端支持时才显示
-    target: "agy_oauth",
-    apps: ["agy"],
-    render: (helpSide) => <AgyOAuthSection helpSide={helpSide} />,
-    needsAgySupport: true,
-  },
-  {
-    // WorkBuddy 收录服务端这台机器上桌面端登录的快照再切换
-    target: "workbuddy_account",
-    apps: ["workbuddy"],
-    render: (helpSide) => <WorkBuddyAccountSection helpSide={helpSide} />,
-  },
-  {
-    // CodeBuddy：在服务端这台机器的终端里登录 CLI，收录凭据文件的副本再切换
-    target: "codebuddy_oauth",
-    apps: ["codebuddy"],
-    render: (helpSide) => <CodebuddyAccountSection helpSide={helpSide} />,
-  },
-  {
-    // Qoder：在服务端这台机器上运行 Qoder CLI 登录，授权链接在浏览器里打开
-    target: "qoder_oauth",
-    apps: ["qoder"],
-    render: () => <QoderAuthSection />,
-  },
-];
+/**
+ * 各服务的卡片；顺序、名称和对应的应用在 `AUTH_SECTION_META`。
+ * helpSide：说明卡弹出方向，由卡片在列表里的位置决定（最后一张向上，其余向下）
+ */
+const AUTH_CARD_RENDERERS: Record<
+  AuthCenterTarget,
+  (helpSide: HelpSide) => ReactNode
+> = {
+  // Claude 官方账号在服务端跑 `claude auth login`：浏览器回不到服务端本机时，登录块里可粘贴代码
+  claude_official: (helpSide) => <ClaudeOfficialSection helpSide={helpSide} />,
+  github_copilot: (helpSide) => <CopilotAuthSection helpSide={helpSide} />,
+  codex_oauth: (helpSide) => (
+    <CodexOAuthSection showAccountQuota helpSide={helpSide} />
+  ),
+  xai_oauth: (helpSide) => (
+    <XaiOAuthSection mode="manage" helpSide={helpSide} />
+  ),
+  kimi_oauth: (helpSide) => <KimiAccountLogin helpSide={helpSide} />,
+  // DeepSeek 账号的登录回调也落在服务端本机：浏览器要和服务端在同一台机器上
+  dsh_account: (helpSide) => <DshAccountLogin helpSide={helpSide} />,
+  // 切号要服务端的钥匙串：服务端支持时才显示
+  agy_oauth: (helpSide) => <AgyOAuthSection helpSide={helpSide} />,
+  // WorkBuddy 收录服务端这台机器上桌面端登录的快照再切换
+  workbuddy_account: (helpSide) => (
+    <WorkBuddyAccountSection helpSide={helpSide} />
+  ),
+  // CodeBuddy：在服务端这台机器的终端里登录 CLI，收录凭据文件的副本再切换
+  codebuddy_oauth: (helpSide) => (
+    <CodebuddyAccountSection helpSide={helpSide} />
+  ),
+  // Qoder：在服务端这台机器上运行 Qoder CLI 登录，授权链接在浏览器里打开
+  qoder_oauth: (helpSide) => <QoderAuthSection helpSide={helpSide} />,
+};
 
 /**
- * 跟侧栏走：按「应用」页拖出来的顺序排，对应的应用全部隐藏的卡片不显示。
+ * 默认跟侧栏走：按「应用」页拖出来的顺序排，对应的应用全部隐藏的卡片不显示；
+ * 在页头「管理分组」里排过顺序、隐藏过的按那里的来。
  * 要定位的那张（供应商表单里点「管理账号」进来）总是显示，免得跳过去扑空。
  */
-function useOrderedAuthCards(
-  pinned: AuthCenterTarget | null | undefined,
-): AuthCard[] {
+function useOrderedAuthCards(pinned: AuthCenterTarget | null | undefined) {
   const { data: settings } = useSettingsQuery();
   const agySupported = useAgyAccountSupported();
   const appOrder = settings?.appOrder;
   const visibleApps = settings?.visibleApps;
-  return useMemo(() => {
-    const visible = { ...DEFAULT_VISIBLE_APPS, ...visibleApps };
-    const rank = new Map(orderAppIds(appOrder).map((app, i) => [app, i]));
-    const position = (apps: readonly AppId[]) =>
-      Math.min(...apps.map((app) => rank.get(app) ?? Infinity));
-    return AUTH_CARDS.flatMap((card) => {
-      if (card.needsAgySupport && !agySupported) return [];
-      const shownApps = card.apps.filter((app) => visible[app]);
-      if (shownApps.length === 0 && card.target !== pinned) return [];
-      return [
-        {
-          card,
-          position: position(shownApps.length ? shownApps : card.apps),
-        },
-      ];
-    })
-      .sort((a, b) => a.position - b.position)
-      .map(({ card }) => card);
-  }, [appOrder, visibleApps, pinned, agySupported]);
+  const authSectionOrder = settings?.authSectionOrder;
+  const hiddenAuthSections = settings?.hiddenAuthSections;
+  return useMemo(
+    () =>
+      resolveAuthSections({
+        visibleApps,
+        appOrder,
+        authSectionOrder,
+        hiddenAuthSections,
+        agySupported,
+        pinned,
+      }),
+    [
+      appOrder,
+      visibleApps,
+      authSectionOrder,
+      hiddenAuthSections,
+      agySupported,
+      pinned,
+    ],
+  );
 }
 
 /**
@@ -192,7 +150,8 @@ export function AuthCenterPanel({
   const { t } = useTranslation();
   const rootRef = useRef<HTMLDivElement | null>(null);
   const sectionRefs = useRef(new Map<AuthCenterTarget, HTMLDivElement>());
-  const cards = useOrderedAuthCards(authScrollTarget);
+  const { orderedEligible, visibleSections: cards } =
+    useOrderedAuthCards(authScrollTarget);
 
   useEffect(() => {
     if (!authScrollTarget) return;
@@ -281,6 +240,14 @@ export function AuthCenterPanel({
         <OpenBrowserToggle />
         <AutoQuotaToggle />
       </div>
+      {cards.length === 0 && orderedEligible.length > 0 && (
+        <div className="rounded-xl border border-border bg-card px-4 py-6 text-center text-sm text-muted-foreground">
+          {t("authCenter.sections.allHidden", {
+            defaultValue:
+              "所有服务分组已隐藏，可在授权中心右上角「管理分组」中重新开启。",
+          })}
+        </div>
+      )}
       {cards.map((card, index) => {
         // 多张卡片时，最后一张贴近底部，说明卡向上弹；只有一张时贴近顶部，照常向下弹
         const helpSide: HelpSide =
@@ -293,7 +260,7 @@ export function AuthCenterPanel({
               else sectionRefs.current.delete(card.target);
             }}
           >
-            {card.render(helpSide)}
+            {AUTH_CARD_RENDERERS[card.target](helpSide)}
           </div>
         );
       })}

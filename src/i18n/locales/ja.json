@@ -268,6 +268,7 @@
         "model": "モデル",
         "oauthTitle": "OAuth 認証モード",
         "oauthHint": "Google 公式は OAuth 個人認証を使用するため API Key は不要です。初回利用時にブラウザが開きます。",
+        "oauthHintGeminiCli": "2026 年 6 月 18 日から、Google は個人アカウント（無料、Google AI Pro、Google AI Ultra）向けの Gemini CLI の提供を終了しました。このカードは Gemini Code Assist Standard / Enterprise の OAuth ログインでのみ使えます。個人アカウントでは Antigravity を使うか、別のプリセットを選んで API キーを入力してください。",
         "apiKeyPlaceholder": "Gemini API Key を入力"
       },
       "managedAccount": {
@@ -284,8 +285,7 @@
         "plan": {
           "pro": "Pro",
           "max": "Max",
-          "max5x": "Max 5x",
-          "max20x": "Max 20x",
+          "ultra": "Ultra",
           "team": "Team",
           "teamPremium": "Team プレミアム",
           "enterprise": "Enterprise"
@@ -1120,6 +1120,10 @@
       "densityComfortable": "標準",
       "densityCompact": "コンパクト",
       "quotaDisplayHelp": "プロバイダーカードとアカウントで、各枠の残量を「残り」と「使用済み」のどちらで表示するかを選びます。残高と Credits は常に残りを表示します。",
+      "quotaPaceDisplay": "消費ペースの表示",
+      "quotaPaceDisplayOn": "表示",
+      "quotaPaceDisplayOff": "オフ",
+      "quotaPaceDisplayHelp": "プロバイダーカードとアカウントで、周期に対する消費ペースのバッジ（余裕・適正・速め・速すぎ）とバー上の時間目安ラインを表示するかを選びます。",
       "sidebarAndHeader": "サイドバーとヘッダー",
       "visibleApps": "サイドバーに表示するアプリ",
       "goToApps": "「アプリ」を開く",
@@ -3737,9 +3741,9 @@
       "statusLoading": "アカウントを読み込み中…",
       "expired": "このアカウントのログインは期限切れです。認証センターで再ログインしてから追加してください",
       "adding": "追加しています…",
-      "added": "{{name}} を追加しました。CodeBuddy はこのアカウントでログイン中です。実行中の CodeBuddy も自動で切り替わり、新しいセッションもこのアカウントを使います。",
+      "added": "{{name}} を追加しました。CodeBuddy はこのアカウントでログイン中です。実行中の CodeBuddy も自動で切り替わります。中国版とグローバル版を切り替えるときは、先に CodeBuddy を終了してください。終了せずに切り替えた場合は、終了してから別のアカウントに切り替え、もう一度このアカウントに戻してください。",
       "addFailed": "追加に失敗しました：{{error}}",
-      "switched": "CodeBuddy を {{name}} に切り替えました。実行中の CodeBuddy も自動で切り替わり、新しいセッションもこのアカウントを使います。",
+      "switched": "CodeBuddy を {{name}} に切り替えました。実行中の CodeBuddy も自動で切り替わります。中国版とグローバル版を切り替えるときは、先に CodeBuddy を終了してください。終了せずに切り替えた場合は、終了してから別のアカウントに切り替え、もう一度このアカウントに戻してください。",
       "switchFailed": "切り替えに失敗しました：{{error}}",
       "removeHint": "CodeBuddy は同時に 1 つのアカウントにしかログインできません。別の公式カードを追加すると切り替わります"
     },
@@ -4289,6 +4293,7 @@
     "copilotCompletions": "コード補完",
     "copilotChat": "チャット",
     "copilotCount": "残り {{remaining}} / 合計 {{total}}",
+    "copilotCountUsed": "使用済み {{used}} / 合計 {{total}}",
     "copilotNotIncluded": "現在のプランに含まれません",
     "utilization": "{{value}}%",
     "resetsIn": "{{time}}後にリセット",
@@ -4418,11 +4423,17 @@
     "used": "使用済み {{value}}%",
     "usedUp": "使い切り",
     "balance": "残高 {{value}}",
+    "remainingLimit": "残り上限 {{value}}",
+    "remainingLimitFull": "残り上限 {{value}}",
+    "usedAmount": "使用済み {{value}}",
     "planExpired": "プラン期限切れ",
     "failed": "残量を取得できません",
     "reason": {
       "loginExpired": "ログインの期限切れ",
-      "tokenRefreshPending": "トークンの更新待ち"
+      "codexLoginExpired": "Codex ログイン期限切れ",
+      "codexLoginExpiredDetail": "このカードは Codex 自身のログインを使っており、「アカウント」に登録したアカウントとは別です。Codex でメッセージを 1 件送信すると更新されます。期限切れのままなら Codex でログインし直してください（または codex login を実行）。「アカウント」に登録したアカウントのカードに切り替えることもできます",
+      "tokenRefreshPending": "トークンの更新待ち",
+      "geminiCliDiscontinued": "Google は個人アカウント向けの Gemini CLI の提供を終了しました。Antigravity か API キーをご利用ください"
     },
     "updatedAt": "{{time}}に更新",
     "clickToRefresh": "クリックで再取得",
@@ -4450,6 +4461,18 @@
     "windows": {
       "title": "各枠の残量",
       "showAll": "各枠の残量を表示"
+    },
+    "pace": {
+      "behind": "時間経過 {{elapsed}}%（ペースより {{diff}}% 余裕）",
+      "ahead": "時間経過 {{elapsed}}%（ペースより {{diff}}% 超過）",
+      "fast": "時間経過 {{elapsed}}%（ペースより {{diff}}% 超過・急消費）",
+      "onPace": "時間経過 {{elapsed}}%（ペース通り）",
+      "notStarted": "期間はまだ始まっていません（未使用）",
+      "badgeRoomy": "余裕",
+      "badgeNormal": "適正",
+      "badgeAhead": "速め",
+      "badgeFast": "速すぎ",
+      "runsOutIn": "約{{time}}で枯渇"
     }
   },
   "mcpPage": {
@@ -4793,6 +4816,7 @@
       "agyHelp": "Antigravity デスクトップと CLI（agy）で共有される公式ログインです。同時にログインできるアカウントは 1 つだけです。「切り替え」で選んだアカウントを書き込み、デスクトップ側の古い状態を消去するため、Antigravity を開き直すとそのアカウントが使われます。「アカウントを追加」は CC Switch を実行しているマシンで agy 経由でログインリンクを取得し、ご自身のブラウザで認証してからコードを貼り付けて戻します（そのマシンの agy が古いバージョンの場合はそのマシンでターミナルを開きます。そのマシンに agy がなくデスクトップアプリがある場合は、そのマシンでデスクトップアプリを開き、そこでログインしてもらいます）。残量は agy 自身の /usage で取得するため、確認できるのは現在ログイン中のアカウントだけです。他のアカウントには切り替え前に最後に取得した残量を表示します。",
       "codebuddyHelp": "CodeBuddy の公式ログイン（中国版・国際版の両方）。アカウントのコピー、CodeBuddy のログインファイル、ログイン用ターミナルはすべて CC Switch を実行しているサーバー側のマシンにあります。アカウントを切り替えるには、アカウントの「…」から「CodeBuddy をこのアカウントに切り替え」を選ぶか、プロバイダー一覧でそのアカウントを紐付けた「CodeBuddy 公式ログイン」カードを追加します。「アカウントを追加」はサーバー側でターミナルを開いて codebuddy を起動し、ログイン後ここに自動で追加します。ログイン中の場合はいったんログアウトさせ、やめれば元に戻せます。トークンは CodeBuddy 自身が更新します。",
       "workbuddyHelp": "{{app}} デスクトップ版の公式ログインです。CC Switch は {{app}} に代わってログインできず、{{app}} が現在ログインしているアカウント（ログインファイル一式のスナップショット）を取り込むだけです。アカウントを切り替えるには、アカウントの「…」から「{{app}} をこのアカウントに切り替え」を選ぶか、プロバイダー一覧でそのアカウントを紐付けた「WorkBuddy 公式ログイン」カードを追加してください（追加済みにできる公式カードは同時に 1 枚だけです）。スナップショットはこのコンピューターでのみ有効で、クラウド同期されません。",
+      "qoderHelp": "{{app}} の公式ログイン。中国版と国際版でアカウントは別々です。アカウントのコピーと {{app}} のログインは CC Switch を実行しているサーバー側のマシンにあります。アカウントを切り替えるには、アカウントの「…」から「{{app}} をこのアカウントに切り替え」を選ぶか、プロバイダー一覧でそのアカウントを紐付けた公式カードを追加します。「アカウントを追加」はお使いのブラウザーでログインし、{{app}} の現在のアカウントには影響しません。アカウントを削除しても CC Switch に保存したログイン情報が消えるだけで、{{app}} はログアウトしません。",
       "claudeHelpTerminal": "Claude Code の公式サブスクリプションアカウント（Pro / Max / Team）。設定で Claude の設定フォルダーが上書きされているため、カードを切り替えても Claude Code のログインは変わりません。公式カードでアカウントを選び、カードの「ターミナルを開く」から使ってください。",
       "claudeHelpWsl": "Claude Code の公式サブスクリプションアカウント（Pro / Max / Team）。Claude の設定フォルダーが WSL にある場合はまだ対応していません。",
       "claudeHelp": "Claude Code の公式サブスクリプションアカウント（Pro / Max / Team）。Claude の公式カードでアカウントを選ぶと、そのカードに切り替えると Claude Code のログインがすぐにこのアカウントに変わります。複数のアカウントを同時に使うには、カードの「ターミナルを開く」を使ってください。ログイントークンはこのコンピューターから出ず、アップロード・更新・ログアウトは行いません。最初の切り替えで、Claude Code に今ログインしているアカウントを自動で保存します。切り替えると Remote Control は切断され、プロンプトキャッシュは作り直されます。"
@@ -4957,6 +4981,15 @@
     "autoQuota": {
       "title": "残量を自動で取得",
       "description": "オフにすると、公式アカウントの残量は更新をクリックしたときだけ取得します。認証センターを開いたときやカードの定期更新では取得しません。"
+    },
+    "sections": {
+      "button": "カスタマイズ",
+      "title": "表示するサービス",
+      "hint": "ドラッグで並び替え、スイッチで表示・非表示を切り替えます。",
+      "reset": "リセット",
+      "dragHandle": "{{service}} の順序を変更",
+      "toggleLabel": "{{service}} を表示",
+      "allHidden": "すべてのサービスが非表示です。「アカウント」ページの「カスタマイズ」から再表示できます。"
     }
   },
   "kimi": {
@@ -5640,17 +5673,12 @@
     "activationHint": "ZCode はすべてのプロバイダーを同時に保持します。保存すると ZCode のプロバイダーリストに追加されますが、実際に使用するには ZCode アプリ内のプロバイダーセレクターで切り替える必要があります。"
   },
   "qoder": {
-    "accountCount": "保存済みアカウント: {{count}}",
     "accountManagedByQoder": "認証センターでこのアカウントを管理または削除してください。",
-    "addAccount": "アカウントを追加",
     "apiKeyHint": "認証不要のローカルサービスでは空欄のままにできます。${ENV_NAME} のような環境変数の参照も使えます。",
     "authType": "認証方式",
     "chinaEdition": "中国版",
     "collectAccount": "CC Switch に追加",
-    "currentAccount": "ログイン中",
-    "deleteAccount": "アカウント {{name}} を削除",
     "deleteAccountConfirm": "「{{name}}」を CC Switch から削除しますか？CC Switch が保存したログイン情報だけを削除し、Qoder からはログアウトしません。他のアカウントとプロバイダー設定は残ります。",
-    "deleteAccountTitle": "Qoder アカウントを削除",
     "deleteCurrentAccountConfirm": "現在のアカウント「{{name}}」を CC Switch から削除しますか？CC Switch が保存したログイン情報だけを削除し、Qoder はこのアカウントでログインしたままです。他のアカウントとプロバイダー設定は残ります。",
     "deleteSessionHint": "セッションの状態と履歴を整合させるため、Qoder CLI でセッションを削除してください。",
     "edition": "Qoder のエディション",
@@ -5658,21 +5686,13 @@
     "globalEdition": "国際版",
     "invalidProviderId": "英字か数字で始め、英字・数字・ドット・アンダースコア・ハイフンだけを使ってください。予約名は使えません。",
     "loggedInAs": "ログイン中：{{name}}",
-    "loginBrowserFailed": "ブラウザーを開けませんでした。下のボタンで再試行してください。",
     "loginDescription": "Qoder の公式アカウントを複数、それぞれのログイン情報ごと CC Switch に保存できます。アカウントを選ぶと Qoder CLI のログインが切り替わります。アカウントのコピーと Qoder のログインは CC Switch を実行しているサーバー側のマシンにあり、認証リンクはお使いのブラウザーで開きます。",
-    "loginInstallRequired": "「アプリ」でこのバージョンの Qoder CLI をインストールし、ログイン状態を更新してください。",
+    "loginInstallRequired": "アカウントを追加・切り替えする前に、「アプリ」でこのバージョンの Qoder CLI をインストールしてください。",
     "loginNotConfirmed": "Qoder のログインを確認できませんでした。再試行してください。",
-    "loginOpenBrowser": "ログインページを開く",
-    "loginWaiting": "ブラウザーの認証を待っています…",
-    "loginWithBrowser": "Qoder にログイン",
     "manageAccounts": "アカウントを管理",
     "officialAccount": "Qoder アカウント",
     "officialAccountCn": "Qoder CN アカウント",
     "providerDefaultModel": "プロバイダーの既定モデル",
-    "refreshAccounts": "Qoder アカウントを更新",
-    "signedIn": "ログイン済み",
-    "signedOut": "未ログイン",
-    "signInAgain": "再ログイン",
     "statusFailed": "ログイン状態を取得できません",
     "thinking": "思考モード",
     "thinkingAdaptive": "適応型",
@@ -5681,7 +5701,6 @@
     "tools": "ツール呼び出し",
     "uncollectedLogin": "Qoder は {{name}} でログイン中ですが、CC Switch には保存されていません",
     "uncollectedLoginHint": "CC Switch は Qoder のログインを自動では保存しません。追加すると、ここでアカウントを切り替えられます。",
-    "useAccount": "このアカウントを使用",
     "vision": "画像入力",
     "configJsonSchema": "設定は JSON オブジェクトである必要があります",
     "modelSelectionHint": "これらのモデルは Qoder の /model 一覧に表示されます。Qoder の既定モデルは「その他」メニューの「既定に設定」で選びます。",

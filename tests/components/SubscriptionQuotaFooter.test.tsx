@@ -10,12 +10,20 @@ import {
   it,
   vi,
 } from "vitest";
-import { SubscriptionQuotaView } from "@/components/SubscriptionQuotaFooter";
+import SubscriptionQuotaFooter, {
+  quotaFailureReason,
+  SubscriptionQuotaView,
+} from "@/components/SubscriptionQuotaFooter";
 import UsageFooter from "@/components/UsageFooter";
 import { QueryClientProvider } from "@tanstack/react-query";
+import { subscriptionKeys } from "@/lib/query/subscription";
 import { usageKeys } from "@/lib/query/usage";
 import { createTestQueryClient } from "../utils/testQueryClient";
-import type { QuotaTier, SubscriptionQuota } from "@/types/subscription";
+import {
+  GEMINI_CLI_DISCONTINUED,
+  type QuotaTier,
+  type SubscriptionQuota,
+} from "@/types/subscription";
 import type { QuotaDisplay } from "@/components/quota/quotaRules";
 import zh from "@/i18n/locales/zh.json";
 import en from "@/i18n/locales/en.json";
@@ -80,6 +88,10 @@ function renderQuota(
   );
 }
 
+/** 卡片额度列的各行 */
+const quotaRows = () =>
+  screen.getByRole("button").querySelectorAll("[data-quota-row]");
+
 /** 额度句子里数值单独包了一层 span（只给数值上色），按整句文字找最内层的元素 */
 const sentence = (text: string) => (_: string, node: Element | null) =>
   node?.textContent === text &&
@@ -96,9 +108,13 @@ describe("Claude Fable subscription quota", () => {
       },
     ]);
     // 第一行固定是 5 小时，哪怕它剩得最多；其余两档并成一行，快用完的那段单独标橙
-    const lines = screen.getByRole("button").children;
+    const lines = quotaRows();
     expect(lines[0]).toHaveTextContent("5 小时剩余 88%");
     expect(lines[1]).toHaveTextContent("每周 75% · Fable 5%");
+    // 单档行拆成「档名 | 数值 | 后缀」，数值一列右对齐；合并行不拆，占满三列
+    expect(lines[0].children[1]).toHaveTextContent("88%");
+    expect(lines[0].children[1]).toHaveClass("justify-self-end");
+    expect(lines[1].children[0]).toHaveClass("col-span-3");
     // 只有数值上色，档名跟着外层灰字
     expect(screen.getByText("75%")).toHaveClass("text-green-600");
     expect(screen.getByText("5%")).toHaveClass("text-orange-500");
@@ -128,7 +144,7 @@ describe("Claude Fable subscription quota", () => {
         ...baseTiers,
         { name: "seven_day_fable", utilization: 95, resetsAt: null },
       ]);
-      const lines = screen.getByRole("button").children;
+      const lines = quotaRows();
       expect(lines[0]).toHaveTextContent(first);
       expect(lines[1]).toHaveTextContent(merged);
     },
@@ -160,7 +176,7 @@ describe("Claude Fable subscription quota", () => {
       { name: "seven_day_fable", utilization: 95, resetsAt: null },
     ];
     renderQuota(tiers, true, {}, vi.fn(), "used");
-    const lines = screen.getByRole("button").children;
+    const lines = quotaRows();
     expect(lines[0]).toHaveTextContent("5 小时已用 12%");
     expect(lines[1]).toHaveTextContent("每周 25% · Fable 95%");
     // 颜色仍按剩余：Fable 已用 95% = 剩余 5%
@@ -353,13 +369,50 @@ describe("Antigravity quota groups", () => {
         .map((item) => item.textContent),
     ).toEqual([
       "Gemini 5 小时剩余 90%",
-      "Gemini 每周2d12h后重置剩余 60%",
+      "Gemini 每周2d12h后重置剩余 60%宽裕",
       "Claude 5 小时剩余 5%",
       "Claude 每周剩余 80%",
     ]);
 
     fireEvent.click(screen.getByRole("button", { name: "点击重新查询" }));
     expect(refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("hides pace badges and markers everywhere when turned off", async () => {
+    const queryClient = createTestQueryClient();
+    queryClient.setQueryDefaults(["settings"], { staleTime: Infinity });
+    queryClient.setQueryData(["settings"], { quotaPaceDisplay: "off" });
+    const quota: SubscriptionQuota = {
+      tool: "agy",
+      credentialStatus: "valid",
+      credentialMessage: null,
+      success: true,
+      tiers: agyTiers,
+      extraUsage: null,
+      error: null,
+      queriedAt: now,
+    };
+    const { container } = render(
+      <I18nextProvider i18n={i18n}>
+        <QueryClientProvider client={queryClient}>
+          {[true, false].map((inline) => (
+            <SubscriptionQuotaView
+              key={String(inline)}
+              quota={quota}
+              inline={inline}
+              loading={false}
+              refetch={vi.fn()}
+            />
+          ))}
+        </QueryClientProvider>
+      </I18nextProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "查看各档额度" }));
+    const dialog = await screen.findByRole("dialog", { name: "各档额度" });
+    expect(dialog).toHaveTextContent("Gemini 每周2d12h后重置剩余 60%");
+    expect(dialog.querySelector("[data-pace-badge]")).toBeNull();
+    expect(container.querySelector("[data-pace-badge]")).toBeNull();
+    expect(container.querySelector("[data-pace-marker]")).toBeNull();
   });
 
   it("keeps other cards' quota column clickable to refresh", () => {
@@ -431,6 +484,148 @@ describe("credential failures", () => {
       screen.getByText("请在授权中心重新登录这个账号"),
     ).toBeInTheDocument();
     expect(screen.queryByText(/codex_oauth/)).not.toBeInTheDocument();
+  });
+
+  const renderFollowCard = (
+    appId: "codex" | "claude",
+    credentialStatus: SubscriptionQuota["credentialStatus"],
+  ) => {
+    const client = createTestQueryClient();
+    client.setQueryDefaults(["settings"], { staleTime: Infinity });
+    client.setQueryData(["settings"], {});
+    client.setQueryData<SubscriptionQuota>(subscriptionKeys.quota(appId), {
+      tool: appId,
+      credentialStatus,
+      credentialMessage: null,
+      success: false,
+      tiers: [],
+      extraUsage: null,
+      error: null,
+      queriedAt: now,
+    });
+    return render(
+      <I18nextProvider i18n={i18n}>
+        <QueryClientProvider client={client}>
+          <SubscriptionQuotaFooter appId={appId} inline isCurrent />
+        </QueryClientProvider>
+      </I18nextProvider>,
+    );
+  };
+
+  it("says which login expired and how to renew it on a card following Codex's login", () => {
+    const expired = renderFollowCard("codex", "expired");
+    expect(screen.getByText("Codex 登录已过期")).toBeInTheDocument();
+    expect(screen.getByRole("button").title).toContain(
+      zh.quota.reason.codexLoginExpiredDetail,
+    );
+    expired.unmount();
+
+    // 其他失败原因、其他应用照旧
+    const pending = renderFollowCard("codex", "refresh_pending");
+    expect(screen.getByText("令牌待刷新")).toBeInTheDocument();
+    pending.unmount();
+    renderFollowCard("claude", "expired");
+    expect(screen.getByText("登录已过期")).toBeInTheDocument();
+  });
+
+  it("explains the Gemini CLI shutdown instead of the raw error", () => {
+    const quota: SubscriptionQuota = {
+      tool: "gemini",
+      credentialStatus: "valid",
+      credentialMessage: null,
+      success: false,
+      tiers: [],
+      extraUsage: null,
+      error: "raw backend error",
+      queriedAt: now,
+    };
+    const t = i18n.getFixedT("zh");
+    expect(
+      quotaFailureReason(t, {
+        ...quota,
+        credentialMessage: GEMINI_CLI_DISCONTINUED,
+      }),
+    ).toBe(zh.quota.reason.geminiCliDiscontinued);
+    expect(quotaFailureReason(t, quota)).toBe("raw backend error");
+  });
+});
+
+describe("quota pace edge cases", () => {
+  it("skips inferred Grok windows but keeps other tools", () => {
+    const tiers: QuotaTier[] = [
+      {
+        name: "weekly_limit",
+        utilization: 20,
+        resetsAt: new Date(now + 5 * 24 * 3600_000).toISOString(),
+      },
+      {
+        name: "monthly",
+        utilization: 30,
+        resetsAt: new Date(now + 15 * 24 * 3600_000).toISOString(),
+      },
+    ];
+    for (const [tool, shown] of [
+      ["grokbuild", false],
+      ["xai_oauth", false],
+      ["coding_plan", true],
+    ] as const) {
+      const card = renderQuota(tiers, true, { tool });
+      expect(card.container.querySelector("[data-pace-badge]") !== null).toBe(
+        shown,
+      );
+      card.unmount();
+      const bars = renderQuota(tiers, false, { tool });
+      expect(bars.container.querySelector("[data-pace-marker]") !== null).toBe(
+        shown,
+      );
+      bars.unmount();
+    }
+  });
+
+  it("anchors a stale snapshot's pace to when it was queried", () => {
+    // 2 小时前（5 小时已过 20%）查到已用 35% → 超出进度；现在虽已过 60%，未刷新前仍是偏快
+    const queriedAt = now - 2 * 3600_000;
+    const { container } = renderQuota(
+      [
+        {
+          name: "five_hour",
+          utilization: 35,
+          resetsAt: new Date(queriedAt + 4 * 3600_000).toISOString(),
+        },
+      ],
+      true,
+      { queriedAt },
+    );
+    expect(
+      container.querySelector('[data-pace-badge="ahead"]'),
+    ).toBeInTheDocument();
+  });
+
+  it("writes a run-out countdown in the tier list, but never ~0m", async () => {
+    // 已过 45 分钟用了 99%：约 27 秒后用完；已过 2.5 小时用了 99%：约 91 秒后用完
+    const tiers: QuotaTier[] = [
+      {
+        name: "agy_gemini_five_hour",
+        utilization: 99,
+        resetsAt: new Date(now + (5 * 60 - 45) * 60_000).toISOString(),
+      },
+      { name: "agy_gemini_weekly", utilization: 20, resetsAt: null },
+      {
+        name: "agy_third_party_five_hour",
+        utilization: 99,
+        resetsAt: new Date(now + 2.5 * 3600_000).toISOString(),
+      },
+      { name: "agy_third_party_weekly", utilization: 20, resetsAt: null },
+    ];
+    renderQuota(tiers, true, { tool: "agy" });
+    fireEvent.click(screen.getByRole("button", { name: "查看各档额度" }));
+    const dialog = await screen.findByRole("dialog", { name: "各档额度" });
+    expect(
+      Array.from(
+        dialog.querySelectorAll("[data-pace-badge]"),
+        (badge) => badge.textContent,
+      ),
+    ).toEqual(["极快", "约 1m 用完"]);
   });
 });
 

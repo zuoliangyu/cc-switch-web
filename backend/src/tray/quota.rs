@@ -5,7 +5,7 @@
 //! 与上游的差异：没有托盘面板，所以不要短档名、要上色的那段金额；Web 的订阅查询没有 Codex 免费版
 //! 的 30 天窗口，不单列「30 天」。
 
-use crate::provider::{UsageData, UsageResult};
+use crate::provider::{RemainingKind, UsageData, UsageResult};
 use crate::services::subscription::{CredentialStatus, SubscriptionQuota};
 
 use super::model::{fill, TrayTexts};
@@ -134,6 +134,8 @@ pub(crate) enum QuotaFailure {
     LoginExpired,
     /// 访问令牌过期、刷新令牌还在：客户端下次运行时自己会换新的。
     TokenRefreshPending,
+    /// Gemini CLI 对个人账号停服，重新登录也没用。
+    GeminiCliDiscontinued,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -205,6 +207,9 @@ pub(crate) fn format_subscription_quota(
     quota: &SubscriptionQuota,
 ) -> Option<QuotaView> {
     if !quota.success {
+        if quota.is_gemini_cli_discontinued() {
+            return Some(QuotaView::Failed(QuotaFailure::GeminiCliDiscontinued));
+        }
         // 没有凭据 / 凭据读不懂时不说话（和卡片一致）。
         return match quota.credential_status {
             CredentialStatus::NotFound | CredentialStatus::ParseError => None,
@@ -284,6 +289,30 @@ fn plan_line(texts: &TrayTexts, data: &UsageData) -> Option<QuotaLine> {
         return Some(tier_line(texts, texts.tier_premium, utilization, None));
     }
     if let Some(remaining) = data.remaining {
+        if data.remaining_kind == Some(RemainingKind::KeyLimit) {
+            // Key 自己的上限和账户余额不同：有总额，剩余不多时要提醒，也跟着「剩余 / 已用」设置
+            let left = if remaining <= 0.0 {
+                0.0
+            } else if let Some(total) = total.filter(|total| *total > 0.0) {
+                (remaining / total * 100.0).clamp(0.0, 100.0)
+            } else {
+                f64::INFINITY
+            };
+            let used = data.used.or_else(|| total.map(|total| total - remaining));
+            let text = match used.filter(|_| texts.quota_used) {
+                Some(used) => fill(texts.key_used, &[("value", &amount(used, unit))]),
+                None => fill(
+                    texts.remaining_limit,
+                    &[("value", &amount(remaining, unit))],
+                ),
+            };
+            return Some(QuotaLine {
+                text,
+                left,
+                label: None,
+                resets_at: None,
+            });
+        }
         // 余额不提示「快用完」，只有用完才算（和卡片 `quotaRules.balanceLine` 一致）；
         // 用完也照写金额（欠费就是负数）
         let left = if remaining <= 0.0 { 0.0 } else { f64::INFINITY };
@@ -367,6 +396,9 @@ pub(crate) fn quota_note(
                 match reason {
                     QuotaFailure::LoginExpired => texts.quota_failed_login_expired,
                     QuotaFailure::TokenRefreshPending => texts.quota_failed_token_refresh_pending,
+                    QuotaFailure::GeminiCliDiscontinued => {
+                        texts.quota_failed_gemini_cli_discontinued
+                    }
                     QuotaFailure::Other => texts.quota_failed,
                 }
                 .to_string(),

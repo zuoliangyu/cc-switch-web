@@ -22,6 +22,7 @@ fn quota(tool: &str, five_hour_used: f64) -> SubscriptionQuota {
             name: TIER_FIVE_HOUR.to_string(),
             utilization: five_hour_used,
             resets_at: None,
+            pace_window: Default::default(),
         }],
         extra_usage: None,
         reset_credits: None,
@@ -180,6 +181,8 @@ fn copilot_proxy_without_usage_config_still_shows_quota_in_tray() {
                 unit: Some("requests".to_string()),
                 is_valid: Some(true),
                 invalid_message: None,
+                pace_window: Default::default(),
+                remaining_kind: None,
                 extra: None,
             }]),
             error: None,
@@ -472,6 +475,88 @@ fn xai_oauth_card_tray_quota_reads_its_account_cache() {
         title(usage_view(&cache, &en(), &AppType::Codex, &provider)).as_deref(),
         Some("5-hour 75% left")
     );
+}
+
+fn codex_oauth_proxy_provider(account_id: Option<&str>, enabled: Option<bool>) -> Provider {
+    let mut provider = bound_provider(
+        "claude-codex",
+        serde_json::json!({"env": {}}),
+        "codex_oauth",
+        account_id,
+        enabled,
+    );
+    provider.category = Some("third_party".to_string());
+    provider.meta.as_mut().unwrap().provider_type = Some("codex_oauth".to_string());
+    provider
+}
+
+/// Claude Desktop / Claude Code（含聚合成员）里的 Codex OAuth 卡，托盘按它的 ChatGPT 账号取
+/// 额度：绑定的账号，没绑时跟随授权中心默认账号；一个账号都没有时不读所在应用的客户端订阅缓存。
+#[test]
+#[serial_test::serial]
+fn codex_oauth_card_tray_quota_follows_its_account() {
+    let _home = crate::test_support::TestHome::new();
+    let dir = crate::config::get_app_config_dir();
+    std::fs::create_dir_all(&dir).unwrap();
+    let select_default = |id: &str| {
+        let account = |id: &str| serde_json::json!({"account_id": id, "refresh_token": "rt", "authenticated_at": 1});
+        let store = serde_json::json!({
+            "version": 2,
+            "default_account_id": id,
+            "accounts": {"one": account("one"), "two": account("two")}
+        });
+        std::fs::write(dir.join("codex_oauth_auth.json"), store.to_string()).unwrap();
+    };
+    let managed = |id: &str| Some(TrayUsageSource::ManagedCodex(id.to_string()));
+    let apps = [AppType::ClaudeDesktop, AppType::Claude];
+
+    // 授权中心没有账号：不回落到应用级订阅缓存
+    for app in &apps {
+        assert_eq!(
+            tray_usage_source(app, &codex_oauth_proxy_provider(None, Some(true))),
+            None
+        );
+    }
+
+    select_default("one");
+    for app in &apps {
+        for enabled in [None, Some(true)] {
+            assert_eq!(
+                tray_usage_source(app, &codex_oauth_proxy_provider(None, enabled)),
+                managed("one")
+            );
+            assert_eq!(
+                tray_usage_source(app, &codex_oauth_proxy_provider(Some(" two "), enabled)),
+                managed("two")
+            );
+        }
+        assert_eq!(
+            tray_usage_source(app, &codex_oauth_proxy_provider(None, Some(false))),
+            None
+        );
+    }
+    // Codex 自己的卡照旧：没绑托管账号的官方卡读客户端订阅
+    assert_eq!(
+        tray_usage_source(&AppType::Codex, &codex_provider(None, Some(true))),
+        Some(TrayUsageSource::Subscription)
+    );
+
+    let cache = UsageCache::default();
+    let app = AppType::ClaudeDesktop;
+    let provider = codex_oauth_proxy_provider(None, None);
+    cache.put_quota(
+        &app,
+        &TrayUsageSource::ManagedCodex("one".to_string()),
+        quota("codex_oauth", 20.0),
+    );
+    assert_eq!(
+        title(usage_view(&cache, &en(), &app, &provider)).as_deref(),
+        Some("5-hour 80% left")
+    );
+
+    // 换了默认账号：不沿用上一个号的额度
+    select_default("two");
+    assert_eq!(usage_view(&cache, &en(), &app, &provider), None);
 }
 
 #[test]

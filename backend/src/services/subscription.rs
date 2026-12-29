@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::config;
+use crate::provider::PaceWindow;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -21,6 +22,8 @@ pub struct QuotaTier {
     pub name: String,
     pub utilization: f64,
     pub resets_at: Option<String>,
+    #[serde(default, skip_serializing_if = "PaceWindow::is_by_tier")]
+    pub pace_window: PaceWindow,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -64,7 +67,26 @@ pub struct SubscriptionQuota {
     pub queried_at: Option<i64>,
 }
 
+/// Google 自 2026-06-18 起不再为个人账号（免费、AI Pro、AI Ultra）提供 Gemini CLI 服务。
+/// 查到这种账号时写进 `credential_message`，卡片和托盘按它显示本地化的说明；
+/// 凭据本身没坏，重新登录也没用，所以不记成登录过期。
+pub const GEMINI_CLI_DISCONTINUED: &str = "gemini_cli_discontinued";
+
 impl SubscriptionQuota {
+    pub(crate) fn gemini_cli_discontinued() -> Self {
+        let mut quota = Self::error(
+            "gemini",
+            CredentialStatus::Valid,
+            "Google 已停止为个人账号提供 Gemini CLI 服务 (Google no longer serves Gemini CLI to personal accounts)",
+        );
+        quota.credential_message = Some(GEMINI_CLI_DISCONTINUED.to_string());
+        quota
+    }
+
+    pub(crate) fn is_gemini_cli_discontinued(&self) -> bool {
+        self.credential_message.as_deref() == Some(GEMINI_CLI_DISCONTINUED)
+    }
+
     pub fn not_found(tool: &str) -> Self {
         Self {
             tool: tool.to_string(),
@@ -150,7 +172,29 @@ struct CodexTokens {
 struct CodexRateLimitWindow {
     used_percent: Option<f64>,
     limit_window_seconds: Option<i64>,
+    /// 距重置还有多少秒，上游按自己的时钟算
+    reset_after_seconds: Option<i64>,
     reset_at: Option<i64>,
+}
+
+/// 用量为 0 时，窗口至少走过这么久才算已经开始计时
+const CODEX_WINDOW_STARTED_MIN_SECS: i64 = 60;
+
+impl CodexRateLimitWindow {
+    /// 窗口的重置时间；还没开始计时的窗口返回 None。
+    ///
+    /// 没开始的窗口，上游给的 `reset_at` 是「查询时刻 + 窗口时长」，每查一次就往后推，
+    /// 不能拿来倒计时。但 `used_percent` 是整数，刚用一点也报 0，这时 `reset_at` 是固定的，
+    /// 剩余秒数会比窗口时长短。用上游的剩余秒数比，不受本机时钟偏差影响；缺字段时按没开始算。
+    fn resets_at(&self) -> Option<String> {
+        if self.used_percent == Some(0.0) {
+            let (window, after) = self.limit_window_seconds.zip(self.reset_after_seconds)?;
+            if after <= 0 || window - after < CODEX_WINDOW_STARTED_MIN_SECS {
+                return None;
+            }
+        }
+        self.reset_at.and_then(unix_ts_to_iso)
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -362,7 +406,8 @@ fn claude_keychain_json_with(
     None
 }
 
-/// 默认登录的套餐：和默认登录的额度读同一份凭据（macOS 钥匙串优先，再是 Claude 配置目录里的文件）。
+/// 默认登录的套餐：和默认登录的额度读同一份凭据（macOS 钥匙串优先，再是 Claude 配置目录里的文件）；
+/// 套餐显示名读和这份凭据配套的 `.claude.json`。
 pub fn read_claude_default_plan() -> Option<crate::services::claude_account::AccountPlan> {
     #[cfg(target_os = "macos")]
     {
@@ -370,22 +415,34 @@ pub fn read_claude_default_plan() -> Option<crate::services::claude_account::Acc
         if let Some(json) =
             claude_keychain_json_with(account.as_deref(), |command| command.output())
         {
-            return plan_from_credentials_json(&json);
+            use crate::services::claude_account::snapshot::store::Slot;
+
+            // 这一条是默认槽位（`~/.claude`）的登录，资料在默认槽位的 `.claude.json`
+            let profile: Option<serde_json::Value> =
+                config::read_json_file(&Slot::default_slot().global_config()).ok();
+            return plan_from_credentials_json(&json, profile.as_ref());
         }
     }
     let json =
         std::fs::read_to_string(config::get_claude_config_dir().join(".credentials.json")).ok()?;
-    plan_from_credentials_json(&json)
+    // 配置目录里的登录：资料是这个目录对应的 `.claude.json`（改过配置目录时在那个目录里）
+    let profile: Option<serde_json::Value> =
+        config::read_json_file(&config::get_claude_mcp_path()).ok();
+    plan_from_credentials_json(&json, profile.as_ref())
 }
 
-/// 凭据 JSON 里 Claude Code 记的套餐；没写套餐时为 `None`。
-fn plan_from_credentials_json(json: &str) -> Option<crate::services::claude_account::AccountPlan> {
+/// 凭据 JSON 里 Claude Code 记的套餐，带上同一份登录的资料（`profile`，配套的 `.claude.json`）
+/// 里缓存的显示名；凭据里没写套餐时为 `None`。
+fn plan_from_credentials_json(
+    json: &str,
+    profile: Option<&serde_json::Value>,
+) -> Option<crate::services::claude_account::AccountPlan> {
     use crate::services::claude_account::snapshot;
 
     let serde_json::Value::Object(map) = serde_json::from_str(json).ok()? else {
         return None;
     };
-    Some(snapshot::credential_plan(&snapshot::store::Secret(map)))
+    Some(snapshot::login_plan(&snapshot::store::Secret(map), profile))
         .filter(|plan| plan.subscription_type.is_some())
 }
 
@@ -731,6 +788,7 @@ fn parse_claude_quota(body: &serde_json::Value) -> SubscriptionQuota {
                         name: tier_name.to_string(),
                         utilization,
                         resets_at: window.resets_at,
+                        pace_window: Default::default(),
                     });
                 }
             }
@@ -750,6 +808,7 @@ fn parse_claude_quota(body: &serde_json::Value) -> SubscriptionQuota {
                         name: name.clone(),
                         utilization,
                         resets_at: window.resets_at,
+                        pace_window: Default::default(),
                     });
                 }
             }
@@ -794,6 +853,7 @@ fn parse_claude_quota(body: &serde_json::Value) -> SubscriptionQuota {
                 name: tier_name.to_string(),
                 utilization: window.percent,
                 resets_at: window.resets_at,
+                pace_window: Default::default(),
             };
             if let Some(existing) = tiers.iter_mut().find(|t| t.name == tier_name) {
                 *existing = tier;
@@ -933,21 +993,34 @@ pub async fn query_codex_quota(
     tool: &str,
     expired_hint: &str,
 ) -> SubscriptionQuota {
+    query_codex_quota_with_auth_status(access_token, account_id, tool, expired_hint)
+        .await
+        .0
+}
+
+/// 与 [`query_codex_quota`] 相同，但额外返回上游是否返回 HTTP 401（仅 401 为 true，403 为 false）。
+pub(crate) async fn query_codex_quota_with_auth_status(
+    access_token: &str,
+    account_id: Option<&str>,
+    tool: &str,
+    expired_hint: &str,
+) -> (SubscriptionQuota, bool) {
     use crate::proxy::codex_quota_protection::{begin_quota_refresh, observe_quota};
 
     // 上游 #10276：刷新额度的读数同步进额度保护缓存；按修订号避免刷新期间覆盖更新的响应头读数。
     let usage = async {
         let start_revision = begin_quota_refresh();
-        let quota = query_codex_usage(access_token, account_id, tool, expired_hint).await;
+        let (quota, unauthorized) =
+            query_codex_usage_with_auth_status(access_token, account_id, tool, expired_hint).await;
         observe_quota(access_token, account_id, &quota, start_revision);
-        quota
+        (quota, unauthorized)
     };
-    let (mut quota, reset_credits) =
+    let ((mut quota, unauthorized), reset_credits) =
         tokio::join!(usage, query_codex_reset_credits(access_token, account_id));
     if quota.success {
         quota.reset_credits = reset_credits;
     }
-    quota
+    (quota, unauthorized)
 }
 
 pub(crate) async fn query_codex_usage(
@@ -956,6 +1029,17 @@ pub(crate) async fn query_codex_usage(
     tool: &str,
     expired_hint: &str,
 ) -> SubscriptionQuota {
+    query_codex_usage_with_auth_status(access_token, account_id, tool, expired_hint)
+        .await
+        .0
+}
+
+async fn query_codex_usage_with_auth_status(
+    access_token: &str,
+    account_id: Option<&str>,
+    tool: &str,
+    expired_hint: &str,
+) -> (SubscriptionQuota, bool) {
     let client = crate::proxy::http_client::get();
     let mut request = client
         .get("https://chatgpt.com/backend-api/wham/usage")
@@ -974,22 +1058,35 @@ pub(crate) async fn query_codex_usage(
     {
         Ok(response) => response,
         Err(error) => {
-            return SubscriptionQuota::error(
-                tool,
-                CredentialStatus::Valid,
-                format!("Network error: {error}"),
+            return (
+                SubscriptionQuota::error(
+                    tool,
+                    CredentialStatus::Valid,
+                    format!("Network error: {error}"),
+                ),
+                false,
             );
         }
     };
 
     let status = response.status();
     if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-        return SubscriptionQuota::error(
-            tool,
-            CredentialStatus::Expired,
-            format!("Authentication failed (HTTP {status}). {expired_hint}"),
+        return (
+            SubscriptionQuota::error(
+                tool,
+                CredentialStatus::Expired,
+                format!("Authentication failed (HTTP {status}). {expired_hint}"),
+            ),
+            status == reqwest::StatusCode::UNAUTHORIZED,
         );
     }
+    let quota = parse_codex_usage_response(response, tool).await;
+    (quota, false)
+}
+
+/// 401 / 403 以外的用量响应 → 额度。
+async fn parse_codex_usage_response(response: reqwest::Response, tool: &str) -> SubscriptionQuota {
+    let status = response.status();
     if !status.is_success() {
         let body = response.text().await.unwrap_or_default();
         return SubscriptionQuota::error(
@@ -1023,14 +1120,8 @@ pub(crate) async fn query_codex_usage(
                         .map(codex_window_name)
                         .unwrap_or_else(|| "unknown".to_string()),
                     utilization: used_percent,
-                    // 已用额度为 0 时，上游可能返回当前时间加窗口时长；
-                    // 隐藏该占位时间，避免产生虚假的倒计时。
-                    // 使用原始用量，保留非零用量取整后仍剩余 100% 的倒计时。
-                    resets_at: if used_percent == 0.0 {
-                        None
-                    } else {
-                        window.reset_at.and_then(unix_ts_to_iso)
-                    },
+                    resets_at: window.resets_at(),
+                    pace_window: Default::default(),
                 });
             }
         }
@@ -1097,6 +1188,42 @@ fn classify_gemini_model(model_id: &str) -> &str {
     } else {
         model_id
     }
+}
+
+/// loadCodeAssist 说这个客户端已不服务这个账号：没有当前档位，且不可用的档位里写着
+/// `UNSUPPORTED_CLIENT`（个人账号停服后就是这样）。有当前档位的企业账号不算。
+fn gemini_client_unsupported(load_raw: &[u8]) -> bool {
+    let Ok(body) = serde_json::from_slice::<serde_json::Value>(load_raw) else {
+        return false;
+    };
+    let has_tier = |key: &str| body.get(key).is_some_and(|tier| !tier.is_null());
+    if has_tier("currentTier") || has_tier("paidTier") {
+        return false;
+    }
+    body.get("ineligibleTiers")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|tiers| {
+            tiers.iter().any(|tier| {
+                tier.get("reasonCode").and_then(serde_json::Value::as_str)
+                    == Some("UNSUPPORTED_CLIENT")
+            })
+        })
+}
+
+/// retrieveUserQuota 的 403 是「这个账号没有该产品的许可」（`SUBSCRIPTION_REQUIRED`），
+/// 而不是凭据失效：重新登录解决不了。
+fn gemini_subscription_required(body: &str) -> bool {
+    let Ok(body) = serde_json::from_str::<serde_json::Value>(body) else {
+        return false;
+    };
+    body.pointer("/error/details")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|details| {
+            details.iter().any(|detail| {
+                detail.get("reason").and_then(serde_json::Value::as_str)
+                    == Some("SUBSCRIPTION_REQUIRED")
+            })
+        })
 }
 
 async fn query_gemini_quota(access_token: &str) -> SubscriptionQuota {
@@ -1167,6 +1294,10 @@ async fn query_gemini_quota(access_token: &str) -> SubscriptionQuota {
         }
     };
 
+    if gemini_client_unsupported(&load_raw) {
+        return SubscriptionQuota::gemini_cli_discontinued();
+    }
+
     let mut quota_request_body = serde_json::json!({});
     if let Some(project_id) = load_body
         .cloudaicompanion_project
@@ -1197,9 +1328,7 @@ async fn query_gemini_quota(access_token: &str) -> SubscriptionQuota {
     };
 
     let quota_status = quota_response.status();
-    if quota_status == reqwest::StatusCode::UNAUTHORIZED
-        || quota_status == reqwest::StatusCode::FORBIDDEN
-    {
+    if quota_status == reqwest::StatusCode::UNAUTHORIZED {
         return SubscriptionQuota::error(
             "gemini",
             CredentialStatus::Expired,
@@ -1208,6 +1337,16 @@ async fn query_gemini_quota(access_token: &str) -> SubscriptionQuota {
     }
     if !quota_status.is_success() {
         let body = quota_response.text().await.unwrap_or_default();
+        if quota_status == reqwest::StatusCode::FORBIDDEN {
+            if gemini_subscription_required(&body) {
+                return SubscriptionQuota::gemini_cli_discontinued();
+            }
+            return SubscriptionQuota::error(
+                "gemini",
+                CredentialStatus::Expired,
+                format!("Authentication failed (HTTP {quota_status})."),
+            );
+        }
         return SubscriptionQuota::error(
             "gemini",
             CredentialStatus::Valid,
@@ -1250,6 +1389,7 @@ async fn query_gemini_quota(access_token: &str) -> SubscriptionQuota {
             name,
             utilization: (1.0 - remaining) * 100.0,
             resets_at: reset_time,
+            pace_window: Default::default(),
         })
         .collect::<Vec<_>>();
     tiers.sort_by_key(|tier| match tier.name.as_str() {
@@ -1511,7 +1651,8 @@ pub async fn get_subscription_quota(tool: &str) -> Result<SubscriptionQuota, Str
                     }
                     if let Some(token) = token.as_ref() {
                         let result = query_gemini_quota(token).await;
-                        if result.success {
+                        // 停服不是登录问题，别被下面改写成「登录已过期」
+                        if result.success || result.is_gemini_cli_discontinued() {
                             return Ok(result);
                         }
                     }
@@ -1535,6 +1676,75 @@ pub async fn get_subscription_quota(tool: &str) -> Result<SubscriptionQuota, Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // 上游 2026-12 个人账号（停服后）loadCodeAssist 的真实结构（文案有删节）
+    const PERSONAL_LOAD_CODE_ASSIST: &str = r#"{
+      "allowedTiers": [{"id": "standard-tier", "name": "Gemini Code Assist", "isDefault": true}],
+      "ineligibleTiers": [{"reasonCode": "UNSUPPORTED_CLIENT", "reasonMessage": "This client is no longer supported ...", "tierId": "free-tier"}],
+      "isWorkspaceUser": false
+    }"#;
+
+    #[test]
+    fn personal_account_after_shutdown_is_discontinued_not_expired() {
+        assert!(gemini_client_unsupported(
+            PERSONAL_LOAD_CODE_ASSIST.as_bytes()
+        ));
+        let quota = SubscriptionQuota::gemini_cli_discontinued();
+        assert!(quota.is_gemini_cli_discontinued());
+        assert!(!quota.success);
+        assert!(matches!(quota.credential_status, CredentialStatus::Valid));
+    }
+
+    #[test]
+    fn account_with_a_current_tier_is_still_supported() {
+        let body = r#"{"currentTier": {"id": "standard-tier", "name": "Gemini Code Assist"},
+          "ineligibleTiers": [{"reasonCode": "UNSUPPORTED_CLIENT", "tierId": "free-tier"}]}"#;
+        assert!(!gemini_client_unsupported(body.as_bytes()));
+        assert!(!gemini_client_unsupported(b"{}"));
+        assert!(!gemini_client_unsupported(b"not json"));
+    }
+
+    #[test]
+    fn only_subscription_required_403_means_discontinued() {
+        let body = r#"{"error": {"code": 403, "status": "PERMISSION_DENIED", "details": [
+          {"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": "SUBSCRIPTION_REQUIRED"}]}}"#;
+        assert!(gemini_subscription_required(body));
+        let other = r#"{"error": {"code": 403, "details": [{"reason": "ACCESS_TOKEN_SCOPE_INSUFFICIENT"}]}}"#;
+        assert!(!gemini_subscription_required(other));
+        assert!(!gemini_subscription_required(""));
+    }
+
+    #[test]
+    fn codex_unused_window_shows_reset_only_once_started() {
+        const RESET_AT: i64 = 1_798_937_374;
+        let resets_at = |used: f64, window: i64, after: Option<i64>| {
+            let window: CodexRateLimitWindow = serde_json::from_value(serde_json::json!({
+                "used_percent": used,
+                "limit_window_seconds": window,
+                "reset_after_seconds": after,
+                "reset_at": RESET_AT,
+            }))
+            .unwrap();
+            window.resets_at()
+        };
+        let reset = unix_ts_to_iso(RESET_AT);
+        assert!(reset.is_some());
+
+        for window in [18_000, 604_800, 2_592_000] {
+            // 没开始：剩余时间就是整个窗口（容许几秒误差）
+            assert_eq!(resets_at(0.0, window, Some(window)), None);
+            assert_eq!(resets_at(0.0, window, Some(window - 59)), None);
+            // 已开始，用量不足 1% 报成 0
+            assert_eq!(resets_at(0.0, window, Some(window - 60)), reset);
+            assert_eq!(resets_at(0.0, window, Some(1)), reset);
+            // 上一轮已过期，或上游没给剩余秒数
+            assert_eq!(resets_at(0.0, window, Some(0)), None);
+            assert_eq!(resets_at(0.0, window, None), None);
+            // 有用量时照常显示
+            assert_eq!(resets_at(1.0, window, Some(window)), reset);
+            assert_eq!(resets_at(1.0, window, None), reset);
+        }
+    }
 
     fn codex_auth_json(access_token: &str, last_refresh: &str) -> String {
         serde_json::json!({
@@ -1601,6 +1811,7 @@ mod tests {
     fn default_plan_reads_the_plan_next_to_the_login() {
         let plan = plan_from_credentials_json(
             r#"{"claudeAiOauth":{"accessToken":"at","subscriptionType":"team","rateLimitTier":"default_claude_max_5x"}}"#,
+            None,
         )
         .unwrap();
         assert_eq!(plan.subscription_type.as_deref(), Some("team"));
@@ -1608,8 +1819,33 @@ mod tests {
             plan.rate_limit_tier.as_deref(),
             Some("default_claude_max_5x")
         );
-        assert_eq!(plan_from_credentials_json(r#"{"claudeAiOauth":{}}"#), None);
-        assert_eq!(plan_from_credentials_json("not json"), None);
+        assert_eq!(
+            plan_from_credentials_json(r#"{"claudeAiOauth":{}}"#, None),
+            None
+        );
+        assert_eq!(plan_from_credentials_json("not json", None), None);
+    }
+
+    #[test]
+    fn default_plan_carries_the_plan_name_cached_for_the_same_login() {
+        let credentials = r#"{"claudeAiOauth":{"accessToken":"at","refreshToken":"rt","subscriptionType":"max","rateLimitTier":"default_claude_max_20x"},"organizationUuid":"org-1"}"#;
+        let profile = serde_json::json!({
+            "oauthAccount": {"accountUuid": "acc-1", "organizationUuid": "org-1", "planDisplayName": "Ultra"}
+        });
+        let plan = plan_from_credentials_json(credentials, Some(&profile)).unwrap();
+        assert_eq!(plan.display_name.as_deref(), Some("Ultra"));
+        assert_eq!(
+            serde_json::to_value(&plan).unwrap()["displayName"],
+            serde_json::json!("Ultra")
+        );
+
+        // 读不到配套的资料：只有凭据里的套餐，返回给前端的 JSON 里也没有 displayName
+        let plan = plan_from_credentials_json(credentials, None).unwrap();
+        assert_eq!(plan.display_name, None);
+        assert!(serde_json::to_value(&plan)
+            .unwrap()
+            .get("displayName")
+            .is_none());
     }
 
     #[test]

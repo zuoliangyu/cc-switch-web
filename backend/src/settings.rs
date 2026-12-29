@@ -577,6 +577,10 @@ pub struct AppSettings {
     /// 授权中心一起变；余额、Credits、重置次数不受影响（#8024）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quota_display: Option<String>,
+    /// 额度消耗节奏（快慢标签与进度条时间基准线）。Web 只写 `"all"` / `"off"`，缺省为显示；
+    /// `"tray"` / `"main"` 是桌面版的取值，原样保留，由前端分别按关、开处理
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quota_pace_display: Option<String>,
     /// 官方账号额度只在手动刷新时查询（授权中心「自动查询额度」开关）：开着时界面不在
     /// 挂载、定时、聚焦、重连时自动查；第三方余额脚本不受影响
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -588,6 +592,12 @@ pub struct AppSettings {
     /// 应用页和侧栏的应用顺序（应用 ID）。缺的应用由前端按默认顺序插回，不认识的忽略
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_order: Option<Vec<String>>,
+    /// 授权中心里用户自己隐藏的服务
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden_auth_sections: Option<Vec<String>>,
+    /// 授权中心里各服务的顺序；没列出的按默认顺序排在后面，不认识的由前端忽略
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth_section_order: Option<Vec<String>>,
     /// 各工具指定使用的那处 CLI（键是工具 ID，值是服务端上的绝对路径或 `bundled`）。
     /// 只经 [`set_cli_installation_policy`] 修改，整份保存时忽略传来的值
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -753,9 +763,12 @@ impl Default for AppSettings {
             qoder_edition: None,
             workbuddy_edition: None,
             quota_display: None,
+            quota_pace_display: None,
             official_quota_manual_only: false,
             visible_apps: None,
             app_order: None,
+            hidden_auth_sections: None,
+            auth_section_order: None,
             preferred_cli_paths: Default::default(),
             disabled_cli_paths: Default::default(),
             claude_config_dir: None,
@@ -851,6 +864,13 @@ impl AppSettings {
             .as_ref()
             .map(|s| s.trim())
             .filter(|s| matches!(*s, "left" | "used"))
+            .map(|s| s.to_string());
+
+        self.quota_pace_display = self
+            .quota_pace_display
+            .as_ref()
+            .map(|s| s.trim())
+            .filter(|s| matches!(*s, "all" | "tray" | "main" | "off"))
             .map(|s| s.to_string());
 
         if let Some(display) = &mut self.usage_display {
@@ -2109,6 +2129,41 @@ mod tests {
         }
         let saved = serde_json::to_value(AppSettings::default()).expect("serialize");
         assert!(saved.get("quotaDisplay").is_none());
+    }
+
+    #[test]
+    fn auth_section_preferences_round_trip_as_camel_case() {
+        let raw = serde_json::json!({
+            "hiddenAuthSections": ["github_copilot", "xai_oauth"],
+            "authSectionOrder": ["codex_oauth", "claude_official", "future_section"]
+        });
+        let settings: AppSettings = serde_json::from_value(raw.clone()).expect("parse settings");
+        let value = serde_json::to_value(&settings).expect("serialize settings");
+        assert_eq!(value["hiddenAuthSections"], raw["hiddenAuthSections"]);
+        assert_eq!(value["authSectionOrder"], raw["authSectionOrder"]);
+        let default = serde_json::to_value(AppSettings::default()).expect("serialize default");
+        assert!(default.get("hiddenAuthSections").is_none());
+        assert!(default.get("authSectionOrder").is_none());
+    }
+
+    #[test]
+    fn quota_pace_display_keeps_only_known_modes() {
+        for (raw, expected) in [
+            (" off ", Some("off")),
+            ("all", Some("all")),
+            ("tray", Some("tray")),
+            ("main", Some("main")),
+            ("sometimes", None),
+        ] {
+            let mut settings = AppSettings {
+                quota_pace_display: Some(raw.to_string()),
+                ..AppSettings::default()
+            };
+            settings.normalize_paths();
+            assert_eq!(settings.quota_pace_display.as_deref(), expected, "{raw}");
+        }
+        let saved = serde_json::to_value(AppSettings::default()).expect("serialize");
+        assert!(saved.get("quotaPaceDisplay").is_none());
     }
 
     #[test]

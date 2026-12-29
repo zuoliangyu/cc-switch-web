@@ -894,7 +894,7 @@ pub(crate) async fn auth_set_default_account_internal(
             let edition = crate::workbuddy_config::current_edition();
             run_workbuddy(move |manager| manager.switch_to_in_edition(&account_id, edition)).await
         }
-        // 切 CodeBuddy 的全局登录（写凭据文件，运行中的 CLI 会自己换号）
+        // 切 CodeBuddy 的全局登录（写凭据文件并清理站点缓存，运行中的 CLI 会自己换号；跨站切换要先退出它）
         AUTH_PROVIDER_CODEBUDDY_OAUTH => crate::commands::codebuddy_account_manager()
             .switch_to(account_id)
             .await

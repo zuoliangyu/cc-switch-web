@@ -421,9 +421,45 @@ pub struct UsageScript {
     pub auto_query_interval: Option<u64>,
 }
 
+/// 档名能确定周期时沿用默认规则；来源可以提供真实周期，或标明档名是推断的。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PaceWindow {
+    #[default]
+    ByTier,
+    Unknown,
+    Seconds(u64),
+}
+
+impl PaceWindow {
+    pub fn is_by_tier(&self) -> bool {
+        *self == Self::ByTier
+    }
+}
+
+/// `remaining` 不是余额时，说明它是什么。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RemainingKind {
+    /// 这个 API Key 自己的剩余上限，和账户余额无关
+    KeyLimit,
+}
+
 /// 用量数据
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UsageData {
+    #[serde(
+        rename = "paceWindow",
+        default,
+        skip_serializing_if = "PaceWindow::is_by_tier"
+    )]
+    pub pace_window: PaceWindow,
+    #[serde(
+        rename = "remainingKind",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub remaining_kind: Option<RemainingKind>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "planName")]
     pub plan_name: Option<String>,

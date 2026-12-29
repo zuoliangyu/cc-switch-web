@@ -125,6 +125,37 @@ beforeEach(() => {
 });
 
 describe("useProviderActions", () => {
+  it("enables the balance query when an 88API provider is added", async () => {
+    addProviderMutateAsync.mockResolvedValueOnce(undefined);
+    const { wrapper } = createWrapper();
+    const { result } = renderHook(() => useProviderActions("claude"), {
+      wrapper,
+    });
+
+    await act(async () => {
+      await result.current.addProvider({
+        name: "88API",
+        settingsConfig: {
+          env: {
+            ANTHROPIC_BASE_URL: "https://api.88api.net",
+            ANTHROPIC_AUTH_TOKEN: "sk-test",
+          },
+        },
+      } as Omit<Provider, "id">);
+    });
+
+    expect(addProviderMutateAsync).toHaveBeenCalledWith(
+      expect.objectContaining({
+        meta: expect.objectContaining({
+          usage_script: expect.objectContaining({
+            enabled: true,
+            templateType: "balance",
+          }),
+        }),
+      }),
+    );
+  });
+
   it("should trigger mutation when calling updateProvider", async () => {
     updateProviderMutateAsync.mockResolvedValueOnce(undefined);
     const { wrapper } = createWrapper();

@@ -325,6 +325,8 @@ pub(crate) async fn query_provider_usage_internal(
         return Ok(crate::provider::UsageResult {
             success: true,
             data: Some(vec![crate::provider::UsageData {
+                pace_window: Default::default(),
+                remaining_kind: None,
                 plan_name: Some(usage.copilot_plan),
                 remaining: Some(premium.remaining as f64),
                 total: Some(premium.entitlement as f64),
@@ -366,6 +368,8 @@ pub(crate) async fn query_provider_usage_internal(
             .tiers
             .iter()
             .map(|tier| crate::provider::UsageData {
+                pace_window: tier.pace_window,
+                remaining_kind: None,
                 plan_name: Some(tier.name.clone()),
                 remaining: Some(100.0 - tier.utilization),
                 total: Some(100.0),

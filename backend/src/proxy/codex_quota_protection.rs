@@ -599,6 +599,7 @@ mod tests {
                     name: name.to_string(),
                     utilization,
                     resets_at: Some("2026-11-05T09:28:09Z".to_string()),
+                    pace_window: Default::default(),
                 })
             })
             .collect();
@@ -862,6 +863,7 @@ mod tests {
             name: "30_day".to_string(),
             utilization: 99.0,
             resets_at: None,
+            pace_window: Default::default(),
         });
         let outcomes: Vec<Result<SubscriptionQuota, String>> = vec![
             Err("secret-token-in-network-error".to_string()),

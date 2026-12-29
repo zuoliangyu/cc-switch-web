@@ -224,23 +224,42 @@ describe("expanded quota bars", () => {
   });
 });
 
+const RESET_SLOT = "[--reset-slot:calc(var(--w-quota-reset,52px)+6px)]";
+const PACE_SLOT = "[--pace-slot:var(--w-quota-pace,56px)]";
+
 describe("reset countdown on the card", () => {
-  it("only widens the column when some tier has a reset time", () => {
+  it("only widens the column when some tier has a reset time or pace badge", () => {
     vi.setSystemTime(new Date("2026-10-04T10:00:00Z"));
     const { container, rerender } = render(<QuotaLines lines={lines} />);
-    expect(container.firstElementChild).toHaveClass(
-      "w-[var(--w-quota-text,136px)]",
-    );
+    expect(container.firstElementChild).not.toHaveClass(RESET_SLOT);
+    expect(container.firstElementChild).not.toHaveClass(PACE_SLOT);
     expect(container.querySelector("svg")).toBeNull();
 
+    // 有重置时间但不是周期档位：只加倒计时宽度
+    const resetsAt = "2026-10-04T12:30:00Z";
+    rerender(
+      <QuotaLines lines={[{ ...lines[0], key: "credits", resetsAt }]} />,
+    );
+    expect(container.firstElementChild).toHaveClass(RESET_SLOT);
+    expect(container.firstElementChild).not.toHaveClass(PACE_SLOT);
+    expect(screen.getByText("2h30m")).toBeInTheDocument();
+
+    // 周期档位有节奏徽标：再留徽标宽度
+    rerender(<QuotaLines lines={[{ ...lines[0], resetsAt }]} />);
+    expect(container.firstElementChild).toHaveClass(RESET_SLOT, PACE_SLOT);
+    expect(
+      container.querySelector('[data-pace-badge="behind"]'),
+    ).toBeInTheDocument();
+
+    // 已用完：倒计时照写，不写节奏
     rerender(
       <QuotaLines
-        lines={[{ ...lines[0], resetsAt: "2026-10-04T12:30:00Z" }]}
+        lines={[{ ...lines[0], tone: "danger", left: 0, resetsAt }]}
       />,
     );
-    expect(container.firstElementChild).toHaveClass(
-      "w-[calc(var(--w-quota-text,136px)+var(--w-quota-reset,52px)+6px)]",
-    );
+    expect(container.firstElementChild).toHaveClass(RESET_SLOT);
+    expect(container.firstElementChild).not.toHaveClass(PACE_SLOT);
+    expect(container.querySelector("[data-pace-badge]")).toBeNull();
     expect(screen.getByText("2h30m")).toBeInTheDocument();
   });
 
@@ -258,11 +277,57 @@ describe("reset countdown on the card", () => {
       />,
     );
     expect(container.firstElementChild).toHaveClass(
-      "w-[calc(var(--w-quota-text,136px)+var(--w-quota-reset,52px)+20px)]",
+      RESET_SLOT,
+      PACE_SLOT,
+      "[--chevron-slot:14px]",
     );
     const refreshButton = screen.getByRole("button", {
       name: "quota.clickToRefresh",
     });
     expect(refreshButton).toHaveClass("me-1", "pe-1");
+  });
+
+  it("hides markers on used-up bars but keeps the red overshoot on used-mode bars", () => {
+    vi.setSystemTime(new Date("2026-10-04T10:00:00Z"));
+    const { container } = render(
+      <QuotaBars
+        rows={[
+          {
+            label: "5 小时",
+            line: {
+              key: "five_hour",
+              text: "5 小时已用完",
+              value: "已用完",
+              tone: "danger",
+              left: 0,
+              bar: 0,
+              display: "left",
+              resetsAt: "2026-10-04T12:30:00Z",
+            },
+          },
+          {
+            label: "每周",
+            line: {
+              key: "seven_day",
+              text: "每周已用 90%",
+              value: "已用 90%",
+              tone: "warning",
+              left: 10,
+              bar: 90,
+              display: "used",
+              resetsAt: "2026-10-10T00:00:00Z",
+            },
+          },
+        ]}
+      />,
+    );
+    const [usedUp, weekly] =
+      container.querySelectorAll<HTMLElement>('[role="meter"]');
+    expect(usedUp.querySelector("[data-pace-marker]")).toBeNull();
+    expect(weekly.querySelector('[data-pace-marker="fast"]')).not.toBeNull();
+    expect(
+      weekly.querySelector<HTMLElement>(".rounded-full > span")?.style
+        .backgroundImage,
+    ).toContain("var(--quota-pace-fast)");
   });
 });

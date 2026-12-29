@@ -3464,6 +3464,158 @@ async fn stack_requests_do_not_count_active_connections() {
     task.abort();
 }
 
+/// Codex OAuth 上游 401：作废存着的 access_token，刷新一次，用原请求再发一次；换到的新 token
+/// 落盘，重启后直接用。换到的新 token 也被拒时，照常把 401 交给客户端，不再刷新。
+#[tokio::test]
+#[serial_test::serial]
+async fn codex_oauth_401_invalidates_persisted_token_and_retries_once() {
+    use crate::proxy::providers::codex_oauth_auth::tests::{
+        new_mock_test_manager, seed_mock_account_with_persisted_token, spawn_mock_oauth_server,
+    };
+    use axum::{extract::Request, response::IntoResponse, Json, Router};
+
+    let _home = crate::test_support::TestHome::new();
+    let _ = rustls::crypto::ring::default_provider().install_default();
+
+    for always_rejected in [false, true] {
+        let (oauth_url, oauth_mock, oauth_server) =
+            spawn_mock_oauth_server(std::time::Duration::ZERO).await;
+        let temp = tempfile::tempdir().unwrap();
+        let oauth_path = temp.path().to_path_buf();
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        let account = seed_mock_account_with_persisted_token(
+            &new_mock_test_manager(oauth_path.clone(), oauth_url.clone()),
+            "fwd401",
+            "rt-initial",
+            Some((
+                "at-stale",
+                now_ms + 5 * 24 * 3_600_000,
+                now_ms - 24 * 3_600_000,
+            )),
+        )
+        .await;
+
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let upstream_base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let seen = Arc::new(std::sync::Mutex::new(
+            Vec::<(String, Option<String>, Bytes)>::new(),
+        ));
+        let upstream_app = Router::new().fallback({
+            let seen = Arc::clone(&seen);
+            move |req: Request| {
+                let seen = Arc::clone(&seen);
+                async move {
+                    let (parts, body) = req.into_parts();
+                    let header = |name: &str| {
+                        parts
+                            .headers
+                            .get(name)
+                            .and_then(|value| value.to_str().ok())
+                            .map(str::to_string)
+                    };
+                    let bearer = header("authorization").unwrap_or_default();
+                    let account = header("chatgpt-account-id");
+                    let body = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+                    seen.lock().unwrap().push((bearer.clone(), account, body));
+                    if always_rejected || bearer == "Bearer at-stale" {
+                        http::StatusCode::UNAUTHORIZED.into_response()
+                    } else {
+                        Json(json!({
+                            "id": "resp_1",
+                            "object": "response",
+                            "status": "completed",
+                            "model": "gpt-5.4",
+                            "output": []
+                        }))
+                        .into_response()
+                    }
+                }
+            }
+        });
+        let upstream_server = tokio::spawn(async move {
+            axum::serve(listener, upstream_app).await.unwrap();
+        });
+
+        let mut forwarder = timeout_test_forwarder(5, 5);
+        forwarder.codex_oauth_state = Arc::new(RwLock::new(new_mock_test_manager(
+            oauth_path.clone(),
+            oauth_url.clone(),
+        )));
+        forwarder.test_codex_oauth_base_url = Some(upstream_base);
+
+        let mut provider = test_provider_with_type(Some("codex_oauth"));
+        provider.meta.as_mut().unwrap().auth_binding = Some(crate::provider::AuthBinding {
+            source: crate::provider::AuthBindingSource::ManagedAccount,
+            auth_provider: Some("codex_oauth".to_string()),
+            account_id: Some(account.id.clone()),
+        });
+        forwarder
+            .current_provider_id_at_start
+            .clone_from(&provider.id);
+
+        let result = forwarder
+            .forward_with_retry(
+                &AppType::Claude,
+                "/v1/messages",
+                ForwardBody::from_value(json!({
+                    "model": "gpt-5.4",
+                    "max_tokens": 64,
+                    "stream": false,
+                    "messages": [{"role": "user", "content": "hi"}]
+                })),
+                HeaderMap::new(),
+                Extensions::new(),
+                vec![provider],
+            )
+            .await;
+        match result {
+            Ok(result) => {
+                assert!(!always_rejected);
+                assert_eq!(result.response.status(), http::StatusCode::OK);
+            }
+            Err(failure) => {
+                assert!(always_rejected, "401 后应当恢复: {:?}", failure.error);
+                assert!(matches!(
+                    failure.error,
+                    ProxyError::UpstreamError { status: 401, .. }
+                ));
+            }
+        }
+
+        {
+            let seen = seen.lock().unwrap();
+            let sent: Vec<_> = seen
+                .iter()
+                .map(|(bearer, account, _)| (bearer.as_str(), account.as_deref()))
+                .collect();
+            assert_eq!(
+                sent,
+                [
+                    ("Bearer at-stale", Some("ws-fwd401")),
+                    ("Bearer at-rotated-1", Some("ws-fwd401")),
+                ]
+            );
+            assert_eq!(seen[0].2, seen[1].2, "重试要用原来的请求体");
+        }
+        assert_eq!(oauth_mock.hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        let reloaded = new_mock_test_manager(oauth_path, oauth_url);
+        assert_eq!(
+            reloaded
+                .get_valid_token_for_account(&account.id)
+                .await
+                .unwrap(),
+            "at-rotated-1"
+        );
+        assert_eq!(oauth_mock.hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        oauth_server.abort();
+        upstream_server.abort();
+    }
+}
+
 /// 流式响应：guard 被移进透传流，流读完（或丢掉）时才归还。
 #[tokio::test]
 async fn passthrough_stream_holds_the_connection_guard_until_dropped() {

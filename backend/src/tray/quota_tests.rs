@@ -44,6 +44,7 @@ fn tier(name: &str, utilization: f64) -> QuotaTier {
         name: name.to_string(),
         utilization,
         resets_at: None,
+        pace_window: Default::default(),
     }
 }
 
@@ -53,6 +54,8 @@ fn usage_data(plan_name: Option<&str>, utilization: f64) -> UsageData {
         extra: None,
         is_valid: Some(true),
         invalid_message: None,
+        pace_window: Default::default(),
+        remaining_kind: None,
         total: Some(100.0),
         used: Some(utilization),
         remaining: Some(100.0 - utilization),
@@ -287,6 +290,8 @@ fn balance_is_shown_and_never_warns_before_running_out() {
         extra: None,
         is_valid: Some(true),
         invalid_message: None,
+        pace_window: Default::default(),
+        remaining_kind: None,
         total,
         used: None,
         remaining: Some(remaining),
@@ -321,12 +326,62 @@ fn balance_is_shown_and_never_warns_before_running_out() {
 }
 
 #[test]
+fn openrouter_key_limit_follows_quota_display_setting() {
+    let key_limit = |remaining: f64, total: f64| UsageData {
+        plan_name: Some("OpenRouter".to_string()),
+        extra: None,
+        is_valid: Some(true),
+        invalid_message: None,
+        pace_window: Default::default(),
+        remaining_kind: Some(RemainingKind::KeyLimit),
+        total: Some(total),
+        used: Some(total - remaining),
+        remaining: Some(remaining),
+        unit: Some("USD".to_string()),
+    };
+    let one = |texts: &TrayTexts, data: UsageData| {
+        title(format_script_result(texts, &usage_result(true, vec![data])))
+    };
+    for (texts, left, used) in [
+        (en(), "Key left 42.50 USD", "Used 7.50 USD"),
+        (zh(), "Key 剩余 42.50 USD", "已用 7.50 USD"),
+        (ja(), "残り上限 42.50 USD", "使用済み 7.50 USD"),
+    ] {
+        assert_eq!(
+            one(&texts, key_limit(42.5, 50.0)),
+            Some((left.to_string(), false))
+        );
+        let texts = TrayTexts {
+            quota_used: true,
+            ..texts
+        };
+        assert_eq!(
+            one(&texts, key_limit(42.5, 50.0)),
+            Some((used.to_string(), false))
+        );
+        // 账户余额不受「剩余 / 已用」设置影响
+        let mut credits = key_limit(42.5, 50.0);
+        credits.remaining_kind = None;
+        let (text, _) = one(&texts, credits).unwrap();
+        assert_ne!(text, used);
+        assert!(text.contains("42.50 USD"), "{text}");
+    }
+    // 上限剩余不多要提醒，这点和余额不同
+    assert_eq!(
+        one(&en(), key_limit(5.0, 100.0)),
+        Some(("Key left 5.00 USD".to_string(), true))
+    );
+}
+
+#[test]
 fn copilot_premium_requests_use_the_card_word() {
     let copilot = |total: f64, remaining: f64| UsageData {
         plan_name: Some("copilot_pro".to_string()),
         extra: Some("Reset: 2026-11-01".to_string()),
         is_valid: Some(true),
         invalid_message: None,
+        pace_window: Default::default(),
+        remaining_kind: None,
         total: Some(total),
         used: Some(total - remaining),
         remaining: Some(remaining),
@@ -387,6 +442,13 @@ fn expired_plan_and_failed_queries() {
     assert_eq!(
         quota_note(&zh(), &view, now()).as_deref(),
         Some("额度查询失败：令牌待刷新")
+    );
+    // Gemini CLI 对个人账号停服：写停服原因，不当成登录过期。
+    let view =
+        format_subscription_quota(&zh(), &SubscriptionQuota::gemini_cli_discontinued()).unwrap();
+    assert_eq!(
+        quota_note(&zh(), &view, now()).as_deref(),
+        Some("额度查询失败：Gemini CLI 已停止支持个人账号")
     );
     // 没有凭据时不说话。
     let missing =

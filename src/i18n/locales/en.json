@@ -268,6 +268,7 @@
         "model": "Model",
         "oauthTitle": "OAuth Authentication Mode",
         "oauthHint": "Google official uses OAuth personal authentication, no need to fill in API Key. The browser will automatically open for login on first use.",
+        "oauthHintGeminiCli": "Since June 18, 2026, Google no longer serves Gemini CLI to personal accounts (free, Google AI Pro, Google AI Ultra). This card only works with OAuth sign-in for Gemini Code Assist Standard or Enterprise. With a personal account, use Antigravity, or pick another preset and enter an API key.",
         "apiKeyPlaceholder": "Enter Gemini API Key"
       },
       "managedAccount": {
@@ -284,8 +285,7 @@
         "plan": {
           "pro": "Pro",
           "max": "Max",
-          "max5x": "Max 5x",
-          "max20x": "Max 20x",
+          "ultra": "Ultra",
           "team": "Team",
           "teamPremium": "Team Premium",
           "enterprise": "Enterprise"
@@ -1120,6 +1120,10 @@
       "densityComfortable": "Comfortable",
       "densityCompact": "Compact",
       "quotaDisplayHelp": "Whether each quota window on provider cards and in Accounts shows how much is left or how much is used. Balances and Credits always show what is left.",
+      "quotaPaceDisplay": "Quota pace",
+      "quotaPaceDisplayOn": "Show",
+      "quotaPaceDisplayOff": "Off",
+      "quotaPaceDisplayHelp": "Whether provider cards and Accounts show pace badges (Roomy, OK, Fast, Rapid) and time markers on quota bars.",
       "sidebarAndHeader": "Sidebar and header",
       "visibleApps": "Apps shown in the sidebar",
       "goToApps": "Open Apps",
@@ -3737,9 +3741,9 @@
       "statusLoading": "Loading accounts…",
       "expired": "This account's sign-in has expired. Sign in again in the Auth Center before adding it.",
       "adding": "Adding…",
-      "added": "Added {{name}}. CodeBuddy is now signed in to this account; a running CodeBuddy switches automatically, and new sessions use it too.",
+      "added": "Added {{name}}. CodeBuddy is now signed in to this account; a running CodeBuddy switches automatically. Quit CodeBuddy before switching between the China and Global versions. If it was still running, quit it now, switch to another account, then switch back.",
       "addFailed": "Couldn't add: {{error}}",
-      "switched": "CodeBuddy is now signed in to {{name}}. A running CodeBuddy switches automatically, and new sessions use it too.",
+      "switched": "CodeBuddy is now signed in to {{name}}; a running CodeBuddy switches automatically. Quit CodeBuddy before switching between the China and Global versions. If it was still running, quit it now, switch to another account, then switch back.",
       "switchFailed": "Couldn't switch: {{error}}",
       "removeHint": "CodeBuddy can only be signed in to one account at a time. Add another official card to switch."
     },
@@ -4289,6 +4293,7 @@
     "copilotCompletions": "Completions",
     "copilotChat": "Chat",
     "copilotCount": "{{remaining}} of {{total}} left",
+    "copilotCountUsed": "{{used}} of {{total}} used",
     "copilotNotIncluded": "Not in your plan",
     "utilization": "{{value}}%",
     "resetsIn": "Resets in {{time}}",
@@ -4418,11 +4423,17 @@
     "used": "{{value}}% used",
     "usedUp": "Used up",
     "balance": "Balance {{value}}",
+    "remainingLimit": "Key left {{value}}",
+    "remainingLimitFull": "Remaining limit {{value}}",
+    "usedAmount": "Used {{value}}",
     "planExpired": "Plan expired",
     "failed": "Quota unavailable",
     "reason": {
       "loginExpired": "Sign-in expired",
-      "tokenRefreshPending": "Token refresh pending"
+      "codexLoginExpired": "Codex login expired",
+      "codexLoginExpiredDetail": "This card uses Codex's own login, which is separate from the logins saved in Accounts. Send a message in Codex to refresh it. If it is still expired, sign in again in Codex (or run codex login). You can also switch to the card of a login saved in Accounts",
+      "tokenRefreshPending": "Token refresh pending",
+      "geminiCliDiscontinued": "Google no longer serves Gemini CLI to personal accounts. Use Antigravity or an API key instead"
     },
     "updatedAt": "Updated {{time}}",
     "clickToRefresh": "Click to check again",
@@ -4450,6 +4461,18 @@
     "windows": {
       "title": "All limits",
       "showAll": "Show all limits"
+    },
+    "pace": {
+      "behind": "{{elapsed}}% elapsed ({{diff}}% under pace)",
+      "ahead": "{{elapsed}}% elapsed ({{diff}}% over pace)",
+      "fast": "{{elapsed}}% elapsed ({{diff}}% over pace, rapid)",
+      "onPace": "{{elapsed}}% elapsed (on pace)",
+      "notStarted": "Window not started yet; nothing used",
+      "badgeRoomy": "Roomy",
+      "badgeNormal": "OK",
+      "badgeAhead": "Fast",
+      "badgeFast": "Rapid",
+      "runsOutIn": "Out in ~{{time}}"
     }
   },
   "mcpPage": {
@@ -4793,6 +4816,7 @@
       "agyHelp": "The shared official sign-in for Antigravity Desktop and CLI (agy). Only one account can be signed in at a time. Switch writes the selected account and clears stale desktop scope state so reopening Antigravity uses it. Add account fetches a sign-in link via agy on the machine running CC Switch; authorize it in your own browser and paste the code back (if agy on that machine is an older version, a terminal opens there instead; if that machine has the Desktop app but not agy, it opens the Desktop there for you to sign in). Quota is queried via agy's own /usage, so only the currently signed-in account can be checked; other accounts show the last cached quota.",
       "codebuddyHelp": "The official sign-in for CodeBuddy (both the China and international sites). Account copies, CodeBuddy's sign-in file and the sign-in terminal are all on the server machine running CC Switch. To switch accounts, choose \"Switch CodeBuddy to this account\" in the account's … menu, or add the \"CodeBuddy Official Sign-in\" card linked to it in the provider list. \"Add account\" opens a terminal running codebuddy on the server and adds the account here once you finish; if CodeBuddy is already signed in, it's signed out for now and can be restored if you give up. CodeBuddy refreshes its own tokens.",
       "workbuddyHelp": "The official sign-in of the {{app}} desktop app. CC Switch can't sign in to {{app}} for you; it can only save the account {{app}} is signed in with (a snapshot of its sign-in files). To switch accounts, choose “Switch {{app}} to this account” in the account's … menu, or add the WorkBuddy Official Sign-in card linked to it in the provider list (only one official card is added at a time). Snapshots only work on this computer and are not synced.",
+      "qoderHelp": "The official sign-in for {{app}}. The China and international editions each have their own accounts. Account copies and {{app}}'s sign-in are on the server machine running CC Switch. To switch accounts, choose \"Switch {{app}} to this account\" in the account's … menu, or add the official card linked to it in the provider list. \"Add account\" signs in through your browser and leaves {{app}}'s current account as it is. Deleting an account only removes the sign-in saved in CC Switch; {{app}} stays signed in.",
       "claudeHelpTerminal": "Official Claude Code subscription accounts (Pro / Max / Team). The Claude config folder is overridden in Settings, so switching cards doesn't change Claude Code's sign-in. Pick an account on an official card and use Open Terminal on the card.",
       "claudeHelpWsl": "Official Claude Code subscription accounts (Pro / Max / Team). Not supported yet while the Claude config folder is in WSL.",
       "claudeHelp": "Official Claude Code subscription accounts (Pro / Max / Team). Pick an account on a Claude official card: after switching to the card, Claude Code's sign-in changes to it right away. To use several accounts at once, use Open Terminal on the card. Sign-in tokens stay on this computer and are never uploaded, refreshed or signed out. The first switch saves the account Claude Code is signed in to now; switching ends Remote Control and rebuilds the prompt cache."
@@ -4957,6 +4981,15 @@
     "autoQuota": {
       "title": "Query quota automatically",
       "description": "When off, official account quotas are only queried when you click refresh: opening the Auth Center and scheduled card refreshes won't query them."
+    },
+    "sections": {
+      "button": "Customize",
+      "title": "Displayed services",
+      "hint": "Drag to reorder, toggle to show or hide.",
+      "reset": "Reset",
+      "dragHandle": "Reorder {{service}}",
+      "toggleLabel": "Show {{service}}",
+      "allHidden": "All services are hidden. Use Customize on the Accounts page to show them again."
     }
   },
   "kimi": {
@@ -5640,17 +5673,12 @@
     "activationHint": "ZCode keeps all providers live at once: saving adds this provider to ZCode's list, but you must switch to it inside ZCode's provider picker for it to take effect."
   },
   "qoder": {
-    "accountCount": "Saved accounts: {{count}}",
     "accountManagedByQoder": "Manage or remove this account in the Authorization Center.",
-    "addAccount": "Add account",
     "apiKeyHint": "Leave empty for local services without authentication. Environment references such as ${ENV_NAME} are supported.",
     "authType": "Authentication",
     "chinaEdition": "China",
     "collectAccount": "Add to CC Switch",
-    "currentAccount": "Signed in",
-    "deleteAccount": "Remove account {{name}}",
     "deleteAccountConfirm": "Remove “{{name}}” from CC Switch? Only the sign-in saved by CC Switch is deleted; Qoder is not signed out. Other accounts and provider configurations are kept.",
-    "deleteAccountTitle": "Remove Qoder account",
     "deleteCurrentAccountConfirm": "Remove the current account “{{name}}” from CC Switch? Only the sign-in saved by CC Switch is deleted; Qoder stays signed in with this account. Other accounts and provider configurations are kept.",
     "deleteSessionHint": "Delete sessions in Qoder CLI to keep session state and history consistent.",
     "edition": "Qoder edition",
@@ -5658,21 +5686,13 @@
     "globalEdition": "Global",
     "invalidProviderId": "Start with a letter or digit and use only letters, digits, dots, underscores and dashes. Reserved names are not allowed.",
     "loggedInAs": "Signed in as {{name}}",
-    "loginBrowserFailed": "Could not open the browser. Use the button below to try again.",
     "loginDescription": "Save several Qoder official accounts in CC Switch, each with its own sign-in, then select one to switch the Qoder CLI sign-in. Account copies and Qoder's sign-in live on the server machine running CC Switch; the authorization link opens in your browser.",
-    "loginInstallRequired": "Install this edition of Qoder CLI on the Apps page, then refresh the account status.",
+    "loginInstallRequired": "Install this edition of Qoder CLI on the Apps page before adding or switching accounts.",
     "loginNotConfirmed": "Qoder sign-in could not be confirmed. Please retry.",
-    "loginOpenBrowser": "Open sign-in page",
-    "loginWaiting": "Waiting for browser authorization…",
-    "loginWithBrowser": "Sign in to Qoder",
     "manageAccounts": "Manage accounts",
     "officialAccount": "Qoder Account",
     "officialAccountCn": "Qoder CN Account",
     "providerDefaultModel": "Provider default model",
-    "refreshAccounts": "Refresh Qoder accounts",
-    "signedIn": "Signed in",
-    "signedOut": "Signed out",
-    "signInAgain": "Sign in again",
     "statusFailed": "Cannot read sign-in status",
     "thinking": "Thinking mode",
     "thinkingAdaptive": "Adaptive",
@@ -5681,7 +5701,6 @@
     "tools": "Tool calls",
     "uncollectedLogin": "Qoder is signed in as {{name}}, which is not saved in CC Switch",
     "uncollectedLoginHint": "CC Switch doesn't save Qoder sign-ins on its own. Add this one to switch between accounts here.",
-    "useAccount": "Use this account",
     "vision": "Image input",
     "configJsonSchema": "The configuration must be a JSON object",
     "modelSelectionHint": "These models appear in Qoder's /model list. Use Set as default in the More menu to choose Qoder's default.",

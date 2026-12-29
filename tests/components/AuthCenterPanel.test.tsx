@@ -61,7 +61,9 @@ vi.mock("@/components/providers/DshAccount", () => ({
   ),
 }));
 vi.mock("@/components/providers/QoderAuthSection", () => ({
-  QoderAuthSection: () => <div data-testid="qoder" />,
+  QoderAuthSection: ({ helpSide }: { helpSide?: string }) => (
+    <div data-testid="qoder" data-help-side={helpSide} />
+  ),
 }));
 vi.mock("@/components/settings/auth/AutoQuotaToggle", () => ({
   AutoQuotaToggle: () => null,
@@ -322,8 +324,7 @@ describe("AuthCenterPanel card order and visibility", () => {
       ["agy", "bottom"],
       ["workbuddy", "bottom"],
       ["codebuddy", "bottom"],
-      // Qoder 的账号区没有帮助气泡，不接 helpSide
-      ["qoder", undefined],
+      ["qoder", "top"],
     ]);
 
     // 拖拽排序后：Antigravity 排在最前改为向下弹，Claude 排在最后改为向上弹
@@ -358,5 +359,52 @@ describe("AuthCenterPanel card order and visibility", () => {
     };
     rerender(<AuthCenterPanel />);
     expect(cardOrder()).toEqual([]);
+  });
+
+  it("hides sections listed in hiddenAuthSections even when linked apps are visible", () => {
+    mocks.settings = {
+      visibleApps: onlyVisibleApps("claude", "codex", "agy"),
+      hiddenAuthSections: ["github_copilot"],
+    };
+    render(<AuthCenterPanel />);
+    expect(cardOrder()).toEqual(["claude", "codex", "xai", "agy"]);
+  });
+
+  it("orders cards by authSectionOrder and appends unlisted sections in default order", () => {
+    mocks.settings = {
+      visibleApps: onlyVisibleApps("claude", "codex", "agy"),
+      authSectionOrder: [
+        "agy_oauth",
+        "codex_oauth",
+        "unknown_section",
+        "agy_oauth",
+      ],
+    };
+    render(<AuthCenterPanel />);
+    expect(cardOrder()).toEqual(["agy", "codex", "claude", "copilot", "xai"]);
+  });
+
+  it("still renders a hidden section when navigated to via authScrollTarget", () => {
+    mocks.settings = {
+      visibleApps: onlyVisibleApps("claude", "codex"),
+      hiddenAuthSections: ["github_copilot"],
+    };
+    render(<AuthCenterPanel authScrollTarget="github_copilot" />);
+    expect(cardOrder()).toContain("copilot");
+  });
+
+  it("shows an empty-state hint when all eligible sections are manually hidden", () => {
+    mocks.settings = {
+      visibleApps: onlyVisibleApps("claude"),
+      hiddenAuthSections: [
+        "claude_official",
+        "github_copilot",
+        "codex_oauth",
+        "xai_oauth",
+      ],
+    };
+    render(<AuthCenterPanel />);
+    expect(cardOrder()).toEqual([]);
+    expect(screen.getByText(/所有服务分组已隐藏/)).toBeInTheDocument();
   });
 });

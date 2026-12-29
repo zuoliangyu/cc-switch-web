@@ -6,10 +6,16 @@ export type CredentialStatus =
   | "not_found"
   | "parse_error";
 
+/**
+ * 一档额度周期的时长怎么定：按档名推断、没法确定（不算消耗节奏）、或后端给出的真实秒数
+ */
+export type PaceWindow = "byTier" | "unknown" | { seconds: number };
+
 export interface QuotaTier {
   name: string;
   utilization: number; // 0-100
   resetsAt: string | null;
+  paceWindow?: PaceWindow;
   usedValueUsd?: number | null;
   maxValueUsd?: number | null;
   planLabel?: string | null;
@@ -32,7 +38,15 @@ export interface ResetCredits {
 export interface ClaudeAccountPlan {
   subscriptionType: string | null;
   rateLimitTier: string | null;
+  /** Claude Code 缓存的服务器套餐显示名（`.claude.json` 的 `oauthAccount.planDisplayName`，如 "Ultra"）；目前只有默认登录的套餐带它 */
+  displayName?: string | null;
 }
+
+/**
+ * Google 已停止为个人账号提供 Gemini CLI 服务：后端把这个标记写进 `credentialMessage`
+ * （凭据本身没坏，重新登录也没用），界面按它显示本地化说明
+ */
+export const GEMINI_CLI_DISCONTINUED = "gemini_cli_discontinued";
 
 export interface SubscriptionQuota {
   tool: string;

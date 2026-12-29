@@ -89,3 +89,16 @@ describe("Gemini CLI model discovery", () => {
     expect(api.getAgyModels).not.toHaveBeenCalled();
   });
 });
+
+// Gemini CLI 已对个人账号停服；agy 的官方登录不受影响
+describe("Google official OAuth hint", () => {
+  it.each([
+    ["gemini", true],
+    ["agy", false],
+  ] as const)("mentions the shutdown for %s: %s", (appId, shown) => {
+    render(<Harness appId={appId} partnerPromotionKey="google-official" />);
+    expect(
+      screen.queryByText("provider.form.gemini.oauthHintGeminiCli") !== null,
+    ).toBe(shown);
+  });
+});

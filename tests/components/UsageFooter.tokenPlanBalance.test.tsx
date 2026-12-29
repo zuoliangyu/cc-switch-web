@@ -66,4 +66,24 @@ describe("UsageFooter token plan", () => {
     expect(screen.queryByText("quota.balance")).not.toBeInTheDocument();
     expect(screen.queryByText("Zhipu GLM")).not.toBeInTheDocument();
   });
+
+  it("shows pace for confirmed windows and skips inferred ones", () => {
+    const reset = new Date(Date.now() + 4 * 3600_000).toISOString();
+    const { container } = renderFooter({
+      success: true,
+      data: [
+        { planName: "five_hour", used: 50, unit: "%", extra: reset },
+        {
+          planName: "weekly_limit",
+          used: 60,
+          unit: "%",
+          extra: reset,
+          paceWindow: "unknown",
+        },
+      ],
+    });
+    const markers = container.querySelectorAll("[data-pace-marker]");
+    expect(markers).toHaveLength(1);
+    expect(markers[0]).toHaveAttribute("data-pace-marker", "fast");
+  });
 });

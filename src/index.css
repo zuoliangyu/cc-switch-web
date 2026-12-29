@@ -82,6 +82,13 @@
     --surface-raised: 32 30% 98%;
     --surface-overlay: 35 24% 96%;
 
+    /* 额度条的时间进度基准：正常余量区淡底纹、偏快（橙）/极快（红）的超速消耗段与透支缺口 */
+    --quota-pace-track: rgba(15, 23, 42, 0.11);
+    --quota-pace-over: hsl(var(--warning));
+    --quota-pace-deficit: hsl(var(--warning) / 0.28);
+    --quota-pace-fast: hsl(var(--destructive));
+    --quota-pace-fast-deficit: hsl(var(--destructive) / 0.28);
+
     --radius: 0.5rem;
   }
 
@@ -270,6 +277,12 @@
 
     --surface-raised: 278 16% 17%;
     --surface-overlay: 282 17% 14%;
+
+    --quota-pace-track: rgba(255, 255, 255, 0.14);
+    --quota-pace-over: hsl(var(--warning));
+    --quota-pace-deficit: hsl(var(--warning) / 0.24);
+    --quota-pace-fast: hsl(var(--destructive));
+    --quota-pace-fast-deficit: hsl(var(--destructive) / 0.24);
   }
 
   .dark[data-theme-scheme="default"] {
@@ -483,6 +496,7 @@
   --h-card: 58px;
   --card-py: 10px;
   --w-quota-text: 136px;
+  --w-quota-pace: 56px;
   --w-quota-reset: 52px;
 }
 
@@ -502,6 +516,7 @@ html[data-density="comfortable"] {
   --h-nav-row: 42px;
   --h-card: 68px;
   --w-quota-text: 148px;
+  --w-quota-pace: 60px;
   --w-quota-reset: 56px;
   --card-py: 14px;
 }

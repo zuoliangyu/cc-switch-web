@@ -1,14 +1,10 @@
 import { useTranslation } from "react-i18next";
 import type { Provider } from "@/types";
-import { QuotaLines, useNow } from "@/components/quota/QuotaLines";
+import { QuotaLines } from "@/components/quota/QuotaLines";
 import { useQuotaDisplay } from "@/components/quota/useQuotaDisplay";
 import { ManualQuotaIdle } from "@/components/SubscriptionQuotaFooter";
 import { boundWorkBuddyAccountId } from "./workbuddyOfficial";
-import {
-  hasPendingCreditExpiry,
-  useWorkBuddyAccountQuota,
-  workbuddyCardLines,
-} from "./workbuddyQuota";
+import { useWorkBuddyAccountQuota, workbuddyCardLines } from "./workbuddyQuota";
 
 /**
  * WorkBuddy 官方登录卡右侧的额度：绑定账号的积分（剩余 / 总量）。和授权中心那一行共用一份查询；
@@ -24,19 +20,13 @@ export function WorkBuddyQuotaFooter({ provider }: { provider: Provider }) {
       autoRefresh: true,
     },
   );
-  const now = useNow(
-    Boolean(
-      data?.snapshot &&
-      (data.unavailable || hasPendingCreditExpiry(data.snapshot.expiries)),
-    ),
-  );
   // 只手动查询、还没查过：写一句「点刷新查询额度」，首次手动加载期间也留着让 ↻ 转圈
   if (!data) {
     return manualIdle ? (
       <ManualQuotaIdle inline loading={isFetching} refetch={refresh} />
     ) : null;
   }
-  const lines = workbuddyCardLines(t, data, i18n.language, display, now);
+  const lines = workbuddyCardLines(t, data, i18n.language, display);
   if (!lines) return null;
   return (
     <QuotaLines

@@ -276,6 +276,7 @@ describe("WorkBuddy and CodeBuddy live credit expiry updates", () => {
       vi.advanceTimersByTime(60_000);
     });
     expect(screen.queryByText(/300 credits expire/i)).not.toBeInTheDocument();
+    expect(vi.getTimerCount()).toBe(0);
 
     const rendersAfterExpiry = renders;
     act(() => {
@@ -389,6 +390,33 @@ describe("WorkBuddy and CodeBuddy live credit expiry updates", () => {
     });
 
     expect(screen.getByText(/Updated 2 min ago/i)).toBeInTheDocument();
+  });
+
+  it("promotes WorkBuddyQuotaFooter from stale timestamp to warning expiry when crossing the 3-day threshold", () => {
+    mocks.useWorkBuddyAccountQuota.mockReturnValue(
+      workbuddyQueryResult(
+        workbuddyQuota(START_MS + 3 * DAY_MS + 45_000, {
+          unavailable: "not_running",
+        }),
+      ),
+    );
+
+    renderWithI18n(<WorkBuddyQuotaFooter provider={workbuddyProvider} />);
+    expect(screen.getByText(/Updated Just now/i)).toBeInTheDocument();
+    expect(screen.queryByText(/300 credits expire/i)).not.toBeInTheDocument();
+
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+    });
+    expect(screen.getByText(/300 credits expire/i)).toBeInTheDocument();
+    expect(screen.getByText("Nov 15")).toHaveClass("text-orange-500");
+
+    // 这包积分过期后，又回到显示更新时间
+    act(() => {
+      vi.advanceTimersByTime(3 * DAY_MS);
+    });
+    expect(screen.queryByText(/300 credits expire/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/Updated 3 day ago/i)).toBeInTheDocument();
   });
 
   it("drops an expired CodebuddyAccountQuotaFooter row as live time advances", () => {

@@ -730,6 +730,8 @@ pub(crate) async fn query_grok_quota(
             .resets_at
             .and_then(|ts| chrono::DateTime::from_timestamp(ts, 0))
             .map(|dt| dt.to_rfc3339()),
+        // 档名是按剩余时间猜的，不能拿来算消耗节奏
+        pace_window: crate::provider::PaceWindow::Unknown,
     };
 
     Ok(SubscriptionQuota {

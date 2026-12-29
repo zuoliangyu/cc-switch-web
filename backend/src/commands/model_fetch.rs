@@ -297,14 +297,16 @@ pub(crate) async fn fetch_codex_oauth_models_internal(
             .await
             .ok_or("No ChatGPT account available")?,
     };
-    let token = manager
-        .get_valid_token_for_account(&id)
-        .await
-        .map_err(|e| format!("Codex OAuth token unavailable: {e}"))?;
-    let chatgpt_id = manager
-        .chatgpt_account_id_for_account(&id)
-        .await
-        .map_err(|e| e.to_string())?;
-    drop(manager);
-    crate::services::codex_oauth_models::fetch_models_with_token(&token, &chatgpt_id).await
+    crate::commands::codex_oauth::get_codex_oauth_models_with(
+        &manager,
+        &id,
+        |token, chatgpt_account_id| async move {
+            crate::services::codex_oauth_models::fetch_models_with_token_checked(
+                &token,
+                &chatgpt_account_id,
+            )
+            .await
+        },
+    )
+    .await
 }

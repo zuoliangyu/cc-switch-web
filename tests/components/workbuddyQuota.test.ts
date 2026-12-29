@@ -1,10 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { TFunction } from "i18next";
 import type { CodebuddyQuota, WorkBuddyQuota } from "@/lib/api/auth";
-import {
-  hasPendingCreditExpiry,
-  workbuddyCardLines,
-} from "@/components/providers/workbuddyQuota";
+import { workbuddyCardLines } from "@/components/providers/workbuddyQuota";
+import { hasPendingCreditExpiries } from "@/components/quota/quotaRules";
 import {
   codebuddyQuotaState,
   workbuddyQuotaState,
@@ -339,30 +337,24 @@ describe("workbuddyExpiryLine", () => {
   });
 
   it("detects pending timed credit expiries accurately", () => {
-    expect(hasPendingCreditExpiry(undefined, now)).toBe(false);
-    expect(hasPendingCreditExpiry(null, now)).toBe(false);
-    expect(hasPendingCreditExpiry([], now)).toBe(false);
-    expect(
-      hasPendingCreditExpiry([{ credits: 120, expiresAt: null }], now),
-    ).toBe(false);
-    expect(
-      hasPendingCreditExpiry([{ credits: 120, expiresAt: Number.NaN }], now),
-    ).toBe(false);
-    expect(hasPendingCreditExpiry([{ credits: 50, expiresAt: now }], now)).toBe(
-      false,
-    );
-    expect(
-      hasPendingCreditExpiry([{ credits: 50, expiresAt: now - DAY }], now),
-    ).toBe(false);
-    expect(hasPendingCreditExpiry(expiries, now)).toBe(true);
-    expect(hasPendingCreditExpiry(expiries, now + 30 * DAY)).toBe(false);
+    const pending = (list: Parameters<typeof hasPendingCreditExpiries>[0]) =>
+      hasPendingCreditExpiries(list, now);
+    expect(pending(undefined)).toBe(false);
+    expect(pending(null)).toBe(false);
+    expect(pending([])).toBe(false);
+    for (const expiresAt of [null, Number.NaN, now, now - DAY, 1e16]) {
+      expect(pending([{ credits: 50, expiresAt }])).toBe(false);
+    }
+    expect(pending(expiries)).toBe(true);
+    expect(hasPendingCreditExpiries(expiries, now + 30 * DAY)).toBe(false);
   });
 
-  it("ignores non-finite expiry timestamps instead of throwing", () => {
+  it("ignores non-finite and out-of-range expiry timestamps instead of throwing", () => {
     const lines = workbuddyCardLines(
       t,
       withExpiries([
         { credits: 50, expiresAt: Number.NaN },
+        { credits: 75, expiresAt: 1e16 },
         { credits: 300, expiresAt: now + 18 * DAY },
       ]),
       "en",
@@ -376,5 +368,33 @@ describe("workbuddyExpiryLine", () => {
     expect(lines[1].text).toBe(
       'workbuddy.quota.expiresOn:{"credits":"300","date":"Nov 30"}',
     );
+  });
+
+  it("sorts unsorted credit expiries and merges non-adjacent same-day entries", () => {
+    const lines = workbuddyCardLines(
+      t,
+      withExpiries([
+        { credits: 120, expiresAt: null },
+        { credits: 500, expiresAt: now + 30 * DAY },
+        { credits: 200, expiresAt: now + 2 * DAY },
+        { credits: 100, expiresAt: now + 2 * DAY + 60_000 },
+      ]),
+      "en",
+      "left",
+      now,
+    )!;
+    expect(lines[1].tone).toBe("warning");
+    expect(lines[1].text).toBe(
+      'workbuddy.quota.expiresOn:{"credits":"300","date":"Nov 14"}',
+    );
+    expect(
+      lines[1].breakdown?.items.map((item) => [item.key, item.value]),
+    ).toEqual([
+      ["Nov 14", "300"],
+      ["Dec 12", "500"],
+      ["no_expiry", "120"],
+    ]);
+    // 随时间重算用的数据是纯数据，不带函数
+    expect(JSON.parse(JSON.stringify(lines[1])).live).toEqual(lines[1].live);
   });
 });

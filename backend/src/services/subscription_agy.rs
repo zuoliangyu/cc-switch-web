@@ -111,6 +111,7 @@ fn collect_tiers(
                 name: name.to_string(),
                 utilization: (1.0 - remaining) * 100.0,
                 resets_at: reset_time,
+                pace_window: Default::default(),
             })
         })
         .collect();

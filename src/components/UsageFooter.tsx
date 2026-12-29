@@ -17,7 +17,9 @@ import {
   balanceLine,
   expiredLine,
   failedLines,
+  remainingLimitLine,
   tierLine,
+  type QuotaDisplay,
   type QuotaLine,
 } from "@/components/quota/quotaRules";
 
@@ -39,6 +41,7 @@ function toQuotaTier(data: UsageData): QuotaTier {
         name: data.planName || "",
         utilization: data.used || 0,
         resetsAt: parsed.resetsAt || null,
+        paceWindow: data.paceWindow,
         usedValueUsd: parsed.usedValueUsd ?? null,
         maxValueUsd: parsed.maxValueUsd ?? null,
         planLabel: parsed.planLabel ?? null,
@@ -51,6 +54,7 @@ function toQuotaTier(data: UsageData): QuotaTier {
     name: data.planName || "",
     utilization: data.used || 0,
     resetsAt: extra || null,
+    paceWindow: data.paceWindow,
   };
 }
 
@@ -59,14 +63,21 @@ function planLine(
   t: TFunction,
   data: UsageData,
   index: number,
+  display: QuotaDisplay,
 ): QuotaLine | null {
   const key = `${index}-${data.planName ?? ""}`;
   const amount = (value: number) =>
     `${value === -1 ? "∞" : value.toFixed(2)}${data.unit ? ` ${data.unit}` : ""}`;
+  // Key 自己的额度上限（OpenRouter 改读 /key 时）：不能写成账户余额
+  const isKeyLimit =
+    data.remainingKind === "keyLimit" && data.remaining !== undefined;
   const detail = [
     data.planName,
     data.total !== undefined ? `${t("usage.total")} ${amount(data.total)}` : "",
     data.used !== undefined ? `${t("usage.used")} ${amount(data.used)}` : "",
+    isKeyLimit
+      ? t("quota.remainingLimitFull", { value: amount(data.remaining!) })
+      : "",
     data.extra,
   ]
     .filter(Boolean)
@@ -76,6 +87,17 @@ function planLine(
     return expiredLine(t, data.invalidMessage || detail || undefined, key);
   }
   if (data.remaining !== undefined) {
+    if (isKeyLimit) {
+      return remainingLimitLine(t, {
+        key,
+        remaining: data.remaining,
+        total: data.total === -1 ? null : data.total,
+        used: data.used,
+        unit: data.unit,
+        detail: detail || undefined,
+        display,
+      });
+    }
     return balanceLine(t, {
       key,
       remaining: data.remaining,
@@ -191,7 +213,11 @@ const UsageFooter: React.FC<UsageFooterProps> = ({
         queriedAt={lastQueriedAt}
         loading={loading}
         onRefresh={refresh}
-        breakdown={tierBreakdown(t, tiers, display) ?? undefined}
+        breakdown={
+          tierBreakdown(t, tiers, display, {
+            queriedAt: lastQueriedAt,
+          }) ?? undefined
+        }
       />
     ) : (
       <QuotaBars
@@ -206,7 +232,7 @@ const UsageFooter: React.FC<UsageFooterProps> = ({
   }
 
   const lines = usageDataList
-    .map((data, index) => planLine(t, data, index))
+    .map((data, index) => planLine(t, data, index, display))
     .filter((line): line is QuotaLine => line !== null);
   if (lines.length === 0) return null;
 
@@ -226,7 +252,7 @@ const UsageFooter: React.FC<UsageFooterProps> = ({
       className="mt-3"
       title={t("usage.planUsage")}
       rows={usageDataList.flatMap((data, index) => {
-        const line = planLine(t, data, index);
+        const line = planLine(t, data, index, display);
         return line
           ? [
               {

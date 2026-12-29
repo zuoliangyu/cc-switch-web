@@ -110,6 +110,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { AuthSectionsControl } from "@/components/settings/auth/AuthSectionsControl";
 import { RefreshAllQuotaButton } from "@/components/settings/auth/RefreshAllQuotaButton";
 import { EditProviderHost } from "@/components/providers/EditProviderHost";
 import { useCreateEditProviderStore } from "@/components/providers/editProviderStore";
@@ -1374,9 +1375,19 @@ function App() {
             <div className="flex shrink-0 items-center">
               <div className="flex shrink-0 items-center gap-1.5 ml-auto">
                 {currentView === "accounts" && (
-                  <span data-tour="auth-refresh" className="inline-flex">
-                    <RefreshAllQuotaButton />
-                  </span>
+                  <>
+                    <AuthSectionsControl
+                      onHideSection={(target) =>
+                        // 正定位着的那张也能隐藏：不清掉定位，它会一直显示
+                        setAuthScrollTarget((prev) =>
+                          prev === target ? null : prev,
+                        )
+                      }
+                    />
+                    <span data-tour="auth-refresh" className="inline-flex">
+                      <RefreshAllQuotaButton />
+                    </span>
+                  </>
                 )}
                 {currentView === "prompts" && (
                   <Button

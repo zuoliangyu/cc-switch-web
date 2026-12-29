@@ -268,6 +268,7 @@
         "model": "模型",
         "oauthTitle": "OAuth 认证模式",
         "oauthHint": "Google 官方使用 OAuth 个人认证，无需填写 API Key。首次使用时会自动打开浏览器进行登录。",
+        "oauthHintGeminiCli": "Google 已于 2026 年 6 月 18 日停止为个人账号（免费、Google AI Pro、Google AI Ultra）提供 Gemini CLI 服务，这张卡只适用于 Gemini Code Assist 企业版（Standard / Enterprise）的 OAuth 登录。个人账号请改用 Antigravity，或选择其他预设填写 API Key。",
         "apiKeyPlaceholder": "请输入 Gemini API Key"
       },
       "managedAccount": {
@@ -284,8 +285,7 @@
         "plan": {
           "pro": "Pro",
           "max": "Max",
-          "max5x": "Max 5x",
-          "max20x": "Max 20x",
+          "ultra": "Ultra",
           "team": "Team",
           "teamPremium": "Team 高级席位",
           "enterprise": "Enterprise"
@@ -1120,6 +1120,10 @@
       "densityComfortable": "舒适",
       "densityCompact": "紧凑",
       "quotaDisplayHelp": "供应商卡片和授权中心里，各档额度写还剩多少还是已经用了多少。余额和 Credits 始终写剩下的。",
+      "quotaPaceDisplay": "额度消耗节奏",
+      "quotaPaceDisplayOn": "显示",
+      "quotaPaceDisplayOff": "关闭",
+      "quotaPaceDisplayHelp": "供应商卡片和授权中心里，是否显示按周期时间推算的消耗快慢标签（宽裕/正常/偏快/极快）和进度条时间基准线。",
       "sidebarAndHeader": "侧栏与页头",
       "visibleApps": "在侧栏显示哪些应用",
       "goToApps": "前往「应用」",
@@ -3737,9 +3741,9 @@
       "statusLoading": "正在读取账号…",
       "expired": "这个账号的登录已过期，请在授权中心重新登录后再添加",
       "adding": "正在添加…",
-      "added": "已添加 {{name}}，CodeBuddy 已登录这个账号。正在运行的 CodeBuddy 会自动换过去，新开的也会用它。",
+      "added": "已添加 {{name}}，CodeBuddy 已登录这个账号，正在运行的 CodeBuddy 会自动换过去。国内版和国际版互切前要先退出 CodeBuddy；如果刚才没退出，请退出后切到另一个账号，再切回来。",
       "addFailed": "添加失败：{{error}}",
-      "switched": "CodeBuddy 已切换到 {{name}}。正在运行的 CodeBuddy 会自动换过去，新开的也会用它。",
+      "switched": "CodeBuddy 已切换到 {{name}}，正在运行的 CodeBuddy 会自动换过去。国内版和国际版互切前要先退出 CodeBuddy；如果刚才没退出，请退出后切到另一个账号，再切回来。",
       "switchFailed": "切换失败：{{error}}",
       "removeHint": "CodeBuddy 同时只能登录一个账号，添加另一张官方卡即可切换"
     },
@@ -4289,6 +4293,7 @@
     "copilotCompletions": "代码补全",
     "copilotChat": "聊天",
     "copilotCount": "剩余 {{remaining}} / 共 {{total}}",
+    "copilotCountUsed": "已用 {{used}} / 共 {{total}}",
     "copilotNotIncluded": "当前计划不含",
     "utilization": "{{value}}%",
     "resetsIn": "{{time}}后重置",
@@ -4418,11 +4423,17 @@
     "used": "已用 {{value}}%",
     "usedUp": "已用完",
     "balance": "余额 {{value}}",
+    "remainingLimit": "Key 剩余 {{value}}",
+    "remainingLimitFull": "剩余额度 {{value}}",
+    "usedAmount": "已用 {{value}}",
     "planExpired": "套餐已过期",
     "failed": "额度查询失败",
     "reason": {
       "loginExpired": "登录已过期",
-      "tokenRefreshPending": "令牌待刷新"
+      "codexLoginExpired": "Codex 登录已过期",
+      "codexLoginExpiredDetail": "这张卡用的是 Codex 自己的登录，和授权中心的账号分开。在 Codex 里发一条消息即可刷新；仍然过期就在 Codex 里重新登录（或运行 codex login）。也可以切换到授权中心账号对应的卡片",
+      "tokenRefreshPending": "令牌待刷新",
+      "geminiCliDiscontinued": "Google 已停止为个人账号提供 Gemini CLI 服务，请改用 Antigravity 或 API Key"
     },
     "updatedAt": "{{time}}更新",
     "clickToRefresh": "点击重新查询",
@@ -4450,6 +4461,18 @@
     "windows": {
       "title": "各档额度",
       "showAll": "查看各档额度"
+    },
+    "pace": {
+      "behind": "时间进度 {{elapsed}}%（低于进度 {{diff}}%）",
+      "ahead": "时间进度 {{elapsed}}%（超出进度 {{diff}}%）",
+      "fast": "时间进度 {{elapsed}}%（超出进度 {{diff}}%，消耗极快）",
+      "onPace": "时间进度 {{elapsed}}%（与进度持平）",
+      "notStarted": "周期还没开始，额度未使用",
+      "badgeRoomy": "宽裕",
+      "badgeNormal": "正常",
+      "badgeAhead": "偏快",
+      "badgeFast": "极快",
+      "runsOutIn": "约 {{time}} 用完"
     }
   },
   "mcpPage": {
@@ -4793,6 +4816,7 @@
       "agyHelp": "Antigravity 桌面端与 CLI（agy）共用的官方登录。同时只能登录一个号，「切换」会把选中的账号写进去并清理桌面端状态，重新打开后即生效。「添加账号」会在运行 CC Switch 的机器上通过 agy 获取登录链接，你在自己的浏览器里完成授权后把代码粘贴回来（那台机器上的 agy 是旧版时会在那台机器上打开终端；没装 agy 但装了桌面端时，会在那台机器上打开桌面端让你在里面登录）。额度用 agy 自己的 /usage 查，只查得到当前登着的号，其他号显示切走前最后一次查到的。",
       "codebuddyHelp": "CodeBuddy 的官方登录（国内版、国际版都在这里）。账号副本、凭据文件和登录用的终端都在运行 CC Switch 的服务端这台机器上。要切换账号，在账号的「…」里选「切换 CodeBuddy 到这个账号」，或在供应商列表里添加绑定了它的「CodeBuddy 官方登录」卡。「添加账号」会在服务端打开终端运行 codebuddy，登录后这里自动收录；已登录时会先让 CodeBuddy 暂时退出原来的登录，放弃可恢复。令牌由 CodeBuddy 自己续期。",
       "workbuddyHelp": "{{app}} 桌面端的官方登录。CC Switch 不能替 {{app}} 登录，只能收录 {{app}} 当前登着的账号（整组登录文件的快照）。要切换账号，在账号的「…」里选「切换 {{app}} 到这个账号」，或在供应商列表里添加绑定了它的「WorkBuddy 官方登录」卡（同一时间只有一张在「已添加」）。快照只在这台电脑上有效，不会随云同步。",
+      "qoderHelp": "{{app}} 的官方登录，国内版和国际版各有一套账号。账号副本和 {{app}} 的登录都在运行 CC Switch 的服务端这台机器上。要切换账号，在账号的「…」里选「切换 {{app}} 到这个账号」，或在供应商列表里添加绑定了它的官方卡。「添加账号」在你的浏览器里完成登录，不影响 {{app}} 现在登着的号。删除账号只移除 CC Switch 保存的登录信息，不会让 {{app}} 退出登录。",
       "claudeHelpTerminal": "Claude Code 的官方订阅账号（Pro / Max / Team）。设置里覆盖了 Claude 配置目录，切卡不会切换 Claude Code 的登录；在官方卡上选一个账号，再从卡片「打开终端」使用。",
       "claudeHelpWsl": "Claude Code 的官方订阅账号（Pro / Max / Team）。Claude 配置目录在 WSL 里时暂不支持，后续会跟进。",
       "claudeHelp": "Claude Code 的官方订阅账号（Pro / Max / Team）。在 Claude 官方卡上选一个账号，切到这张卡后，Claude Code 的登录会实时换成这个号；想同时用几个号，从卡片「打开终端」。登录令牌只留在本机，不上传、不刷新、不登出。第一次切换会自动收进 Claude Code 现在登录的号；切号后 Remote Control 会断开，提示缓存要重建。"
@@ -4957,6 +4981,15 @@
     "autoQuota": {
       "title": "自动查询额度",
       "description": "关掉后，官方账号的额度只在你点刷新时查询，打开授权中心和卡片定时刷新都不会自动去查。"
+    },
+    "sections": {
+      "button": "管理分组",
+      "title": "显示的服务",
+      "hint": "拖拽调整顺序，开关控制显示或隐藏。",
+      "reset": "重置",
+      "dragHandle": "拖动调整 {{service}} 顺序",
+      "toggleLabel": "显示 {{service}}",
+      "allHidden": "所有服务分组已隐藏，可在授权中心右上角「管理分组」中重新开启。"
     }
   },
   "kimi": {
@@ -5640,17 +5673,12 @@
     "activationHint": "ZCode 的供应商是叠加式的：保存后写入 ZCode 的供应商列表，但需要在 ZCode 应用的供应商选择器中手动切换到该供应商才会实际生效。"
   },
   "qoder": {
-    "accountCount": "已保存 {{count}} 个账号",
     "accountManagedByQoder": "请在授权中心管理或删除此账号。",
-    "addAccount": "添加账号",
     "apiKeyHint": "本地免认证服务可留空，也支持 ${ENV_NAME} 环境变量引用。",
     "authType": "认证方式",
     "chinaEdition": "国内版",
     "collectAccount": "收录到 CC Switch",
-    "currentAccount": "当前登录",
-    "deleteAccount": "移除账号 {{name}}",
     "deleteAccountConfirm": "确定从 CC Switch 移除账号「{{name}}」？只删除 CC Switch 保存的登录信息，不会退出 Qoder，其他账号和供应商配置保留。",
-    "deleteAccountTitle": "移除 Qoder 账号",
     "deleteCurrentAccountConfirm": "确定从 CC Switch 移除当前账号「{{name}}」？只删除 CC Switch 保存的登录信息，Qoder 仍保持此账号登录，其他账号和供应商配置保留。",
     "deleteSessionHint": "请在 Qoder CLI 中删除会话，以同时更新会话状态和历史。",
     "edition": "Qoder 版本",
@@ -5658,21 +5686,13 @@
     "globalEdition": "国际版",
     "invalidProviderId": "以字母或数字开头，只能包含字母、数字、点、下划线和连字符，不能使用保留名称。",
     "loggedInAs": "已登录：{{name}}",
-    "loginBrowserFailed": "未能打开浏览器，请点击下方按钮重试。",
     "loginDescription": "可在 CC Switch 中保存多个 Qoder 官方账号，各自保留登录凭据；选择账号即可切换 Qoder CLI 的登录。账号副本和 Qoder 的登录都在运行 CC Switch 的服务端这台机器上，授权链接在你的浏览器里打开。",
-    "loginInstallRequired": "请先在「应用」页安装此版本的 Qoder CLI，再刷新登录状态。",
+    "loginInstallRequired": "请先在「应用」页安装此版本的 Qoder CLI，再添加或切换账号。",
     "loginNotConfirmed": "尚未确认 Qoder 登录状态，请重试。",
-    "loginOpenBrowser": "打开登录页面",
-    "loginWaiting": "等待浏览器授权…",
-    "loginWithBrowser": "登录 Qoder",
     "manageAccounts": "管理账号",
     "officialAccount": "Qoder 官方账号",
     "officialAccountCn": "Qoder 国内版官方账号",
     "providerDefaultModel": "供应商默认模型",
-    "refreshAccounts": "刷新 Qoder 账号",
-    "signedIn": "已登录",
-    "signedOut": "未登录",
-    "signInAgain": "重新登录",
     "statusFailed": "无法读取登录状态",
     "thinking": "思考模式",
     "thinkingAdaptive": "自适应思考",
@@ -5681,7 +5701,6 @@
     "tools": "工具调用",
     "uncollectedLogin": "Qoder 当前登录的 {{name}} 尚未收录到 CC Switch",
     "uncollectedLoginHint": "CC Switch 不会自动收录 Qoder 的登录。收录后即可在这里切换账号。",
-    "useAccount": "使用此账号",
     "vision": "图片输入",
     "configJsonSchema": "配置必须是一个 JSON 对象",
     "modelSelectionHint": "这些模型会出现在 Qoder 的 /model 列表里。在「更多」菜单的「设为默认」里选 Qoder 默认用哪个。",

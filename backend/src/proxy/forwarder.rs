@@ -209,6 +209,9 @@ pub struct RequestForwarder {
     /// Copilot Auto 会话（`/auto` 选模结果与 session token），跨请求复用；由 handler 从
     /// `ProxyState` 注入，测试用转发器各自一份。
     pub(crate) copilot_auto_sessions: Arc<super::copilot_auto_session::AutoSessionManager>,
+    /// 用例把 Codex OAuth 的上游换成本机服务器
+    #[cfg(test)]
+    test_codex_oauth_base_url: Option<String>,
 }
 
 impl RequestForwarder {
@@ -453,6 +456,8 @@ impl RequestForwarder {
             copilot_auto_sessions: Arc::new(
                 super::copilot_auto_session::AutoSessionManager::default(),
             ),
+            #[cfg(test)]
+            test_codex_oauth_base_url: None,
         }
     }
 
@@ -1427,6 +1432,12 @@ impl RequestForwarder {
 
         // 使用适配器提取 base_url
         let mut base_url = adapter.extract_base_url(provider)?;
+        #[cfg(test)]
+        if provider.is_codex_oauth() {
+            if let Some(test_base_url) = &self.test_codex_oauth_base_url {
+                base_url.clone_from(test_base_url);
+            }
+        }
         // GitHub Copilot API 使用 /chat/completions（无 /v1 前缀）。Codex 只按供应商类型认
         // 托管 Copilot，自建中转（地址里带 githubcopilot.com）保留自己的 Key 和地址。
         let is_copilot = is_managed_copilot_request(app_type, provider, &base_url);
@@ -2178,6 +2189,8 @@ impl RequestForwarder {
         });
 
         let mut codex_oauth_account_id: Option<String> = None;
+        // Codex OAuth 上游 401 时原地重试要用：（本地账号 ID, 这次用的 access_token）
+        let mut codex_oauth_retry_ctx: Option<(String, String)> = None;
 
         // 获取认证头（提前准备，用于内联替换）
         let mut auth_headers = if let Some(mut auth) = adapter.extract_auth(provider) {
@@ -2192,9 +2205,11 @@ impl RequestForwarder {
 
             // Codex OAuth 特殊处理：从 CodexOAuthManager 获取真实 access_token
             if auth.strategy == AuthStrategy::CodexOAuth {
-                let (token, account_id) = self.codex_oauth_access_token(provider).await?;
-                auth = AuthInfo::new(token, AuthStrategy::CodexOAuth);
-                codex_oauth_account_id = account_id;
+                let resolved = self.codex_oauth_access_token(provider).await?;
+                codex_oauth_retry_ctx =
+                    Some((resolved.local_account_id, resolved.access_token.clone()));
+                auth = AuthInfo::new(resolved.access_token, AuthStrategy::CodexOAuth);
+                codex_oauth_account_id = Some(resolved.chatgpt_account_id);
             }
 
             // xAI OAuth: resolve a managed account token immediately before
@@ -2378,11 +2393,20 @@ impl RequestForwarder {
 
         // 上游 #10171：Claude→Responses 带可选采样参数时，400/422 拒参可同路由去参重试一次；
         // 重试沿用这次的出站请求头。
-        let optional_param_retry_headers = (adapter.name() == "Claude"
+        let mut optional_param_retry_headers = (adapter.name() == "Claude"
             && resolved_claude_api_format.as_deref() == Some("openai_responses")
             && (filtered_body.get("temperature").is_some()
                 || filtered_body.get("top_p").is_some()))
         .then(|| ordered_headers.clone());
+
+        let codex_oauth_retry = codex_oauth_retry_ctx.map(|(account_id, failed_token)| {
+            (
+                account_id,
+                failed_token,
+                ordered_headers.clone(),
+                body_bytes.clone(),
+            )
+        });
 
         let mut response = self
             .send_upstream(
@@ -2396,6 +2420,53 @@ impl RequestForwarder {
                 auto_deadline,
             )
             .await?;
+
+        // Codex OAuth 上游 401：作废这个 access_token，刷新一次，用原请求再发一次。
+        if response.status() == http::StatusCode::UNAUTHORIZED {
+            if let Some((local_account_id, failed_token, mut retry_headers, retry_body)) =
+                codex_oauth_retry
+            {
+                if let Some((new_token, new_account_id)) = self
+                    .refresh_codex_oauth_token_after_401(&local_account_id, &failed_token)
+                    .await
+                {
+                    let bearer = http::HeaderValue::from_str(&format!("Bearer {new_token}"))
+                        .map_err(|e| {
+                            ProxyError::AuthError(format!(
+                                "Invalid refreshed Codex OAuth token header: {e}"
+                            ))
+                        })?;
+                    let account_header = new_account_id
+                        .as_deref()
+                        .and_then(|id| http::HeaderValue::from_str(id).ok());
+                    for retry in std::iter::once(&mut retry_headers)
+                        .chain(optional_param_retry_headers.as_mut())
+                    {
+                        retry.insert(http::header::AUTHORIZATION, bearer.clone());
+                        if let Some(account_value) = &account_header {
+                            retry.insert("chatgpt-account-id", account_value.clone());
+                        }
+                    }
+
+                    reject_proxy_placeholder_for_managed_account_upstream(&url, &retry_headers)?;
+                    log::info!(
+                        "[CodexOAuth] 上游 401 已失效旧 access_token 并刷新重试一次（account={local_account_id}）"
+                    );
+                    response = self
+                        .send_upstream(
+                            &url,
+                            provider,
+                            retry_headers,
+                            extensions,
+                            retry_body,
+                            request_is_streaming,
+                            !provider.is_xai_oauth(),
+                            auto_deadline,
+                        )
+                        .await?;
+                }
+            }
+        }
 
         // 官方响应（含错误响应）带着这个账号的用量头：下一个请求的额度判断直接用，不用另查。
         if let Some((token, request_model)) = &quota_request {

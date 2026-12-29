@@ -1210,6 +1210,7 @@ async fn last_quota_reads_stored_snapshot_without_touching_keychain() {
             name: "agy_gemini_five_hour".into(),
             utilization: 35.0,
             resets_at: Some("2026-10-21T04:16:37Z".into()),
+            pace_window: Default::default(),
         }],
         extra_usage: None,
         reset_credits: None,

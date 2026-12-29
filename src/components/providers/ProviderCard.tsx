@@ -168,11 +168,16 @@ function isOfficialProvider(provider: Provider, appId: AppId): boolean {
   return false;
 }
 
-/** 没绑账号的 Claude 官方卡用 Claude Code 的默认登录：套餐跟在地址后面（「官网 · Max 20x」） */
+/** 没绑账号的 Claude 官方卡用 Claude Code 的默认登录：套餐跟在地址后面（「官网 · Ultra」） */
 function ClaudeDefaultPlanSuffix() {
   const { t } = useTranslation();
   const { data: plan } = useClaudeDefaultPlan(true);
-  const label = claudePlanLabel(t, plan?.subscriptionType, plan?.rateLimitTier);
+  const label = claudePlanLabel(
+    t,
+    plan?.subscriptionType,
+    plan?.rateLimitTier,
+    plan?.displayName,
+  );
   if (!label) return null;
   return <span className="ms-1 shrink-0 text-muted-foreground">· {label}</span>;
 }
@@ -651,7 +656,7 @@ export function ProviderCard({
 
         <div className="ms-auto flex shrink-0 items-center gap-3">
           {/* 额度列宽度随密度变化（见 QuotaLines 与 --w-quota-*） */}
-          <div className="max-w-[calc(var(--w-quota-text,136px)+var(--w-quota-reset,52px)+20px)] text-end">
+          <div className="max-w-[calc(var(--w-quota-text,136px)+var(--w-quota-pace,56px)+var(--w-quota-reset,52px)+20px)] text-end">
             <div className="flex items-center justify-end gap-1">
               {isCopilotCliOfficial ? (
                 copilotCliQuotaEnabled ? (

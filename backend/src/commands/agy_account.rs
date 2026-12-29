@@ -624,6 +624,7 @@ mod tests {
                 name: "agy_gemini_five_hour".to_string(),
                 utilization,
                 resets_at: None,
+                pace_window: Default::default(),
             }],
             extra_usage: None,
             reset_credits: None,

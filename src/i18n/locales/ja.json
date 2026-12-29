@@ -24,6 +24,8 @@
     "signingIn": "ログイン中...",
     "invalidKey": "アクセスキーが無効です",
     "serviceUnavailable": "サービスを利用できません",
+    "originRejected": "このアドレスはサーバーで許可されていません",
+    "originRejectedHint": "サーバーの起動時に環境変数 CC_SWITCH_WEB_ALLOWED_ORIGINS={{origin}} またはアクセスキー CC_SWITCH_WEB_ACCESS_KEY を設定し、再起動してください。",
     "retry": "再試行",
     "showKey": "アクセスキーを表示",
     "hideKey": "アクセスキーを非表示"

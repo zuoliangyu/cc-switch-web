@@ -24,6 +24,8 @@
     "signingIn": "Signing in...",
     "invalidKey": "Invalid access key",
     "serviceUnavailable": "Service unavailable",
+    "originRejected": "The server does not allow this address",
+    "originRejectedHint": "Set the environment variable CC_SWITCH_WEB_ALLOWED_ORIGINS={{origin}} or an access key in CC_SWITCH_WEB_ACCESS_KEY when starting the server, then restart it.",
     "retry": "Retry",
     "showKey": "Show access key",
     "hideKey": "Hide access key"

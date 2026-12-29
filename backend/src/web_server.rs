@@ -15,7 +15,6 @@ use axum::{Json, Router};
 use include_dir::{include_dir, Dir};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tower_http::cors::CorsLayer;
 use tower_http::services::ServeDir;
 
 use crate::app_config::{AppType, McpServer};
@@ -6140,6 +6139,7 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
     #[cfg(unix)]
     raise_open_file_limit();
     let access_key = WebAccessKey::from_env()?;
+    let origin_guard = crate::web_origin::WebOriginGuard::from_env(access_key.is_required())?;
     let db = Arc::new(open_database()?);
     crate::mode::operation::recover_on_startup(db.as_ref());
     // 没选过 WorkBuddy 版本时先按这台机器的情况固定下来：已经在用国内版的机器不会因为界面是英文
@@ -6240,7 +6240,7 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
     };
     let bind_options = resolve_bind_options(&options)?;
 
-    let mut app = Router::new()
+    let app = Router::new()
         .route("/api", get(root))
         .route("/api/health", get(health))
         .route("/api/events", get(server_events))
@@ -7000,9 +7000,9 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
             state.clone(),
             require_access_key,
         ))
-        .layer(DefaultBodyLimit::max(128 * 1024 * 1024))
-        .layer(CorsLayer::permissive())
-        .with_state(state);
+        .layer(DefaultBodyLimit::max(128 * 1024 * 1024));
+    // 只管上面的接口：静态页面在后面才加，从别的网站点链接过来照常能打开
+    let mut app = crate::web_origin::protect(app, origin_guard).with_state(state);
 
     if let Some(dist_dir) = resolve_frontend_dist_dir() {
         println!(

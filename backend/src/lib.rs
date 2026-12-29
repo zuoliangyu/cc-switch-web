@@ -59,6 +59,7 @@ mod sync_utils;
 mod test_support;
 mod usage_script;
 mod web_auth;
+mod web_origin;
 mod web_server;
 mod workbuddy_config;
 mod zcode_config;

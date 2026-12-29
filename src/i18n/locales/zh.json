@@ -24,6 +24,8 @@
     "signingIn": "正在登录...",
     "invalidKey": "访问密钥无效",
     "serviceUnavailable": "服务暂时不可用",
+    "originRejected": "服务端没有放行当前网址",
+    "originRejectedHint": "请在启动服务时设置环境变量 CC_SWITCH_WEB_ALLOWED_ORIGINS={{origin}}，或设置访问密钥 CC_SWITCH_WEB_ACCESS_KEY，然后重启服务。",
     "retry": "重试",
     "showKey": "显示访问密钥",
     "hideKey": "隐藏访问密钥"

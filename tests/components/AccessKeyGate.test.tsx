@@ -45,4 +45,39 @@ describe("Web 访问密钥登录", () => {
     });
     expect(mocks.verify).toHaveBeenCalledWith("correct-access-key");
   });
+
+  it("当前网址没被服务端放行时说明要设置什么", async () => {
+    mocks.getStatus.mockRejectedValue(
+      new Error("request origin not allowed: unexpected Host header."),
+    );
+
+    render(
+      <AccessKeyGate>
+        <div>protected application</div>
+      </AccessKeyGate>,
+    );
+
+    expect(
+      await screen.findByText(
+        new RegExp(`CC_SWITCH_WEB_ALLOWED_ORIGINS=${window.location.origin}`),
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText("访问密钥")).not.toBeInTheDocument();
+    expect(screen.queryByText("protected application")).not.toBeInTheDocument();
+  });
+
+  it("连不上服务时仍显示服务不可用", async () => {
+    mocks.getStatus.mockRejectedValue(new TypeError("Failed to fetch"));
+
+    render(
+      <AccessKeyGate>
+        <div>protected application</div>
+      </AccessKeyGate>,
+    );
+
+    expect(await screen.findByText("服务暂时不可用")).toBeInTheDocument();
+    expect(
+      screen.queryByText(/CC_SWITCH_WEB_ALLOWED_ORIGINS/),
+    ).not.toBeInTheDocument();
+  });
 });

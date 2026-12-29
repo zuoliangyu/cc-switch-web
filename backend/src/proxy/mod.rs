@@ -3,7 +3,7 @@
 //! 提供本地HTTP代理服务，支持多Provider故障转移和请求透传
 
 pub(crate) mod body_filter;
-mod browser_guard;
+pub(crate) mod browser_guard;
 pub(crate) mod cache_injector;
 pub(crate) mod circuit_breaker;
 mod classifier_guard;

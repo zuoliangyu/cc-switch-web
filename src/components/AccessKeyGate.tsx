@@ -10,7 +10,15 @@ import {
   WEB_AUTH_REQUIRED_EVENT,
 } from "@/lib/runtime/client/web";
 
-type GateState = "checking" | "locked" | "unlocked" | "unavailable";
+type GateState =
+  | "checking"
+  | "locked"
+  | "unlocked"
+  | "unavailable"
+  | "originRejected";
+
+/** 当前网址不在服务端允许范围内时的错误，文本对应后端 `web_origin::REJECTED`。 */
+const ORIGIN_REJECTED = "request origin not allowed";
 
 export function AccessKeyGate({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
@@ -42,8 +50,12 @@ export function AccessKeyGate({ children }: { children: ReactNode }) {
       } catch {
         setState("locked");
       }
-    } catch {
-      setState("unavailable");
+    } catch (error) {
+      setState(
+        String(error).includes(ORIGIN_REJECTED)
+          ? "originRejected"
+          : "unavailable",
+      );
     }
   }, []);
 
@@ -88,14 +100,26 @@ export function AccessKeyGate({ children }: { children: ReactNode }) {
             <div>
               <h1 className="text-lg font-semibold">CC Switch Web</h1>
               <p className="text-sm text-muted-foreground">
-                {state === "unavailable"
-                  ? t("auth.serviceUnavailable", "服务暂时不可用")
-                  : t("auth.prompt", "请输入访问密钥以继续")}
+                {state === "locked"
+                  ? t("auth.prompt", "请输入访问密钥以继续")
+                  : state === "originRejected"
+                    ? t("auth.originRejected", "服务端没有放行当前网址")
+                    : t("auth.serviceUnavailable", "服务暂时不可用")}
               </p>
             </div>
           </div>
 
-          {state === "unavailable" ? (
+          {state === "originRejected" && (
+            <p className="mb-4 break-words text-sm text-muted-foreground">
+              {t("auth.originRejectedHint", {
+                origin: window.location.origin,
+                defaultValue:
+                  "请在启动服务时设置环境变量 CC_SWITCH_WEB_ALLOWED_ORIGINS={{origin}}，或设置访问密钥 CC_SWITCH_WEB_ACCESS_KEY，然后重启服务。",
+              })}
+            </p>
+          )}
+
+          {state !== "locked" ? (
             <Button className="w-full" onClick={() => void checkAccess()}>
               <RefreshCw className="h-4 w-4" aria-hidden="true" />
               {t("auth.retry", "重试")}

@@ -121,7 +121,7 @@ fn is_loopback_listener(listen_address: &str) -> bool {
 }
 
 /// The host part of a Host header, lowercased, without port, brackets or trailing dot.
-fn host_name(value: &str) -> Option<String> {
+pub(crate) fn host_name(value: &str) -> Option<String> {
     let authority: http::uri::Authority = value.trim().parse().ok()?;
     let host = authority
         .host()
@@ -133,7 +133,7 @@ fn host_name(value: &str) -> Option<String> {
 /// Names a rebinding page cannot use: IP literals (rebinding needs a domain),
 /// `localhost` and the reserved private-use `.localhost` / `.local` / `.internal`
 /// (the last covers `host.docker.internal`), plus the client address the user set.
-fn is_local_host(host: &str, client_host: Option<&str>) -> bool {
+pub(crate) fn is_local_host(host: &str, client_host: Option<&str>) -> bool {
     host.parse::<IpAddr>().is_ok()
         || host == "localhost"
         || [".localhost", ".local", ".internal"]

@@ -266,6 +266,14 @@ $env:CC_SWITCH_WEB_ACCESS_KEY='replace-with-a-long-random-key'; .\backend\target
 
 認証後、ブラウザは現在のタブの `sessionStorage` にのみキーを保存します。LAN またはインターネットへ公開する場合も HTTPS リバースプロキシを使用してください。アクセスキーは認証を提供しますが、通信自体は暗号化しません。
 
+アクセスキーを設定していない場合、サーバーは CC Switch 自身のページとコマンドラインツールからのリクエストだけを受け付けます。開いている他の Web ページから API を呼び出すことはできません。`localhost`、IP アドレス、ドットを含まないホスト名、または `.local`、`.lan`、`.internal`、`.home.arpa` で終わるドメインでアクセスする場合、設定は不要です。それ以外のドメイン（リバースプロキシ経由など）でアクセスする場合は、アクセスキーを設定するか、アドレスを `CC_SWITCH_WEB_ALLOWED_ORIGINS` に指定してください。複数ある場合は半角カンマで区切ります。
+
+```bash
+CC_SWITCH_WEB_ALLOWED_ORIGINS='https://cc.example.com' ./backend/target/release/cc-switch-web
+```
+
+フロントエンドのページと API のアドレスが異なる場合は、アクセスキーの有無にかかわらず、ページのアドレスをこの変数に指定してください。
+
 ### Docker 実行
 
 リリースワークフローは `linux/amd64` ランタイムイメージを GitHub Container Registry へ公開します。

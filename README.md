@@ -266,6 +266,14 @@ $env:CC_SWITCH_WEB_ACCESS_KEY='replace-with-a-long-random-key'; .\backend\target
 
 浏览器验证成功后仅在当前标签页的 `sessionStorage` 中保存密钥。局域网或公网部署时仍应使用 HTTPS 反向代理；访问密钥负责认证，不负责加密传输。
 
+没有设置访问密钥时，服务只接受 CC Switch 自己的页面和命令行工具的请求，你打开的其他网页不能调用接口。用 `localhost`、IP、不带点的机器名，或 `.local`、`.lan`、`.internal`、`.home.arpa` 结尾的域名访问，不需要任何设置。用其他域名访问（例如经反向代理）时，请设置访问密钥，或把网址写进 `CC_SWITCH_WEB_ALLOWED_ORIGINS`，多个用英文逗号分隔：
+
+```bash
+CC_SWITCH_WEB_ALLOWED_ORIGINS='https://cc.example.com' ./backend/target/release/cc-switch-web
+```
+
+前端页面与 API 不在同一个地址时，无论有没有设置访问密钥，都要把页面的网址写进这个变量。
+
 ### Docker 运行
 
 发布流水线会将 `linux/amd64` 运行镜像推送到 GitHub Container Registry：

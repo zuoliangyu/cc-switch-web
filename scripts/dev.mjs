@@ -294,6 +294,14 @@ async function runLocalDevelopment(options) {
     "--port-scan-count",
     "1",
   ], {
+    // 开发时页面与后端不同端口，要放行前端地址
+    CC_SWITCH_WEB_ALLOWED_ORIGINS: [
+      process.env.CC_SWITCH_WEB_ALLOWED_ORIGINS,
+      `http://${defaultFrontendHost}:${frontendPort}`,
+      `http://localhost:${frontendPort}`,
+    ]
+      .filter(Boolean)
+      .join(","),
     CC_SWITCH_WEB_DEBUG_API:
       process.env.CC_SWITCH_WEB_DEBUG_API || "1",
     CC_SWITCH_WEB_DISABLE_STATIC:

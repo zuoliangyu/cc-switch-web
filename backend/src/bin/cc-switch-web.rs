@@ -18,6 +18,13 @@ fn print_usage() {
     println!("  CC_SWITCH_WEB_PORT");
     println!("  CC_SWITCH_WEB_PORT_SCAN_COUNT");
     println!("  CC_SWITCH_WEB_ACCESS_KEY    Optional Web API access key (minimum 16 characters)");
+    println!("  CC_SWITCH_WEB_ALLOWED_ORIGINS");
+    println!(
+        "                              Comma-separated page origins allowed to call the Web API, such as"
+    );
+    println!(
+        "                              https://cc.example.com (for a custom domain without an access key)"
+    );
     println!("  CC_SWITCH_WEB_UPGRADE_WITHOUT_BACKUP");
     println!(
         "                              Set to 1 to upgrade the database even if the backup before it fails"

@@ -266,6 +266,14 @@ $env:CC_SWITCH_WEB_ACCESS_KEY='replace-with-a-long-random-key'; .\backend\target
 
 After verification, the browser stores the key only in the current tab's `sessionStorage`. LAN or Internet deployments should still use an HTTPS reverse proxy: the access key provides authentication, not transport encryption.
 
+Without an access key, the server only accepts requests from CC Switch's own pages and from command-line tools, so other web pages you have open cannot call the API. No setup is needed when you use `localhost`, an IP address, a host name without dots, or a domain ending in `.local`, `.lan`, `.internal`, or `.home.arpa`. For any other domain (for example behind a reverse proxy), set an access key or list the address in `CC_SWITCH_WEB_ALLOWED_ORIGINS`, separating multiple entries with commas:
+
+```bash
+CC_SWITCH_WEB_ALLOWED_ORIGINS='https://cc.example.com' ./backend/target/release/cc-switch-web
+```
+
+If the frontend is served from a different address than the API, list the page's address in this variable whether or not an access key is set.
+
 ### Docker
 
 The release workflow publishes the `linux/amd64` runtime image to GitHub Container Registry:

@@ -688,6 +688,13 @@ impl CopilotAuthManager {
             .map(|account| (account.github_token.clone(), default_github_domain()))
     }
 
+    /// 已登录的账号，只看内存里的账号表：不联网，也不触发旧格式迁移。
+    pub async fn list_accounts(&self) -> Vec<GitHubAccount> {
+        let accounts = self.accounts.read().await.clone();
+        let default_account_id = self.resolve_default_account_id().await;
+        Self::sorted_accounts(&accounts, default_account_id.as_deref())
+    }
+
     /// 移除指定账号
     pub async fn remove_account(&self, account_id: &str) -> Result<(), CopilotAuthError> {
         log::info!("[CopilotAuth] 移除账号: {account_id}");

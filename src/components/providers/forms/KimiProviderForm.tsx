@@ -72,6 +72,8 @@ import {
   ProviderKeyField,
   TokenLimitInput,
   fieldErrorProps,
+  OfficialAccountAddForm,
+  useOfficialAccountAddStep,
 } from "./shared";
 import {
   FetchedModelPicker,
@@ -81,7 +83,6 @@ import { fillKimiModel, metadataFilledAnything } from "./modelMetadataFill";
 import { RequestHeadersEditor } from "./RequestHeadersEditor";
 import { ProviderPresetSelector } from "./ProviderPresetSelector";
 import type { ProviderFormProps } from "./ProviderForm";
-import { usePresetStep } from "./presetStep";
 import { presetApiKeyLinkUrl } from "./hooks/useApiKeyLink";
 import { normalizeProviderKey } from "./helpers/providerKey";
 import { KimiAccountLogin } from "@/components/providers/KimiAccountLogin";
@@ -153,13 +154,9 @@ export function KimiProviderForm({
   const [error, setError] = useState("");
   const { data: existing } = useProvidersQuery("kimi");
   const isEdit = Boolean(initialData);
-  const step = usePresetStep();
   const isAccountLogin = !isEdit && presetId === KIMI_ACCOUNT_PRESET_ID;
-  const showAccountLogin = isAccountLogin && (!step || step.step === "form");
-  useEffect(() => {
-    onAccountLoginChange?.(showAccountLogin);
-    return () => onAccountLoginChange?.(false);
-  }, [showAccountLogin, onAccountLoginChange]);
+  const { showOfficialAccountAdd: showAccountLogin } =
+    useOfficialAccountAddStep(isAccountLogin, onAccountLoginChange);
   const duplicate =
     !isEdit &&
     Object.prototype.hasOwnProperty.call(
@@ -466,34 +463,14 @@ export function KimiProviderForm({
   );
   if (isAccountLogin) {
     return (
-      <Form {...form}>
-        <form
-          id="provider-form"
-          className="space-y-6"
-          onSubmit={(event) => event.preventDefault()}
-        >
-          {presetSelector}
-          {showAccountLogin && (
-            <div className="space-y-3">
-              <p className="text-sm text-muted-foreground">
-                {t("kimi.oauth.description")}
-              </p>
-              {onManageAuthAccounts ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => onManageAuthAccounts("kimi_oauth")}
-                >
-                  {t("kimi.oauth.manageAccounts")}
-                </Button>
-              ) : (
-                // 没有授权中心入口（单独渲染表单时）就地登录，账号登录后即出现在 Kimi 列表
-                <KimiAccountLogin helpSide="bottom" />
-              )}
-            </div>
-          )}
-        </form>
-      </Form>
+      <OfficialAccountAddForm
+        form={form}
+        presetSelector={presetSelector}
+        showPanel={showAccountLogin}
+        authProvider="kimi_oauth"
+        onManageAuthAccounts={onManageAuthAccounts}
+        fallback={<KimiAccountLogin helpSide="bottom" />}
+      />
     );
   }
   return (

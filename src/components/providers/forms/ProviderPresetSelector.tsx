@@ -30,6 +30,7 @@ import {
 } from "@/config/universalProviderPresets";
 import { cn } from "@/lib/utils";
 import { usePresetStep } from "./presetStep";
+import { officialAuthTargetForPreset } from "@/lib/authBinding";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import {
   Select,
@@ -145,6 +146,8 @@ interface ProviderPresetSelectorProps {
   onManageUniversalProviders?: () => void;
   category?: ProviderCategory;
   barAction?: React.ReactNode;
+  /** 官方预设不能跳授权中心（服务端不支持登录这类账号，或状态还没读到）：留在表单里 */
+  officialAuthBlocked?: boolean;
 }
 
 /**
@@ -158,12 +161,22 @@ export function ProviderPresetSelector({
   onUniversalPresetSelect,
   onManageUniversalProviders,
   barAction,
+  officialAuthBlocked,
 }: Readonly<ProviderPresetSelectorProps>) {
   const step = usePresetStep();
   const registerSelector = step?.registerSelector;
   useEffect(() => registerSelector?.(), [registerSelector]);
 
   const pick = (id: string) => {
+    const authTarget = officialAuthTargetForPreset(
+      step?.appId,
+      presetEntries.find((item) => item.id === id)?.preset.category,
+      officialAuthBlocked,
+    );
+    if (authTarget && step?.openAuthCenter) {
+      step.openAuthCenter(authTarget);
+      return;
+    }
     onPresetChange(id);
     step?.setStep("form");
   };

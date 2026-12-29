@@ -45,7 +45,8 @@ fn row_to_provider(row: &rusqlite::Row<'_>) -> rusqlite::Result<Provider> {
 }
 
 impl Database {
-    /// Detach Codex providers bound to these deleted local accounts, atomically.
+    /// Detach non-official Codex providers bound to these deleted local accounts, atomically.
+    /// Official cards stay bound: logging out keeps them, removing an account deletes them.
     /// Only this device's account IDs are passed in: provider rows sync across
     /// devices, and a row bound to another device's account must stay bound.
     /// Keep raw JSON so unrelated and future metadata survives the update.
@@ -100,10 +101,9 @@ impl Database {
             let mut provider = Provider::with_id(id.clone(), String::new(), settings.clone(), None);
             provider.category = category;
             provider.meta = Some(serde_json::from_value(meta.clone()).map_err(parse_error)?);
-            if provider.category.is_none()
-                && crate::proxy::providers::is_codex_official_provider(&provider)
-            {
-                provider.category = Some("official".to_string());
+            // 官方账号卡不解绑：解绑后就成了「本机登录」卡，会出现在每台设备上（上游 e34b91cf）
+            if crate::services::provider::codex_direct::is_official(&provider) {
+                continue;
             }
             meta.as_object_mut()
                 .ok_or_else(|| AppError::Config(format!("供应商 {id} 的 meta 必须是对象")))?
@@ -593,6 +593,37 @@ impl Database {
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
         tx.commit().map_err(|e| AppError::Database(e.to_string()))
+    }
+
+    /// 一条语句删掉一个账号的全部卡（端点跟着外键一起删）。
+    pub(crate) fn delete_provider_rows(
+        &self,
+        app_type: &AppType,
+        ids: &[String],
+    ) -> Result<(), AppError> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let ids = crate::database::to_json_string(&ids)?;
+        lock_conn!(self.conn).execute(
+            "DELETE FROM providers WHERE app_type = ?1 AND id IN (SELECT value FROM json_each(?2))",
+            params![app_type, ids],
+        )?;
+        Ok(())
+    }
+
+    /// 追加到列表末尾的排序号。已有的行里有没排过序的（列表把它们排在最后、彼此按添加时间）时
+    /// 返回 `None`：新行也不写排序号，才会排在它们后面，不插到用户原来的卡前面。
+    pub(crate) fn next_sort_index_for_app(
+        &self,
+        app_type: &AppType,
+    ) -> Result<Option<usize>, AppError> {
+        let (unsorted, max): (i64, Option<i64>) = lock_conn!(self.conn).query_row(
+            "SELECT COUNT(*) - COUNT(sort_index), MAX(sort_index) FROM providers WHERE app_type = ?1",
+            params![app_type],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        Ok((unsorted == 0).then(|| max.map_or(0, |max| max.max(-1) + 1) as usize))
     }
 
     pub fn delete_provider(&self, app_type: &AppType, id: &str) -> Result<(), AppError> {

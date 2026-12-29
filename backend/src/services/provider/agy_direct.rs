@@ -24,6 +24,7 @@ use crate::store::AppState;
 
 use super::agy_editor::{self, AgyEdits, ConfigWrite};
 use super::claude_editor::EditorSave;
+use super::official_account_cards::{self, OfficialAccountEntry};
 use super::{ProviderService, SwitchResult};
 
 fn app() -> &'static str {
@@ -70,6 +71,44 @@ pub(crate) fn bound_account_id(provider: &Provider) -> Option<String> {
 pub(crate) fn save_from_editor(
     state: &AppState,
     accounts: &AgyAccountManager,
+    provider: Provider,
+    editor: Option<EditorSave>,
+) -> Result<bool, AppError> {
+    let card = provider.clone();
+    let saved = save_row(state, accounts, provider, editor)?;
+    if !is_official(&card) {
+        let entries = futures::executor::block_on(accounts.list())
+            .into_iter()
+            .map(|account| OfficialAccountEntry {
+                login: account.label(),
+                id: account.id,
+            })
+            .collect();
+        let local = official_account_cards::saved_accounts(
+            &crate::config::get_app_config_dir(),
+            &AppType::Agy,
+            entries,
+        );
+        let _guard = lock_operations(state);
+        ensure_way_back(state, &card, |id| local.may_be_local(id));
+    }
+    Ok(saved)
+}
+
+/// 存了第三方卡之后备好回官方的那张卡（上游 #10539）。补卡失败不影响这次保存，下次刷新列表再补。
+/// 调用方拿着 agy 的切换锁。
+pub(super) fn ensure_way_back(state: &AppState, saved: &Provider, is_local: impl Fn(&str) -> bool) {
+    if is_official(saved) {
+        return;
+    }
+    if let Err(error) = official_account_cards::ensure_agy_native_login_card(&state.db, is_local) {
+        log::warn!("[AgyDirect] 补本机登录官方卡失败: {error}");
+    }
+}
+
+fn save_row(
+    state: &AppState,
+    accounts: &AgyAccountManager,
     mut provider: Provider,
     editor: Option<EditorSave>,
 ) -> Result<bool, AppError> {
@@ -91,6 +130,7 @@ pub(crate) fn save_from_editor(
     // 写文件前先校验，不合法的行连库都不进。
     projection(&provider)?;
     let previous = state.db.get_provider_by_id(&provider.id, &app)?;
+    official_account_cards::ensure_official_binding_unchanged(&app, previous.as_ref(), &provider)?;
     let binding_changed =
         bound_account_id(&provider) != previous.as_ref().and_then(bound_account_id);
     let current =
@@ -246,7 +286,9 @@ pub(crate) fn switch_with_login(
     switch(state, Some(accounts), id)
 }
 
-/// 授权中心切号时，若当前直连官方卡绑了另一个号，就启用目标账号对应的官方卡。
+/// 授权中心切号：换 agy 的登录，同时切到这个账号的官方卡，退掉可能开着的第三方网关——只换
+/// 登录、网关还开着的话，agy 照样走网关。路由 / 聚合模式下报错，什么都不改。返回当前供应商有没有
+/// 跟着变。
 pub(crate) fn switch_account(
     state: &AppState,
     accounts: &AgyAccountManager,
@@ -255,26 +297,56 @@ pub(crate) fn switch_account(
     let app = AppType::Agy;
     let _guard = lock_operations(state);
     crate::mode::controller::settle_locked(state, &app)?;
-    if !crate::mode::current::is_proxy(&app) {
-        let current_binding = crate::mode::current::direct_provider(&state.db, &app)?
-            .as_ref()
-            .and_then(bound_account_id);
-        if current_binding.is_some_and(|id| id != account_id) {
-            let providers = state
-                .db
-                .get_provider_rows(&app)?
-                .into_readable("切换 Antigravity 登录");
-            if let Some(target) = providers
-                .values()
-                .find(|provider| bound_account_id(provider).as_deref() == Some(account_id))
-            {
-                switch(state, Some(accounts), &target.id)?;
-                return Ok(true);
-            }
+    if crate::mode::current::is_proxy(&app) {
+        return Err(switch_blocked_by_proxy());
+    }
+    let current = crate::mode::current::direct_provider(&state.db, &app)?;
+    let current_id = current.as_ref().map(|card| card.id.clone());
+    let gateway_enabled = agy_config::live_gateway_enabled();
+    if current.as_ref().and_then(bound_account_id).as_deref() != Some(account_id) || gateway_enabled
+    {
+        let mut providers = state
+            .db
+            .get_provider_rows(&app)?
+            .into_readable("切换 Antigravity 登录");
+        if let Some(target) = providers
+            .values()
+            .find(|provider| bound_account_id(provider).as_deref() == Some(account_id))
+        {
+            switch(state, Some(accounts), &target.id)?;
+            return Ok(current_id.as_deref() != Some(target.id.as_str()));
+        }
+        // 这个账号还没有卡，但在用第三方卡（或网关开着）：切到未绑账号的本机登录卡来退掉网关
+        if gateway_enabled || current.as_ref().is_some_and(|card| !is_official(card)) {
+            // 先换登录再建卡：账号不存在、换不过去时不留下新卡
+            futures::executor::block_on(accounts.switch_to(account_id))?;
+            let native =
+                official_account_cards::native_login_card(&state.db, &app, &mut providers)?;
+            switch(state, None, &native.id)?;
+            return Ok(current_id.as_deref() != Some(native.id.as_str()));
         }
     }
     futures::executor::block_on(accounts.switch_to(account_id))?;
     Ok(false)
+}
+
+fn switch_blocked_by_proxy() -> AppError {
+    let stacked =
+        crate::mode::state::stack_mode(&crate::live::engine::DeviceStore::for_device(), app())
+            .unwrap_or(false);
+    if stacked {
+        AppError::localized(
+            "agy.account.blocked_by_proxy",
+            "Antigravity 当前处于聚合模式，请先退出聚合模式后再切换官方账号。",
+            "Antigravity is currently in aggregation mode. Exit aggregation mode before switching official accounts.",
+        )
+    } else {
+        AppError::localized(
+            "agy.account.blocked_by_proxy",
+            "Antigravity 当前处于路由模式，请先退出路由模式后再切换官方账号。",
+            "Antigravity is currently in routing mode. Exit routing mode before switching official accounts.",
+        )
+    }
 }
 
 /// 这张卡能不能当路由目标：官方登录、没填 Key、用了自定义 CA 证书的都只能直连（代理连上游
@@ -414,11 +486,11 @@ pub(crate) async fn switch_to_bound_account(
         return Err(AppError::localized(
             "agy.account.bound_missing",
             format!(
-                "「{}」绑定的 Antigravity 账号不在这台电脑的授权中心里：请先在授权中心添加它，或编辑这张卡改选账号",
+                "「{}」绑定的 Antigravity 账号不在这台电脑的授权中心里：请先在授权中心添加它，或切换到其他账号的卡",
                 provider.name
             ),
             format!(
-                "The Antigravity account bound to \"{}\" is not in this computer's Auth Center. Add it there, or edit the card to choose another account.",
+                "The Antigravity account bound to \"{}\" is not in this computer's Auth Center. Add it there, or switch to another account's card.",
                 provider.name
             ),
         ));

@@ -75,9 +75,12 @@ import {
   ModelInputWithFetch,
   NativeConfigEditor,
   NoModels,
+  OfficialAccountAddForm,
+  OfficialAccountManagedInfo,
   ProviderKeyField,
   TokenLimitInput,
   fieldErrorProps,
+  useOfficialAccountAddStep,
 } from "./shared";
 import {
   FetchedModelPicker,
@@ -85,7 +88,6 @@ import {
 } from "./FetchedModelPicker";
 import { RequestHeadersEditor } from "./RequestHeadersEditor";
 import { ProviderPresetSelector } from "./ProviderPresetSelector";
-import { CopilotAuthSection } from "./CopilotAuthSection";
 import { presetApiKeyLinkUrl } from "./hooks/useApiKeyLink";
 import type { ProviderFormProps } from "./ProviderForm";
 
@@ -304,16 +306,15 @@ export function CopilotProviderForm({
   submitLabel,
   showButtons = true,
   onSubmittingChange,
+  onAccountLoginChange,
   onManageAuthAccounts,
 }: ProviderFormProps) {
   const { t } = useTranslation();
   const isEdit = Boolean(initialData);
   const initialConfig = initialData?.settingsConfig;
-  const [presetId, setPresetId] = useState(
-    isEdit ? "custom" : COPILOT_OFFICIAL_PRESET_ID,
-  );
+  const [presetId, setPresetId] = useState("custom");
   const [category, setCategory] = useState<ProviderCategory>(
-    initialData?.category ?? (isEdit ? "custom" : "official"),
+    initialData?.category ?? "custom",
   );
   // 编辑时按配置认（没有 provider 节点的旧卡也是官方卡），新建时按选的预设
   const isOfficial = isEdit
@@ -322,6 +323,12 @@ export function CopilotProviderForm({
         settingsConfig: initialConfig,
       })
     : category === "official";
+  // 新增官方账号统一在授权中心登录
+  const isOfficialAccountAdd = !isEdit && isOfficial;
+  const { showOfficialAccountAdd } = useOfficialAccountAddStep(
+    isOfficialAccountAdd,
+    onAccountLoginChange,
+  );
   const [officialModel, setOfficialModel] = useState(
     () => copilotEnvOf(initialConfig).COPILOT_MODEL ?? "",
   );
@@ -365,12 +372,10 @@ export function CopilotProviderForm({
 
   const form = useForm<ProviderFormData>({
     defaultValues: {
-      name: initialData?.name ?? (isEdit ? "" : copilotOfficialPreset.name),
+      name: initialData?.name ?? "",
       notes: initialData?.notes ?? "",
-      websiteUrl:
-        initialData?.websiteUrl ??
-        (isEdit ? "" : copilotOfficialPreset.websiteUrl),
-      icon: initialData?.icon ?? (isEdit ? "" : "githubcopilot"),
+      websiteUrl: initialData?.websiteUrl ?? "",
+      icon: initialData?.icon ?? "",
       iconColor: initialData?.iconColor ?? "",
       settingsConfig: "",
     },
@@ -943,6 +948,18 @@ export function CopilotProviderForm({
     </div>
   );
 
+  if (isOfficialAccountAdd) {
+    return (
+      <OfficialAccountAddForm
+        form={form}
+        presetSelector={presetSelector}
+        showPanel={showOfficialAccountAdd}
+        authProvider="github_copilot"
+        onManageAuthAccounts={onManageAuthAccounts}
+      />
+    );
+  }
+
   return (
     <Form {...form}>
       <form id="provider-form" className="space-y-6" onSubmit={submit}>
@@ -969,15 +986,14 @@ export function CopilotProviderForm({
           />
           {isOfficial ? (
             <>
-              <CopilotAuthSection
-                mode="select"
-                selectedAccountId={accountId}
-                onAccountSelect={setAccountId}
-                noneOptionLabel={t("copilot.form.followCliLogin")}
-                onManageAccounts={
-                  onManageAuthAccounts
-                    ? () => onManageAuthAccounts("github_copilot")
-                    : undefined
+              <OfficialAccountManagedInfo
+                authProvider="github_copilot"
+                accountId={accountId}
+                onManageAuthAccounts={onManageAuthAccounts}
+                onBind={
+                  resolveManagedAccountId(initialData?.meta, "github_copilot")
+                    ? undefined
+                    : setAccountId
                 }
               />
               <div className="space-y-2">

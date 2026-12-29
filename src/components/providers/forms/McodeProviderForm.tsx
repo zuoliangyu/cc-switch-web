@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { z } from "zod";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
@@ -31,7 +31,6 @@ import {
 } from "./helpers/formIssues";
 import { OPENCODE_FIELD_IDS, OpenCodeFormFields } from "./OpenCodeFormFields";
 import { ProviderPresetSelector } from "./ProviderPresetSelector";
-import { usePresetStep } from "./presetStep";
 import { presetApiKeyLinkUrl } from "./hooks/useApiKeyLink";
 import { normalizeProviderKey } from "./helpers/providerKey";
 import { normalizeRequestHeaders } from "./helpers/requestHeaders";
@@ -40,7 +39,13 @@ import {
   yamlNodeToText,
   type YamlNodeError,
 } from "./helpers/yamlNode";
-import { FieldError, NativeConfigEditor, ProviderKeyField } from "./shared";
+import {
+  FieldError,
+  NativeConfigEditor,
+  ProviderKeyField,
+  OfficialAccountAddForm,
+  useOfficialAccountAddStep,
+} from "./shared";
 import {
   mergeOpencodeExtraOptionRows,
   toOpencodeExtraOptions,
@@ -137,13 +142,9 @@ export function McodeProviderForm({
   >(null);
   const [jsonValid, setJsonValid] = useState(true);
   const [presetId, setPresetId] = useState("custom");
-  const step = usePresetStep();
   const isAccountLogin = !initialData && presetId === DSH_ACCOUNT_PRESET_ID;
-  const showAccountLogin = isAccountLogin && (!step || step.step === "form");
-  useEffect(() => {
-    onAccountLoginChange?.(showAccountLogin);
-    return () => onAccountLoginChange?.(false);
-  }, [showAccountLogin, onAccountLoginChange]);
+  const { showOfficialAccountAdd: showAccountLogin } =
+    useOfficialAccountAddStep(isAccountLogin, onAccountLoginChange);
   const preset =
     presetId === "custom" || isAccountLogin
       ? undefined
@@ -258,34 +259,14 @@ export function McodeProviderForm({
   );
   if (isAccountLogin) {
     return (
-      <Form {...form}>
-        <form
-          id="provider-form"
-          className="space-y-6 glass rounded-xl p-6 border border-white/10"
-          onSubmit={(event) => event.preventDefault()}
-        >
-          {presetSelector}
-          {showAccountLogin && (
-            <div className="space-y-3">
-              <p className="text-sm text-muted-foreground">
-                {t("dsh.account.presetDescription")}
-              </p>
-              {onManageAuthAccounts ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => onManageAuthAccounts("dsh_account")}
-                >
-                  {t("dsh.account.manageAccounts")}
-                </Button>
-              ) : (
-                // 没有授权中心入口（单独渲染表单时）就地登录，登录后账号卡出现在列表最前面
-                <DshAccountLogin helpSide="bottom" />
-              )}
-            </div>
-          )}
-        </form>
-      </Form>
+      <OfficialAccountAddForm
+        form={form}
+        presetSelector={presetSelector}
+        showPanel={showAccountLogin}
+        authProvider="dsh_account"
+        onManageAuthAccounts={onManageAuthAccounts}
+        fallback={<DshAccountLogin helpSide="bottom" />}
+      />
     );
   }
   return (

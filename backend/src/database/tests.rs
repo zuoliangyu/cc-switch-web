@@ -3285,7 +3285,8 @@ fn create_tables_patches_usage_dimensions_into_current_version_snapshots() {
     assert_usage_dimensions_upgraded(&conn);
 }
 
-// 上游 4aeaccf1：删托管账号时解绑绑着它的 Codex 卡，别的账号保持原样
+// 上游 4aeaccf1 / e34b91cf：删托管账号时解绑绑着它的第三方 Codex 卡；官方卡（含没分类的旧卡）
+// 和绑着别的账号的卡都保持原样
 #[test]
 fn unbind_codex_managed_accounts_detaches_only_the_removed_accounts() {
     let db = Database::memory().expect("create memory db");
@@ -3298,38 +3299,37 @@ fn unbind_codex_managed_accounts_detaches_only_the_removed_accounts() {
             },
         })
     };
-    for (id, account, category) in [
-        ("gone", "acct-gone", Some("official")),
-        ("legacy", " acct-gone ", None),
-        ("other", "acct-other", Some("official")),
+    // 有自己的上游地址才算第三方卡，否则绑着托管账号就认作官方卡
+    let relay = "model_provider = \"relay\"\n[model_providers.relay]\nbase_url = \"https://relay.example/v1\"\n";
+    for (id, account, category, config) in [
+        ("official", "acct-gone", Some("official"), ""),
+        ("legacy", " acct-gone ", None, ""),
+        ("relay", " acct-gone ", Some("custom"), relay),
+        ("other", "acct-other", Some("custom"), relay),
     ] {
         let mut provider = Provider::with_id(
             id.to_string(),
             id.to_string(),
-            json!({ "auth": { "tokens": { "access_token": "t" } }, "config": "" }),
+            json!({ "auth": { "tokens": { "access_token": "t" } }, "config": config }),
             None,
         );
         provider.category = category.map(str::to_string);
         provider.meta = Some(serde_json::from_value(bound(account)).unwrap());
         db.save_provider(&AppType::Codex, &provider).unwrap();
     }
+    let before = serde_json::to_value(db.get_all_providers(&AppType::Codex).unwrap()).unwrap();
 
     let affected = db
         .unbind_codex_managed_accounts(&["acct-gone".to_string()])
         .unwrap();
-    assert_eq!(affected, vec!["gone".to_string(), "legacy".to_string()]);
+    assert_eq!(affected, vec!["relay".to_string()]);
 
-    let providers = db.get_all_providers(&AppType::Codex).unwrap();
-    for id in ["gone", "legacy"] {
-        let row = &providers[id];
-        let meta = serde_json::to_value(row.meta.as_ref().unwrap()).unwrap();
-        assert!(meta.get("authBinding").is_none(), "{id}");
-        assert_eq!(row.settings_config["auth"], json!({}), "{id}");
+    let after = serde_json::to_value(db.get_all_providers(&AppType::Codex).unwrap()).unwrap();
+    assert!(after["relay"]["meta"].get("authBinding").is_none());
+    assert_eq!(after["relay"]["settingsConfig"]["auth"], json!({}));
+    for id in ["official", "legacy", "other"] {
+        assert_eq!(after[id], before[id], "{id}");
     }
-    // 旧卡没有分类：按官方卡的形状补上 official，之后跟随原生登录
-    assert_eq!(providers["legacy"].category.as_deref(), Some("official"));
-    let other = serde_json::to_value(providers["other"].meta.as_ref().unwrap()).unwrap();
-    assert_eq!(other["authBinding"]["accountId"], "acct-other");
 
     assert!(db.unbind_codex_managed_accounts(&[]).unwrap().is_empty());
 }

@@ -39,10 +39,6 @@ import {
   type WorkBuddySettingsConfig,
 } from "@/config/workbuddyProviderPresets";
 import { resolveManagedAccountId } from "@/lib/authBinding";
-import type { ManagedAuthAccount } from "@/lib/api";
-import { authApi } from "@/lib/api";
-import { WORKBUDDY_STATUS_KEY } from "@/components/providers/workbuddyOfficial";
-import { WorkBuddyOfficialSection } from "./WorkBuddyOfficialSection";
 import { BasicFormFields, REQUIRED_LABEL } from "./BasicFormFields";
 import { useFormIssues } from "./hooks";
 import {
@@ -70,8 +66,11 @@ import {
   FieldError,
   ModelDropdown,
   NoModels,
+  OfficialAccountAddForm,
+  OfficialAccountManagedInfo,
   ProviderKeyField,
   fieldErrorProps,
+  useOfficialAccountAddStep,
 } from "./shared";
 import { presetApiKeyLinkUrl } from "./hooks/useApiKeyLink";
 import type { ProviderFormProps } from "./ProviderForm";
@@ -93,16 +92,6 @@ const presetById = (id: string): WorkBuddyProviderPreset | undefined =>
     : id === OFFICIAL_PRESET_ID
       ? workbuddyOfficialPreset
       : workbuddyProviderPresets[Number(id)];
-
-/** 官方登录卡的 key 自动生成，不让用户填（它不写进 models.json）。 */
-const officialKey = (taken: Record<string, unknown>) => {
-  const base = workbuddyOfficialPreset.providerKey;
-  if (!Object.prototype.hasOwnProperty.call(taken, base)) return base;
-  for (let n = 2; ; n += 1) {
-    const key = `${base}-${n}`;
-    if (!Object.prototype.hasOwnProperty.call(taken, key)) return key;
-  }
-};
 
 // WorkBuddy 的自定义模型这里只配 OpenAI Chat Completions。旧条目里的 `api` 字段
 // 不在表单里展示，靠 passthrough 原样带回保存。
@@ -164,6 +153,8 @@ export function WorkBuddyProviderForm({
   submitLabel,
   showButtons = true,
   onSubmittingChange,
+  onAccountLoginChange,
+  onManageAuthAccounts,
 }: ProviderFormProps) {
   const { t } = useTranslation();
   const isDarkMode = useDarkMode();
@@ -188,13 +179,17 @@ export function WorkBuddyProviderForm({
         WORKBUDDY_ACCOUNT_AUTH_PROVIDER,
       )?.trim() || null,
   );
-  // 名称默认跟着选中账号的昵称；用户改过名称就不再覆盖
-  const autoName = useRef<string | null>(null);
+  const isEdit = Boolean(initialData);
+  // 新增官方账号统一在授权中心登录
+  const isOfficialAccountAdd = !isEdit && isOfficial;
+  const { showOfficialAccountAdd } = useOfficialAccountAddStep(
+    isOfficialAccountAdd,
+    onAccountLoginChange,
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   // The key is stored on every models.json entry this provider owns, so it is
   // fixed once the provider exists.
-  const isEdit = Boolean(initialData);
   const [providerKey, setProviderKey] = useState(providerId ?? "");
   const { data: existing } = useProvidersQuery("workbuddy");
   const keyTaken =
@@ -233,29 +228,8 @@ export function WorkBuddyProviderForm({
   const takenBy = (id: string): WorkBuddyModelOwner | undefined =>
     modelOwners?.find((entry) => entry.id === id && entry.owner !== providerId);
   const [skippedModels, setSkippedModels] = useState<string[]>([]);
-  // 和账号区共用缓存：绑定的号已被删掉时不能保存，要重新选
-  const { data: workbuddyAccounts } = useQuery({
-    queryKey: WORKBUDDY_STATUS_KEY,
-    queryFn: () => authApi.authGetStatus(WORKBUDDY_ACCOUNT_AUTH_PROVIDER),
-    enabled: isOfficial,
-    staleTime: 30_000,
-  });
-  const accountAvailable =
-    accountId !== null &&
-    (workbuddyAccounts?.accounts.some((account) => account.id === accountId) ??
-      false);
   const issues: FormIssue[] = isOfficial
-    ? [
-        ...nameIssues(t, name),
-        ...(accountAvailable
-          ? []
-          : [
-              {
-                field: "workbuddy-official-account",
-                message: t("providerForm.validation.accountRequired"),
-              },
-            ]),
-      ]
+    ? nameIssues(t, name)
     : !jsonValid
       ? [
           {
@@ -303,14 +277,6 @@ export function WorkBuddyProviderForm({
           }),
         ];
   const { errorFor, blockSave } = useFormIssues(issues, presetId);
-  const chooseAccount = (account: ManagedAuthAccount) => {
-    setAccountId(account.id);
-    const current = form.getValues("name").trim();
-    if (!current || current === autoName.current) {
-      form.setValue("name", account.login, { shouldDirty: true });
-      autoName.current = account.login;
-    }
-  };
 
   const update = (next: WorkBuddySettingsConfig) => {
     setConfig(next);
@@ -466,9 +432,7 @@ export function WorkBuddyProviderForm({
     update(next);
     setProviderKey(official ? "" : (selected?.providerKey ?? ""));
     setAccountId(null);
-    autoName.current = null;
     form.reset({
-      // 官方登录卡的名称在选账号时填成昵称
       name: official ? "" : (selected?.name ?? ""),
       notes: "",
       websiteUrl: selected?.websiteUrl ?? "",
@@ -477,6 +441,33 @@ export function WorkBuddyProviderForm({
       settingsConfig: JSON.stringify(next),
     });
   };
+
+  const presetSelector = !initialData && (
+    <ProviderPresetSelector
+      selectedPresetId={presetId}
+      presetEntries={PRESET_ENTRIES}
+      presetCategoryLabels={{
+        custom: t("providerPreset.custom"),
+        cn_official: t("providerForm.categoryCnOfficial"),
+        aggregator: t("providerForm.categoryAggregation"),
+        third_party: t("providerForm.categoryThirdParty"),
+      }}
+      onPresetChange={choosePreset}
+      category={category}
+    />
+  );
+
+  if (isOfficialAccountAdd) {
+    return (
+      <OfficialAccountAddForm
+        form={form}
+        presetSelector={presetSelector}
+        showPanel={showOfficialAccountAdd}
+        authProvider={WORKBUDDY_ACCOUNT_AUTH_PROVIDER}
+        onManageAuthAccounts={onManageAuthAccounts}
+      />
+    );
+  }
 
   return (
     <Form {...form}>
@@ -490,20 +481,20 @@ export function WorkBuddyProviderForm({
           setError("");
           try {
             if (isOfficial) {
+              const meta = { ...initialData?.meta };
+              delete meta.authBinding;
+              if (accountId) {
+                meta.authBinding = {
+                  source: "managed_account",
+                  authProvider: WORKBUDDY_ACCOUNT_AUTH_PROVIDER,
+                  accountId,
+                };
+              }
               await onSubmit({
                 ...identity,
                 name: identity.name.trim(),
-                meta: {
-                  ...initialData?.meta,
-                  authBinding: {
-                    source: "managed_account",
-                    authProvider: WORKBUDDY_ACCOUNT_AUTH_PROVIDER,
-                    accountId: accountId ?? undefined,
-                  },
-                },
-                providerKey: isEdit
-                  ? providerId
-                  : officialKey(existing?.providers ?? {}),
+                meta,
+                providerKey: providerId,
                 presetCategory: "official",
                 settingsConfig: "{}",
               });
@@ -535,20 +526,7 @@ export function WorkBuddyProviderForm({
           }
         })}
       >
-        {!initialData && (
-          <ProviderPresetSelector
-            selectedPresetId={presetId}
-            presetEntries={PRESET_ENTRIES}
-            presetCategoryLabels={{
-              custom: t("providerPreset.custom"),
-              cn_official: t("providerForm.categoryCnOfficial"),
-              aggregator: t("providerForm.categoryAggregation"),
-              third_party: t("providerForm.categoryThirdParty"),
-            }}
-            onPresetChange={choosePreset}
-            category={category}
-          />
-        )}
+        {presetSelector}
         {error && (
           <p role="alert" className="text-sm text-destructive">
             {error}
@@ -581,16 +559,19 @@ export function WorkBuddyProviderForm({
           />
 
           {isOfficial ? (
-            <div className="space-y-2">
-              <WorkBuddyOfficialSection
-                value={accountId}
-                onChange={chooseAccount}
-              />
-              <FieldError
-                field="workbuddy-official-account"
-                message={errorFor("workbuddy-official-account")}
-              />
-            </div>
+            <OfficialAccountManagedInfo
+              authProvider={WORKBUDDY_ACCOUNT_AUTH_PROVIDER}
+              accountId={accountId}
+              onManageAuthAccounts={onManageAuthAccounts}
+              onBind={
+                resolveManagedAccountId(
+                  initialData?.meta,
+                  WORKBUDDY_ACCOUNT_AUTH_PROVIDER,
+                )?.trim()
+                  ? undefined
+                  : setAccountId
+              }
+            />
           ) : (
             <>
               <ApiKeySection

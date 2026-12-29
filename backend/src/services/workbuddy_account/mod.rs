@@ -45,7 +45,7 @@ use serde_json::Value;
 
 use crate::error::AppError;
 
-const STORE_FILENAME: &str = "workbuddy_accounts.json";
+pub(crate) const STORE_FILENAME: &str = "workbuddy_accounts.json";
 const STASH_FILENAME: &str = "workbuddy-login-stash.json";
 const INFO_FILENAME: &str = "workbuddy-desktop.info";
 const LOGOUT_MARKER_FILENAME: &str = "workbuddy-desktop.info.logged-out";
@@ -626,6 +626,11 @@ impl WorkBuddyAccountManager {
             .into_bytes();
         crate::config::atomic_write_private(&self.paths.logout_marker(), &marker)?;
         Ok(captured)
+    }
+
+    /// 已收录的账号，只看内存里的账号表，不读 WorkBuddy 的登录文件。
+    pub fn list(&self) -> Vec<WorkBuddyAccount> {
+        sorted_accounts(&self.lock())
     }
 
     /// 只删 CC Switch 里的副本，不碰 WorkBuddy 的文件。记进 `dismissed`，这样即便它正是

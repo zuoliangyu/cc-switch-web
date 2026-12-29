@@ -45,7 +45,6 @@ export interface CodebuddyProviderPreset extends PresetFamilyFields {
  * Switch on the card replaces CodeBuddy's global sign-in with that account.
  */
 export const CODEBUDDY_OFFICIAL_AUTH_PROVIDER = "codebuddy_oauth";
-export const CODEBUDDY_OFFICIAL_ID_PREFIX = "codebuddy-official-";
 
 // Values follow each vendor's own CodeBuddy integration guide.
 export const codebuddyProviderPresets: CodebuddyProviderPreset[] = [

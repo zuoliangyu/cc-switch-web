@@ -31,7 +31,7 @@ use tokio::sync::{oneshot, Mutex};
 use crate::error::AppError;
 use login::RunningLogin;
 
-const STORE_FILENAME: &str = "claude_accounts.json";
+pub(crate) const STORE_FILENAME: &str = "claude_accounts.json";
 /// 浏览器登录最多等这么久，过了就当放弃。
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// 登录后问一次 `claude auth status` 的时限。

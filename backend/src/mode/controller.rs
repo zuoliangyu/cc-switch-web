@@ -866,6 +866,11 @@ pub async fn exit(state: &AppState, app: &AppType) -> Result<(), AppError> {
     let _service = SERVICE_LOCK.lock().await;
     let _app = state.proxy_service.lock_switch_for_app(app.as_str()).await;
     operation::settle(&state.db, app.as_str())?;
+    exit_locked(state, app).await
+}
+
+/// [`exit`] 的后半段：调用方拿着模式服务锁和这个应用的切换锁，并补完了上一次的写入。
+async fn exit_locked(state: &AppState, app: &AppType) -> Result<(), AppError> {
     let before = stored_mode(app)?;
     if !before.is_proxy() && !before.attached {
         log::debug!("[MODE] {} 已经是直连，不用退出", app.as_str());
@@ -907,6 +912,32 @@ pub async fn exit(state: &AppState, app: &AppType) -> Result<(), AppError> {
             .map_err(AppError::Message)?;
     }
     Ok(())
+}
+
+/// 代理路由指着的官方账号卡要删了（上游 e34b91cf）：换成本机登录卡 `native`。它不能走路由时
+/// 退出代理，并清掉记下的路由。调用方拿着模式服务锁和这个应用的切换锁，并补完了上一次的写入。
+pub(crate) async fn replace_removed_account_route_locked(
+    state: &AppState,
+    app: &AppType,
+    native: &Provider,
+) -> Result<(), AppError> {
+    let routable =
+        crate::services::provider::official_provider_supports_proxy_takeover(app, native);
+    let mut mode = stored_mode(app)?;
+    if mode.is_proxy() {
+        if routable {
+            return switch_route_locked(state, app, native).await.map(|_| ());
+        }
+        exit_locked(state, app).await?;
+        mode = stored_mode(app)?;
+    }
+    mode.proxy_route = routable.then(|| native.id.clone());
+    operation::commit_target(
+        &state.db,
+        &DeviceStore::for_device(),
+        app.as_str(),
+        &PendingTarget::mode(mode),
+    )
 }
 
 /// 关掉某个功能的兼容开关：任何一家要关，契约就关（值取第一个要关的那家的）。上游不支持的
@@ -1141,6 +1172,16 @@ pub async fn set_stack_member(
     let _service = SERVICE_LOCK.lock().await;
     let _app = state.proxy_service.lock_switch_for_app(app.as_str()).await;
     operation::settle(&state.db, app.as_str())?;
+    set_stack_member_locked(state, app, id, present).await
+}
+
+/// [`set_stack_member`] 的后半段：调用方拿着模式服务锁和这个应用的切换锁，并补完了上一次的写入。
+pub(crate) async fn set_stack_member_locked(
+    state: &AppState,
+    app: &AppType,
+    id: &str,
+    present: bool,
+) -> Result<(), AppError> {
     let mode = stored_mode(app)?;
     let mut roster = state::stack(&DeviceStore::for_device(), app.as_str())?;
     if present {

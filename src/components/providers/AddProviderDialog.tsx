@@ -51,6 +51,8 @@ interface AddProviderDialogProps {
   ) => Promise<void> | void;
   /** 从供应商页哪一格打开的，见 ProviderForm 的同名参数 */
   modeView?: ModeView;
+  /** 选了官方登录预设：跳到授权中心并定位到对应分组 */
+  onOpenAuthCenter?: (target: AuthCenterTarget) => void;
 }
 
 export function AddProviderDialog({
@@ -59,6 +61,7 @@ export function AddProviderDialog({
   appId,
   onSubmit,
   modeView,
+  onOpenAuthCenter,
 }: AddProviderDialogProps) {
   const { t } = useTranslation();
   // 表单会话令牌：每次打开 / 换应用算一次新会话。上一次没保存完的请求不能关掉、也不能禁用
@@ -132,9 +135,31 @@ export function AddProviderDialog({
       selectorCount.current -= 1;
     };
   }, []);
+  // 表单里「管理账号」打开的授权中心（盖在表单上，关掉回到表单）
+  const [authSettingsTarget, setAuthSettingsTarget] =
+    useState<AuthCenterTarget | null>(null);
+  // 选预设那步点了官方登录：还没填内容，关掉弹窗整体跳到授权中心
+  const handleOpenAuthCenter = useCallback(
+    (target: AuthCenterTarget) => {
+      if (onOpenAuthCenter) {
+        onOpenChange(false);
+        onOpenAuthCenter(target);
+      } else {
+        setAuthSettingsTarget(target);
+      }
+    },
+    [onOpenAuthCenter, onOpenChange],
+  );
   const stepState = useMemo<PresetStepState>(
-    () => ({ appId, step, setStep, host: pickerHost, registerSelector }),
-    [appId, step, pickerHost, registerSelector],
+    () => ({
+      appId,
+      step,
+      setStep,
+      host: pickerHost,
+      registerSelector,
+      openAuthCenter: handleOpenAuthCenter,
+    }),
+    [appId, step, pickerHost, registerSelector, handleOpenAuthCenter],
   );
   const [universalFormOpen, setUniversalFormOpen] = useState(false);
   const [selectedUniversalPreset, setSelectedUniversalPreset] =
@@ -170,9 +195,6 @@ export function AddProviderDialog({
     },
     [formSessionToken],
   );
-  // 表单里「添加或管理账号」打开的授权中心（盖在表单上，关掉回到表单）
-  const [authSettingsTarget, setAuthSettingsTarget] =
-    useState<AuthCenterTarget | null>(null);
   useEffect(() => {
     setAuthSettingsTarget(null);
     // 统一供应商的弹窗属于上一次会话，换应用 / 重新打开时一并关掉

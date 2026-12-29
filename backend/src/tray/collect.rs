@@ -2,7 +2,7 @@
 //! 模式、累加式成员、项目、额度（托盘缓存）与问题区，交给 [`super::model::build_menu_model`]。
 //! 照上游 `collect_*` 移植。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use indexmap::IndexMap;
 
@@ -226,17 +226,35 @@ pub(crate) struct TrayAccountLabels {
     pub(crate) xai: ManagedAccountLabels,
     /// 授权中心的 Antigravity 账号（内存里的账号表，不碰钥匙串；调用方在异步侧取好）
     pub(crate) agy: HashMap<String, String>,
+    /// 有官方账号卡的应用 → 这台电脑上有哪些账号。没列的应用、以及账号表读不准（`None`）的
+    /// 都不隐藏卡
+    pub(crate) local_accounts: HashMap<AppType, Option<HashSet<String>>>,
 }
 
 impl TrayAccountLabels {
     pub(crate) fn load_from_disk(data_dir: &std::path::Path, agy: HashMap<String, String>) -> Self {
         use crate::proxy::providers::{codex_oauth_auth, copilot_auth, xai_oauth_auth};
+        use crate::services::provider::official_account_cards::{
+            account_ids_on_disk, OFFICIAL_CARD_APPS,
+        };
         Self {
             claude: crate::services::claude_account::labels_on_disk(data_dir),
             codex: ManagedAccountLabels::from_parts(codex_oauth_auth::labels_on_disk(data_dir)),
             copilot: ManagedAccountLabels::from_parts(copilot_auth::labels_on_disk(data_dir)),
             xai: ManagedAccountLabels::from_parts(xai_oauth_auth::labels_on_disk(data_dir)),
             agy,
+            local_accounts: OFFICIAL_CARD_APPS
+                .iter()
+                .map(|(app, _)| (app.clone(), account_ids_on_disk(data_dir, app)))
+                .collect(),
+        }
+    }
+
+    /// 这个账号在这台电脑上；说不准时按「在」处理。
+    fn may_be_local(&self, app: &AppType, account_id: &str) -> bool {
+        match self.local_accounts.get(app) {
+            Some(Some(ids)) => ids.contains(account_id),
+            _ => true,
         }
     }
 }
@@ -484,15 +502,11 @@ pub(crate) fn collect_app_snapshot(
 ) -> Result<AppSnapshot, AppError> {
     // 读不出来的行不进托盘（没有能切换的内容），也不拖垮整个菜单。
     let rows = state.db.get_provider_rows(app)?.readable;
-    let rows = if *app == AppType::Qoder {
+    let mut rows = if *app == AppType::Qoder {
         without_hidden_qoder_accounts(rows)
     } else {
         rows
     };
-    let providers: Vec<ProviderEntry> = sort_providers(&rows)
-        .into_iter()
-        .map(|(_, provider)| provider_entry(app, provider, accounts))
-        .collect();
     let mode = tray_mode(state, app);
     // 代理模式下是代理路由到的那家（含故障转移切过去的）；累加式应用没有唯一「在用的那家」。
     let current_id = if mode == TrayMode::Additive {
@@ -510,6 +524,17 @@ pub(crate) fn collect_app_snapshot(
                 readable
             })
     };
+    // 账号不在这台电脑上的官方卡不显示，正在用的那张除外（同供应商页）
+    crate::services::provider::official_account_cards::retain_local_accounts(
+        &mut rows,
+        app,
+        current_id.as_deref(),
+        |id| accounts.may_be_local(app, id),
+    );
+    let providers: Vec<ProviderEntry> = sort_providers(&rows)
+        .into_iter()
+        .map(|(_, provider)| provider_entry(app, provider, accounts))
+        .collect();
     let added = if mode == TrayMode::Additive {
         added_provider_ids(&state.db, app, &rows)
     } else {

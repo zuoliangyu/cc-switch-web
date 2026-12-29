@@ -35,6 +35,56 @@ fn provider(meta: serde_json::Value, settings: serde_json::Value) -> Provider {
     provider
 }
 
+/// 账号不在这台电脑上的官方卡不进托盘；正在用的那张、没绑账号的卡、以及账号表读不准时都照常显示。
+#[test]
+#[serial_test::serial]
+fn official_cards_of_accounts_on_other_devices_stay_out_of_the_tray() {
+    let _home = TestHome::new();
+    let state = state();
+    let app = AppType::Claude;
+    for (id, account) in [
+        ("native", None),
+        ("local", Some("here")),
+        ("foreign", Some("elsewhere")),
+        ("in-use", Some("elsewhere")),
+    ] {
+        let mut card = Provider::with_id(id.into(), id.into(), serde_json::json!({}), None);
+        card.category = Some("official".into());
+        card.meta = account.map(|account| {
+            serde_json::from_value(serde_json::json!({"authBinding": {
+                "source": "managed_account",
+                "authProvider": "claude_official",
+                "accountId": account,
+            }}))
+            .unwrap()
+        });
+        state.db.save_provider(&app, &card).unwrap();
+    }
+    state.db.set_current_provider(&app, "in-use").unwrap();
+    crate::settings::set_current_provider(&app, Some("in-use")).unwrap();
+
+    let shown = |local: Option<HashSet<String>>| {
+        let accounts = TrayAccountLabels {
+            local_accounts: HashMap::from([(app.clone(), local)]),
+            ..Default::default()
+        };
+        let snapshot =
+            collect_app_snapshot(&state, &AppSettings::default(), &app, &[], &accounts).unwrap();
+        let mut ids: Vec<String> = snapshot
+            .providers
+            .into_iter()
+            .map(|entry| entry.id)
+            .collect();
+        ids.sort();
+        ids
+    };
+    assert_eq!(
+        shown(Some(HashSet::from(["here".to_string()]))),
+        ["in-use", "local", "native"]
+    );
+    assert_eq!(shown(None), ["foreign", "in-use", "local", "native"]);
+}
+
 #[test]
 fn shown_tray_apps_follow_app_page_order_and_visibility() {
     let settings = AppSettings {

@@ -24,13 +24,10 @@ import { useProvidersQuery } from "@/lib/query/queries";
 import type { ProviderFormData } from "@/lib/schemas/provider";
 import {
   CODEBUDDY_OFFICIAL_AUTH_PROVIDER,
-  CODEBUDDY_OFFICIAL_ID_PREFIX,
   codebuddyProviderPresets,
   type CodebuddyModelConfig,
 } from "@/config/codebuddyProviderPresets";
 import { resolveManagedAccountId } from "@/lib/authBinding";
-import { generateUUID } from "@/utils/uuid";
-import { CodebuddyOfficialAccountField } from "./CodebuddyOfficialAccountField";
 import { codebuddyPresetModelSources } from "@/config/presetModelMetadata";
 import { BasicFormFields, REQUIRED_LABEL } from "./BasicFormFields";
 import { useFormIssues } from "./hooks";
@@ -46,7 +43,10 @@ import {
   EndpointField,
   FieldError,
   ModelDropdown,
+  OfficialAccountAddForm,
+  OfficialAccountManagedInfo,
   fieldErrorProps,
+  useOfficialAccountAddStep,
 } from "./shared";
 import {
   fillCodebuddyModel,
@@ -110,6 +110,8 @@ export function CodebuddyProviderForm({
   submitLabel,
   showButtons = true,
   onSubmittingChange,
+  onAccountLoginChange,
+  onManageAuthAccounts,
 }: ProviderFormProps) {
   const { t } = useTranslation();
   const isDarkMode = useDarkMode();
@@ -135,11 +137,17 @@ export function CodebuddyProviderForm({
         CODEBUDDY_OFFICIAL_AUTH_PROVIDER,
       ),
   );
+  const isEdit = Boolean(initialData);
+  // 新增官方账号统一在授权中心登录
+  const isOfficialAccountAdd = !isEdit && isOfficial;
+  const { showOfficialAccountAdd } = useOfficialAccountAddStep(
+    isOfficialAccountAdd,
+    onAccountLoginChange,
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   // The key is the model `id` in models.json and the value of `/model`, so it
   // is fixed once the model exists.
-  const isEdit = Boolean(initialData);
   const [modelId, setModelId] = useState(providerId ?? "");
   const { data: existing } = useProvidersQuery("codebuddy");
   const trimmedId = modelId.trim();
@@ -169,17 +177,7 @@ export function CodebuddyProviderForm({
       : [{ field, message: t("codebuddy.modelIdInvalid"), live: true }];
   };
   const issues: FormIssue[] = isOfficial
-    ? [
-        ...nameIssues(t, name),
-        ...(officialAccountId
-          ? []
-          : [
-              {
-                field: "codebuddy-official-account",
-                message: t("providerForm.validation.accountRequired"),
-              },
-            ]),
-      ]
+    ? nameIssues(t, name)
     : !jsonValid
       ? [
           {
@@ -195,19 +193,6 @@ export function CodebuddyProviderForm({
         ];
   const { errorFor, blockSave } = useFormIssues(issues, presetId);
   const modelIdError = errorFor("codebuddy-model-id");
-  // 卡片名默认用账号名：名字还空着、或还是上次自动填的，就跟着换
-  const autoName = useRef<string | null>(null);
-  const chooseOfficialAccount = useCallback(
-    (accountId: string, login: string) => {
-      setOfficialAccountId(accountId);
-      const current = form.getValues("name").trim();
-      if (!current || current === autoName.current) {
-        autoName.current = login;
-        form.setValue("name", login, { shouldDirty: true });
-      }
-    },
-    [form],
-  );
 
   const configRef = useLatestRef(config);
   const modelIdRef = useLatestRef(trimmedId);
@@ -232,9 +217,7 @@ export function CodebuddyProviderForm({
     update({ ...next });
     setModelId(selected?.providerKey ?? "");
     setOfficialAccountId(null);
-    autoName.current = null;
     form.reset({
-      // 官方登录卡的名字等选了账号再填
       name:
         selected?.category === "official"
           ? ""
@@ -316,6 +299,34 @@ export function CodebuddyProviderForm({
   };
   const [expanded, setExpanded] = useState(false);
 
+  const presetSelector = !initialData && (
+    <ProviderPresetSelector
+      selectedPresetId={presetId}
+      presetEntries={PRESET_ENTRIES}
+      presetCategoryLabels={{
+        custom: t("providerPreset.custom"),
+        official: t("providerForm.categoryOfficial"),
+        cn_official: t("providerForm.categoryCnOfficial"),
+        aggregator: t("providerForm.categoryAggregation"),
+        third_party: t("providerForm.categoryThirdParty"),
+      }}
+      onPresetChange={choosePreset}
+      category={category}
+    />
+  );
+
+  if (isOfficialAccountAdd) {
+    return (
+      <OfficialAccountAddForm
+        form={form}
+        presetSelector={presetSelector}
+        showPanel={showOfficialAccountAdd}
+        authProvider={CODEBUDDY_OFFICIAL_AUTH_PROVIDER}
+        onManageAuthAccounts={onManageAuthAccounts}
+      />
+    );
+  }
+
   return (
     <Form {...form}>
       <form
@@ -328,21 +339,21 @@ export function CodebuddyProviderForm({
           setError("");
           try {
             if (isOfficial) {
+              const meta = { ...initialData?.meta };
+              delete meta.authBinding;
+              if (officialAccountId) {
+                meta.authBinding = {
+                  source: "managed_account",
+                  authProvider: CODEBUDDY_OFFICIAL_AUTH_PROVIDER,
+                  accountId: officialAccountId,
+                };
+              }
               await onSubmit({
                 ...identity,
                 name: identity.name.trim(),
                 icon: identity.icon || "codebuddy",
-                meta: {
-                  ...initialData?.meta,
-                  authBinding: {
-                    source: "managed_account",
-                    authProvider: CODEBUDDY_OFFICIAL_AUTH_PROVIDER,
-                    accountId: officialAccountId ?? undefined,
-                  },
-                },
-                providerKey: isEdit
-                  ? providerId
-                  : `${CODEBUDDY_OFFICIAL_ID_PREFIX}${generateUUID()}`,
+                meta,
+                providerKey: providerId,
                 presetCategory: "official",
                 settingsConfig: "{}",
               });
@@ -374,21 +385,7 @@ export function CodebuddyProviderForm({
           }
         })}
       >
-        {!initialData && (
-          <ProviderPresetSelector
-            selectedPresetId={presetId}
-            presetEntries={PRESET_ENTRIES}
-            presetCategoryLabels={{
-              custom: t("providerPreset.custom"),
-              official: t("providerForm.categoryOfficial"),
-              cn_official: t("providerForm.categoryCnOfficial"),
-              aggregator: t("providerForm.categoryAggregation"),
-              third_party: t("providerForm.categoryThirdParty"),
-            }}
-            onPresetChange={choosePreset}
-            category={category}
-          />
-        )}
+        {presetSelector}
         {error && (
           <p role="alert" className="text-sm text-destructive">
             {error}
@@ -400,17 +397,19 @@ export function CodebuddyProviderForm({
             className="min-w-0 space-y-6 border-0 p-0 disabled:opacity-50"
           >
             <BasicFormFields form={form} nameError={errorFor(NAME_FIELD)} />
-            <div id="codebuddy-official-account" className="space-y-2">
-              <CodebuddyOfficialAccountField
-                accountId={officialAccountId}
-                onAccountChange={chooseOfficialAccount}
-                preselectCurrent={!isEdit}
-              />
-              <FieldError
-                field="codebuddy-official-account"
-                message={errorFor("codebuddy-official-account")}
-              />
-            </div>
+            <OfficialAccountManagedInfo
+              authProvider={CODEBUDDY_OFFICIAL_AUTH_PROVIDER}
+              accountId={officialAccountId}
+              onManageAuthAccounts={onManageAuthAccounts}
+              onBind={
+                resolveManagedAccountId(
+                  initialData?.meta,
+                  CODEBUDDY_OFFICIAL_AUTH_PROVIDER,
+                )?.trim()
+                  ? undefined
+                  : setOfficialAccountId
+              }
+            />
           </fieldset>
         ) : (
           <>

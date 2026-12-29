@@ -36,7 +36,10 @@ mod tests;
 
 // Failover 队列项仅在 crate 内部 API 层使用
 pub use dao::custom_icons::{CustomIconEntry, CUSTOM_ICONS_KEY};
-pub(crate) use dao::{FailoverQueueItem, Profile, UnreadableEntry};
+pub(crate) use dao::{
+    is_official_account_card_id, official_seed_for_app, FailoverQueueItem, Profile,
+    UnreadableEntry, OFFICIAL_ACCOUNT_CARD_INFIX,
+};
 
 use crate::app_config::AppType;
 use crate::config::get_app_config_dir;

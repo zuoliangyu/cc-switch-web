@@ -66,10 +66,15 @@ import {
   urlIssues,
   type FormIssue,
 } from "./helpers/formIssues";
-import { FieldError, TokenLimitInput } from "./shared";
+import {
+  FieldError,
+  OfficialAccountAddForm,
+  OfficialAccountManagedInfo,
+  TokenLimitInput,
+  useOfficialAccountAddStep,
+} from "./shared";
 import { GROKBUILD_OFFICIAL_PROVIDER_ID } from "@/utils/providerCapabilities";
 import { resolveManagedAccountId } from "@/lib/authBinding";
-import { GrokAccountSelect } from "./GrokOfficialAccount";
 
 type GrokBuildProviderFormProps = Omit<ProviderFormProps, "appId">;
 
@@ -99,6 +104,7 @@ export function GrokBuildProviderForm({
   initialData,
   showButtons = true,
   onManageAuthAccounts,
+  onAccountLoginChange,
 }: GrokBuildProviderFormProps) {
   const { t } = useTranslation();
   const [isDarkMode, setIsDarkMode] = useState(false);
@@ -203,6 +209,12 @@ export function GrokBuildProviderForm({
   const websiteUrl = form.watch("websiteUrl") ?? "";
 
   const isOfficial = category === "official";
+  // 新增官方账号统一在授权中心登录
+  const isOfficialAccountAdd = !initialData && isOfficial;
+  const { showOfficialAccountAdd } = useOfficialAccountAddStep(
+    isOfficialAccountAdd,
+    onAccountLoginChange,
+  );
   // 语法坏了就没法只改表单管的那几项，重写会丢掉里面的全局设置：先锁住上面的字段，等改好
   const configSyntaxError = validateGrokBuildConfigSyntax(rawConfig);
   const codexFieldsRef = useRef<CodexFormFieldsActions>(null);
@@ -474,6 +486,28 @@ export function GrokBuildProviderForm({
     await onSubmit(payload);
   };
 
+  const presetSelector = !initialData && (
+    <ProviderPresetSelector
+      selectedPresetId={selectedPresetId}
+      presetEntries={grokPresetEntries}
+      presetCategoryLabels={presetCategoryLabels}
+      onPresetChange={handlePresetChange}
+      category={category}
+    />
+  );
+
+  if (isOfficialAccountAdd) {
+    return (
+      <OfficialAccountAddForm
+        form={form}
+        presetSelector={presetSelector}
+        showPanel={showOfficialAccountAdd}
+        authProvider="xai_oauth"
+        onManageAuthAccounts={onManageAuthAccounts}
+      />
+    );
+  }
+
   return (
     <Form {...form}>
       <form
@@ -482,15 +516,7 @@ export function GrokBuildProviderForm({
         onSubmit={form.handleSubmit(handleSubmit, blockSave)}
         className="space-y-6 glass rounded-xl p-6 border border-white/10"
       >
-        {!initialData && (
-          <ProviderPresetSelector
-            selectedPresetId={selectedPresetId}
-            presetEntries={grokPresetEntries}
-            presetCategoryLabels={presetCategoryLabels}
-            onPresetChange={handlePresetChange}
-            category={category}
-          />
-        )}
+        {presetSelector}
 
         <fieldset
           disabled={!isOfficial && Boolean(configSyntaxError)}
@@ -499,29 +525,14 @@ export function GrokBuildProviderForm({
           <BasicFormFields form={form} nameError={errorFor(NAME_FIELD)} />
 
           {isOfficial && (
-            <GrokAccountSelect
-              value={selectedXaiAccountId}
-              onChange={(accountId, account) => {
-                setSelectedXaiAccountId(accountId);
-                // 新增时名字还是预设名：带上账号，几张官方卡一眼能分清
-                if (!initialData) {
-                  const current = form.getValues("name").trim();
-                  const presetName = grokBuildOfficialPreset.name;
-                  if (
-                    current === presetName ||
-                    current.startsWith(`${presetName} (`)
-                  ) {
-                    form.setValue(
-                      "name",
-                      account ? `${presetName} (${account.login})` : presetName,
-                    );
-                  }
-                }
-              }}
-              onManageAccounts={
-                onManageAuthAccounts
-                  ? () => onManageAuthAccounts("xai_oauth")
-                  : undefined
+            <OfficialAccountManagedInfo
+              authProvider="xai_oauth"
+              accountId={selectedXaiAccountId}
+              onManageAuthAccounts={onManageAuthAccounts}
+              onBind={
+                resolveManagedAccountId(initialData?.meta, "xai_oauth")
+                  ? undefined
+                  : setSelectedXaiAccountId
               }
             />
           )}

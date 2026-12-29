@@ -1,6 +1,6 @@
 # Web 跟进 cc-switch v4.0.51–v4.0.64 差异清单
 
-> 状态：进行中（2026-12-27 建立台账；443 项：已迁移 178、待迁移 172、已有 6、不适用 87。建账时：待迁移 350、已有 6、不适用 87）。
+> 状态：进行中（2026-12-27 建立台账；443 项：已迁移 183、待迁移 167、已有 6、不适用 87。建账时：待迁移 350、已有 6、不适用 87）。
 > 上游：`upstream` = `git@github.com:farion1231/cc-switch.git`，只读（push URL 为 `DISABLED_READ_ONLY`）。
 > 起点：`b0950d3d`（上一轮冻结目标）；目标：`a26b7be87`（v4.0.64 发行说明，2026-12-27）。
 > 范围：443 个提交（无合并提交），1134 个文件变化（+156993/−29586）。Web 起点为 `e7634ccc2`（3.7.0）。
@@ -64,13 +64,13 @@
 | A2 | 逐供应商流式覆盖与代理修正（v4.0.57 起） | 19 | `6eac13f70` `a473a6aab` `17aca2bed` `334d06ff2` `eb04ad7d5` `b29d60af5` `aa8d9da17` `a6bae867c` `d4e8b7cf6` `8b57c574d` `6aa60364a` `56ac21cf1` `6c5f88a71` `da8ed8d18` `335270b15` `50ebdaba7` `4a56cace0` `6cf5cd01e` `d46474021` | 3 | 已合入：19 项全部已迁移 |
 | D1 | agy 账号、额度、统一 Google 会话 | 16 | `d53cba106` `72dccf7e0` `54b514a78` `ac7425070` `878c21bde` `228deac67` `722ecd566` `28eff4570` `662e21c58` `88e801658` `21adc0b5c` `1442f297c` `869907db5` `464326c5d` `1fe1d88c2` `5e269389d` | 3 | 已合入：16 项全部已迁移 |
 | C2 | 供应商表单、聚合档位、通用供应商 | 24 | `491dafd30` `fe15958fa` `4096ec373` `7b88b07cc` `85febea07` `344071905` `019dfc0e9` `6edfdddcd` `209cfa552` `98567666f` `40ada7228` `cf4696209` `c91b52a74` `c30eb4080` `ceca75fd4` `0cefa5d9d` `12c76c183` `bfaf7bf7f` `16169a18e` `1b6355fa8` `53b32e783` `cb338c4b2` `788c88aff` `4dc4bdc63` | 3 | 已合入：24 项全部已迁移 |
-| U | 官方账号独立成卡 | 5 | `e34b91cfc` `1375752bf` `a04a8e2a9` `dbc626dd2` `bada57295` | 4 | 待执行 |
+| U | 官方账号独立成卡 | 5 | `e34b91cfc` `1375752bf` `a04a8e2a9` `dbc626dd2` `bada57295` | 4 | 已合入：5 项全部已迁移 |
 | A3 | Codex 的 Gemini Native 上游、压缩改道、中途改强度 | 14 | `2f4b9abbe` `1822a96fe` `19359f4c8` `199f85afe` `a91ff07b9` `6da6f679f` `7d5eaa6df` `b87db925a` `599ba7fbc` `a70e03dc9` `5b22d96b9` `88aab0f61` `faaabf99e` `866a655f7` | 3 | 已合入：14 项全部已迁移（记录用量强度的部分留给 B2，见第 6 节） |
 | G2 | 应用页安装渠道 | 9 | `3db0531db` `4da6f08a5` `397b719c0` `2e51075bd` `94ce2d697` `90266a60a` `901a45bc8` `5f62d5ee4` `b19e77be5` | 4 | 已合入：9 项全部已迁移（WorkBuddy 按版本检测留给 W） |
 | W | WorkBuddy 国际版 | 4 | `06984b527` `6b857c090` `8e137c6bc` `f6e583cc9` | 5 | 待执行（`8e137c6bc` 已随第一波提前迁入） |
 | B1 | 价格与计费档位 | 19 | `997108791` `fe60b3a3e` `a27869569` `2a95eae4e` `5c494729b` `2926565cf` `70b2b0b65` `8ffd326c0` `cef2d73a7` `60eb38811` `0b7e5cba5` `310b1c6ce` `db7e77036` `8a859cdef` `c38262344` `19b4ae51f` `212616944` `11ea746c7` `f49d5a221` | 4（原第 5 波，提前） | 已合入：19 项全部已迁移 |
 | C3 | Codex / Grok / Claude 配置写入（前半） | 17 | `ff0d1c434` `f503a6e3d` `688d208d8` `0f72ad485` `5f077d8f8` `3a6a0ab6d` `4b5fb3e15` `c73c633b1` `18d908925` `80ea5b1ee` `33b4f35d3` `8a7606421` `e313900de` `eaecd437f` `1c79a9ec8` `05d978b50` `bc3d5340e` | 5 | 待执行 |
-| B2 | 推理强度列与各应用用量导入 | 19 | `ae62da59a` `71f5c3565` `4439254ff` `eb3a2ffdd` `5c9b5ca1c` `11321e515` `1bedc2bb1` `4ca942101` `ae7cc91ee` `0629b22c8` `8ef5da9a4` `359f35d59` `029a67b85` `22b5befb9` `0301a64b8` `0b0626ee5` `a21d44c23` `e2c0c3c52` `b9c1f1279` | 6 | 待执行 |
+| B2 | 推理强度列与各应用用量导入 | 19 | `ae62da59a` `71f5c3565` `4439254ff` `eb3a2ffdd` `5c9b5ca1c` `11321e515` `1bedc2bb1` `4ca942101` `ae7cc91ee` `0629b22c8` `8ef5da9a4` `359f35d59` `029a67b85` `22b5befb9` `0301a64b8` `0b0626ee5` `a21d44c23` `e2c0c3c52` `b9c1f1279` | 5（原第 6 波，提前） | 待执行 |
 | H1 | 额度节奏、授权中心、Codex OAuth | 22 | `633c51163` `83b947a24` `71c8e1440` `0c1f4d334` `be22dca0b` `0aba09f44` `a155cc432` `f9cd0c736` `7761fd228` `c425ebb13` `f1b8f3f6a` `0e0f644f2` `84edb33c1` `78df45512` `9508d0294` `e8307e8a8` `72f99b742` `69d3fdb77` `02362c868` `679410883` `2db68c25c` `4502c0372` | 6 | 待执行 |
 | G3 | 应用页后续：版本源、NVM、OpenCode Desktop 等 | 19 | `4b7132360` `23b86b1d6` `1e39b90f1` `71f10f083` `fc43d2b0d` `c034f2ec7` `45c2265a1` `abbe89552` `c8388dd25` `04d62a086` `45a084dd7` `7e27d5b68` `a8b346e2d` `061cb31c3` `49a032b06` `e8049ce95` `3b01b73f2` `f0da3f930` `3930b0d92` | 6 | 待执行 |
 | C3b | Codex / Claude 配置写入（后半）、深链 | 17 | `f22d739bc` `348e90d86` `1ec76c073` `e2bb4567a` `d2317442b` `ec229fe02` `574d5497e` `6c791142c` `2540a2e91` `35d57ce75` `bb5fa9b59` `ac35fdabc` `fa97fce7d` `8e730f4de` `f463a59e5` `c85273670` `cef52bfce` | 7 | 待执行 |
@@ -169,7 +169,7 @@
 | `32607bfbb` | v4.0.53 | feat: set .cc-switch permission to 0700 (#10116) | E | Unix 上把默认数据目录设为 0700，符号链接与别的用户的目录不动。Web 数据目录是 `~/.cc-switch-web`，要改在 `config.rs` 的 `get_default_app_config_dir()` 上、由服务启动时调用，不能去改桌面版的 `~/.cc-switch`；数据库文件已是 0600。Docker 挂载目录属主不同时会跳过，需确认。规模小 | 已迁移 |
 | `ea47bb832` | v4.0.53 | feat(workbuddy): add AICodeMirror and AWS Bedrock chat presets | C | WorkBuddy 加 AICodeMirror（`gpt-6.2-sol`）与 AWS Bedrock（`openai.gpt-oss-120b`）两个预设。只改 `src/config/workbuddyChatPresets.ts`；Web 没有这两项，按组内 A–Z 放，AICodeMirror 地址以 `5a402b226` 为准。规模小 | 待迁移 |
 | `8d4d9bb88` | v4.0.53 | ci: register config.rs in macos_full | — | 只改上游 CI 路径过滤 | 不适用 |
-| `e34b91cfc` | v4.0.53 | feat(providers): show each official account as an individual card (#10007) | C | 授权中心每个官方账号自动生成一张供应商卡（Claude、Codex、Grok Build、agy、Copilot、WorkBuddy、CodeBuddy），本机没有该账号时隐藏；加删账号只在授权中心，已绑定的卡不能删或改绑。Web 仍在表单里选账号，也没有官方种子表（`OFFICIAL_SEEDS`），要先补；只加卡片行，不改 schema。原生托盘的隐藏规则也适用。终态含 `1375752bf` 与后段 `a04a8e2a9`、`dbc626dd2`、`bada57295`。上游 85 个文件，规模大，风险最高，建议请用户定 | 待迁移 |
+| `e34b91cfc` | v4.0.53 | feat(providers): show each official account as an individual card (#10007) | C | 授权中心每个官方账号自动生成一张供应商卡（Claude、Codex、Grok Build、agy、Copilot、WorkBuddy、CodeBuddy），本机没有该账号时隐藏；加删账号只在授权中心，已绑定的卡不能删或改绑。Web 仍在表单里选账号，也没有官方种子表（`OFFICIAL_SEEDS`），要先补；只加卡片行，不改 schema。原生托盘的隐藏规则也适用。终态含 `1375752bf` 与后段 `a04a8e2a9`、`dbc626dd2`、`bada57295`。上游 85 个文件，规模大，风险最高，建议请用户定 | 已迁移 |
 | `deb12b5c6` | v4.0.53 | feat(sessions): add a chapters-only view to the session outline (#9837) | F | 会话目录加「只看章节」开关，切换后保持当前轮可见。改 `SessionOutline.tsx`、`reader/i18n.ts`、三语文案与 `SessionReader.test.tsx`；Web 同源，章节数据已有、没有开关。规模小 | 已迁移 |
 | `662e21c58` | v4.0.53 | fix(agy): prevent rapid account switches from recording stale quota (#10405) | D | 快速切换 agy 账号时，旧查询结果不再记到新账号上。大改 `commands/agy_account.rs`（约 1000 行，含大量用例）与 `services/agy_account/mod.rs`；Web 同源但去掉了 Tauri，需手工合。`88e801658` 与后段 `e8b20d36e` 继续改同处，建议依次迁。规模大 | 已迁移 |
 | `80ffe91ae` | v4.0.53 | fix(proxy): add required Responses SSE fields for Grok Build on Chat/Anthropic upstreams (#7908) | A | 由 Chat / Anthropic 转出的 Responses 流补 `sequence_number`、字符串错误码与 `input_tokens_details`，否则 Grok Build 解析失败。Web 的 `codex_responses_sse.rs`、`streaming_codex_{chat,anthropic}.rs`、`transform_codex_anthropic.rs` 都没有生成 `sequence_number`；同源可套补丁。规模中 | 已迁移 |
@@ -194,7 +194,7 @@
 | `5f077d8f8` | v4.0.53 | fix(codex): drop outdated "sessions are now read-only" copy | C | Codex 0.168 起会话按自己记录的供应商继续，改掉「会话变只读」的切换提示、统一历史开关的确认框与设置说明。Web `src/utils/codexHistorySplitHint.ts` 与三语 `codexHistorySplit` 仍是旧说法。规模小 | 待迁移 |
 | `3a6a0ab6d` | v4.0.53 | fix(codex): keep user-chosen model_provider ids instead of forcing custom | C | 用户自己写的 `model_provider` id 照原样保留，切走时也留着它的表；CC Switch 创建的卡仍写 `custom`，只清理自己拥有的 id。改 `live/project/codex.rs`、`codex_direct.rs`、`codex_editor.rs`、`codex_terminal.rs`；Web 的 `ROUTE_ID` 仍一律是 `custom`。动 Codex 配置写入核心，要带齐用例。规模中，风险较高 | 待迁移 |
 | `4b5fb3e15` | v4.0.53 | fix(codex): track upstream 0.177 provider ids, OAuth version and resume behavior | C | ChatGPT OAuth 请求的客户端版本升到 0.177.3（否则用不了 `gpt-6.3-astra`），`gcp` 列入内置供应商，改会话菜单说明。Web `codex_oauth_auth.rs:75` 仍是 0.169.0，`live/project/codex.rs` 与 `codexConfigUtils.ts` 的保留名单没有 `gcp`；另改 `backendConstants.json` 与三语文案。接在 `3a6a0ab6d` 之后。规模小 | 待迁移 |
-| `1375752bf` | v4.0.53 | fix(providers): move the current card off a hidden official account card | C | 当前卡绑的账号本机已没有而被隐藏时，把直连指针移到原生登录的官方卡，不动客户端文件；账号列表读不出来时不当成全部删除。是 `e34b91cfc` 的补丁，Web 不迁 `e34b91cfc` 就没有这个问题，迁则直接按此终态做。规模小 | 待迁移 |
+| `1375752bf` | v4.0.53 | fix(providers): move the current card off a hidden official account card | C | 当前卡绑的账号本机已没有而被隐藏时，把直连指针移到原生登录的官方卡，不动客户端文件；账号列表读不出来时不当成全部删除。是 `e34b91cfc` 的补丁，Web 不迁 `e34b91cfc` 就没有这个问题，迁则直接按此终态做。规模小 | 已迁移 |
 | `8850c6cdc` | v4.0.53 | fix(proxy): fill Grok Build's missing arguments and sequence numbers | A | 第三方 Responses 上游漏发 `arguments`、`sequence_number` 时给 Grok Build 补上，流式响应没有 Content-Type 时按 SSE 处理。改 `handlers.rs`、`transform_native_responses.rs`、`transform_codex_responses_xai_sanitize.rs`；Web 只补了 annotations。与 `a143c42ce` 同改清洗文件。规模中 | 已迁移 |
 | `2a95eae4e` | v4.0.53 | feat(pricing): seed Qwen4 35B-A3B pricing | B | 价格种子加 `qwen4-35b-a3b`。只改 `backend/src/database/schema.rs` 的种子数据，不改 schema 版本；Web 没有这一行。规模小 | 已迁移 |
 | `7a58baecc` | v4.0.53 | chore(codebuddy): rename the app to CodeBuddy CLI | G | 应用名改为 CodeBuddy CLI（侧栏、应用页、工具列表、后端报错），账号与官方登录预设仍叫 CodeBuddy，用量里的存储值不变。改 `appConfig.tsx`、`useToolManagement.ts`、`AppGlyph.tsx`、`app_config.rs`、`commands/misc.rs`、`tool_lifecycle_command.rs`、`session_usage.rs` 与用例；Web 原生托盘的名称写在 `tray/model.rs:355`，连同 `model_tests.rs` 一起改；三语 README 若改要同步。规模小 | 已迁移 |
@@ -214,7 +214,7 @@
 | `24da83eca` | v4.0.54 | fix(proxy): preserve plaintext reasoning for DeepSeek in Messages <-> Responses bridge (#8140) | A | DeepSeek 的 Responses 返回明文推理时保留下来并能回放，避免后续请求 400。Web `reasoning_bridge.rs` 的 `reasoning_summary_text` 只读 `summary`；连同 `streaming_responses.rs` 迁移。规模小到中 | 已迁移 |
 | `88e801658` | v4.0.54 | perf(agy): optimize Antigravity quota query latency and caching (#10318) | D | agy 额度查询提速：复用近期结果、清理子进程、先给快照再刷新。改 `commands/agy_account.rs`、`commands/subscription.rs`、`subscription_agy.rs` 与前端 `subscription.ts`、`useManagedAuth.ts` 等。Web 没有 `useUsageCacheBridge` 和 `UsageCache`，那部分要改用服务端事件或不迁；`backend/src/tray/usage.rs` 有自己的 agy 节流，需核对。接在 `662e21c58` 之后。规模大 | 已迁移 |
 | `21adc0b5c` | v4.0.54 | fix(agy): explain why quota refresh returns the snapshot while a gateway is in use | D | 网关在用时手动刷新 agy 额度，提示要切回官方卡才能刷新，提示停留 5 秒。改 `AgyAccountQuotaFooter.tsx`、`AccountQuota.tsx` 与三语文案；Web 已有 `gatewayInUse` 字段、没有这个提示。依赖 `d53cba106`、`88e801658` 的终态。规模小 | 已迁移 |
-| `a04a8e2a9` | v4.0.54 | fix(agy): keep a native-login official card so a gateway card can't strand the user | D | 列表里有第三方卡、却没有看得见的官方卡时，自动补一张不绑账号的本机登录卡（`agy-official`），切过去就能关掉网关；网关开着导致登录拿不到链接时，报错指向官方卡。Web 没有 `official_account_cards.rs` / `official_cards_sync.rs`，依赖 `e34b91cfc`（官方账号逐张成卡）与 `1375752bf`；登录报错部分改 `services/agy_account/acp_login.rs`，可单独做。中 | 待迁移 |
+| `a04a8e2a9` | v4.0.54 | fix(agy): keep a native-login official card so a gateway card can't strand the user | D | 列表里有第三方卡、却没有看得见的官方卡时，自动补一张不绑账号的本机登录卡（`agy-official`），切过去就能关掉网关；网关开着导致登录拿不到链接时，报错指向官方卡。Web 没有 `official_account_cards.rs` / `official_cards_sync.rs`，依赖 `e34b91cfc`（官方账号逐张成卡）与 `1375752bf`；登录报错部分改 `services/agy_account/acp_login.rs`，可单独做。中 | 已迁移 |
 | `18d908925` | v4.0.54 | fix(codex): judge login staleness by the access token's exp, not only last_refresh | C | 先看 access_token 的 JWT `exp` 判断登录是否过期，读不到才退回 `last_refresh` 超过 8 天。Web `backend/src/services/subscription.rs:562` 仍只看 8 天；另改 `codex_official_models.rs:509` 文案与 zh / en / ja 的 `loginStale`。会连带影响额度查询的过期判断。小 | 待迁移 |
 | `80ea5b1ee` | v4.0.54 | fix(codex): stop passing model_supports_reasoning_summaries to the terminal via -c | C | Codex 0.177 起 `-c` 不认这个键，会直接退出。Web `backend/src/services/provider/codex_terminal.rs:403` 仍对 live 里的残留键输出覆盖值；卡片自带该键的那条路径也要一起跳过。补上游用例。小 | 待迁移 |
 | `33b4f35d3` | v4.0.54 | fix(codex): reuse the account's cached official list when the login is stale | C | 登录过期但身份完整时，`OfficialLogin::of` 返回带过期标记的登录，复用同一身份、同一版本的官方列表缓存，不联网也不后台刷新。Web `codex_official_models.rs:86` 仍直接返回 `LoginStale`；用例放 `backend/src/mode/controller_tests.rs`。接在 `18d908925` 之后。小到中 | 待迁移 |
@@ -392,8 +392,8 @@
 | `4100eb334` | v4.0.60 | chore(presets): move APIKEY.FUN to its new API endpoints | C | APIKEY.FUN 默认地址改 `https://ai.api.tm`，部分应用只留 `https://slb.api.tm` 作备选，去掉旧 API 域名，官网不变。Web 10 个预设文件仍是旧地址，逐处替换；注册链接按 Web 惯例保持官网、不带邀请参数。规模小 | 待迁移 |
 | `699864b88` | v4.0.60 | chore(release): v4.0.60 | — | 上游版本号与 CHANGELOG | 不适用 |
 | `4e9fb3075` | v4.0.61 | docs(release): add v4.0.60 release notes | — | 上游发行说明、手册与 whats-new | 不适用 |
-| `bada57295` | v4.0.61 | fix(agy): keep the in-use official card in sync with the signed-in account (#10901) | D | 直连且没开网关时，启动、刷新列表、导入 / 添加账号、切号与终端切号后，把当前卡指到登录账号对应的官方卡。Web 没有 `official_account_cards.rs`、`official_cards_sync.rs`，依赖前两段 `e34b91cfc`、`a04a8e2a9`；另改 `commands/auth.rs`、`provider.rs`、`misc.rs` 终端启动，Web 也没有 `last_known_status`。规模中 | 待迁移 |
-| `dbc626dd2` | v4.0.61 | fix(agy): sync official card, clear gateway, and block proxy modes on account switch (#10872) | D | 授权中心切 agy 账号时同时启用对应官方卡、关掉残留第三方网关；路由 / 聚合模式下直接报错且登录不动。Web `agy_direct.rs` 的 `switch_account` 仍会只换登录却报成功，值得先修；没有对应卡时用 `native_login_card`，依赖前两段 `e34b91cfc`、`a04a8e2a9`。规模中 | 待迁移 |
+| `bada57295` | v4.0.61 | fix(agy): keep the in-use official card in sync with the signed-in account (#10901) | D | 直连且没开网关时，启动、刷新列表、导入 / 添加账号、切号与终端切号后，把当前卡指到登录账号对应的官方卡。Web 没有 `official_account_cards.rs`、`official_cards_sync.rs`，依赖前两段 `e34b91cfc`、`a04a8e2a9`；另改 `commands/auth.rs`、`provider.rs`、`misc.rs` 终端启动，Web 也没有 `last_known_status`。规模中 | 已迁移 |
+| `dbc626dd2` | v4.0.61 | fix(agy): sync official card, clear gateway, and block proxy modes on account switch (#10872) | D | 授权中心切 agy 账号时同时启用对应官方卡、关掉残留第三方网关；路由 / 聚合模式下直接报错且登录不动。Web `agy_direct.rs` 的 `switch_account` 仍会只换登录却报成功，值得先修；没有对应卡时用 `native_login_card`，依赖前两段 `e34b91cfc`、`a04a8e2a9`。规模中 | 已迁移 |
 | `6c5f88a71` | v4.0.61 | fix(proxy): unify SOCKS5 remote DNS handling for global and test clients (#10617) | A | `socks5://` 内部按 `socks5h://` 处理，由代理解析域名；连接测试改走同一构造函数，出错显示原因而不是空提示。Web `proxy/http_client.rs`、`commands/global_proxy.rs`、`useGlobalProxy.ts`、`globalProxy.ts` 同源，仍是改前写法；对现有 SOCKS5 用户是行为变化（DNS 改在代理端），写进发布说明。规模小 | 已迁移 |
 | `53b32e783` | v4.0.61 | feat(claude): bind aggregation model tiers independently (#8323) | C | Claude 聚合模式可给 Haiku / Sonnet / Opus / Fable 各绑一个已发布模型，绑定存在本机模式状态 `StackState.role_bindings`（不进数据库），模型下架时回退并标不可用。Web 有同源 `mode/{state,stack,controller}.rs`、`live/project/claude.rs`，缺 `ClaudeStackSettingsSheet.tsx`，新增 HTTP 路由与前端 api；与 `cb338c4b2` 合并按终态。规模大 | 已迁移 |
 | `3332f2938` | v4.0.61 | fix(skills): let users clear records of manually deleted Skills | E | 主副本已被手工删掉的 Skill 单独标出，可只移除记录与失效链接，应用目录里的真实目录保留。Web `services/skill.rs` 已有 `PiSkillDeployment` 检查但没有 `list_missing` / `remove_missing`；加两条 HTTP 路由、`useSkills.ts`、`UnifiedSkillsPanel.tsx`、MSW 与 zh / en / ja 文案。规模中 | 已迁移 |
@@ -721,3 +721,29 @@
   - 「检查更新」一并刷新桌面应用；WorkBuddy 只有配置、没装应用时也有安装入口。
 - 验证（Windows）：前端 374 个文件 4499 项通过；Rust 5353 项通过、13 项忽略；类型检查、rustfmt、prettier 通过。
 - 未做：没有真的安装、升级或卸载过任何工具；Linux / macOS 只做过类型检查，没有运行；没有在浏览器里看界面；`/api/dsh/desktop-status` 与 `/api/claude-desktop/official-installation` 没有单独的访问密钥用例。
+
+### 2026-12-29 第四波 U（官方账号独立成卡，5 项）
+
+- 新文件：`services/provider/official_account_cards.rs`、`commands/official_cards_sync.rs`、`database/dao/providers_seed.rs`；前端 `shared/OfficialAccountManaged.tsx`、`shared/ManagedBoundAccountLine.tsx`。Schema 不升版本。
+- 会动老用户的数据（启动后或打开供应商页时）：
+  - 给没有卡的已存账号各加一张卡，ID 由账号算出，云同步后不重复。
+  - 当前卡绑的账号已不在本机时，当前供应商改指向「本机登录」卡，没有就新建。
+  - Antigravity 只有第三方卡时补一张 `agy-official`；没有当前卡、或当前卡绑的是别的账号时，改指向正在登录的账号那张。路由模式、第三方卡在用、用户选了本机登录卡时不动。
+  - 已有卡的名称、备注、绑定和配置都不改，也不写客户端登录文件。
+- 与上游不同：
+  - 账号表读不完整时只补认得出的卡，不隐藏卡，也不动当前供应商。
+  - 有未完成的写入时，刷新列表不动当前供应商。
+  - 正在用的卡不隐藏；当前卡读不出来时也不替换。
+  - 已有卡没排过序时，新卡也不写排序号，排在它们后面。
+  - 自动建的卡不算用户供应商，不会挡住「导入现有配置」。
+- 顺带修好：路由模式下保存或删除绑了账号的 Codex 卡会 panic（`block_on` 嵌套）。
+- 已知限制（与上游一致）：「导入现有配置」只在列表为空时显示，自动建卡后新用户可能看不到它。
+- 发布说明要写：
+  - Claude、Codex、Grok Build、Antigravity、Copilot、WorkBuddy、CodeBuddy 在授权中心的每个账号自动有一张卡；添加官方账号改为去授权中心登录。
+  - 官方卡绑定后不能改绑，换账号就切换到另一张卡。升级前没绑账号的 Grok Build、Antigravity、Copilot、WorkBuddy、CodeBuddy 旧卡可以绑一次。
+  - 绑了账号的卡要到授权中心删账号，卡会一起删掉；登出会保留卡，但账号不在本机时隐藏，正在用的除外。
+  - 在授权中心切换 Antigravity 账号会同时切到它的卡并退掉第三方网关；路由、聚合模式下要先退出。
+- 需要真机验证：Windows / macOS 上 Antigravity 当前卡能否对上钥匙串里的登录；删除正在用的账号后客户端登录是否正确切回；云同步到另一台电脑后的隐藏与出现；托盘和多个标签页是否都刷新；用真实旧数据库升级一次，对比前后的卡和当前供应商。
+- 验证（Windows）：前端 376 个文件 4526 项通过；Rust 5377 项通过、13 项忽略；类型检查、rustfmt、prettier 通过。
+- 合并检查时发现 G2 带来的一条用例时过时不过（`pnpm_only_claude_upgrades_via_pnpm_not_claude_update_or_npm`）：查 pnpm 版本的子进程以主目录为工作目录，别的用例换掉主目录时它起不来。已改为独占主目录；同样的并行条件下，修前 40 次败 12 次，修后 40 次全过。
+- 未做：没有用真实账号、钥匙串和客户端登录试过；只在 Unix 上运行的用例只编译过；没有在浏览器里看界面。

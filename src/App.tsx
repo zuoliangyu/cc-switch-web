@@ -35,7 +35,13 @@ import {
 import type { Provider, VisibleApps } from "@/types";
 import { useProvidersQuery, useSettingsQuery } from "@/lib/query";
 import { syncLanguageFromSettings } from "@/i18n";
-import { hermesApi, providersApi, settingsApi, type AppId } from "@/lib/api";
+import {
+  hermesApi,
+  providersApi,
+  settingsApi,
+  type AppId,
+  type AuthCenterTarget,
+} from "@/lib/api";
 import { piApi } from "@/lib/api/pi";
 import {
   ENV_CHECK_APPS,
@@ -283,6 +289,16 @@ function App() {
   useEffect(() => {
     if (isAddOpen) setHasOpenedAdd(true);
   }, [isAddOpen]);
+  // 新增供应商时选了官方登录预设：跳到授权中心并滚到对应分组，离开后清掉
+  const [authScrollTarget, setAuthScrollTarget] =
+    useState<AuthCenterTarget | null>(null);
+  useEffect(() => {
+    if (currentView !== "accounts") setAuthScrollTarget(null);
+  }, [currentView]);
+  const handleOpenAuthCenter = useCallback((target: AuthCenterTarget) => {
+    setAuthScrollTarget(target);
+    setCurrentView("accounts");
+  }, []);
   // 供应商页顶部正在看的那格（直连 / 路由 / 聚合），由 SwitchModePanel 报上来。打开新增、
   // 编辑时记下当时那格（新增记在 formModeView，编辑随供应商记进 editProviderStore），
   // 表单按它选布局：在聚合那格打开就是聚合的简化表单（上游 fe831f0a）。
@@ -975,7 +991,7 @@ function App() {
         case "accounts":
           return (
             <div className="px-6 py-4">
-              <AuthCenterPanel />
+              <AuthCenterPanel authScrollTarget={authScrollTarget} />
             </div>
           );
         case "usage":
@@ -1736,6 +1752,7 @@ function App() {
             appId={activeApp}
             onSubmit={addProvider}
             modeView={formModeView}
+            onOpenAuthCenter={handleOpenAuthCenter}
           />
         )}
       </Suspense>

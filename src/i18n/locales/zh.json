@@ -269,24 +269,13 @@
         "apiKeyPlaceholder": "请输入 Gemini API Key"
       },
       "managedAccount": {
-        "label": "登录方式",
         "missing": "不在这台电脑上的账号",
         "reauthBadge": "需要重新登录"
       },
       "grokAccount": {
-        "default": "跟随 Grok CLI 登录",
-        "defaultDescription": "账号会随 Grok CLI 当前登录变化",
-        "manage": "添加或管理 xAI 账号",
-        "help": "切到这张卡后，服务端机器上 Grok CLI 的登录（~/.grok/auth.json）会换成选中的账号；原来登录的号会先收进授权中心，切回「跟随 Grok CLI 登录」的卡时还原。",
         "xaiAccount": "xAI 账号"
       },
       "claudeAccount": {
-        "default": "跟随 Claude Code 登录",
-        "defaultDescription": "账号会随 Claude Code 当前登录变化",
-        "manage": "添加或管理 Claude 账号",
-        "helpTerminal": "设置里覆盖了 Claude 配置目录，切到这张卡不会切换 Claude Code 的登录，请从卡片「打开终端」使用选中的账号。",
-        "helpWsl": "Claude 配置目录在 WSL 里，暂不支持 Claude 账号，切到这张卡不会切换 Claude Code 的登录。",
-        "help": "切到这张卡后，Claude Code 的登录会实时换成选中的账号，正在运行的会话也一样。想同时用几个号，从卡片「打开终端」。",
         "claudeAccount": "Claude 账号",
         "terminalHint": "从卡片打开终端使用",
         "wslHint": "WSL 暂不支持",
@@ -301,10 +290,7 @@
         }
       },
       "agy": {
-        "account": "账号",
-        "accountFollow": "跟随 agy 当前登录",
         "accountMissing": "不在这台电脑上的账号",
-        "accountHelp": "保存新的绑定账号后，服务端上新开的 agy 会使用它。用这张卡打开终端时也会切回绑定账号。账号在授权中心添加。",
         "configJson": "配置文件（config.json）",
         "configJsonHelp": "切到这张卡之后 ~/.gemini/config/config.json 的样子。agy CLI 和 Antigravity 桌面版（运行 CC Switch 的机器上）都读这个文件；MCP 在 MCP 面板中管理。",
         "configJsonInvalid": "config.json 必须是一个 JSON 对象",
@@ -335,6 +321,18 @@
         "caCertPath": "CA 证书（可选）",
         "caCertPathHelp": "这个地址用自签名或企业内部证书时，填服务端上 PEM 文件的路径。",
         "caCertDirectOnly": "填了之后这张卡只能直连，不能当路由，也不能进聚合。"
+      },
+      "officialManaged": {
+        "addDescription": "官方账号在授权中心统一配置和管理。新增账号后会自动在供应商页面显示为独立卡片，方便随时切换。",
+        "manageAccounts": "前往授权中心管理账号",
+        "accountLabel": "官方账号",
+        "unboundAccount": "未绑定官方账号",
+        "openAuthCenter": "前往授权中心",
+        "editBoundHelp": "该卡片固定绑定此官方账号，不支持在卡片内切换账号。如需使用其他账号，请直接切换对应账号卡片或在授权中心管理。",
+        "editUnboundHelp": "每个官方账号均独立显示为一张卡片，不支持在卡片内切换账号。请前往授权中心登录或管理官方账号。",
+        "bindOnce": "绑定到授权中心账号",
+        "bindOnceHelp": "这张卡来自升级前，还没绑定账号。可以绑定一次授权中心账号，保存后不能再改。账号的添加和删除统一在授权中心处理。",
+        "deleteHint": "官方账号卡请在授权中心添加和删除"
       }
     },
     "openTerminalDialog": {
@@ -1674,8 +1672,7 @@
       "apiKeyRequired": "请填写 API Key",
       "modelIdRequired": "请填写模型 ID",
       "modelIdDuplicate": "模型 ID 重复：{{model}}",
-      "contextWindowRequired": "请填写上下文窗口",
-      "accountRequired": "请选择登录账号"
+      "contextWindowRequired": "请填写上下文窗口"
     },
     "configJsonError": "配置JSON格式错误，请检查语法",
     "configTomlError": "config.toml 格式错误，请检查语法",
@@ -1780,7 +1777,6 @@
   },
   "codex": {
     "needsRouting": "需要路由",
-    "followCodexLoginDescription": "账号会随 Codex CLI 当前登录变化",
     "openAiAccount": "OpenAI 账号",
     "chooseAccount": "选择账号",
     "accountStatusUnavailable": "无法读取账号信息",
@@ -1830,7 +1826,6 @@
     "form": {
       "officialTitle": "使用 Copilot CLI 自己的 GitHub 登录",
       "officialHint": "「打开终端」以这张卡的模型启动 copilot；绑定授权中心的账号后改用该账号启动。",
-      "followCliLogin": "跟随 Copilot CLI 自己的登录",
       "byokTitle": "添加后写进 Copilot 的 providers.json",
       "byokHint": "「添加」把这一家和它的模型写进 Copilot 自己的 providers.json（仅本机当前用户可读），之后任何方式启动的 copilot 都能在 /model 里选到「卡片标识/模型」；「移除」只删这一家的条目，文件里的其他内容原样保留。",
       "apiFormat": "接口格式",
@@ -3712,14 +3707,11 @@
     "jsonHint": "对应 models.json 中的一条模型配置（id 由上方模型 ID 决定）。保存后 CodeBuddy 会自动重新加载。",
     "official": {
       "presetName": "CodeBuddy 官方登录",
-      "account": "登录账号",
-      "accountHint": "选择这张卡要用的 CodeBuddy 账号。CodeBuddy 同时只能登录一个账号：在供应商列表里点这张卡的「添加」，CodeBuddy 的登录就会换成它，正在运行的 CodeBuddy 也会自动换过去。",
-      "accountDeleted": "账号已删除，请重新选择",
+      "accountRemoved": "该账号已从授权中心移除",
       "accountDeletedChip": "账号已删除",
-      "unbound": "还没有选择账号，请编辑卡片选择一个",
+      "unboundManaged": "未绑定官方账号，请前往授权中心登录",
       "statusLoading": "正在读取账号…",
       "expired": "这个账号的登录已过期，请在授权中心重新登录后再添加",
-      "importCurrent": "收录当前登录（{{login}}）",
       "adding": "正在添加…",
       "added": "已添加 {{name}}，CodeBuddy 已登录这个账号。正在运行的 CodeBuddy 会自动换过去，新开的也会用它。",
       "addFailed": "添加失败：{{error}}",
@@ -3763,20 +3755,10 @@
     },
     "official": {
       "presetName": "WorkBuddy 官方登录",
-      "account": "WorkBuddy 账号",
-      "chooseAccount": "选择账号",
-      "noAccounts": "还没有收录的账号",
-      "accountHelp": "卡片只绑定这个账号，不写进 WorkBuddy 的模型配置。在供应商列表点这张卡的「添加」，WorkBuddy 的登录会换成这个号；同一时间只有一张官方卡在「已添加」。",
-      "accountDeleted": "账号已删除，请重新选择",
-      "accountUnset": "还没有选择账号",
+      "accountRemoved": "该账号已从授权中心移除",
+      "unboundManaged": "未绑定官方账号，请前往授权中心登录",
       "accountDeletedChip": "账号已删除",
       "accountUnsetChip": "未选账号",
-      "emptyTitle": "还没有 WorkBuddy 账号",
-      "emptyBody": "点「登录另一个账号」，在 WorkBuddy 里登录后，账号会自动收录到这里。",
-      "addAnotherTitle": "要用另一个账号？",
-      "addAnotherBody": "先完全退出 WorkBuddy，点「登录另一个账号」（只在本机让 WorkBuddy 停在登录页，不会在服务端登出当前账号），在 WorkBuddy 里登录后它会自动出现在列表里。",
-      "addAnotherRunning": "WorkBuddy 正在运行：先完全退出它（含菜单栏/托盘），再点「登录另一个账号」。",
-      "preparedNewLogin": "已收录当前账号，WorkBuddy 打开后会停在登录页。登录另一个账号后，它会自动出现在账号列表里。",
       "switching": "正在切换…",
       "onlyOne": "WorkBuddy 同时只能登录一个账号，添加另一张官方卡即可切换",
       "quitFirst": "请先退出 WorkBuddy 再切换账号",
@@ -4943,7 +4925,6 @@
   "kimi": {
     "oauth": {
       "title": "Kimi Code 官方登录",
-      "description": "可添加多个 Kimi 编程套餐账号，各自保存凭据和供应商。在此管理登录，再选择账号使用其官方模型。",
       "region": "登录区域",
       "mainland-cn": "国内版",
       "global": "海外版",
@@ -4961,7 +4942,6 @@
       "dismissConfirm": "把 {{name}} 移出列表？这是 Kimi Code 自己的登录，CC Switch 不会替它退出登录，凭据和模型都会保留；如需退出，请在 Kimi Code 里运行 /logout。之后重新登录会让它回到列表。",
       "primaryHidden": "Kimi Code 自己的登录已移出列表，重新登录同一账号即可找回",
       "removeCurrentHint": "这个账号正在使用，请先切换到其他账号再删除",
-      "manageAccounts": "管理 Kimi 账号",
       "managedHint": "先移除这个官方账号，或到授权中心删除它（连登录一起删）。",
       "connectionManaged": "连接和登录由授权中心管理，这里只编辑模型。拉取模型会读取这个账号当前可用的官方模型。",
       "primaryShort": "Kimi Code 自己的登录",
@@ -5055,8 +5035,6 @@
       "signedIn": "DeepSeek 账号已登录，Web 和 Desktop 都可以使用",
       "signInFailed": "DeepSeek 账号登录失败",
       "presetName": "DeepSeek 官方登录",
-      "presetDescription": "用浏览器登录 DeepSeek 账号后，DeepSeek Harness 会直接提供账号下的模型，不用再添加供应商；Web 和 Desktop 共用这份登录。登录和退出在授权中心管理，登录后账号会出现在「已添加」里。",
-      "manageAccounts": "管理 DeepSeek 账号",
       "cardSubtitle": "官方账号 · Web 和 Desktop 共用",
       "expiredChip": "登录已失效",
       "editDisabled": "账号下的模型由 DeepSeek Harness 自动提供，无需编辑。",

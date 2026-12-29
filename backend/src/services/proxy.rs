@@ -322,7 +322,7 @@ impl ProxyService {
         }
 
         if enabled {
-            // 0) Codex 当前供应商绑定已删除的托管账号时提示重新选择账号；已接管的
+            // 0) Codex 当前供应商绑定已删除的托管账号时提示切换到其他账号的卡；已接管的
             //    幂等路径同样校验，避免接管期间请求才失败（上游 15884b20）。
             if matches!(app, AppType::Codex) {
                 self.ensure_current_codex_managed_account_exists().await?;
@@ -2083,7 +2083,7 @@ impl ProxyService {
         };
         let manager = self.codex_oauth_state.read().await;
         // 绑定账号已被删除（经持久化存储确认）时不能阻塞恢复：保留当前 live 登录，
-        // 等用户重新选择账号（上游 15884b20）。存储不可读等其它错误仍然中止。
+        // 等用户切换到其他账号的卡（上游 15884b20）。存储不可读等其它错误仍然中止。
         match manager.ensure_account_exists(&account_id).await {
             Ok(()) => {}
             Err(
@@ -3383,8 +3383,8 @@ base_url = \"https://old.example/v1\"
         service.stop().await.expect("stop proxy");
     }
 
-    /// 上游 15884b20：接管期间删除绑定账号后，已接管的幂等开启给出“选择账号”指引，
-    /// 关闭接管不被失效绑定阻塞且保留现有登录；改绑后恢复写入新账号。
+    /// 上游 15884b20：接管期间删除绑定账号后，已接管的幂等开启给出「切换到其他账号卡片」指引，
+    /// 关闭接管不被失效绑定阻塞且保留现有登录；当前卡换成绑着新账号的之后恢复写入新账号。
     #[tokio::test]
     #[serial]
     async fn deleted_codex_account_recovers_during_takeover() {
@@ -3445,7 +3445,7 @@ base_url = \"https://old.example/v1\"
             .set_takeover_for_app("codex", true)
             .await
             .unwrap_err();
-        assert!(error.contains("选择账号"), "{error}");
+        assert!(error.contains("切换到其他账号卡片"), "{error}");
 
         service.set_takeover_for_app("codex", false).await.unwrap();
         assert!(db.get_live_backup(&AppType::Codex).await.unwrap().is_none());

@@ -1432,12 +1432,14 @@ async fn agy_account_open_desktop() -> Result<Json<()>, ApiError> {
 }
 
 /// 授权中心「收录当前账号」：把 agy 现在登着、还没收录的号收进账号表（上游 30f54adc）。
-async fn agy_account_import_current() -> Result<Json<crate::commands::ManagedAuthAccount>, ApiError>
-{
-    crate::commands::agy_account_import_current_internal()
+async fn agy_account_import_current(
+    State(state): State<WebApiState>,
+) -> Result<Json<crate::commands::ManagedAuthAccount>, ApiError> {
+    let account = crate::commands::agy_account_import_current_internal()
         .await
-        .map(Json)
-        .map_err(ApiError::bad_request)
+        .map_err(ApiError::bad_request)?;
+    sync_account_cards(&state, "agy_oauth").await;
+    Ok(Json(account))
 }
 
 #[derive(Debug, Deserialize)]
@@ -1564,11 +1566,13 @@ async fn workbuddy_account_live_state(
 }
 
 async fn workbuddy_account_import_current(
+    State(state): State<WebApiState>,
 ) -> Result<Json<crate::commands::WorkBuddyImportResult>, ApiError> {
-    crate::commands::workbuddy_account_import_current_internal()
+    let result = crate::commands::workbuddy_account_import_current_internal()
         .await
-        .map(Json)
-        .map_err(ApiError::bad_request)
+        .map_err(ApiError::bad_request)?;
+    sync_account_cards(&state, "workbuddy_account").await;
+    Ok(Json(result))
 }
 
 #[derive(Debug, Deserialize)]
@@ -1579,12 +1583,17 @@ struct WorkBuddyPrepareLoginRequest {
 }
 
 async fn workbuddy_account_prepare_new_login(
+    State(state): State<WebApiState>,
     Json(payload): Json<WorkBuddyPrepareLoginRequest>,
 ) -> Result<Json<Option<crate::commands::ManagedAuthAccount>>, ApiError> {
-    crate::commands::workbuddy_account_prepare_new_login_internal(payload.reauth_account_id)
-        .await
-        .map(Json)
-        .map_err(ApiError::bad_request)
+    let captured =
+        crate::commands::workbuddy_account_prepare_new_login_internal(payload.reauth_account_id)
+            .await
+            .map_err(ApiError::bad_request)?;
+    if captured.is_some() {
+        sync_account_cards(&state, "workbuddy_account").await;
+    }
+    Ok(Json(captured))
 }
 
 /// 在服务端这台机器上打开 WorkBuddy 桌面端。
@@ -1646,11 +1655,13 @@ async fn codebuddy_account_live(
 }
 
 async fn codebuddy_account_import_current(
+    State(state): State<WebApiState>,
 ) -> Result<Json<crate::commands::ManagedAuthAccount>, ApiError> {
-    crate::commands::codebuddy_account_import_current_internal()
+    let account = crate::commands::codebuddy_account_import_current_internal()
         .await
-        .map(Json)
-        .map_err(ApiError::bad_request)
+        .map_err(ApiError::bad_request)?;
+    sync_account_cards(&state, "codebuddy_oauth").await;
+    Ok(Json(account))
 }
 
 /// 登录等待中「重新打开终端」（在服务端这台机器上）。
@@ -1883,10 +1894,14 @@ async fn kimi_oauth_start(
 async fn kimi_oauth_poll(
     Json(payload): Json<KimiOAuthFlowRequest>,
 ) -> Result<Json<crate::services::kimi_oauth::KimiLoginPoll>, ApiError> {
-    crate::commands::kimi_oauth_poll_internal(&payload.flow_id, &KIMI_OAUTH)
+    let poll = crate::commands::kimi_oauth_poll_internal(&payload.flow_id, &KIMI_OAUTH)
         .await
-        .map(Json)
-        .map_err(ApiError::bad_request)
+        .map_err(ApiError::bad_request)?;
+    // Kimi 的卡在它自己的配置里，这里只通知页面和托盘重新读
+    if poll.authenticated {
+        crate::commands::emit_official_cards_updated(&AppType::Kimi);
+    }
+    Ok(Json(poll))
 }
 
 async fn kimi_oauth_cancel(Json(payload): Json<KimiOAuthFlowRequest>) -> Json<bool> {
@@ -1903,8 +1918,9 @@ async fn kimi_oauth_remove(
         state.app_state.as_ref(),
     )
     .await
-    .map(Json)
-    .map_err(ApiError::bad_request)
+    .map_err(ApiError::bad_request)?;
+    crate::commands::emit_official_cards_updated(&AppType::Kimi);
+    Ok(Json(()))
 }
 
 async fn kimi_oauth_quota(
@@ -4257,7 +4273,19 @@ async fn auth_poll_for_account(
             ApiError::internal(format!("failed to poll auth account: {e}"))
         }
     })?;
+    if account.is_some() {
+        sync_account_cards(&state, &payload.auth_provider).await;
+    }
     Ok(Json(account))
+}
+
+/// 用户刚登录或收录了账号：补上它的卡，并通知页面和托盘。
+async fn sync_account_cards(state: &WebApiState, auth_provider: &str) {
+    if let Some(app) =
+        crate::services::provider::official_account_cards::app_for_auth_provider(auth_provider)
+    {
+        crate::commands::sync_official_cards_and_emit(&state.app_state, &app, true).await;
+    }
 }
 
 async fn auth_cancel_login(
@@ -4271,6 +4299,14 @@ async fn auth_cancel_login(
     )
     .await
     .map_err(ApiError::bad_request)?;
+    // 没什么可取消的：登录可能刚好完成了，让页面重新读一次账号和卡
+    if !cancelled {
+        if let Some(app) = crate::services::provider::official_account_cards::app_for_auth_provider(
+            &payload.auth_provider,
+        ) {
+            crate::commands::emit_official_cards_updated(&app);
+        }
+    }
     Ok(Json(cancelled))
 }
 
@@ -4286,6 +4322,17 @@ async fn auth_get_status(
     )
     .await
     .map_err(|e| ApiError::internal(format!("failed to load auth status: {e}")))?;
+    // 这三个应用查看状态时会读客户端当前登录，可能更新账号表或当前账号
+    if matches!(
+        auth_provider.as_str(),
+        "agy_oauth" | "workbuddy_account" | "codebuddy_oauth"
+    ) {
+        if let Some(app) =
+            crate::services::provider::official_account_cards::app_for_auth_provider(&auth_provider)
+        {
+            crate::commands::sync_official_cards_and_emit(&state.app_state, &app, false).await;
+        }
+    }
     Ok(Json(status))
 }
 
@@ -4297,9 +4344,6 @@ async fn auth_remove_account(
         state.app_state.as_ref(),
         &payload.auth_provider,
         &payload.account_id,
-        &state.copilot_auth_state,
-        &state.codex_oauth_state,
-        &state.xai_oauth_state,
     )
     .await
     .map_err(|e| ApiError::internal(format!("failed to remove auth account: {e}")))?;
@@ -4327,15 +4371,21 @@ async fn auth_logout(
     State(state): State<WebApiState>,
     Json(payload): Json<AuthStartLoginRequest>,
 ) -> Result<StatusCode, ApiError> {
-    crate::commands::auth_logout_internal(
+    let result = crate::commands::auth_logout_internal(
         state.app_state.as_ref(),
         &payload.auth_provider,
         &state.copilot_auth_state,
         &state.codex_oauth_state,
         &state.xai_oauth_state,
     )
-    .await
-    .map_err(|e| ApiError::internal(format!("failed to logout auth provider: {e}")))?;
+    .await;
+    // 登出保留卡（账号不在了就隐藏）。报错时也通知：账号可能已经清掉，只是后续步骤失败
+    if let Some(app) = crate::services::provider::official_account_cards::app_for_auth_provider(
+        &payload.auth_provider,
+    ) {
+        crate::commands::emit_official_cards_updated(&app);
+    }
+    result.map_err(|e| ApiError::internal(format!("failed to logout auth provider: {e}")))?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -4586,6 +4636,7 @@ async fn get_providers(
     Path(app): Path<String>,
 ) -> Result<Json<ProvidersResponse>, ApiError> {
     let providers = crate::commands::get_providers_internal(state.app_state.as_ref(), app.clone())
+        .await
         .map_err(|e| ApiError::internal(format!("failed to load providers: {e}")))?;
     let current_provider_id =
         crate::commands::get_current_provider_internal(state.app_state.as_ref(), app)
@@ -6967,6 +7018,10 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
     // 启动收尾做完（模式接管、累加式导入）：托盘按当前状态建菜单（没开托盘时什么都不做）
     #[cfg(any(windows, target_os = "macos"))]
     crate::tray::server_ready(app_state.as_ref());
+    // 给本机已保存的官方账号补缺的卡。可能要读一次钥匙串，放后台跑，不挡服务
+    tokio::spawn(crate::commands::sync_all_official_account_cards_on_startup(
+        app_state.as_ref().clone(),
+    ));
     let mut listener = listener;
     loop {
         let result = axum::serve(listener, app.clone())

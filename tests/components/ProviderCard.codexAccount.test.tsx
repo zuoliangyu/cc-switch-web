@@ -1,6 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ProviderCard } from "@/components/providers/ProviderCard";
 import type { AppId, ManagedAuthStatus } from "@/lib/api";
@@ -238,8 +237,7 @@ describe("ProviderCard Codex account identity", () => {
     expect(screen.getByText("需要重新登录")).toBeInTheDocument();
   });
 
-  it("lets the card open account selection after its account is deleted", async () => {
-    const user = userEvent.setup();
+  it("shows unavailable state without offering in-card account selection for official cards", () => {
     const onEdit = vi.fn();
     const provider = managedProvider("OpenAI Official", "deleted-account");
     renderCard(provider, {
@@ -248,9 +246,10 @@ describe("ProviderCard Codex account identity", () => {
     });
 
     expect(screen.getByText("绑定的账号不可用")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "选择账号" }));
-    expect(onEdit).toHaveBeenCalledOnce();
-    expect(onEdit).toHaveBeenCalledWith(provider);
+    expect(
+      screen.queryByRole("button", { name: "选择账号" }),
+    ).not.toBeInTheDocument();
+    expect(onEdit).not.toHaveBeenCalled();
   });
 
   it("keeps a custom nickname and safely truncates a long account login", () => {
@@ -276,7 +275,7 @@ describe("ProviderCard Codex account identity", () => {
     expect(screen.getByText("OpenAI 账号")).toBeInTheDocument();
   });
 
-  it("keeps the provider name on the native card and explains its login", () => {
+  it("keeps the provider name on the native card without follow-login copy", () => {
     renderCard({
       id: "codex-official",
       name: "OpenAI Official",
@@ -288,8 +287,8 @@ describe("ProviderCard Codex account identity", () => {
       screen.getByRole("heading", { name: "OpenAI Official" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("账号会随 Codex CLI 当前登录变化"),
-    ).toBeInTheDocument();
+      screen.queryByText("账号会随 Codex CLI 当前登录变化"),
+    ).not.toBeInTheDocument();
     expect(screen.queryByText("codex-oauth-quota")).not.toBeInTheDocument();
     expect(authGetStatus).not.toHaveBeenCalled();
   });

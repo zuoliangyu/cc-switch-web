@@ -6,22 +6,11 @@ import { toast } from "sonner";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { authApi } from "@/lib/api";
 import { readAuthOpenBrowser } from "@/lib/authLoginLink";
-import {
-  agyAuthStatusQuery,
-  invalidateAgyLoginCaches,
-} from "@/lib/query/subscription";
+import { invalidateAgyLoginCaches } from "@/lib/query/subscription";
 import { invoke } from "@/lib/runtime/client/core";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Notice } from "@/components/ui/notice";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { useManagedAuth } from "./hooks/useManagedAuth";
 import { useManagedAccountUsers } from "./hooks/useManagedAccountUsers";
 import {
@@ -390,88 +379,6 @@ export const AgyOAuthSection: React.FC<AgyOAuthSectionProps> = ({
     </ManagedAccountsGroup>
   );
 };
-
-interface AgyAccountSelectProps {
-  value: string | null;
-  onChange: (accountId: string | null) => void;
-}
-
-/**
- * Antigravity 官方卡的账号：绑定变更在保存时生效（保存时把 agy 的登录切到它）。
- * 没绑定账号的卡跟着 agy 当前登录。账号在授权中心添加。
- */
-export function AgyAccountSelect({ value, onChange }: AgyAccountSelectProps) {
-  const { t } = useTranslation();
-  const { data } = useQuery(agyAuthStatusQuery);
-  const accounts = data?.accounts ?? [];
-  const activeAccount = accounts.find(
-    (account) => account.id === data?.default_account_id,
-  );
-  const inUse = t("authCenter.inUseBy", { app: "Antigravity" });
-  // 绑的号在这台电脑上不存在（别的设备同步来的、或已删掉）时也要显示出来，别悄悄改成「跟随」
-  const missing = value !== null && !accounts.some((a) => a.id === value);
-
-  return (
-    <div className="space-y-2">
-      <div className="flex min-w-0 items-center justify-between gap-2">
-        <Label htmlFor="agy-account">
-          {t("provider.form.agy.account", { defaultValue: "账号" })}
-        </Label>
-        {activeAccount && (
-          <span
-            className="truncate text-xs text-muted-foreground"
-            title={activeAccount.login}
-          >
-            {inUse} · {activeAccount.login}
-          </span>
-        )}
-      </div>
-      <Select
-        value={value ?? FOLLOW}
-        onValueChange={(next) => {
-          // Radix Select 在表单里可能回报空串，忽略
-          if (!next) return;
-          onChange(next === FOLLOW ? null : next);
-        }}
-      >
-        <SelectTrigger id="agy-account">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value={FOLLOW}>
-            {t("provider.form.agy.accountFollow", {
-              defaultValue: "跟随 agy 当前登录",
-            })}
-          </SelectItem>
-          {accounts.map((account) => (
-            <SelectItem
-              key={account.id}
-              value={account.id}
-              disabled={account.requires_reauth}
-            >
-              {account.login}
-            </SelectItem>
-          ))}
-          {missing && (
-            <SelectItem value={value}>
-              {t("provider.form.agy.accountMissing", {
-                defaultValue: "不在这台电脑上的账号",
-              })}
-            </SelectItem>
-          )}
-        </SelectContent>
-      </Select>
-      <p className="text-xs text-muted-foreground">
-        {t("provider.form.agy.accountHelp", {
-          defaultValue:
-            "保存新的绑定账号后，新开的 agy 会使用它。用这张卡打开终端时也会切回绑定账号。账号在授权中心添加。",
-        })}
-      </p>
-    </div>
-  );
-}
-
-const FOLLOW = "__follow__";
 
 /**
  * 服务端能不能管理 Antigravity 官方账号（macOS 钥匙串、Windows 凭据管理器、Linux Secret Service；

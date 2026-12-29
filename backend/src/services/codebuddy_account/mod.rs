@@ -35,7 +35,7 @@ use tokio::sync::Mutex;
 
 use crate::error::AppError;
 
-const STORE_FILENAME: &str = "codebuddy_accounts.json";
+pub(crate) const STORE_FILENAME: &str = "codebuddy_accounts.json";
 const STASH_FILENAME: &str = "codebuddy-login-stash.json";
 /// 进行中的终端登录写下的登出标记内容。归属原本只记在内存里，CC Switch 中途退出后
 /// 就认不出那份标记了；落盘后启动时还能把它收回去（见 [`CodebuddyAccountManager::recover_stale_marker`]）。
@@ -528,6 +528,11 @@ impl CodebuddyAccountManager {
         }
         log::info!("[CodebuddyAccount] 已切换 CodeBuddy 登录");
         Ok(())
+    }
+
+    /// 已收录的账号，只看内存里的账号表，不读 CodeBuddy 的凭据文件。
+    pub async fn list(&self) -> Vec<CodebuddyAccount> {
+        sorted_accounts(&*self.store.lock().await)
     }
 
     /// 只删 CC Switch 里的副本，不替 CodeBuddy 登出。

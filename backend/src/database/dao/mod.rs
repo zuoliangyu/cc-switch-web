@@ -8,6 +8,7 @@ mod mcp;
 mod profiles;
 mod prompts;
 mod providers;
+mod providers_seed;
 mod proxy;
 mod settings;
 mod skills;
@@ -18,6 +19,9 @@ mod usage_rollup;
 // 所有 DAO 方法都通过 Database impl 提供，无需单独导出
 pub(crate) use failover::FailoverQueueItem;
 pub(crate) use profiles::Profile;
+pub(crate) use providers_seed::{
+    is_official_account_card_id, official_seed_for_app, OFFICIAL_ACCOUNT_CARD_INFIX,
+};
 
 use crate::app_config::AppType;
 use crate::error::AppError;

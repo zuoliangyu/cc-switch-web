@@ -198,6 +198,20 @@ describe("useAppServerEvents", () => {
     expect(toastWarning.mock.calls[0][1]).toEqual({ duration: 15000 });
   });
 
+  it("reloads the provider list of an app whose official account cards changed", async () => {
+    const { invalidate, wrapper } = setup();
+    renderHook(() => useAppServerEvents(), { wrapper });
+    await flush();
+    await act(async () => {
+      emitRuntimeEvent("official-account-cards-updated", { appType: "agy" });
+    });
+    expect(invalidate).toHaveBeenCalledTimes(1);
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: ["providers", "agy"],
+      refetchType: "all",
+    });
+  });
+
   it("invalidates everything on resync and universal provider changes", async () => {
     const { invalidate, wrapper } = setup();
     renderHook(() => useAppServerEvents(), { wrapper });

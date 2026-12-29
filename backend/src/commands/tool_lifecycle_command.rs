@@ -5294,8 +5294,12 @@ mod tests {
         }
     }
 
+    /// 查 pnpm 版本的子进程以主目录为工作目录，主目录全进程共用：不隔离的话，别的用例换掉
+    /// 又删掉它时，这里的子进程会起不来。
     #[test]
+    #[serial_test::serial]
     fn pnpm_only_claude_upgrades_via_pnpm_not_claude_update_or_npm() {
+        let _home = crate::test_support::TestHome::new();
         let write_fixture_pnpm = |dir: &Path, script_body: &str| {
             #[cfg(windows)]
             {

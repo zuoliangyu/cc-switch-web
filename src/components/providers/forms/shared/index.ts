@@ -12,3 +12,9 @@ export { ModelInputWithFetch } from "./ModelInputWithFetch";
 export { GptContextWindowHint } from "./GptContextWindowHint";
 export type { DirectModeFormatNotice } from "./DirectModeFormatWarning";
 export { NativeConfigEditor } from "./NativeConfigEditor";
+export {
+  OfficialAccountAddForm,
+  OfficialAccountManagedInfo,
+  useClaudeOfficialAddBlockedByWsl,
+  useOfficialAccountAddStep,
+} from "./OfficialAccountManaged";

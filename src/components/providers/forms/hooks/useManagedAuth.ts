@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { authApi } from "@/lib/api";
+import { appIdForAuthTarget } from "@/lib/authBinding";
 import { deliverLoginLink } from "@/lib/authLoginLink";
 import { copyText } from "@/lib/clipboard";
 import {
@@ -96,6 +97,16 @@ export function useManagedAuth(
             : false,
   });
 
+  // 账号增删会增删对应的官方卡：供应商页没挂载时也要重取，回去就是新的
+  const invalidateAppProviders = useCallback(
+    () =>
+      queryClient.invalidateQueries({
+        queryKey: ["providers", appIdForAuthTarget(authProvider)],
+        refetchType: "all",
+      }),
+    [authProvider, queryClient],
+  );
+
   const stopPolling = useCallback(() => {
     if (pollingIntervalRef.current) {
       clearInterval(pollingIntervalRef.current);
@@ -128,6 +139,7 @@ export function useManagedAuth(
           await queryClient.invalidateQueries({
             queryKey: ["managed-auth-status", authProvider],
           });
+          await invalidateAppProviders();
         }
         return cancelled;
       } catch (e) {
@@ -135,10 +147,11 @@ export function useManagedAuth(
         await queryClient.invalidateQueries({
           queryKey: ["managed-auth-status", authProvider],
         });
+        await invalidateAppProviders();
         return false;
       }
     },
-    [authProvider, queryClient],
+    [authProvider, invalidateAppProviders, queryClient],
   );
 
   // 串行化后端取消：新流程必须等旧 device flow 取消完成后再发起
@@ -260,6 +273,7 @@ export function useManagedAuth(
             } else {
               await queryClient.invalidateQueries({ queryKey });
             }
+            await invalidateAppProviders();
             if (completionGeneration !== flowGenerationRef.current) return;
             onLoginCompleteRef.current?.(newAccount);
             setPollingState("idle");
@@ -335,11 +349,7 @@ export function useManagedAuth(
       await refetchStatus();
     },
     onSettled: async () => {
-      if (authProvider === "codex_oauth") {
-        await queryClient.invalidateQueries({
-          queryKey: ["providers", "codex"],
-        });
-      }
+      await invalidateAppProviders();
       // 登出的 xAI 账号若正是 Grok CLI 当前登录的号，后端会把 CLI 登录让出来
       if (authProvider === "xai_oauth") {
         await queryClient.invalidateQueries({
@@ -378,11 +388,7 @@ export function useManagedAuth(
       if (authProvider === "codex_oauth") await refetchStatus();
     },
     onSettled: async (_, __, accountId) => {
-      if (authProvider === "codex_oauth") {
-        await queryClient.invalidateQueries({
-          queryKey: ["providers", "codex"],
-        });
-      }
+      await invalidateAppProviders();
       // 移除的 xAI 账号若正是 Grok CLI 当前登录的号，后端会把 CLI 登录让出来：
       // 没绑号的 Grok 官方卡查的就是 CLI 当前登录，要重查
       if (authProvider === "xai_oauth") {

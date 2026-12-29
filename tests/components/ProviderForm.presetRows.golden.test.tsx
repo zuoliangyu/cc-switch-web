@@ -18,6 +18,10 @@
  * - CodexOAuthSection → 空桩：新建官方卡不动登录方式 = 跟随 Codex 当前登录；
  * - OAuth hooks → 未登录；通用配置 hooks → 未勾选、片段为空，快照与片段无关。
  *
+ * 官方预设：
+ * - Claude Official 交给授权中心登录、自动生成账号卡，不再通过表单写行，下方单独验证入口；
+ * - OpenAI Official 仍可在表单里保存一张「跟随本机登录」的官方卡。
+ *
  * 预设取舍：
  * - Claude「需要格式转换的 openai_chat」：OpenRouter 现在走 Anthropic 原生，
  *   GitHub Copilot 必须 OAuth 登录，选 Nvidia；
@@ -32,6 +36,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ProviderForm,
+  type ProviderFormProps,
   type ProviderFormValues,
 } from "@/components/providers/forms/ProviderForm";
 import { providerPresets } from "@/config/claudeProviderPresets";
@@ -125,7 +130,6 @@ interface GoldenCase {
 }
 
 const CLAUDE_CASES: GoldenCase[] = [
-  { preset: "Claude Official", fillApiKey: false },
   { preset: "RelaxyCode", fillApiKey: true },
   {
     preset: "AWS Bedrock (API Key)",
@@ -160,6 +164,10 @@ function presetNameAt(appId: GoldenAppId, index: number): string | undefined {
 function renderForm(
   appId: GoldenAppId,
   onSubmit: (values: ProviderFormValues) => void,
+  extra?: Pick<
+    ProviderFormProps,
+    "onAccountLoginChange" | "onManageAuthAccounts"
+  >,
 ) {
   const queryClient = createTestQueryClient();
   return render(
@@ -169,6 +177,7 @@ function renderForm(
         submitLabel={SUBMIT_LABEL}
         onSubmit={onSubmit}
         onCancel={vi.fn()}
+        {...extra}
       />
     </QueryClientProvider>,
   );
@@ -322,5 +331,29 @@ describe("ProviderForm 预设新增行金标", () => {
         expect(golden).toMatchSnapshot();
       },
     );
+  });
+
+  it("Claude Official 跳到授权中心，不写行", async () => {
+    const onSubmit = vi.fn();
+    const onAccountLoginChange = vi.fn();
+    const onManageAuthAccounts = vi.fn();
+    renderForm("claude", onSubmit, {
+      onAccountLoginChange,
+      onManageAuthAccounts,
+    });
+
+    clickPreset("claude", "Claude Official");
+
+    await waitFor(() =>
+      expect(onAccountLoginChange).toHaveBeenCalledWith(true),
+    );
+    expect(
+      screen.queryByRole("button", { name: SUBMIT_LABEL }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "前往授权中心管理账号" }),
+    );
+    expect(onManageAuthAccounts).toHaveBeenCalledWith("claude_official");
+    expect(onSubmit).not.toHaveBeenCalled();
   });
 });

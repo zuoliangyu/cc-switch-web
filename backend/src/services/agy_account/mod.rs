@@ -38,9 +38,10 @@ use tokio::sync::Mutex;
 
 use crate::error::AppError;
 use crate::services::subscription::SubscriptionQuota;
+use crate::sync_utils::MutexExt;
 use keychain::AgyLoginStore;
 
-const STORE_FILENAME: &str = "agy_accounts.json";
+pub(crate) const STORE_FILENAME: &str = "agy_accounts.json";
 const STASH_FILENAME: &str = "agy-login-stash.json";
 /// 在 agy 里登录最多等这么久，过了就当放弃。
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
@@ -165,8 +166,7 @@ impl Drop for ExitStatusFile {
 /// 取消或超时且钥匙串仍为空时要写回的原登录。
 struct RestoreLogin {
     raw: String,
-    /// 上游写回后用它更新托盘读的 `last_known_status`；Web 没有托盘，只留着跟上游同形。
-    #[allow(dead_code)]
+    /// 写回后用它更新 [`AgyAccountManager::last_known_current`]。
     account_id: Option<String>,
 }
 
@@ -301,6 +301,8 @@ pub struct AgyAccountManager {
     /// 单调递增的钥匙串登录变更版本号：每次切号、清/恢复钥匙串或确认新登录时自增，
     /// 供额度查询拦截「查询期间切走又切回」的 ABA 竞态。
     login_generation: AtomicU64,
+    /// 最近一次读（或写）钥匙串后认出的当前账号，见 [`Self::last_known_current`]。
+    last_known_current: std::sync::Mutex<Option<String>>,
 }
 
 impl AgyAccountManager {
@@ -349,7 +351,18 @@ impl AgyAccountManager {
             pending: Mutex::new(HashMap::new()),
             login_transition: Mutex::new(()),
             login_generation: AtomicU64::new(0),
+            last_known_current: std::sync::Mutex::new(None),
         }
+    }
+
+    /// agy 当前登录的已收录账号，只读上次记下的（查看状态、切号、收录、查额度时更新）：刷新供应商
+    /// 列表时用，不为此起子进程读钥匙串。还没读过、没登录或认不出时为 `None`。
+    pub fn last_known_current(&self) -> Option<String> {
+        self.last_known_current.lock_recover().clone()
+    }
+
+    fn remember_current(&self, account_id: Option<String>) {
+        *self.last_known_current.lock_recover() = account_id;
     }
 
     fn bump_login_generation(&self) {
@@ -435,6 +448,7 @@ impl AgyAccountManager {
                     self.bump_login_generation();
                     let login = Arc::clone(&self.login);
                     run_blocking(move || login.delete()).await?;
+                    self.remember_current(None);
                     (
                         baseline,
                         Some(RestoreLogin {
@@ -445,7 +459,7 @@ impl AgyAccountManager {
                         false,
                     )
                 } else {
-                    // 上游这里还把当前登录记给托盘（remember）；Web 没有托盘
+                    self.remember_current(current);
                     (
                         if fresh_desktop_login { None } else { baseline },
                         carried_restore,
@@ -492,11 +506,11 @@ impl AgyAccountManager {
         if let Some(raw_value) = raw {
             // 钥匙串里的登录不要因为开始 ACP 登录而自动收录进账号表：未收录或已删的号先暂存，
             // 避免用户没点「收录」就自己冒出来，后续被新登录覆盖也不会丢。
-            let (_current, changed) = self.refresh_or_stash(store, live, &raw_value)?;
+            let (current, changed) = self.refresh_or_stash(store, live, &raw_value)?;
             if changed {
                 self.persist(store)?;
             }
-            // 上游这里还把当前登录记给托盘（remember）；Web 没有托盘
+            self.remember_current(current);
         }
         Ok(())
     }
@@ -830,7 +844,7 @@ impl AgyAccountManager {
         let Some(restore) = restore else {
             return;
         };
-        // 持锁到写回结束，免得和切号、登录确认交错（Web 没有托盘，不记 last_known）。
+        // 持锁到写回结束，免得和切号、登录确认交错。
         let _store = self.store.lock().await;
         let login = Arc::clone(&self.login);
         match run_blocking(move || login.read()).await {
@@ -840,7 +854,9 @@ impl AgyAccountManager {
                 let raw = restore.raw;
                 if let Err(error) = run_blocking(move || login.write(&raw)).await {
                     log::warn!("[AgyAccount] 恢复取消前的 Antigravity 登录失败: {error}");
+                    return;
                 }
+                self.remember_current(restore.account_id);
             }
             Ok(Some(_)) => {}
             Err(error) => {
@@ -870,6 +886,7 @@ impl AgyAccountManager {
                 }
                 Err(error) => log::warn!("[AgyAccount] 读取 agy 当前登录失败: {error}"),
             }
+            self.remember_current(current.clone());
         }
         Ok(AgyAccountStatus {
             accounts: sorted_accounts(&store),
@@ -901,6 +918,7 @@ impl AgyAccountManager {
         }
         let id = id.ok_or_else(not_logged_in)?;
         self.forget_stashed(&id);
+        self.remember_current(Some(id.clone()));
         let data = store
             .accounts
             .get(&id)
@@ -957,6 +975,7 @@ impl AgyAccountManager {
         }
         let already_current = current.as_deref() == Some(account_id);
         if already_current && !store.switch_incomplete {
+            self.remember_current(current);
             return Ok(());
         }
 
@@ -1009,6 +1028,9 @@ impl AgyAccountManager {
         if let Some(email) = removed.email.filter(|email| !email.is_empty()) {
             store.dismissed_emails.insert(account_id.to_string(), email);
         }
+        if self.last_known_current().as_deref() == Some(account_id) {
+            self.remember_current(None);
+        }
         self.persist(&store)
     }
 
@@ -1023,6 +1045,7 @@ impl AgyAccountManager {
                 store.dismissed_emails.insert(id, email);
             }
         }
+        self.remember_current(None);
         self.persist(&store)?;
         Ok(removed)
     }
@@ -1071,6 +1094,7 @@ impl AgyAccountManager {
                 log::warn!("[AgyAccount] 保存账号文件失败: {error}");
             }
         }
+        self.remember_current(id.clone());
         LoginSnapshot {
             account_id: id,
             identity: LiveIdentity::Readable(fingerprint),
@@ -1210,13 +1234,14 @@ impl AgyAccountManager {
         crate::config::atomic_write_private(&self.data_dir.join(STORE_FILENAME), &content)
     }
 
-    fn finish_switch(&self, store: &mut StoreFile, _account_id: &str) -> Result<(), AppError> {
+    fn finish_switch(&self, store: &mut StoreFile, account_id: &str) -> Result<(), AppError> {
         self.clear_desktop_credential_scope()?;
         store.switch_incomplete = false;
         if let Err(error) = self.persist(store) {
             store.switch_incomplete = true;
             return Err(error);
         }
+        self.remember_current(Some(account_id.to_string()));
         Ok(())
     }
 

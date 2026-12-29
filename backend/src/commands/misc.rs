@@ -274,6 +274,20 @@ pub fn get_windows_env_paths_internal() -> HashMap<String, String> {
     map
 }
 
+/// 用绑了账号的 Antigravity 官方卡打开终端、换过登录之后：直连指针对齐到这张卡。终端已经开了，
+/// 对齐失败只记日志。
+fn align_agy_current_after_launch(state: &AppState, provider: &crate::provider::Provider) {
+    use crate::services::provider::official_account_cards as cards;
+    let Some(account_id) = cards::bound_official_account_id(&AppType::Agy, provider) else {
+        return;
+    };
+    match cards::sync_agy_official_current_for_account(state, &account_id, Some(&provider.id)) {
+        Ok(true) => crate::commands::emit_official_cards_updated(&AppType::Agy),
+        Ok(false) => {}
+        Err(error) => log::warn!("[AgyAccount] 打开终端后对齐当前卡失败: {error}"),
+    }
+}
+
 pub(crate) fn open_provider_terminal_internal(
     state: &AppState,
     app: String,
@@ -318,6 +332,10 @@ pub(crate) fn open_provider_terminal_internal(
             agy_use_current_login,
         ))?;
         run_agy_terminal(provider, &args, &env, launch_cwd.as_deref(), &proxy_env)?;
+        // 上面把 agy 的登录切到了这张卡的账号：当前卡跟着对齐（只改指针）
+        if !agy_use_current_login && crate::commands::agy_account_manager().switchable() {
+            align_agy_current_after_launch(state, provider);
+        }
         return Ok(true);
     }
 
@@ -627,11 +645,11 @@ async fn copilot_bound_account(
         None => Err(crate::error::AppError::localized(
             "copilot.account.bound_missing",
             format!(
-                "「{}」绑定的 GitHub 账号不在授权中心里：请先在授权中心添加它，或编辑这张卡改选账号",
+                "「{}」绑定的 GitHub 账号不在授权中心里：请先在授权中心添加它，或切换到其他账号的卡",
                 provider.name
             ),
             format!(
-                "The GitHub account bound to \"{}\" is not in the Auth Center. Add it there, or edit the card to choose another account.",
+                "The GitHub account bound to \"{}\" is not in the Auth Center. Add it there, or switch to another account's card.",
                 provider.name
             ),
         )

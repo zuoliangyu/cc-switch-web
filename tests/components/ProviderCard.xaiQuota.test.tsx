@@ -20,6 +20,7 @@ vi.mock("@/lib/query/queries", () => ({
   },
 }));
 vi.mock("@/utils/providerCapabilities", () => ({
+  isManagedOfficialAccountCard: () => false,
   providerNeedsRouting: () => false,
   supportsOfficialProxyTakeover: () => false,
   resolveCodexOfficialIdentity: (appId: string, provider: Provider) =>

@@ -15,12 +15,53 @@ const TEMPLATE_TYPE_TOKEN_PLAN: &str = "token_plan";
 const TEMPLATE_TYPE_BALANCE: &str = "balance";
 const COPILOT_UNIT_PREMIUM: &str = "requests";
 
-pub(crate) fn get_providers_internal(
+/// 供应商页的列表。官方账号先补缺的卡，再隐藏账号不在这台电脑上的卡（上游 e34b91cf）。
+pub(crate) async fn get_providers_internal(
     state: &AppState,
     app: String,
 ) -> Result<IndexMap<String, Provider>, String> {
     let app_type = AppType::from_str(&app).map_err(|e| e.to_string())?;
-    ProviderService::list(state, app_type).map_err(|e| e.to_string())
+    let has_account_cards =
+        crate::services::provider::official_account_cards::auth_provider_for_app(&app_type)
+            .is_some();
+    if !has_account_cards {
+        return ProviderService::list(state, app_type).map_err(|e| e.to_string());
+    }
+    let (accounts, changed) = crate::commands::sync_saved_accounts(state, &app_type, false).await;
+    // 列表里就是新的：只告诉托盘，不发页面事件，免得页面收到后又来取一次
+    #[cfg(any(windows, target_os = "macos"))]
+    if changed > 0 {
+        crate::tray::notify_changed();
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let _ = changed;
+    let state = state.clone();
+    tokio::task::spawn_blocking(move || {
+        let mut providers = ProviderService::list(&state, app_type.clone())?;
+        let in_use = card_in_use(&state, &app_type);
+        crate::services::provider::official_account_cards::retain_local_accounts(
+            &mut providers,
+            &app_type,
+            in_use.as_deref(),
+            |id| accounts.may_be_local(id),
+        );
+        Ok(providers)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e: AppError| e.to_string())
+}
+
+/// 正在用的那张卡，隐藏时要留下它。累加式应用没有唯一「在用的那家」；读不出来时按没有处理。
+pub(crate) fn card_in_use(state: &AppState, app: &AppType) -> Option<String> {
+    if app.spec().additive {
+        return None;
+    }
+    crate::mode::current::provider_for(&state.db, app, crate::mode::current::Purpose::InUse)
+        .unwrap_or_else(|error| {
+            log::warn!("读取 {app} 正在用的供应商失败: {error}");
+            None
+        })
 }
 
 /// 库里读不出来的供应商（只给界面展示、删除；上游 fca6b1bb 的 `get_unreadable_providers`）。

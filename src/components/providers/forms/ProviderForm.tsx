@@ -25,7 +25,12 @@ import {
   buildLocalProxyRequestOverrides,
   formatRequestOverrideObject,
 } from "@/lib/requestOverrides";
-import { providersApi, type AppId, type AuthCenterTarget } from "@/lib/api";
+import {
+  providersApi,
+  type AppId,
+  type AuthCenterTarget,
+  type ManagedAuthProvider,
+} from "@/lib/api";
 import { AgyConfigEditor } from "./AgyConfigEditor";
 import {
   AGY_LIVE_CONFIG_KEY,
@@ -125,11 +130,9 @@ import {
   CodexFormFields,
   type CodexFormFieldsActions,
 } from "./CodexFormFields";
-import { CodexOAuthSection } from "./CodexOAuthSection";
 import { GeminiFormFields } from "./GeminiFormFields";
 import { McodeProviderForm } from "./McodeProviderForm";
-import { AgyAccountSelect, useAgyAccountSupported } from "./AgyOAuthSection";
-import { ClaudeAccountSelect } from "./ClaudeOfficialSection";
+import { useAgyAccountSupported } from "./AgyOAuthSection";
 import { usesGeminiStyleForm } from "@/config/appConfig";
 import { KimiProviderForm } from "./KimiProviderForm";
 import { QoderProviderForm } from "./QoderProviderForm";
@@ -208,7 +211,11 @@ import { useAppModeView } from "@/hooks/useAppMode";
 import { toModeView, type ModeView } from "@/components/providers/presentation";
 import {
   FieldError,
+  OfficialAccountAddForm,
+  OfficialAccountManagedInfo,
   ProviderKeyField,
+  useClaudeOfficialAddBlockedByWsl,
+  useOfficialAccountAddStep,
   type DirectModeFormatNotice,
 } from "./shared";
 import { GrokBuildProviderForm } from "./GrokBuildProviderForm";
@@ -409,6 +416,7 @@ function ProviderFormFull({
   onManageUniversalProviders,
   onManageAuthAccounts,
   onSubmittingChange,
+  onAccountLoginChange,
   initialData,
   showButtons = true,
   modeView,
@@ -811,9 +819,9 @@ function ProviderFormFull({
     string | null
   >(() => resolveManagedAccountId(initialData?.meta, "xai_oauth"));
   // Claude 官方卡绑定的 Claude 官方账号；null = 跟随 Claude Code 登录（~/.claude）
-  const [selectedClaudeAccountId, setSelectedClaudeAccountId] = useState<
-    string | null
-  >(() => resolveManagedAccountId(initialData?.meta, "claude_official"));
+  const [selectedClaudeAccountId] = useState<string | null>(() =>
+    resolveManagedAccountId(initialData?.meta, "claude_official"),
+  );
   // Antigravity 第三方卡的网关选项（行的 `gateway` 对象：协议、模型 ID、CA 证书）
   const [agyGateway, setAgyGateway] = useState<AgyGatewayDraft>(() =>
     agyGatewayFromSettings(initialData?.settingsConfig),
@@ -823,6 +831,21 @@ function ProviderFormFull({
     string | null
   >(() => resolveManagedAccountId(initialData?.meta, "agy_oauth"));
   const agyAccountSupported = useAgyAccountSupported(appId === "agy");
+  // 新增官方账号统一在授权中心登录；这台服务端登录不了的（Claude 配置目录在 WSL、没有可用的系统
+  // 钥匙串）和 Codex 仍在表单里存一张跟随本机登录的卡
+  const claudeBlockedByWsl = useClaudeOfficialAddBlockedByWsl(appId);
+  const officialAddTarget: ManagedAuthProvider | null =
+    isEditMode || category !== "official"
+      ? null
+      : appId === "claude" && claudeBlockedByWsl !== true
+        ? "claude_official"
+        : appId === "agy" && agyAccountSupported
+          ? "agy_oauth"
+          : null;
+  const { showOfficialAccountAdd } = useOfficialAccountAddStep(
+    officialAddTarget !== null,
+    onAccountLoginChange,
+  );
 
   const {
     codexAuth,
@@ -1773,7 +1796,9 @@ function ProviderFormFull({
       );
       return;
     }
-    if (isCodexOauthProvider && !isCodexOauthAuthenticated) {
+    // Codex 官方卡的绑定固定不变：账号不在这台电脑上也能改名、备注
+    const requiresCodexOauthLogin = isCodexOauthProvider && appId === "claude";
+    if (requiresCodexOauthLogin && !isCodexOauthAuthenticated) {
       toast.error(
         t("codexOauth.loginRequired", {
           defaultValue: "请先登录 ChatGPT 账号",
@@ -1782,7 +1807,7 @@ function ProviderFormFull({
       return;
     }
     if (
-      usesCodexManagedAccount &&
+      requiresCodexOauthLogin &&
       selectedCodexAccountId !== null &&
       !codexOauthAccounts.some(
         (account) =>
@@ -1872,7 +1897,11 @@ function ProviderFormFull({
 
     if (appId === "codex") {
       try {
-        const authJson = JSON.parse(codexAuth.trim() || "{}");
+        // 绑了账号的官方卡登录信息在授权中心，卡里不留旧的 OAuth 令牌
+        const authJson =
+          isCodexOfficialFollowLogin && selectedCodexAccountId !== null
+            ? {}
+            : JSON.parse(codexAuth.trim() || "{}");
         // 跟随上游 cc-switch 1c82b8a3：第三方 Codex provider 保存时把 TOML 的
         // wire_api 归一为 "responses"——原生 Responses 可直连；
         // 需要协议转换时，代理根据 meta.apiFormat 处理。
@@ -2522,6 +2551,34 @@ function ProviderFormFull({
     />
   );
 
+  const presetSelector = !initialData && (
+    <ProviderPresetSelector
+      selectedPresetId={selectedPresetId}
+      presetEntries={presetEntries}
+      presetCategoryLabels={presetCategoryLabels}
+      onPresetChange={handlePresetChange}
+      onUniversalPresetSelect={onUniversalPresetSelect}
+      onManageUniversalProviders={onManageUniversalProviders}
+      category={category}
+      // 能不能登录还没读到时先进表单：读到后表单里仍有前往授权中心的入口
+      officialAuthBlocked={
+        appId === "agy" ? !agyAccountSupported : claudeBlockedByWsl !== false
+      }
+    />
+  );
+
+  if (officialAddTarget) {
+    return (
+      <OfficialAccountAddForm
+        form={form}
+        presetSelector={presetSelector}
+        showPanel={showOfficialAccountAdd}
+        authProvider={officialAddTarget}
+        onManageAuthAccounts={onManageAuthAccounts}
+      />
+    );
+  }
+
   return (
     <>
       <Form {...form}>
@@ -2533,17 +2590,7 @@ function ProviderFormFull({
           })}
           className="space-y-6 glass rounded-xl p-6 border border-white/10"
         >
-          {!initialData && (
-            <ProviderPresetSelector
-              selectedPresetId={selectedPresetId}
-              presetEntries={presetEntries}
-              presetCategoryLabels={presetCategoryLabels}
-              onPresetChange={handlePresetChange}
-              onUniversalPresetSelect={onUniversalPresetSelect}
-              onManageUniversalProviders={onManageUniversalProviders}
-              category={category}
-            />
-          )}
+          {presetSelector}
 
           <BasicFormFields
             form={form}
@@ -2672,28 +2719,20 @@ function ProviderFormFull({
           )}
 
           {appId === "claude" && category === "official" && (
-            <ClaudeAccountSelect
-              value={selectedClaudeAccountId}
-              onChange={setSelectedClaudeAccountId}
-              onManageAccounts={
-                onManageAuthAccounts
-                  ? () => onManageAuthAccounts("claude_official")
-                  : undefined
-              }
+            <OfficialAccountManagedInfo
+              authProvider="claude_official"
+              accountId={selectedClaudeAccountId}
+              onManageAuthAccounts={onManageAuthAccounts}
             />
           )}
 
           {appId === "codex" && (
             <>
               {category === "official" && (
-                <CodexOAuthSection
-                  selectedAccountId={selectedCodexAccountId}
-                  onAccountSelect={setSelectedCodexAccountId}
-                  onManageAccounts={
-                    onManageAuthAccounts
-                      ? () => onManageAuthAccounts("codex_oauth")
-                      : undefined
-                  }
+                <OfficialAccountManagedInfo
+                  authProvider="codex_oauth"
+                  accountId={selectedCodexAccountId}
+                  onManageAuthAccounts={onManageAuthAccounts}
                 />
               )}
               <CodexFormFields
@@ -2843,15 +2882,21 @@ function ProviderFormFull({
             />
           )}
 
-          {/* 切号只实现了 macOS 钥匙串：服务端不支持时不显示，卡上已有的绑定原样保留 */}
-          {appId === "agy" &&
-            category === "official" &&
-            agyAccountSupported && (
-              <AgyAccountSelect
-                value={selectedAgyAccountId}
-                onChange={setSelectedAgyAccountId}
-              />
-            )}
+          {appId === "agy" && category === "official" && (
+            <OfficialAccountManagedInfo
+              authProvider="agy_oauth"
+              accountId={selectedAgyAccountId}
+              onManageAuthAccounts={
+                agyAccountSupported ? onManageAuthAccounts : undefined
+              }
+              onBind={
+                agyAccountSupported &&
+                !resolveManagedAccountId(initialData?.meta, "agy_oauth")
+                  ? setSelectedAgyAccountId
+                  : undefined
+              }
+            />
+          )}
 
           {appId === "opencode" && !isAnyOmoCategory && !isNativeOpencode && (
             <OpenCodeFormFields

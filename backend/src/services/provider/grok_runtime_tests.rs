@@ -309,11 +309,11 @@ fn grok_unbound_and_third_party_cards_do_not_touch_auth() {
     assert_eq!(std::fs::read(&auth_path).unwrap(), auth);
 }
 
-/// 直连模式下在编辑器里把当前 Grok 官方卡解绑（改回「跟随 Grok CLI 登录」）：保存时就按暂存
-/// 还原 Grok CLI 的登录，不用等下次切卡。原来没登录，就删掉托管账号那一条，其余键不动。
+/// 绑了 xAI 账号的 Grok 官方卡不能在编辑器里解绑：报错，Grok CLI 的登录和暂存都不动。
+/// 切回本机登录卡时才按暂存还原（原来没登录，就删掉托管账号那一条，其余键不动）。
 #[test]
 #[serial]
-fn grok_editor_unbinding_current_card_restores_cli_login() {
+fn grok_editor_refuses_unbinding_and_the_native_card_restores_cli_login() {
     let fixture = Fixture::new();
     let state = &fixture.state;
 
@@ -350,6 +350,7 @@ fn grok_editor_unbinding_current_card_restores_cli_login() {
     let mut provider = row.clone();
     provider.meta = None;
     provider.settings_config = view.settings.clone();
+    let auth_before = std::fs::read(&auth_path).unwrap();
     ProviderService::save_grok(
         state,
         provider,
@@ -359,8 +360,18 @@ fn grok_editor_unbinding_current_card_restores_cli_login() {
         }),
         false,
     )
-    .expect("save unbound card");
+    .expect_err("a bound card cannot be unbound");
+    assert_eq!(std::fs::read(&auth_path).unwrap(), auth_before);
+    assert!(stash_path.exists());
 
+    state
+        .db
+        .save_provider(
+            &AppType::GrokBuild,
+            &grok_official("grokbuild-official", None),
+        )
+        .expect("save native card");
+    ProviderService::switch(state, AppType::GrokBuild, "grokbuild-official").expect("native");
     let auth: Value = serde_json::from_slice(&std::fs::read(&auth_path).unwrap()).unwrap();
     assert_eq!(auth, json!({ "other": { "keep": true } }));
     assert!(!stash_path.exists(), "stash should be consumed");

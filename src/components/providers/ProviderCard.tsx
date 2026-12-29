@@ -16,6 +16,7 @@ import {
   CodebuddyOfficialQuota,
   CodexOauthAccountLine,
   CopilotAccountSubtitle,
+  CopilotCliOfficialSubtitle,
   XaiAccountSubtitle,
 } from "@/components/providers/ProviderCardAccountLines";
 import type {
@@ -63,6 +64,7 @@ import {
 } from "@/components/providers/OpenTerminalDialog";
 import {
   isKimiOfficialAccount,
+  isManagedOfficialAccountCard,
   resolveCodexOfficialIdentity,
   supportsConnectivityCheck,
 } from "@/utils/providerCapabilities";
@@ -333,7 +335,10 @@ export function ProviderCard({
   // 的卡默认显示，没绑的默认不显示（打开后跟着 Copilot CLI 当前登录的账号查）。
   const isCopilotCliOfficial = appId === "copilot" && isOfficial;
   const copilotCliBoundAccountId = isCopilotCliOfficial
-    ? resolveManagedAccountId(provider.meta, PROVIDER_TYPES.GITHUB_COPILOT)
+    ? resolveManagedAccountId(
+        provider.meta,
+        PROVIDER_TYPES.GITHUB_COPILOT,
+      )?.trim() || null
     : null;
   const copilotCliQuotaEnabled =
     isCopilotCliOfficial &&
@@ -589,23 +594,11 @@ export function ProviderCard({
 
           {isCodebuddyOfficial ? (
             <CodebuddyOfficialAccountLine
-              provider={provider}
               accountId={codebuddyAccountId}
               manualNote={manualNote}
-              onEdit={onEdit}
             />
           ) : appId === "workbuddy" && isWorkBuddyOfficial(provider) ? (
-            <WorkBuddyOfficialAccountLine provider={provider} onEdit={onEdit} />
-          ) : codexOfficialIdentity === "native_login" ? (
-            <div className="mt-0.5 flex min-w-0 items-center text-xs text-muted-foreground">
-              <span className="min-w-0 truncate" title={manualNote}>
-                {manualNote ??
-                  t("codex.followCodexLoginDescription", {
-                    defaultValue: "账号会随 Codex CLI 当前登录变化",
-                  })}
-              </span>
-              {planSuffix}
-            </div>
+            <WorkBuddyOfficialAccountLine provider={provider} />
           ) : isCodexOauth ? (
             <CodexOauthAccountLine
               provider={provider}
@@ -613,6 +606,7 @@ export function ProviderCard({
               manualNote={manualNote}
               planSuffix={planSuffix}
               onEdit={onEdit}
+              allowChooseAccount={!isOfficial}
             />
           ) : grokBoundAccountId ? (
             <GrokBoundAccountLine
@@ -634,6 +628,14 @@ export function ProviderCard({
               manualNote={manualNote}
               planSuffix={planSuffix}
               fallback={oauthSubtitle}
+            />
+          ) : copilotCliBoundAccountId ? (
+            <CopilotCliOfficialSubtitle
+              providerName={provider.name}
+              accountId={copilotCliBoundAccountId}
+              manualNote={manualNote}
+              model={copilotSummary}
+              planSuffix={planSuffix}
             />
           ) : copilotSummary ? (
             <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
@@ -784,6 +786,7 @@ export function ProviderCard({
               // CodeBuddy 的卡片 ID 就是 models.json 里的模型 id（发给上游的模型名），副本只能换一个
               // 不存在的 id 且编辑时改不了；官方登录卡另建即可，所以 CodeBuddy 不提供复制
               onDuplicate &&
+              !isManagedOfficialAccountCard(appId, provider) &&
               !((appId === "kimi" || appId === "qoder") && isOfficial) &&
               appId !== "codebuddy"
                 ? () => onDuplicate(provider)

@@ -18,18 +18,6 @@ vi.mock("@/lib/api/model-fetch", async (importOriginal) => ({
   fetchModelsForConfig: fetchModels,
 }));
 
-vi.mock("@/components/providers/forms/CopilotAuthSection", () => ({
-  CopilotAuthSection: ({
-    onAccountSelect,
-  }: {
-    onAccountSelect?: (id: string | null) => void;
-  }) => (
-    <button type="button" onClick={() => onAccountSelect?.("12345")}>
-      bind-account
-    </button>
-  ),
-}));
-
 vi.mock("@/components/JsonEditor", () => ({
   default: ({
     id,
@@ -407,15 +395,67 @@ describe("CopilotProviderForm", () => {
     );
   });
 
-  it("official cards keep only the model and bind an Auth Center account", async () => {
-    const submit = setup(
-      { env: { COPILOT_MODEL: "claude-sonnet-4.6" } },
-      "official",
+  it("directs adding an official Copilot preset to the Auth Center", async () => {
+    const onAccountLoginChange = vi.fn();
+    const onManageAuthAccounts = vi.fn();
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <CopilotProviderForm
+          appId="copilot"
+          submitLabel="Add"
+          onSubmit={vi.fn()}
+          onCancel={() => {}}
+          onAccountLoginChange={onAccountLoginChange}
+          onManageAuthAccounts={onManageAuthAccounts}
+        />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /GitHub Copilot/ }));
+    await waitFor(() =>
+      expect(onAccountLoginChange).toHaveBeenCalledWith(true),
+    );
+    expect(screen.queryByRole("button", { name: "Add" })).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "前往授权中心管理账号" }),
+    );
+    expect(onManageAuthAccounts).toHaveBeenCalledWith("github_copilot");
+  });
+
+  it("official cards keep only the model and preserve bound Auth Center account without a login-method picker", async () => {
+    const onManageAuthAccounts = vi.fn();
+    const onSubmit = vi.fn();
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <CopilotProviderForm
+          appId="copilot"
+          providerId="copilot-official-acct-1"
+          initialData={{
+            name: "GitHub Copilot",
+            settingsConfig: { env: { COPILOT_MODEL: "claude-sonnet-4.6" } },
+            category: "official",
+            meta: {
+              authBinding: {
+                source: "managed_account",
+                authProvider: "github_copilot",
+                accountId: "12345",
+              },
+            },
+          }}
+          submitLabel="Save"
+          onSubmit={onSubmit}
+          onCancel={() => {}}
+          onManageAuthAccounts={onManageAuthAccounts}
+        />
+      </QueryClientProvider>,
     );
     expect(screen.queryByLabelText(/copilot\.form\.baseUrl/)).toBeNull();
     expect(document.getElementById("copilot-provider-id")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "bind-account" }));
-    const values = await save(submit);
+    expect(screen.queryByRole("combobox", { name: /登录方式/ })).toBeNull();
+    expect(await screen.findByText("不在这台电脑上的账号")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "前往授权中心" }));
+    expect(onManageAuthAccounts).toHaveBeenCalledWith("github_copilot");
+
+    const values = await save(onSubmit);
     expect(values.providerKey).toBeUndefined();
     expect(JSON.parse(values.settingsConfig)).toEqual({
       env: { COPILOT_MODEL: "claude-sonnet-4.6" },

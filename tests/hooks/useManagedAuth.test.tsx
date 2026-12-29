@@ -57,6 +57,85 @@ function createWrapper(
 }
 
 describe("useManagedAuth", () => {
+  it("reloads the app provider list when login completes", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+    queryClient.setQueryData(["providers", "claude"], { providers: {} });
+    apiMocks.authStartLogin.mockResolvedValue({
+      provider: "claude_official",
+      device_code: "flow-1",
+      user_code: "",
+      verification_uri: "https://claude.com/cai/oauth/authorize?state=s",
+      expires_in: 600,
+      interval: 1,
+    });
+    apiMocks.authPollForAccount.mockResolvedValue({
+      id: "acct-claude-1",
+      provider: "claude_official",
+      login: "alice@example.com",
+      avatar_url: null,
+      authenticated_at: 1,
+      is_default: false,
+      github_domain: "claude.ai",
+      requires_reauth: false,
+    });
+
+    const { result, unmount } = renderHook(
+      () => useManagedAuth("claude_official"),
+      { wrapper: createWrapper(queryClient) },
+    );
+    await waitFor(() => expect(result.current.isStatusSuccess).toBe(true));
+    act(() => result.current.addAccount());
+
+    await waitFor(() =>
+      expect(
+        queryClient.getQueryState(["providers", "claude"])?.isInvalidated,
+      ).toBe(true),
+    );
+    unmount();
+  });
+
+  it("reloads the app provider list when a cancelled login had already committed", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+    apiMocks.authStartLogin.mockResolvedValue({
+      provider: "claude_official",
+      device_code: "flow-late-commit",
+      user_code: "",
+      verification_uri: "https://claude.com/cai/oauth/authorize?state=s",
+      expires_in: 600,
+      interval: 60,
+    });
+    apiMocks.authPollForAccount.mockResolvedValue(null);
+    apiMocks.authCancelLogin.mockResolvedValue(false);
+
+    const { result, unmount } = renderHook(
+      () => useManagedAuth("claude_official"),
+      { wrapper: createWrapper(queryClient) },
+    );
+    await waitFor(() => expect(result.current.isStatusSuccess).toBe(true));
+    act(() => result.current.addAccount());
+    await waitFor(() => expect(result.current.isPolling).toBe(true));
+    act(() => result.current.cancelAuth());
+
+    await waitFor(() =>
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ["providers", "claude"],
+        refetchType: "all",
+      }),
+    );
+    unmount();
+  });
+
   it("copies the Claude sign-in link when the browser is not to be opened", async () => {
     const { copyText } = await import("@/lib/clipboard");
     const { settingsApi } = await import("@/lib/api");

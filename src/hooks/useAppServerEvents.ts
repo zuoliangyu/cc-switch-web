@@ -73,6 +73,17 @@ export function useAppServerEvents() {
     });
   });
 
+  // 授权中心增删了账号，后端随之增删官方卡：供应商页没挂载时也重取
+  useServerEvent<{ appType: AppId }>(
+    "official-account-cards-updated",
+    async ({ appType }) => {
+      await queryClient.invalidateQueries({
+        queryKey: ["providers", appType],
+        refetchType: "all",
+      });
+    },
+  );
+
   useServerEvent("universal-provider-synced", async () => {
     await queryClient.invalidateQueries({ queryKey: ["providers"] });
   });

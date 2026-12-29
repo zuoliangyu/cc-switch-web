@@ -87,7 +87,7 @@ describe("DeepSeek account entry in the DeepSeek Harness add-provider dialog", (
     vi.mocked(dshApi.accountStatus).mockResolvedValue(signedOut);
   });
 
-  it("directs official sign-in to Auth Center without provider fields or an add footer", async () => {
+  it("opens Auth Center directly on official sign-in without an intermediate form or add footer", async () => {
     const onSubmit = vi.fn();
     render(
       <QueryClientProvider client={createTestQueryClient()}>
@@ -101,18 +101,15 @@ describe("DeepSeek account entry in the DeepSeek Harness add-provider dialog", (
     );
 
     await selectAccountPreset();
-    const manage = await screen.findByRole("button", {
-      name: "dsh.account.manageAccounts",
+    const group = await screen.findByRole("region", {
+      name: "DeepSeek Harness",
     });
     expect(
       screen.queryByRole("button", { name: "common.add" }),
     ).not.toBeInTheDocument();
-    expect(screen.queryByLabelText(/^API Key/)).not.toBeInTheDocument();
-
-    fireEvent.click(manage);
-    const group = await screen.findByRole("region", {
-      name: "DeepSeek Harness",
-    });
+    expect(
+      screen.queryByRole("button", { name: "前往授权中心管理账号" }),
+    ).not.toBeInTheDocument();
     expect(
       await within(group).findByRole("button", { name: "添加账号" }),
     ).toBeEnabled();

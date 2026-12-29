@@ -57,6 +57,11 @@ impl ProviderService {
         if !add && existing.is_none() {
             return Err(AppError::Message(format!("供应商 {} 不存在", provider.id)));
         }
+        super::official_account_cards::ensure_official_binding_unchanged(
+            &AppType::GrokBuild,
+            existing.as_ref(),
+            &provider,
+        )?;
         let plan = editor
             .as_ref()
             .map(|editor| {

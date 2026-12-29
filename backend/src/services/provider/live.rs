@@ -1464,6 +1464,7 @@ pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool
             !(matches!(app_type, AppType::GrokBuild)
                 && provider.id == crate::grok_config::OFFICIAL_PROVIDER_ID
                 && provider.has_official_category())
+                && !super::official_account_cards::is_generated_card(&app_type, provider)
         });
         if has_user_provider {
             return Ok(false); // 已有供应商，跳过

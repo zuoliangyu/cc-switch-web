@@ -10,7 +10,10 @@ import {
   isCodexChatWireApi,
   isCodexGeminiNativeWireApi,
 } from "@/utils/codexConfigUtils";
-import { resolveManagedAccountId } from "@/lib/authBinding";
+import {
+  OFFICIAL_AUTH_TARGET_BY_APP,
+  resolveManagedAccountId,
+} from "@/lib/authBinding";
 import { isCopilotOfficialCard } from "@/config/copilotConfig";
 
 export const GROKBUILD_OFFICIAL_PROVIDER_ID = "grokbuild-official";
@@ -136,6 +139,19 @@ export function isOfficialAccount(
   return (
     provider.category === "official" ||
     resolveCodexOfficialIdentity(appId, provider) !== null
+  );
+}
+
+/** 绑了授权中心账号的官方卡：账号在授权中心添加和删除，卡不能单独删、复制或改绑。 */
+export function isManagedOfficialAccountCard(
+  appId: AppId,
+  provider: Pick<Provider, "id" | "category" | "meta" | "settingsConfig">,
+): boolean {
+  const target = OFFICIAL_AUTH_TARGET_BY_APP[appId];
+  return Boolean(
+    target &&
+    isOfficialAccount(appId, provider) &&
+    resolveManagedAccountId(provider.meta, target)?.trim(),
   );
 }
 

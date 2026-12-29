@@ -1,9 +1,15 @@
+use crate::app_config::AppType;
+use crate::commands::official_cards_sync::emit_official_cards_updated;
 use crate::commands::workbuddy_account::run_workbuddy;
+use crate::error::AppError;
 use crate::proxy::providers::codex_oauth_auth::CodexOAuthError;
 use crate::proxy::providers::copilot_auth::{
     CopilotAuthError, GitHubAccount, GitHubDeviceCodeResponse,
 };
 use crate::proxy::providers::xai_oauth_auth::{XaiOAuthAccount, XaiOAuthError};
+use crate::services::provider::official_account_cards::{
+    app_for_auth_provider, prepare_account_card_removal, sync_agy_official_current_for_account,
+};
 use std::sync::Arc;
 use tokio::sync::RwLock;
 
@@ -434,7 +440,8 @@ pub(crate) async fn auth_poll_for_account_internal(
     let auth_provider = ensure_auth_provider(auth_provider)?;
     match auth_provider {
         AUTH_PROVIDER_GITHUB_COPILOT => {
-            let auth_manager = copilot_state.write().await;
+            // 轮询要联网：拿读锁（方法只要 `&self`，内部有自己的锁），不挡住供应商列表和代理
+            let auth_manager = copilot_state.read().await;
             match auth_manager.poll_for_token(device_code).await {
                 Ok(account) => {
                     let default_account_id = auth_manager.get_status().await.default_account_id;
@@ -447,7 +454,9 @@ pub(crate) async fn auth_poll_for_account_internal(
             }
         }
         AUTH_PROVIDER_CODEX_OAUTH => {
-            let auth_manager = codex_state.write().await;
+            // 下面提交新账号时要等 Codex 切换锁，而切换、删号、刷新供应商列表都是先拿切换锁再
+            // 读账号：这里（和 Codex 的其他账号操作）拿写锁会互相等死，一律拿读锁
+            let auth_manager = codex_state.read().await;
             // 提交新账号前持有 Codex 切换锁，避免与 Provider 切换 / 接管并发写 live（上游 c2ec78dd）。
             match auth_manager
                 .poll_for_token(device_code, || async {
@@ -468,7 +477,7 @@ pub(crate) async fn auth_poll_for_account_internal(
             }
         }
         AUTH_PROVIDER_XAI_OAUTH => {
-            let auth_manager = xai_state.write().await;
+            let auth_manager = xai_state.read().await;
             match auth_manager.poll_for_token(device_code).await {
                 Ok(account) => {
                     let default_account_id = auth_manager.get_status().await.default_account_id;
@@ -700,83 +709,120 @@ pub(crate) async fn auth_get_status_internal(
     }
 }
 
+/// 删账号，连同它在供应商页的卡。只删 CC Switch 里的副本，不替客户端登出。
 pub(crate) async fn auth_remove_account_internal(
     app_state: &crate::store::AppState,
     auth_provider: &str,
     account_id: &str,
-    copilot_state: &Arc<RwLock<crate::proxy::providers::copilot_auth::CopilotAuthManager>>,
-    codex_state: &Arc<RwLock<crate::proxy::providers::codex_oauth_auth::CodexOAuthManager>>,
-    xai_state: &Arc<RwLock<crate::proxy::providers::xai_oauth_auth::XaiOAuthManager>>,
 ) -> Result<(), String> {
     let auth_provider = ensure_auth_provider(auth_provider)?;
-    match auth_provider {
-        AUTH_PROVIDER_GITHUB_COPILOT => {
-            let auth_manager = copilot_state.write().await;
-            auth_manager
-                .remove_account(account_id)
-                .await
-                .map_err(|e| e.to_string())
-        }
-        AUTH_PROVIDER_CODEX_OAUTH => {
-            // 删号和托管供应商的新增 / 更新 / 切换用同一把锁：已经预检过凭据包的切换不会在
-            // 删号后又把 auth.json 写回来。
-            let _switch_guard = app_state
-                .proxy_service
-                .lock_switch_for_app(crate::app_config::AppType::Codex.as_str())
-                .await;
-            codex_state
-                .write()
-                .await
-                .remove_account(account_id)
-                .await
-                .map_err(|e| e.to_string())?;
-            // 绑着这个号的 Codex 卡解绑，改跟随原生登录
-            app_state
-                .db
-                .unbind_codex_managed_accounts(&[account_id.to_string()])
-                .map_err(|error| {
-                    format!("账号已删除，但 Codex 供应商解绑失败；请编辑供应商重新选择账号或切换供应商: {error}")
-                })?;
-            Ok(())
-        }
-        AUTH_PROVIDER_XAI_OAUTH => {
-            // 方法只要 `&self`（内部有 mutation_lock 等细粒度锁）：拿读锁，让出 Grok CLI 登录时
-            // 的联网刷新不挡住代理和额度查询（上游 77592e14）
-            let auth_manager = xai_state.read().await;
-            auth_manager
-                .remove_account(account_id)
-                .await
-                .map_err(|e| e.to_string())
-        }
-        // 只删 CC Switch 里的副本，不替 agy 登出
-        AUTH_PROVIDER_AGY_OAUTH => crate::commands::agy_account_manager()
-            .remove(account_id)
+    let app = app_for_auth_provider(auth_provider)
+        .ok_or_else(|| format!("Unsupported auth provider: {auth_provider}"))?;
+    let result = remove_account_and_cards(app_state, &app, account_id).await;
+    // 失败时也通知：指针可能已经移走，或账号已删、只是卡没删掉
+    emit_official_cards_updated(&app);
+    result
+}
+
+/// 先把指着它的卡的当前供应商、路由移到本机登录卡，再删账号，最后删卡。整个过程拿着切换锁：
+/// 已经预检过凭据的切换不会在删号后又把登录写回来，列表刷新也不会把卡建回来。
+async fn remove_account_and_cards(
+    state: &crate::store::AppState,
+    app: &AppType,
+    account_id: &str,
+) -> Result<(), String> {
+    let additive = app.spec().additive;
+    // 换路由、退出路由要拿模式服务锁，顺序固定在切换锁之前
+    let _service = if additive {
+        None
+    } else {
+        Some(crate::mode::controller::lock_service().await)
+    };
+    let _guard = state.proxy_service.lock_switch_for_app(app.as_str()).await;
+    // 累加式的卡没有指针要移，管理器删的时候自己会查 ID
+    if !additive
+        && !crate::commands::collect_saved_accounts(state, app)
             .await
-            .map_err(|e| e.to_string()),
-        // 只删 CC Switch 里的副本，不替 WorkBuddy 登出
-        AUTH_PROVIDER_WORKBUDDY_ACCOUNT => {
-            let account_id = account_id.to_string();
-            run_workbuddy(move |manager| manager.remove(&account_id)).await
-        }
-        // 只删 CC Switch 里的副本，不替 CodeBuddy 登出
-        AUTH_PROVIDER_CODEBUDDY_OAUTH => crate::commands::codebuddy_account_manager()
-            .remove(account_id)
-            .await
-            .map_err(|e| e.to_string()),
-        // 删目录和钥匙串条目（不吊销、不登出）；正在用它的官方卡退回默认登录
-        AUTH_PROVIDER_CLAUDE_OFFICIAL => {
-            crate::commands::claude_account_manager()
-                .remove(account_id)
-                .await
-                .map_err(|e| e.to_string())?;
-            crate::services::provider::claude_official::refresh_live_after_account_change(
-                app_state,
-                &crate::commands::claude_account_manager(),
-            )
-            .await
-        }
-        _ => unreachable!(),
+            .entries
+            .iter()
+            .any(|account| account.id == account_id)
+    {
+        return Err(AppError::localized(
+            "auth.account.notFound",
+            "这个账号不在这台电脑上",
+            "This account isn't on this computer",
+        )
+        .to_string());
     }
+    let cards = {
+        let (state, app, account_id) = (state.clone(), app.clone(), account_id.to_string());
+        tokio::task::spawn_blocking(move || {
+            if app.spec().route_mode {
+                crate::mode::controller::settle_locked(&state, &app)?;
+            }
+            prepare_account_card_removal(&state, &app, &account_id)
+        })
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?
+    };
+
+    // Copilot / Codex / xAI 的方法都只要 `&self`，拿读锁：联网刷新不挡住代理和额度查询
+    match app {
+        AppType::Copilot => state
+            .copilot_auth_state
+            .read()
+            .await
+            .remove_account(account_id)
+            .await
+            .map_err(|e| e.to_string())?,
+        AppType::Codex => state
+            .codex_oauth_state
+            .read()
+            .await
+            .remove_account(account_id)
+            .await
+            .map_err(|e| e.to_string())?,
+        AppType::GrokBuild => state
+            .xai_oauth_state
+            .read()
+            .await
+            .remove_account(account_id)
+            .await
+            .map_err(|e| e.to_string())?,
+        AppType::Agy => crate::commands::agy_account_manager()
+            .remove(account_id)
+            .await
+            .map_err(|e| e.to_string())?,
+        AppType::WorkBuddy => {
+            let account_id = account_id.to_string();
+            run_workbuddy(move |manager| manager.remove(&account_id)).await?;
+        }
+        AppType::Codebuddy => crate::commands::codebuddy_account_manager()
+            .remove(account_id)
+            .await
+            .map_err(|e| e.to_string())?,
+        // 删目录和钥匙串条目（不吊销、不登出）
+        AppType::Claude => crate::commands::claude_account_manager()
+            .remove(account_id)
+            .await
+            .map_err(|e| e.to_string())?,
+        _ => unreachable!("official account app"),
+    }
+    state
+        .db
+        .delete_provider_rows(app, &cards)
+        .map_err(|e| format!("账号已删除，但清理官方账号卡片失败: {e}"))?;
+    if *app == AppType::Codex {
+        // 绑着这个号的第三方 Codex 卡解绑
+        state
+            .db
+            .unbind_codex_managed_accounts(&[account_id.to_string()])
+            .map_err(|error| {
+                format!("账号已删除，但 Codex 供应商解绑失败；请切换其他账号卡片或前往授权中心重新登录: {error}")
+            })?;
+    }
+    Ok(())
 }
 
 pub(crate) async fn auth_set_default_account_internal(
@@ -797,7 +843,7 @@ pub(crate) async fn auth_set_default_account_internal(
                 .map_err(|e| e.to_string())
         }
         AUTH_PROVIDER_CODEX_OAUTH => {
-            let auth_manager = codex_state.write().await;
+            let auth_manager = codex_state.read().await;
             auth_manager
                 .set_default_account(account_id)
                 .await
@@ -810,23 +856,35 @@ pub(crate) async fn auth_set_default_account_internal(
                 .await
                 .map_err(|e| e.to_string())
         }
-        // 切 agy 的全局登录（写钥匙串）。直连的当前卡是绑了别的号的官方卡时，改切到目标
-        // 账号对应的官方卡（上游 867a7f7c，`agy_direct::switch_account`）。
+        // 切 agy 的全局登录（写钥匙串），同时切到这个账号的官方卡（`agy_direct::switch_account`）
         AUTH_PROVIDER_AGY_OAUTH => {
             let state = app_state.clone();
             let accounts = crate::commands::agy_account_manager();
             let account_id = account_id.to_string();
-            tokio::task::spawn_blocking(move || {
-                crate::services::provider::agy_direct::switch_account(
+            let changed = tokio::task::spawn_blocking(move || {
+                if crate::services::provider::agy_direct::switch_account(
                     &state,
                     &accounts,
                     &account_id,
+                )? {
+                    return Ok(true);
+                }
+                // 登录已经换好：指针没对上只记日志，不报成切号失败
+                Ok(
+                    sync_agy_official_current_for_account(&state, &account_id, None)
+                        .unwrap_or_else(|error| {
+                            log::warn!("[AgyAccount] 切号后对齐当前卡失败: {error}");
+                            false
+                        }),
                 )
-                .map(|_| ())
-                .map_err(|e| e.to_string())
             })
             .await
             .map_err(|e| e.to_string())?
+            .map_err(|e: AppError| e.to_string())?;
+            if changed {
+                emit_official_cards_updated(&AppType::Agy);
+            }
+            Ok(())
         }
         // 还原这个账号的那组凭据文件（要求 WorkBuddy 已退出）
         AUTH_PROVIDER_WORKBUDDY_ACCOUNT => {
@@ -864,7 +922,7 @@ pub(crate) async fn auth_logout_internal(
                 .proxy_service
                 .lock_switch_for_app(crate::app_config::AppType::Codex.as_str())
                 .await;
-            let auth_manager = codex_state.write().await;
+            let auth_manager = codex_state.read().await;
             // 只解绑本机的账号：供应商行跨设备同步，绑着别的设备账号的行保持原样
             let removed: Vec<String> = auth_manager
                 .list_accounts()
@@ -877,7 +935,7 @@ pub(crate) async fn auth_logout_internal(
                 .db
                 .unbind_codex_managed_accounts(&removed)
                 .map_err(|error| {
-                    format!("托管账号已登出，但 Codex 供应商解绑失败；请编辑供应商重新选择账号或切换供应商: {error}")
+                    format!("托管账号已登出，但 Codex 供应商解绑失败；请切换其他账号卡片或前往授权中心重新登录: {error}")
                 })?;
             Ok(())
         }

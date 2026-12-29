@@ -41,6 +41,7 @@ mod kimi_tests;
 mod live;
 #[cfg(test)]
 mod mcode_tests;
+pub(crate) mod official_account_cards;
 mod omp;
 #[cfg(test)]
 mod opencode_tests;
@@ -128,6 +129,31 @@ pub(crate) fn desktop_needs_routing_error() -> AppError {
         "这个供应商要经本地路由才能用（模型映射或托管账号），请先把 Claude Desktop 切到路由模式",
         "This provider only works through local routing (model mapping or a managed account); switch Claude Desktop to the routing mode first",
     )
+}
+
+/// 等一个异步任务做完，外层已经在 `futures::executor::block_on` 里时也能用：它不能嵌套（会
+/// panic），这时换一个线程等。模式控制器是异步的，同步的编辑保存、删账号都会从 `block_on` 里
+/// 走到 Codex 的凭据预检。
+fn block_on_nested<F>(future: F) -> F::Output
+where
+    F: std::future::Future + Send,
+    F::Output: Send,
+{
+    // 只探一下能不能进，立刻让出来
+    if futures::executor::enter().is_ok() {
+        return futures::executor::block_on(future);
+    }
+    // 预检可能联网刷新令牌，要带上运行时的 IO 和计时器
+    let runtime = tokio::runtime::Handle::try_current().ok();
+    std::thread::scope(|scope| {
+        scope
+            .spawn(move || {
+                let _runtime = runtime.as_ref().map(|handle| handle.enter());
+                futures::executor::block_on(future)
+            })
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
 }
 
 /// 官方供应商通常禁止代理接管；Codex 固定内置条目是唯一例外。
@@ -913,11 +939,11 @@ base_url = "http://localhost:8080"
         provider
     }
 
-    /// 上游 15884b20：删除托管账号后重新登录会得到新的本地 ID，旧绑定必须能改绑或切走，
-    /// 且失效目标给出“选择账号”指引。
+    /// 上游 15884b20 / e34b91cf：删除托管账号后重新登录会得到新的本地 ID，旧卡的绑定不能改，
+    /// 但必须能切到新账号的卡，且失效目标给出「切换到其他账号卡片」指引。
     #[test]
     #[serial]
-    fn deleted_codex_account_can_rebind_or_switch_directly() {
+    fn deleted_codex_account_keeps_its_binding_and_can_switch_away() {
         for rebind in [true, false] {
             let _home = TestHome::new();
             crate::settings::reload_settings().expect("reload settings");
@@ -965,7 +991,7 @@ base_url = "http://localhost:8080"
             let error = ProviderService::switch(&state, AppType::Codex, &stale.id)
                 .unwrap_err()
                 .to_string();
-            assert!(error.contains("选择账号"), "{error}");
+            assert!(error.contains("切换到其他账号卡片"), "{error}");
             assert_eq!(
                 crate::settings::get_effective_current_provider(&state.db, &AppType::Codex)
                     .unwrap()
@@ -973,14 +999,15 @@ base_url = "http://localhost:8080"
                 Some("current")
             );
 
-            let target =
-                managed_codex_provider(if rebind { "current" } else { "target" }, "new-local-id");
             if rebind {
-                ProviderService::update(&state, AppType::Codex, None, target.clone()).unwrap();
-            } else {
-                state.db.save_provider(&AppType::Codex, &target).unwrap();
-                ProviderService::switch(&state, AppType::Codex, &target.id).unwrap();
+                // 绑过账号的卡不能改绑：不写客户端文件（删号时登录已清掉），当前供应商也不动
+                let rebound = managed_codex_provider("current", "new-local-id");
+                ProviderService::update(&state, AppType::Codex, None, rebound).unwrap_err();
+                assert!(!crate::codex_config::get_codex_auth_path().exists());
             }
+            let target = managed_codex_provider("target", "new-local-id");
+            state.db.save_provider(&AppType::Codex, &target).unwrap();
+            ProviderService::switch(&state, AppType::Codex, &target.id).unwrap();
             let auth: Value =
                 crate::config::read_json_file(&crate::codex_config::get_codex_auth_path()).unwrap();
             assert_eq!(
@@ -1826,9 +1853,9 @@ impl ProviderService {
         let Some(account_id) = Self::managed_codex_oauth_account_id(provider) else {
             return Ok(None);
         };
-        let bundle = futures::executor::block_on(async {
+        let bundle = block_on_nested(async {
             let manager = state.codex_oauth_state.read().await;
-            // 已删除账号的旧绑定给出“选择账号”指引，而不是裸 not-found（上游 15884b20）。
+            // 已删除账号的旧绑定给出「切换到其他账号卡片」指引，而不是裸 not-found（上游 15884b20）。
             manager.ensure_account_exists(&account_id).await?;
             manager
                 .get_valid_token_bundle_for_account(&account_id)
@@ -1866,7 +1893,7 @@ impl ProviderService {
         let Some(account_id) = account_id else {
             return Ok(None);
         };
-        futures::executor::block_on(async {
+        block_on_nested(async {
             let manager = state.codex_oauth_state.read().await;
             manager
                 .prepare_live_auth_for_account_switch_away(account_id)
@@ -2120,6 +2147,14 @@ impl ProviderService {
         Self::validate_provider_settings(&AppType::Copilot, &provider)?;
         let official = copilot_direct::is_official(&provider);
         let original_id = original_id.unwrap_or(provider.id.as_str()).to_string();
+        official_account_cards::ensure_official_binding_unchanged(
+            &AppType::Copilot,
+            state
+                .db
+                .get_provider_by_id(&original_id, &AppType::Copilot)?
+                .as_ref(),
+            &provider,
+        )?;
         if original_id != provider.id {
             let existing = state
                 .db
@@ -2446,6 +2481,7 @@ impl ProviderService {
             if current.is_none() && !crate::mode::current::is_proxy(&app_type) {
                 agy_direct::switch_to(state.db.as_ref(), None, &provider)?;
             }
+            agy_direct::ensure_way_back(state, &provider, |_| true);
             return Ok(true);
         }
         // Copilot CLI：官方卡只存行；自带模型卡写进 providers.json（累加式）。
@@ -2810,6 +2846,11 @@ impl ProviderService {
         let original_id = original_id.unwrap_or(provider.id.as_str()).to_string();
         let provider_id_changed = original_id != provider.id;
         let existing_provider = state.db.get_provider_by_id(&original_id, &app_type)?;
+        official_account_cards::ensure_official_binding_unchanged(
+            &app_type,
+            existing_provider.as_ref(),
+            &provider,
+        )?;
         if matches!(app_type, AppType::Hermes)
             && existing_provider
                 .as_ref()
@@ -3099,6 +3140,12 @@ impl ProviderService {
     pub fn delete(state: &AppState, app_type: AppType, id: &str) -> Result<(), AppError> {
         if state.db.get_unreadable_provider(&app_type, id)?.is_some() {
             return Self::delete_unreadable(state, &app_type, id);
+        }
+        // 绑了授权中心账号的官方卡跟着账号走：删账号时一起删
+        if official_account_cards::auth_provider_for_app(&app_type).is_some() {
+            if let Some(card) = state.db.get_provider_by_id(id, &app_type)? {
+                official_account_cards::ensure_card_deletable(&app_type, &card)?;
+            }
         }
         if app_type == AppType::Pi {
             return pi::delete(state, id);

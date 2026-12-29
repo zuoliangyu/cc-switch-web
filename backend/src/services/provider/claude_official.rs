@@ -336,11 +336,11 @@ pub fn terminal_account(provider: &Provider) -> Result<Option<AccountTerminal>, 
         None => Err(AppError::localized(
             "claude.account.not_on_device",
             format!(
-                "「{}」绑定的 Claude 账号不在这台电脑上。请在授权中心添加它，或编辑卡片换一个账号",
+                "「{}」绑定的 Claude 账号不在这台电脑上。请在授权中心添加它，或切换到其他账号的卡",
                 provider.name
             ),
             format!(
-                "The Claude account bound to \"{}\" isn't on this computer. Add it in the Auth Center, or edit the card to choose another account.",
+                "The Claude account bound to \"{}\" isn't on this computer. Add it in the Auth Center, or switch to another account's card.",
                 provider.name
             ),
         )),

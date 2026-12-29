@@ -116,6 +116,12 @@ mod switching {
         provider
     }
 
+    fn unbound_official_card() -> Provider {
+        let mut provider = official_card("");
+        provider.meta = None;
+        provider
+    }
+
     /// 上游用 tauri 的运行时跑同步的 `save_from_editor`；Web 版自建一个 tokio 运行时并进入它，
     /// 里面的 `spawn_blocking` 才有地方跑。
     fn runtime() -> tokio::runtime::Runtime {
@@ -140,9 +146,10 @@ mod switching {
         rt.block_on(add(&manager, "bob"));
         state
             .db
-            .save_provider(&AppType::Agy, &official_card("alice"))
+            .save_provider(&AppType::Agy, &unbound_official_card())
             .unwrap();
 
+        // 升级前没绑过账号的卡可以绑一次
         let mut card = official_card("bob");
         save_from_editor(&state, &manager, card.clone(), None).unwrap();
         assert_eq!(live_sub(&login).as_deref(), Some("bob"));
@@ -154,9 +161,180 @@ mod switching {
         save_from_editor(&state, &manager, card.clone(), None).unwrap();
         assert_eq!(live_sub(&login).as_deref(), Some("alice"));
 
-        card.meta = None;
-        save_from_editor(&state, &manager, card, None).unwrap();
+        // 绑过之后不能改绑，也不能解绑
+        assert!(save_from_editor(&state, &manager, official_card("alice"), None).is_err());
         assert_eq!(live_sub(&login).as_deref(), Some("alice"));
+        card.meta = None;
+        assert!(save_from_editor(&state, &manager, card, None).is_err());
+        assert_eq!(live_sub(&login).as_deref(), Some("alice"));
+    }
+
+    fn relay_card() -> Provider {
+        Provider::with_id(
+            "relay".into(),
+            "Relay".into(),
+            json!({"env":{"GEMINI_API_KEY":"fixture","GOOGLE_GEMINI_BASE_URL":"https://example.test"},"config":{}}),
+            None,
+        )
+    }
+
+    fn current_card(state: &AppState) -> String {
+        crate::mode::current::direct_provider(&state.db, &AppType::Agy)
+            .unwrap()
+            .unwrap()
+            .id
+    }
+
+    fn turn_gateway_on() {
+        let path = crate::agy_config::gateway_config_path();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            path,
+            r#"{"gateway":{"enabled":true,"url":"https://example.test","apiKey":"k"}}"#,
+        )
+        .unwrap();
+    }
+
+    /// 上游 a04a8e2a（#10539）：第一张第三方卡一加就成当前卡并打开网关，agy 登不了 Google；
+    /// 必须有一张本机登录卡可以切回去。
+    #[test]
+    #[serial]
+    fn first_third_party_card_keeps_a_native_login_card_to_return_to() {
+        let _home = TestHome::new();
+        let rt = runtime();
+        let _enter = rt.enter();
+        let (_dir, _login, manager) = manager();
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+        save_from_editor(&state, &manager, relay_card(), None).unwrap();
+        assert!(crate::agy_config::live_gateway_enabled());
+        assert_eq!(current_card(&state), "relay");
+
+        let providers = state.db.get_all_providers(&AppType::Agy).unwrap();
+        let native = &providers["agy-official"];
+        assert_eq!(native.category.as_deref(), Some("official"));
+        assert!(native
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.auth_binding.as_ref())
+            .is_none());
+
+        crate::services::provider::agy_direct::switch(&state, Some(&manager), "agy-official")
+            .unwrap();
+        assert!(!crate::agy_config::live_gateway_enabled());
+
+        // 再存一次第三方卡不会多建
+        let relay = state
+            .db
+            .get_provider_by_id("relay", &AppType::Agy)
+            .unwrap()
+            .unwrap();
+        save_from_editor(&state, &manager, relay, None).unwrap();
+        assert_eq!(state.db.get_all_providers(&AppType::Agy).unwrap().len(), 2);
+    }
+
+    /// 上游 dbc626dd：在授权中心切号，同时切到这个号的官方卡并关掉第三方网关；没有自己的卡就用
+    /// 本机登录卡，被删了就补建。目标账号不存在时什么都不动。
+    #[test]
+    #[serial]
+    fn switching_accounts_activates_the_official_card_and_clears_the_gateway() {
+        use crate::services::provider::agy_direct::switch;
+        let _home = TestHome::new();
+        let rt = runtime();
+        let _enter = rt.enter();
+        let (_dir, login, manager) = manager();
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+        set_live(&login, &credential("alice", "a1"));
+        rt.block_on(manager.import_current()).unwrap();
+        rt.block_on(add(&manager, "bob"));
+        rt.block_on(add(&manager, "carol"));
+        save_from_editor(&state, &manager, relay_card(), None).unwrap();
+        for account in ["alice", "bob"] {
+            let mut card = official_card(account);
+            card.id = format!("official-{account}");
+            state.db.save_provider(&AppType::Agy, &card).unwrap();
+        }
+        let gateway = crate::agy_config::live_gateway_enabled;
+        assert_eq!(current_card(&state), "relay");
+        assert!(gateway());
+
+        // 第三方卡 → 有自己的卡的 bob
+        assert!(switch_account(&state, &manager, "bob").unwrap());
+        assert_eq!(live_sub(&login).as_deref(), Some("bob"));
+        assert_eq!(current_card(&state), "official-bob");
+        assert!(!gateway());
+
+        // 本机登录卡 → alice 的卡
+        switch(&state, Some(&manager), "agy-official").unwrap();
+        assert!(switch_account(&state, &manager, "alice").unwrap());
+        assert_eq!(live_sub(&login).as_deref(), Some("alice"));
+        assert_eq!(current_card(&state), "official-alice");
+
+        // 已经是 alice 的卡，但网关被外部打开：清掉网关，不算换了卡
+        turn_gateway_on();
+        assert!(!switch_account(&state, &manager, "alice").unwrap());
+        assert_eq!(current_card(&state), "official-alice");
+        assert!(!gateway());
+
+        // 第三方卡 → 没有卡的 carol：用本机登录卡
+        switch(&state, Some(&manager), "relay").unwrap();
+        assert!(gateway());
+        assert!(switch_account(&state, &manager, "carol").unwrap());
+        assert_eq!(live_sub(&login).as_deref(), Some("carol"));
+        assert_eq!(current_card(&state), "agy-official");
+        assert!(!gateway());
+
+        // 本机登录卡被删光：账号不存在时不补卡、不改网关；存在时补建
+        switch(&state, Some(&manager), "relay").unwrap();
+        state
+            .db
+            .delete_provider_rows(&AppType::Agy, &["agy-official".to_string()])
+            .unwrap();
+        assert!(switch_account(&state, &manager, "missing").is_err());
+        assert_eq!(current_card(&state), "relay");
+        assert!(gateway());
+        assert!(!state
+            .db
+            .get_all_providers(&AppType::Agy)
+            .unwrap()
+            .contains_key("agy-official"));
+        assert!(switch_account(&state, &manager, "carol").unwrap());
+        assert_eq!(current_card(&state), "agy-official");
+        assert!(!gateway());
+    }
+
+    /// 上游 dbc626dd：路由 / 聚合模式下切号直接报错，钥匙串和当前卡都不动。
+    #[test]
+    #[serial]
+    fn switching_accounts_is_refused_in_routing_and_aggregation_modes() {
+        let _home = TestHome::new();
+        let rt = runtime();
+        let _enter = rt.enter();
+        let (_dir, login, manager) = manager();
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+        set_live(&login, &credential("alice", "a1"));
+        rt.block_on(manager.import_current()).unwrap();
+        rt.block_on(add(&manager, "bob"));
+        save_from_editor(&state, &manager, official_card("alice"), None).unwrap();
+
+        let store = crate::live::engine::DeviceStore::for_device();
+        for (stack, wording) in [(false, "路由模式"), (true, "聚合模式")] {
+            crate::mode::state::update(&store, |live| {
+                let entry = live.apps.entry(AppType::Agy.as_str().into()).or_default();
+                entry.mode = Some(crate::mode::state::Mode::Proxy);
+                entry.attached = true;
+                entry.proxy_route = Some("relay".into());
+                entry.stack.enabled = stack;
+            })
+            .unwrap();
+            let error = switch_account(&state, &manager, "bob").unwrap_err();
+            assert!(
+                matches!(&error, AppError::Localized { key, zh, .. }
+                    if *key == "agy.account.blocked_by_proxy" && zh.contains(wording)),
+                "{error:?}"
+            );
+            assert_eq!(live_sub(&login).as_deref(), Some("alice"));
+            assert_eq!(current_card(&state), "official");
+        }
     }
 
     #[test]
@@ -2320,6 +2498,35 @@ exit 1
             let msg = err.to_string();
             assert!(!msg.contains("SECRET_EARLY_OUT"));
             assert!(!msg.contains("SECRET_EARLY_ERR"));
+        }
+
+        /// 上游 a04a8e2a（#10539）：第三方网关卡在用时 agy 不给登录链接就退出，要说清先切官方卡，
+        /// 而不是让用户去查 agy 版本。
+        #[tokio::test]
+        #[serial_test::serial]
+        async fn early_exit_with_gateway_in_use_points_to_the_official_card() {
+            let _home = crate::test_support::TestHome::new();
+            let config = crate::agy_config::gateway_config_path();
+            std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+            std::fs::write(
+                &config,
+                r#"{"gateway":{"enabled":true,"url":"https://relay.test","apiKey":"fixture"}}"#,
+            )
+            .unwrap();
+            let dir = tempfile::tempdir().unwrap();
+            let bin = mock_agy(dir.path(), "echo 'Already authenticated.'\nexit 0", true);
+            let login = Arc::new(MemoryLogin::default());
+            let manager = AgyAccountManager::with_login_store(dir.path().to_path_buf(), login);
+
+            let err = match manager.start_login_acp(&bin).await {
+                Ok(_) => panic!("expected early exit to fail"),
+                Err(err) => err,
+            };
+            assert!(matches!(
+                err,
+                AppError::Localized { key, .. } if key == "agy.account.acp_gateway_in_use"
+            ));
+            assert!(!err.to_string().contains("fixture"));
         }
 
         #[tokio::test]

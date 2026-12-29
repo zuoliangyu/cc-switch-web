@@ -1529,8 +1529,8 @@ export function CodexFormFields({
         !isXaiOauthPreset &&
         upstreamFormatSelect}
 
-      {/* Codex API Key 输入框（托管账号预设无需 Key） */}
-      {!isCopilotPreset && !isXaiOauthPreset && (
+      {/* Codex API Key 输入框（官方卡和托管账号预设无需 Key） */}
+      {category !== "official" && !isCopilotPreset && !isXaiOauthPreset && (
         <ApiKeySection
           required={apiKeyRequired}
           error={errorFor?.("codexApiKey")}

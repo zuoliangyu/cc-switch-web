@@ -138,7 +138,8 @@ const OMP_INSTALL_WINDOWS_SCRIPT: &str = "irm https://omp.sh/install.ps1 | iex";
 
 /// Antigravity CLI 官方 installer：把原生二进制放进 `~/.local/bin`，再跑 `agy install`
 /// 把该目录加进 shell 配置。目标处已有 `agy` 时它只提示已安装、exit 0，所以只用于新装；
-/// 升级一律走 `agy update`（实测非 TTY 下照常检查并安装）。
+/// 升级走 `agy update`（实测非 TTY 下照常检查并安装）；Windows 上官方脚本装的那处例外，
+/// 见 `tool_agy_update.rs`。
 /// Qoder CLI 官方 installer（国际版 / 国内版各一个地址）。`--force` 覆盖已有安装，
 /// 所以同一条命令既能新装，也能给 `qodercli update` 失败时兜底。
 fn qoder_install_url(tool: &str, windows: bool) -> &'static str {
@@ -809,7 +810,31 @@ fn checked_update_command(
             return Err("The installation changed or needs review. Check the installed versions and confirm the update again.".to_string());
         }
     }
+    if tool == "codex" {
+        if let Some(plan) = default_install(installs)
+            .filter(|install| install.runnable)
+            .and_then(|install| plan_selected_tool_update(tool, install))
+        {
+            tool_node_requirement::check_codex_platform_package(&plan)?;
+        }
+    }
     Ok(command)
+}
+
+/// Windows 上先看全局 scoop 安装有没有管理员权限，再解析命令。
+#[cfg(target_os = "windows")]
+pub(super) fn checked_windows_update_command(
+    tool: &str,
+    installs: &[ToolInstallation],
+    confirmed_update: Option<&str>,
+    elevated: impl Fn() -> bool,
+) -> Result<String, String> {
+    if let Some(error) = default_install(installs)
+        .and_then(|install| scoop_global_update_denied(&install.path, elevated))
+    {
+        return Err(error);
+    }
+    checked_update_command(tool, installs, confirmed_update)
 }
 
 fn build_tool_action_line(
@@ -848,10 +873,11 @@ fn build_tool_action_line(
         //    逐工具触发 lifecycle,batch 化会破坏"逐工具独立成败"的 UX。
         let command = match action {
             ToolLifecycleAction::Update => {
-                let installs = enumerate_tool_installations(tool);
-                checked_update_command(tool, &installs, confirmed_update)?
+                let installs = enumerate_tool_installations(tool)?;
+                checked_windows_update_command(tool, &installs, confirmed_update, process_elevated)?
             }
             ToolLifecycleAction::Install => {
+                ensure_installation_scan_complete(tool)?;
                 static_fallback_command_for(tool, ToolLifecycleAction::Install)
             }
         };
@@ -874,7 +900,7 @@ fn build_tool_action_line(
         // （有 native installer 的工具如 claude/opencode/hermes），其余仍裸 npm。
         let command = match action {
             ToolLifecycleAction::Update => {
-                let installs = enumerate_tool_installations(tool);
+                let installs = enumerate_tool_installations(tool)?;
                 let command = checked_update_command(tool, &installs, confirmed_update)?;
                 if confirmed_update.is_some() {
                     let target = default_install(&installs)
@@ -888,7 +914,10 @@ fn build_tool_action_line(
                     command
                 }
             }
-            ToolLifecycleAction::Install => install_command_for(tool),
+            ToolLifecycleAction::Install => {
+                ensure_installation_scan_complete(tool)?;
+                install_command_for(tool)
+            }
         };
         if command.is_empty() {
             return Err(format!("Unsupported tool action target: {tool}"));
@@ -1063,6 +1092,21 @@ pub(super) fn is_brew_managed_path(real: &str) -> bool {
     brew_formula_from_path(real).is_some() || brew_cask_from_path(real).is_some()
 }
 
+/// 取 scoop `.shim` 里 `path = ...` 指向的目标路径。旧版 scoop 在 PowerShell 5.1 下
+/// 写出来的文件带 UTF-8 BOM，先去掉再逐行找。
+#[cfg(any(target_os = "windows", test))]
+pub(super) fn scoop_target_path_from_shim_text(text: &str) -> Option<String> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    text.lines().find_map(|line| {
+        let (key, value) = line.split_once('=')?;
+        if !key.trim().eq_ignore_ascii_case("path") {
+            return None;
+        }
+        let target = value.trim().trim_matches('"');
+        (!target.is_empty()).then(|| target.to_owned())
+    })
+}
+
 /// 从 scoop `.shim` 的内容解析它所属的 scoop app 名。纯字符串、不碰 fs，全平台可单测。
 ///
 /// scoop 只给 exe 目标写 `<shims>/<name>.shim`（`lib/core.ps1` 的 `shim` 函数），内容
@@ -1077,18 +1121,7 @@ pub(super) fn is_brew_managed_path(real: &str) -> bool {
 /// 调用方保持既有判定，不猜、不回 npm。
 #[cfg(any(target_os = "windows", test))]
 pub(super) fn scoop_app_from_shim_text(text: &str) -> Option<String> {
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let target = text.lines().find_map(|line| {
-        Some(
-            line.trim()
-                .strip_prefix("path")?
-                .trim_start()
-                .strip_prefix('=')?
-                .trim()
-                .trim_matches('"')
-                .to_owned(),
-        )
-    })?;
+    let target = scoop_target_path_from_shim_text(text)?;
     let segments: Vec<&str> = target
         .split(['\\', '/'])
         .filter(|segment| !segment.is_empty())
@@ -1639,15 +1672,6 @@ pub(super) fn scoop_shim_app(bin_path: &str) -> Option<String> {
         .to_ascii_lowercase();
     let shim = sibling_bin_with_ext(bin_path, &stem, &["shim"])?;
     scoop_app_from_shim_text(&std::fs::read_to_string(shim).ok()?)
-}
-
-/// scoop 渠道的升级命令：`<shims>/scoop.cmd update <app>`。用绝对路径而非裸 `scoop`——
-/// 服务进程的 PATH 不保证含 scoop shims。`scoop.cmd` 不在（自定义 root 没装 scoop
-/// 本体等）时返回 None，由上层给出 unmanaged 提示，绝不回 npm。
-#[cfg(target_os = "windows")]
-pub(super) fn scoop_update_command(bin_path: &str, app: &str) -> Option<String> {
-    let scoop = sibling_bin_with_ext(bin_path, "scoop", &["cmd", "exe"])?;
-    Some(format!("{} update {app}", win_quote_path_for_batch(&scoop)))
 }
 
 /// 返回 `<bin_path 同目录>/<exe>` 的绝对路径。bin_path 是命令行命中的入口
@@ -2255,17 +2279,29 @@ pub(super) fn npm_prerelease_requires_manual_update(
     })
 }
 
+/// 装的是预发布版，目标也是一个确切的预发布版本号：不会离开预发布通道，可以升级。
+/// DeepSeek Harness 这类包只发候选版，`latest` 本身就是候选版，一律拒绝就永远没法升级。
+pub(super) fn pinned_prerelease_update(local: Option<&str>, target: Option<&str>) -> bool {
+    local.is_some_and(tool_version::version_is_prerelease)
+        && target.is_some_and(tool_version::version_is_prerelease)
+}
+
 /// 这处安装只能由用户自己升级。默认那处和用户选定的那处用同一套判断。
-fn installation_update_is_manual(tool: &str, install: &ToolInstallation) -> bool {
+fn installation_update_is_manual(
+    tool: &str,
+    install: &ToolInstallation,
+    target_version: Option<&str>,
+) -> bool {
     (tool == "opencode" && install.source == "desktop")
         || desktop_managed_codex_cli(tool, &install.real)
         || desktop_managed_agy_cli(tool, Path::new(&install.path), &install.real)
-        || npm_prerelease_requires_manual_update(
+        || desktop_managed_opencode_cli(tool, Path::new(&install.path), &install.real)
+        || (npm_prerelease_requires_manual_update(
             tool,
             Path::new(&install.path),
             &install.real,
             install.version.as_deref(),
-        )
+        ) && !pinned_prerelease_update(install.version.as_deref(), target_version))
         || (tool == "opencode"
             && tool_version::npm_package_for_version(tool, install.version.as_deref())
                 == Some(OPENCODE_V2_NPM_PACKAGE)
@@ -2303,13 +2339,18 @@ pub(super) fn plan_selected_tool_update_for_version(
     if wsl_distro_for_tool(tool).is_some() {
         return None;
     }
-    if installation_update_is_manual(tool, install) || is_unmanaged_external_source(&install.source)
+    if installation_update_is_manual(tool, install, target_version)
+        || is_unmanaged_external_source(&install.source)
     {
         return None;
     }
     let launcher = Path::new(&install.path);
     let repair_codex = tool == "codex" && !install.runnable && install.exited_with_error;
     let (source, command) = if let Some(manager) = verified_volta_manager(launcher) {
+        // Volta 只会装 @latest，锁不了预发布版本号。
+        if pinned_prerelease_update(install.version.as_deref(), target_version) {
+            return None;
+        }
         (
             "volta",
             volta_owned_update_command(tool, &manager, install.version.as_deref())?,
@@ -2709,20 +2750,24 @@ fn probe_pnpm_path(
     prepend_search_dir_to_path(pnpm_dir, &base_path)
 }
 
-fn probe_pnpm_version(pnpm: &Path) -> Option<String> {
+/// 用这处包管理器查信息（不改任何东西）的命令：PATH 前置它自己的目录，工作目录用主目录。
+pub(super) fn manager_probe_command(
+    manager: &Path,
+    args: &[&str],
+) -> Option<std::process::Command> {
     use std::process::Stdio;
-    let pnpm_dir = pnpm.parent()?;
+    let dir = manager.parent()?;
     #[cfg(not(target_os = "windows"))]
     let mut cmd = {
         let login_env = cached_login_shell_env();
         let inherited = effective_path_os().unwrap_or_default();
         let path = probe_pnpm_path(
-            pnpm_dir,
+            dir,
             &inherited,
             login_env.and_then(|env| env.path.as_deref()),
         );
-        let mut cmd = std::process::Command::new(pnpm);
-        cmd.arg("--version")
+        let mut cmd = std::process::Command::new(manager);
+        cmd.args(args)
             .env("PATH", path)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -2737,21 +2782,26 @@ fn probe_pnpm_version(pnpm: &Path) -> Option<String> {
     let mut cmd = {
         let path = format!(
             "{};{}",
-            windows_shell_compatible_path(pnpm_dir).display(),
+            windows_shell_compatible_path(dir).display(),
             effective_path_string()
         );
-        let mut cmd = build_windows_tool_command(pnpm, &["--version"], &path);
+        let mut cmd = build_windows_tool_command(manager, args, &path);
         cmd.stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         cmd
     };
-    // corepack 的 pnpm 垫片可能要联网下载；这里只问版本，不让它下。
-    cmd.env("COREPACK_ENABLE_NETWORK", "0");
     let home = crate::config::get_home_dir();
     if home.is_dir() {
         cmd.current_dir(home);
     }
+    Some(cmd)
+}
+
+fn probe_pnpm_version(pnpm: &Path) -> Option<String> {
+    let mut cmd = manager_probe_command(pnpm, &["--version"])?;
+    // corepack 的 pnpm 垫片可能要联网下载；这里只问版本，不让它下。
+    cmd.env("COREPACK_ENABLE_NETWORK", "0");
     let child = cmd.spawn().ok()?;
     let output = wait_child_output(
         child,
@@ -3126,7 +3176,7 @@ pub(super) fn is_standalone_mise_install(
 
 pub(super) fn resolve_update_command(tool: &str, installs: &[ToolInstallation]) -> UpdateCommand {
     let default = default_install(installs);
-    if default.is_some_and(|install| installation_update_is_manual(tool, install)) {
+    if default.is_some_and(|install| installation_update_is_manual(tool, install, None)) {
         return UpdateCommand::Unmanaged;
     }
     #[cfg(target_os = "macos")]
@@ -5124,6 +5174,103 @@ mod tests {
             }
         }
 
+        fn codex_npm_install(subdir: &str) -> (tempfile::TempDir, PathBuf, ToolInstallation) {
+            let (dir, bin, launcher) = setup_sibling(subdir, "codex.cmd", &["npm.cmd"]);
+            let package = bin.join("node_modules/@openai/codex");
+            std::fs::create_dir_all(&package).unwrap();
+            std::fs::write(
+                package.join("package.json"),
+                r#"{"name":"@openai/codex","version":"1.0.0"}"#,
+            )
+            .unwrap();
+            std::fs::write(
+                &launcher,
+                "@rem node_modules/@openai/codex/bin/codex.js\r\n@echo codex-cli 1.0.0\r\n",
+            )
+            .unwrap();
+            (dir, bin, tool_install(&launcher))
+        }
+
+        /// 平台包还没发布时停下，保留能用的旧版；连不上源时不拦。npm 是假的批处理，不联网。
+        #[test]
+        #[serial_test::serial]
+        fn codex_npm_update_waits_for_the_platform_package() {
+            let _home = crate::test_support::TestHome::new();
+            let (_dir, bin, install) = codex_npm_install("nvm/Node 测试");
+            std::fs::write(
+                bin.join("npm.cmd"),
+                concat!(
+                    "@echo off\r\n",
+                    "if not \"%~1\"==\"view\" exit /b 2\r\n",
+                    "if \"%~2\"==\"@openai/codex@latest\" (\r\n",
+                    "echo {\"@openai/codex-win32-x64\":\"npm:@openai/codex@2.0.0-platform\",\"@openai/codex-win32-arm64\":\"npm:@openai/codex@2.0.0-platform\"}\r\n",
+                    "exit /b 0\r\n)\r\n",
+                    "if not \"%~2\"==\"@openai/codex@2.0.0-platform\" exit /b 3\r\n",
+                    "echo {\"error\":{\"code\":\"E404\"}}\r\nexit /b 1\r\n"
+                ),
+            )
+            .unwrap();
+            assert_eq!(
+                checked_update_command("codex", std::slice::from_ref(&install), None).unwrap_err(),
+                "CODEX_PLATFORM_PACKAGE_UNAVAILABLE"
+            );
+            std::fs::write(
+                bin.join("npm.cmd"),
+                "@echo {\"error\":{\"code\":\"ENOTFOUND\"}}\r\n@exit /b 1\r\n",
+            )
+            .unwrap();
+            assert!(checked_update_command("codex", &[install], None).is_ok());
+        }
+
+        /// 两次查询都用选定那处的 npm 和 prefix：各 prefix 可以配不同的源。
+        #[test]
+        #[serial_test::serial]
+        fn codex_npm_update_checks_both_specs_with_the_selected_prefix() {
+            let _home = crate::test_support::TestHome::new();
+            let (_a, default_bin, default) = codex_npm_install("default");
+            let (_b, bin, mut selected) = codex_npm_install(r"nvm\Node 测试");
+            selected.is_path_default = false;
+            let plan =
+                plan_selected_tool_update_for_version("codex", &selected, Some("2.0.0")).unwrap();
+            let plan = matching_tool_update_plan("codex", &[default, selected], &plan).unwrap();
+            std::fs::write(default_bin.join("npm.cmd"), "@echo called>\"%~dp0called\"").unwrap();
+            std::fs::write(
+                bin.join("npm.cmd"),
+                concat!(
+                    "@echo off\r\n",
+                    "if not \"%~1\"==\"view\" exit /b 2\r\n",
+                    "set \"query=%~2 %~3\"\r\n",
+                    "set \"registry=default\"\r\n",
+                    ":options\r\n",
+                    "if \"%~1\"==\"\" goto respond\r\n",
+                    "if \"%~1\"==\"--prefix\" if /i \"%~f2\\\"==\"%~dp0\" set \"registry=selected\"\r\n",
+                    "shift /1\r\ngoto options\r\n",
+                    ":respond\r\n",
+                    "echo %registry% %query%>>\"%~dp0queries\"\r\n",
+                    "if \"%query%\"==\"@openai/codex@2.0.0 optionalDependencies\" (\r\n",
+                    "echo {\"@openai/codex-win32-x64\":\"npm:@openai/codex@2.0.0-win32\",\"@openai/codex-win32-arm64\":\"npm:@openai/codex@2.0.0-win32\"}\r\n",
+                    "exit /b 0\r\n)\r\n",
+                    "if \"%registry%\"==\"selected\" (\r\n",
+                    "echo {\"error\":{\"code\":\"E404\"}}\r\nexit /b 1\r\n)\r\n",
+                    "echo \"2.0.0-win32\"\r\n"
+                ),
+            )
+            .unwrap();
+            let result = tool_node_requirement::check_codex_platform_package(&plan);
+            assert!(!default_bin.join("called").exists());
+            assert_eq!(
+                std::fs::read_to_string(bin.join("queries"))
+                    .unwrap()
+                    .lines()
+                    .collect::<Vec<_>>(),
+                [
+                    "selected @openai/codex@2.0.0 optionalDependencies",
+                    "selected @openai/codex@2.0.0-win32 version"
+                ]
+            );
+            assert_eq!(result.unwrap_err(), "CODEX_PLATFORM_PACKAGE_UNAVAILABLE");
+        }
+
         /// #9789：scoop 渠道必须走 `scoop update <app>`。app 名取自 `.shim` 的真身路径
         /// （claude → claude-code、omp → oh-my-pi），不能从命令名猜；有 official_update
         /// 的工具（claude / omp）不得先跑自更新——它们的自更新本质是 npm i -g。
@@ -5605,6 +5752,88 @@ mod tests {
                 || cmd.contains(&format!("--prefix \"{}\"", prefix.display())),
             "{cmd}"
         );
+    }
+
+    #[test]
+    fn npm_prerelease_copy_updates_only_to_a_pinned_prerelease() {
+        for (local, target, expected) in [
+            (Some("0.2.1-rc.5"), Some("0.3.0-rc.4"), true),
+            (Some("0.2.1-rc.5"), Some("0.3.0"), false),
+            (Some("0.2.1"), Some("0.3.0-rc.4"), false),
+            (Some("0.2.1-rc.5"), None, false),
+        ] {
+            assert_eq!(pinned_prerelease_update(local, target), expected);
+        }
+
+        let temp = tempfile::tempdir().unwrap();
+        let package = "@deepseek-ai/dsh";
+        let prefix = temp.path().join("prefix");
+        let (bin, pkg_dir) = if cfg!(windows) {
+            (prefix.clone(), prefix.join("node_modules").join(package))
+        } else {
+            (
+                prefix.join("bin"),
+                prefix.join("lib/node_modules").join(package),
+            )
+        };
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&pkg_dir).unwrap();
+        std::fs::write(
+            pkg_dir.join("package.json"),
+            serde_json::json!({"name": package, "version": "0.2.1-rc.5"}).to_string(),
+        )
+        .unwrap();
+        let entry_js = pkg_dir.join("cli.js");
+        std::fs::write(&entry_js, "console.log('ok')").unwrap();
+        let launcher = bin.join(if cfg!(windows) {
+            format!("{}.cmd", tool_executable("dsh"))
+        } else {
+            tool_executable("dsh").to_string()
+        });
+        std::fs::write(
+            &launcher,
+            format!("@\"%~dp0\\node_modules\\{package}\\cli.js\" %*\r\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            bin.join(if cfg!(windows) { "npm.cmd" } else { "npm" }),
+            "fixture npm",
+        )
+        .unwrap();
+        let real = if cfg!(windows) {
+            launcher.canonicalize().unwrap()
+        } else {
+            entry_js.canonicalize().unwrap()
+        };
+        let inst = ToolInstallation {
+            path: launcher.to_string_lossy().into_owned(),
+            real,
+            version: Some("0.2.1-rc.5".into()),
+            runnable: true,
+            error: None,
+            exited_with_error: false,
+            source: "npm".into(),
+            is_path_default: true,
+        };
+
+        // 不锁版本的 @latest 和稳定版目标都可能离开预发布通道。
+        assert!(plan_selected_tool_update("dsh", &inst).is_none());
+        assert!(plan_selected_tool_update_for_version("dsh", &inst, Some("0.3.0")).is_none());
+        assert_eq!(
+            resolve_update_command("dsh", std::slice::from_ref(&inst)),
+            UpdateCommand::Unmanaged
+        );
+
+        let plan = plan_selected_tool_update_for_version("dsh", &inst, Some("0.3.0-rc.4"))
+            .expect("a pinned prerelease target is plannable");
+        assert_eq!(plan.source, "npm");
+        assert_eq!(plan.target_version.as_deref(), Some("0.3.0-rc.4"));
+        assert!(
+            plan.command.contains("@deepseek-ai/dsh@0.3.0-rc.4"),
+            "{}",
+            plan.command
+        );
+        assert!(!plan.command.contains("@latest"), "{}", plan.command);
     }
 
     #[test]

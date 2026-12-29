@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   getManagedToolVersions: vi.fn(),
   getAgyDesktopStatus: vi.fn(),
   getDshDesktopStatus: vi.fn(),
+  getOpencodeDesktopStatus: vi.fn(),
   getToolHostPlatform: vi.fn(),
   getInstallManagerAvailability: vi.fn(),
   getToolInstallationUpdates: vi.fn(),
@@ -75,6 +76,12 @@ const mocks = vi.hoisted(() => ({
     installPath: null as string | null,
   },
   dshDesktopStatus: {
+    supported: true,
+    installed: false,
+    version: null as string | null,
+    installPath: null as string | null,
+  },
+  opencodeDesktopStatus: {
     supported: true,
     installed: false,
     version: null as string | null,
@@ -380,6 +387,15 @@ beforeEach(() => {
     installPath: null,
   };
   // 桌面应用（WorkBuddy / ZCode）每个用例都回到默认：应用本体和配置文件都在
+  mocks.opencodeDesktopStatus = {
+    supported: true,
+    installed: false,
+    version: null,
+    installPath: null,
+  };
+  mocks.getOpencodeDesktopStatus
+    .mockReset()
+    .mockImplementation(async () => mocks.opencodeDesktopStatus);
   mocks.isDesktopAppInstalled.mockReset().mockResolvedValue(true);
   mocks.getOfficialWorkbuddyInstallation.mockReset().mockResolvedValue(null);
   mocks.getWorkBuddyConfigStatus.mockReset().mockResolvedValue({

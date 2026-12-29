@@ -691,6 +691,15 @@ export const handlers = [
       installPath: null,
     }),
   ),
+  // 服务端这台机器上没装 OpenCode 桌面端
+  http.post(`${RUNTIME_ENDPOINT}/get_opencode_desktop_status`, () =>
+    success({
+      supported: true,
+      installed: false,
+      version: null,
+      installPath: null,
+    }),
+  ),
   // 不是 macOS，或没装官方 Claude Desktop
   http.post(
     `${RUNTIME_ENDPOINT}/get_official_claude_desktop_installation`,

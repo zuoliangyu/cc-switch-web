@@ -10,6 +10,7 @@ const api = vi.hoisted(() => ({
   isDesktopAppInstalled: vi.fn(),
   getAgyDesktopStatus: vi.fn(async () => ({ installed: false })),
   getDshDesktopStatus: vi.fn(async () => ({ installed: false })),
+  getOpencodeDesktopStatus: vi.fn(async () => ({ installed: false })),
   getOfficialClaudeDesktopInstallation: vi.fn(async () => null),
   getOfficialWorkbuddyInstallation: vi.fn(async () => null),
 }));
@@ -30,6 +31,7 @@ vi.mock("@/components/apps/useToolManagement", async (importOriginal) => {
     >();
   const state = {
     toolVersionsCache: null,
+    pendingToolVersionRequests: new Map<string, number>(),
     installReports: Object.fromEntries(
       original.TOOL_NAMES.map((tool) => [
         tool,
@@ -108,6 +110,23 @@ describe("desktop application display order", () => {
       expect(api.isDesktopAppInstalled).toHaveBeenCalledWith("workbuddy", "cn"),
     );
     expect(api.getOfficialWorkbuddyInstallation).toHaveBeenLastCalledWith("cn");
+  });
+
+  it("groups OpenCode as installed when only Desktop is installed", async () => {
+    api.getConfigStatus.mockResolvedValue({ exists: false, path: "" });
+    api.isDesktopAppInstalled.mockResolvedValue(false);
+    api.getOpencodeDesktopStatus.mockResolvedValueOnce({ installed: true });
+    const client = createTestQueryClient();
+    const view = renderHook(() => useAppDisplayOrder(), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+    await waitFor(() => {
+      expect(view.result.current.hasInstalledGrouping).toBe(true);
+      expect(view.result.current.installedApps).toEqual(["opencode"]);
+    });
+    expect(view.result.current.orderedApps[0]).toBe("opencode");
   });
 
   it("groups DeepSeek Harness as installed when only Desktop is installed", async () => {

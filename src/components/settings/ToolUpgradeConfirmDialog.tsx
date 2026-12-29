@@ -58,38 +58,41 @@ export function ToolUpgradeConfirmDialog({
       }}
     >
       <DialogContent
-        className="max-w-md"
+        className="max-w-2xl"
+        zIndex="alert"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           titleRef.current?.focus();
         }}
       >
-        <DialogHeader className="space-y-2 border-b-0 bg-transparent pb-0">
-          <DialogTitle
-            ref={titleRef}
-            tabIndex={-1}
-            className="flex items-center gap-2 text-base font-semibold"
-          >
-            <AlertTriangle className="h-5 w-5 text-amber-600" />
+        <DialogHeader>
+          <DialogTitle ref={titleRef} tabIndex={-1}>
             {t("settings.toolUpgradeConfirmTitle")}
           </DialogTitle>
-          <DialogDescription className="text-sm leading-relaxed">
+          <DialogDescription>
             {t("settings.toolUpgradeConfirmHint")}
           </DialogDescription>
         </DialogHeader>
 
-        <div className="max-h-[50vh] space-y-3 overflow-y-auto">
+        <div className="min-h-0 flex-auto space-y-2 overflow-y-auto px-6 py-4">
           {plans.map((plan) => (
             <div
               key={`${plan.tool}:${plan.update_plan?.path ?? ""}`}
-              className="space-y-1.5 rounded-lg border border-transparent bg-amber-500/10 p-2.5"
+              className="space-y-2 rounded-md border border-border p-3"
             >
-              <div className="text-xs font-medium">
+              <div className="text-sm font-medium">
                 {displayName(plan.tool)}
               </div>
               {!plan.anchored && (
-                <div className="text-xs leading-snug text-amber-600">
-                  {t("settings.toolUpgradeUnanchoredHint")}
+                <div className="flex items-start gap-2 rounded-md bg-amber-500/10 px-3 py-2 text-xs text-amber-600">
+                  <AlertTriangle
+                    aria-hidden="true"
+                    strokeWidth={1.5}
+                    className="mt-px h-4 w-4 shrink-0"
+                  />
+                  <span className="min-w-0">
+                    {t("settings.toolUpgradeUnanchoredHint")}
+                  </span>
                 </div>
               )}
               <ul className="space-y-1">
@@ -97,6 +100,7 @@ export function ToolUpgradeConfirmDialog({
                   <li key={inst.path}>
                     <ToolInstallRow
                       inst={inst}
+                      badgeClassName="bg-muted"
                       updateTarget={
                         plan.update_plan
                           ? plan.update_plan.path === inst.path
@@ -107,23 +111,20 @@ export function ToolUpgradeConfirmDialog({
                 ))}
               </ul>
               {plan.command && (
-                <div className="space-y-0.5">
+                <div className="space-y-1">
                   <div className="text-xs text-muted-foreground">
                     {t("settings.toolUpgradeWillRun")}
                   </div>
-                  <code
-                    className="block truncate rounded bg-card px-1.5 py-0.5 font-mono text-xs text-foreground"
-                    title={plan.command}
-                  >
-                    {plan.command}
-                  </code>
+                  <pre className="whitespace-pre-wrap rounded-md bg-muted px-3 py-2 font-mono text-xs text-foreground [overflow-wrap:anywhere]">
+                    <code>{plan.command}</code>
+                  </pre>
                 </div>
               )}
             </div>
           ))}
         </div>
 
-        <DialogFooter className="flex gap-2 border-t-0 bg-transparent pt-2 sm:justify-end">
+        <DialogFooter>
           <Button
             variant="outline"
             onClick={(event) => {

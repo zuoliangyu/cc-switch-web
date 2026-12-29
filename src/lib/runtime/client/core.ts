@@ -688,6 +688,8 @@ export async function invoke<T>(
       return agyWeb.desktopStatus<T>();
     case "get_dsh_desktop_status":
       return agyWeb.dshDesktopStatus<T>();
+    case "get_opencode_desktop_status":
+      return agyWeb.opencodeDesktopStatus<T>();
     case "get_official_claude_desktop_installation":
       return agyWeb.officialClaudeDesktop<T>();
     case "get_agy_admin_gateway_path":

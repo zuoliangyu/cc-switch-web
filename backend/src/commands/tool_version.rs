@@ -14,8 +14,8 @@ fn probe_local_version(
         #[cfg(target_os = "windows")]
         {
             // Probe the PATH-default entry (what `tool` resolves to in a
-            // terminal) first, and only fall back to the directory scan when it
-            // is genuinely absent (NotFound). Two goals:
+            // terminal) first. If lookup fails, try the directory scan and
+            // preserve the lookup error if no candidate is found. Two goals:
             // 1. Keep the displayed "current version" aligned with the version
             //    the user actually runs — a stale shim in a hardcoded fallback
             //    dir (e.g. an old `%APPDATA%\npm`) must not override a newer
@@ -27,6 +27,10 @@ fn probe_local_version(
             //    it never `cmd /C tool` into a protocol handler.
             match probe_path_default_version(tool) {
                 ShellProbe::NotFound(_) => scan_cli_version(tool),
+                ShellProbe::Failed(error) => match scan_cli_version(tool) {
+                    ShellProbe::NotFound(_) => ShellProbe::Failed(error),
+                    found => found,
+                },
                 found => found,
             }
         }
@@ -188,6 +192,7 @@ pub(super) async fn get_single_tool_version_impl(
         // WSL 的 shell 参数非法、执行失败等其它原因仍照常上报。
         ShellProbe::NotFound(e) if e.ends_with(NOT_INSTALLED) => (None, None, false),
         ShellProbe::NotFound(e) => (None, Some(e), false),
+        ShellProbe::Failed(e) => (None, Some(e), false),
     };
 
     // 2. 找到这处安装在哪：版本检查要对应实际装的那份，不能只看工具名。
@@ -207,6 +212,20 @@ pub(super) async fn get_single_tool_version_impl(
             }
             let launcher = locate_default_tool(&tool, deadline).ok()?;
             let real = std::fs::canonicalize(&launcher).ok()?;
+            // NVM for Windows 2.x 的代理查不到 npm 包信息，按它转发到的那处查（#10710）。
+            #[cfg(target_os = "windows")]
+            if nvm_windows_proxy_root(&launcher, &real).is_some() {
+                if let Some(target) = nvm_windows_proxy_target(
+                    &tool,
+                    &launcher,
+                    &real,
+                    nvm_windows_active_version_dir().as_deref(),
+                    &build_tool_search_paths(&tool),
+                ) {
+                    let real = std::fs::canonicalize(&target).ok()?;
+                    return Some((target, real));
+                }
+            }
             Some((launcher, real))
         })
         .await
@@ -216,7 +235,9 @@ pub(super) async fn get_single_tool_version_impl(
         None
     };
     let desktop_managed = location.as_ref().is_some_and(|(launcher, real)| {
-        desktop_managed_codex_cli(tool, real) || desktop_managed_agy_cli(tool, launcher, real)
+        desktop_managed_codex_cli(tool, real)
+            || desktop_managed_agy_cli(tool, launcher, real)
+            || desktop_managed_opencode_cli(tool, launcher, real)
     });
     #[cfg(target_os = "macos")]
     let desktop_installation = if tool == "codex" {
@@ -252,12 +273,15 @@ pub(super) async fn get_single_tool_version_impl(
 
     // 3. 这处安装能不能查更新、能不能由本应用执行升级
     let local = local_version.as_deref();
-    let (manual_update_only, update_check_supported) = if wsl_distro.is_some() {
+    // npm 预发布版单独记：下面查到更新的预发布版时可以升级。
+    let (manual_update_only, npm_prerelease_manual, update_check_supported) = if wsl_distro
+        .is_some()
+    {
         let manual = tool == "opencode"
             && opencode_manual_update_for_version(&env_type, local, || {
                 opencode_install_path(&env_type, wsl_distro.as_deref(), wsl_shell, wsl_shell_flag)
             });
-        (manual, true)
+        (manual, false, true)
     } else if let Some((launcher, real)) = location.clone() {
         let tool_owned = tool.to_owned();
         let env_owned = env_type.clone();
@@ -272,25 +296,22 @@ pub(super) async fn get_single_tool_version_impl(
                 && tool_documents_install_channel(&tool_owned, source, &env_owned);
             let manual = documented_unmanaged
                 || (!unmanaged_external
-                    && (npm_prerelease_requires_manual_update(
-                        &tool_owned,
-                        &launcher,
-                        &real,
-                        local_ref,
-                    ) || (tool_owned == "opencode"
-                        && opencode_manual_update_for_version(&env_owned, local_ref, || {
-                            Some((launcher.clone(), real.clone()))
-                        })
-                        && (tool_documents_install_channel("opencode", source, &env_owned)
-                            || (env_owned == "linux" && source == "system")))));
+                    && tool_owned == "opencode"
+                    && opencode_manual_update_for_version(&env_owned, local_ref, || {
+                        Some((launcher.clone(), real.clone()))
+                    })
+                    && (tool_documents_install_channel("opencode", source, &env_owned)
+                        || (env_owned == "linux" && source == "system")));
+            let npm_prerelease_manual = !unmanaged_external
+                && npm_prerelease_requires_manual_update(&tool_owned, &launcher, &real, local_ref);
             let supported =
                 installation_supports_update_check(&tool_owned, &launcher, &real, local_ref);
-            (manual, supported)
+            (manual, npm_prerelease_manual, supported)
         })
         .await
-        .unwrap_or((false, false))
+        .unwrap_or((false, false, false))
     } else {
-        (false, false)
+        (false, false, false)
     };
 
     // 4. 按实际安装渠道查最新版本
@@ -303,6 +324,10 @@ pub(super) async fn get_single_tool_version_impl(
     } else {
         None
     };
+
+    // 升级计划会锁定查到的那个预发布版本号，不会离开预发布通道。
+    let manual_update_only = manual_update_only
+        || (npm_prerelease_manual && !pinned_prerelease_update(local, latest_version.as_deref()));
 
     // 5. 有新版本时，看新版本要求的 Node 与这处安装用的对不对得上
     let npm_package = location
@@ -361,12 +386,21 @@ async fn wsl_latest_version(
         ("hermes", _) => fetch_hermes_latest_version(client, local).await,
         ("agy", _) => fetch_agy_latest_version(client).await,
         ("opencode", Some(package)) => {
-            match fetch_npm_latest_for_tool(client, package, tool, local).await {
-                Some(version) => Some(version),
-                None if package == OPENCODE_V2_NPM_PACKAGE => {
-                    fetch_opencode_v2_release(client).await
-                }
-                None => fetch_github_latest_version(client, "anomalyco/opencode").await,
+            if package == OPENCODE_V2_NPM_PACKAGE {
+                fetch_opencode_v2_npm_with_fallback(client, local).await
+            } else {
+                prefer_primary_with_late_fallback(
+                    fetch_npm_latest_for_tool(client, package, tool, local),
+                    || async move {
+                        drop_latest_behind_local(
+                            fetch_github_latest_version(client, "anomalyco/opencode").await,
+                            local,
+                        )
+                    },
+                    LATEST_PROBE_HEDGE_DELAY,
+                    LATEST_PROBE_TIMEOUT,
+                )
+                .await
             }
         }
         (_, Some(package)) => fetch_npm_latest_for_tool(client, package, tool, local).await,
@@ -383,6 +417,7 @@ pub(super) fn installation_supports_update_check(
 ) -> bool {
     if desktop_managed_codex_cli(tool, real)
         || desktop_managed_agy_cli(tool, launcher, real)
+        || desktop_managed_opencode_cli(tool, launcher, real)
         || is_local_node_modules_bin(tool, launcher, real)
     {
         return false;
@@ -431,7 +466,10 @@ pub(super) async fn latest_version_for_installation(
     real: &Path,
     local: Option<&str>,
 ) -> Option<String> {
-    if desktop_managed_codex_cli(tool, real) || desktop_managed_agy_cli(tool, launcher, real) {
+    if desktop_managed_codex_cli(tool, real)
+        || desktop_managed_agy_cli(tool, launcher, real)
+        || desktop_managed_opencode_cli(tool, launcher, real)
+    {
         return None;
     }
     if verified_volta_manager(launcher).is_some() {
@@ -449,38 +487,28 @@ pub(super) async fn latest_version_for_installation(
             .flatten();
     }
     if tool == "codex" && is_standalone_codex(launcher, real) {
-        return fetch_codex_installer_release(client).await;
+        return fetch_codex_installer_release(client, local).await;
     }
     if is_standard_curl_install(tool, real) {
         return match tool {
-            "claude" => {
-                let channel = tokio::task::spawn_blocking(claude_update_channel)
-                    .await
-                    .ok()
-                    .flatten();
-                let version = client
-                    .get(format!(
-                        "https://downloads.claude.ai/claude-code-releases/{}",
-                        claude_release_channel(channel.as_deref())
-                    ))
-                    .timeout(LATEST_PROBE_TIMEOUT)
-                    .send()
-                    .await
-                    .ok()?
-                    .error_for_status()
-                    .ok()?
-                    .text()
-                    .await
-                    .ok()?;
-                release_display_version(version.trim())
-            }
+            "claude" => fetch_claude_native_latest_version(client, local).await,
             "opencode" if npm_package_for_version(tool, local) == Some(OPENCODE_V2_NPM_PACKAGE) => {
-                match fetch_opencode_v2_installer_version(client).await {
-                    Some(version) => Some(version),
-                    None => fetch_opencode_v2_release(client).await,
-                }
+                fetch_opencode_v2_curl_latest_version(client, local).await
             }
-            "opencode" => fetch_github_latest_version(client, "anomalyco/opencode").await,
+            "opencode" => {
+                hedge_with_fallback(
+                    fetch_github_latest_version(client, "anomalyco/opencode"),
+                    || async move {
+                        let npm =
+                            fetch_npm_latest_for_tool(client, "opencode-ai", "opencode", local)
+                                .await;
+                        drop_latest_behind_local(npm, local)
+                    },
+                    LATEST_PROBE_HEDGE_DELAY,
+                    LATEST_PROBE_TIMEOUT,
+                )
+                .await
+            }
             _ => None,
         };
     }
@@ -488,10 +516,7 @@ pub(super) async fn latest_version_for_installation(
         let name = manifest.get("name")?.as_str()?;
         let package = npm_package_candidates(tool).find(|candidate| *candidate == name)?;
         if package == OPENCODE_V2_NPM_PACKAGE {
-            return match fetch_npm_latest_for_tool(client, package, tool, local).await {
-                Some(version) => Some(version),
-                None => fetch_opencode_v2_release(client).await,
-            };
+            return fetch_opencode_v2_npm_with_fallback(client, local).await;
         }
         return fetch_npm_latest_for_tool(client, package, tool, local).await;
     }
@@ -501,7 +526,7 @@ pub(super) async fn latest_version_for_installation(
     }
     if is_native_executable(real) {
         match tool {
-            "codebuddy" => return fetch_codebuddy_installer_release(client).await,
+            "codebuddy" => return fetch_codebuddy_installer_release(client, local).await,
             "copilot" => return fetch_copilot_github_latest_version(client, local).await,
             _ => {}
         }
@@ -556,13 +581,10 @@ async fn fallback_latest_version(
         "agy" => fetch_agy_latest_version(client).await,
         _ => {
             let package = fallback_npm_package(tool, local)?;
-            match fetch_npm_latest_for_tool(client, package, tool, local).await {
-                Some(version) => Some(version),
-                None if tool == "opencode" && package == OPENCODE_V2_NPM_PACKAGE => {
-                    fetch_opencode_v2_release(client).await
-                }
-                None => None,
+            if tool == "opencode" && package == OPENCODE_V2_NPM_PACKAGE {
+                return fetch_opencode_v2_npm_with_fallback(client, local).await;
             }
+            fetch_npm_latest_for_tool(client, package, tool, local).await
         }
     }
 }
@@ -704,7 +726,7 @@ fn homebrew_release_version(info: &serde_json::Value, kind: &str, token: &str) -
 }
 
 /// CodeBuddy 官方原生安装脚本使用的发布通道。
-async fn fetch_codebuddy_installer_release(client: &reqwest::Client) -> Option<String> {
+async fn fetch_codebuddy_cos_release(client: &reqwest::Client) -> Option<String> {
     let response = client
         .get("https://acc-1258344699.cos.accelerate.myqcloud.com/@tencent-ai/codebuddy-code/releases/latest")
         .timeout(LATEST_PROBE_TIMEOUT)
@@ -717,26 +739,62 @@ async fn fetch_codebuddy_installer_release(client: &reqwest::Client) -> Option<S
     release_display_version(text.trim())
 }
 
-async fn fetch_codex_installer_release(client: &reqwest::Client) -> Option<String> {
-    if let Ok(response) = client
+async fn fetch_codebuddy_installer_release(
+    client: &reqwest::Client,
+    local: Option<&str>,
+) -> Option<String> {
+    hedge_with_fallback(
+        fetch_codebuddy_cos_release(client),
+        || async move {
+            let package = tool_spec("codebuddy").npm_package?;
+            drop_latest_behind_local(fetch_npm_stable_latest(client, package).await, local)
+        },
+        LATEST_PROBE_HEDGE_DELAY,
+        LATEST_PROBE_TIMEOUT,
+    )
+    .await
+}
+
+async fn fetch_codex_official_channel_release(client: &reqwest::Client) -> Option<String> {
+    let response = client
         .get("https://releases.openai.com/codex/channels/latest")
         .timeout(LATEST_PROBE_TIMEOUT)
         .send()
         .await
-    {
-        if let Ok(info) = response.json::<serde_json::Value>().await {
-            if let Some(version) = info
-                .get("tag_name")
-                .and_then(|value| value.as_str())
-                .map(|tag| tag.trim_start_matches("rust-v").trim_start_matches('v'))
-                .and_then(release_display_version)
-            {
-                return Some(version);
-            }
-        }
-    }
-    // 官方独立安装脚本同样会退到 GitHub Releases。
-    fetch_github_latest_version(client, "openai/codex").await
+        .ok()?
+        .error_for_status()
+        .ok()?;
+    let info = response.json::<serde_json::Value>().await.ok()?;
+    info.get("tag_name")
+        .and_then(|value| value.as_str())
+        .map(|tag| tag.trim_start_matches("rust-v").trim_start_matches('v'))
+        .and_then(release_display_version)
+}
+
+/// 官方独立安装脚本同样会退到 GitHub Releases；这里再加上 npm 的稳定版，谁先回来用谁。
+async fn fetch_codex_installer_release(
+    client: &reqwest::Client,
+    local: Option<&str>,
+) -> Option<String> {
+    hedge_with_fallback(
+        fetch_codex_official_channel_release(client),
+        || async move {
+            let github = async move {
+                drop_latest_behind_local(
+                    fetch_github_latest_version(client, "openai/codex").await,
+                    local,
+                )
+            };
+            let npm = async move {
+                let package = tool_spec("codex").npm_package?;
+                drop_latest_behind_local(fetch_npm_stable_latest(client, package).await, local)
+            };
+            race_first_some(github, npm).await
+        },
+        LATEST_PROBE_HEDGE_DELAY,
+        LATEST_PROBE_TIMEOUT,
+    )
+    .await
 }
 
 /// 是不是预发布版。不可比的 build metadata 不影响判断。
@@ -955,13 +1013,232 @@ fn pick_claude_latest_version(
     )
 }
 
+/// 主源（官方发布源、GitHub Releases 等）先跑这么久，还没回来就同时去问备用源。
+/// 没有代理或网络受限时主源常常要等到超时，既拖慢整个应用页刷新，又拿不到版本号。
+const LATEST_PROBE_HEDGE_DELAY: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// 两个来源谁先给出有效版本就用谁；先回来的没有结果时，继续等另一个。
+async fn race_first_some<A, B>(first: A, second: B) -> Option<String>
+where
+    A: std::future::Future<Output = Option<String>>,
+    B: std::future::Future<Output = Option<String>>,
+{
+    tokio::pin!(first);
+    tokio::pin!(second);
+    tokio::select! {
+        biased;
+        res = &mut first => {
+            if res.is_some() {
+                res
+            } else {
+                second.await
+            }
+        }
+        res = &mut second => {
+            if res.is_some() {
+                res
+            } else {
+                first.await
+            }
+        }
+    }
+}
+
+/// 主源先跑 `hedge_delay`；失败就立即换备用源，没回来就两边一起等，先拿到的算数。
+/// 总耗时不超过 `total_timeout`，不会变成两次超时相加。
+async fn hedge_with_fallback<P, F, FutF>(
+    primary: P,
+    fallback: F,
+    hedge_delay: std::time::Duration,
+    total_timeout: std::time::Duration,
+) -> Option<String>
+where
+    P: std::future::Future<Output = Option<String>>,
+    F: FnOnce() -> FutF,
+    FutF: std::future::Future<Output = Option<String>>,
+{
+    let work = async move {
+        tokio::pin!(primary);
+        let hedge_sleep = tokio::time::sleep(hedge_delay);
+        tokio::pin!(hedge_sleep);
+
+        tokio::select! {
+            biased;
+            res = &mut primary => {
+                if res.is_some() {
+                    return res;
+                }
+                return fallback().await;
+            }
+            _ = &mut hedge_sleep => {}
+        }
+
+        race_first_some(primary, fallback()).await
+    };
+
+    tokio::time::timeout(total_timeout, work)
+        .await
+        .ok()
+        .flatten()
+}
+
+/// 主源优先：只要它在 `total_timeout` 内给出结果就用它的，备用源先回来也只留着。
+/// 用在备用源可能和实际安装来源不一致的地方，例如 GitHub 已发布、npm 还没同步，
+/// 拿 GitHub 的版本去升级会报 ETARGET。
+/// 备用源在 `prefetch_delay` 后就开始取，主源失败或超时才采用，总耗时不变长。
+async fn prefer_primary_with_late_fallback<P, F, FutF>(
+    primary: P,
+    fallback: F,
+    prefetch_delay: std::time::Duration,
+    total_timeout: std::time::Duration,
+) -> Option<String>
+where
+    P: std::future::Future<Output = Option<String>>,
+    F: FnOnce() -> FutF,
+    FutF: std::future::Future<Output = Option<String>>,
+{
+    tokio::pin!(primary);
+    let total_sleep = tokio::time::sleep(total_timeout);
+    tokio::pin!(total_sleep);
+    let prefetch_sleep = tokio::time::sleep(prefetch_delay.min(total_timeout));
+    tokio::pin!(prefetch_sleep);
+
+    tokio::select! {
+        biased;
+        res = &mut primary => {
+            if res.is_some() {
+                return res;
+            }
+            return tokio::select! {
+                biased;
+                res = fallback() => res,
+                _ = &mut total_sleep => None,
+            };
+        }
+        _ = &mut total_sleep => return None,
+        _ = &mut prefetch_sleep => {}
+    }
+
+    let fallback_fut = fallback();
+    tokio::pin!(fallback_fut);
+    let mut fallback_done = false;
+    let mut fallback_result: Option<String> = None;
+
+    loop {
+        tokio::select! {
+            biased;
+            res = &mut primary => {
+                if res.is_some() {
+                    return res;
+                }
+                if fallback_done {
+                    return fallback_result;
+                }
+                return tokio::select! {
+                    biased;
+                    res = &mut fallback_fut => res,
+                    _ = &mut total_sleep => None,
+                };
+            }
+            res = &mut fallback_fut, if !fallback_done => {
+                fallback_done = true;
+                fallback_result = res;
+            }
+            _ = &mut total_sleep => {
+                return fallback_result;
+            }
+        }
+    }
+}
+
+/// npm `latest` 里的稳定版，给各原生安装渠道兜底；`latest` 指着预发布版时不用。
+fn stable_npm_latest_from_dist_tags(
+    dist_tags: &serde_json::Map<String, serde_json::Value>,
+) -> Option<String> {
+    dist_tags
+        .get("latest")
+        .and_then(|value| value.as_str())
+        .and_then(release_display_version)
+        .filter(|version| !version_is_prerelease(version))
+}
+
+async fn fetch_npm_stable_latest(client: &reqwest::Client, package: &str) -> Option<String> {
+    let dist_tags = fetch_npm_dist_tags(client, package).await?;
+    stable_npm_latest_from_dist_tags(&dist_tags)
+}
+
+async fn fetch_claude_official_release(
+    client: &reqwest::Client,
+    channel: Option<&str>,
+) -> Option<String> {
+    let version = client
+        .get(format!(
+            "https://downloads.claude.ai/claude-code-releases/{}",
+            claude_release_channel(channel)
+        ))
+        .timeout(LATEST_PROBE_TIMEOUT)
+        .send()
+        .await
+        .ok()?
+        .error_for_status()
+        .ok()?
+        .text()
+        .await
+        .ok()?;
+    release_display_version(version.trim())
+}
+
+/// 原生安装的 Claude Code 只沿 `latest` / `stable` 两个通道升级，npm 兜底也只取同名的
+/// tag：不提示 `next`，`stable` 缺失时也不悄悄换成 `latest`。
+fn claude_native_npm_fallback_version(
+    dist_tags: &serde_json::Map<String, serde_json::Value>,
+    channel: Option<&str>,
+) -> Option<String> {
+    let tag = claude_release_channel(channel);
+    dist_tags
+        .get(tag)
+        .and_then(|value| value.as_str())
+        .and_then(release_display_version)
+}
+
+async fn fetch_claude_native_latest_version(
+    client: &reqwest::Client,
+    local: Option<&str>,
+) -> Option<String> {
+    let channel = tokio::task::spawn_blocking(claude_update_channel)
+        .await
+        .ok()
+        .flatten();
+    let channel_ref = channel.as_deref();
+    let primary = fetch_claude_official_release(client, channel_ref);
+    let fallback = || async move {
+        let package = tool_spec("claude").npm_package?;
+        let dist_tags = fetch_npm_dist_tags(client, package).await?;
+        drop_latest_behind_local(
+            claude_native_npm_fallback_version(&dist_tags, channel_ref),
+            local,
+        )
+    };
+    hedge_with_fallback(
+        primary,
+        fallback,
+        LATEST_PROBE_HEDGE_DELAY,
+        LATEST_PROBE_TIMEOUT,
+    )
+    .await
+}
+
 /// 版本探测请求的请求级超时。全局客户端是给代理转发用的（总超时 600s / 连接 30s），
 /// 探测 latest 若沿用它，api.github.com / pypi.org 被阻断或握手后挂起时，Hermes 卡片
 /// 与「刷新 / 全部升级」按钮会一直等；探测拿不到就退到下一来源或显示未知即可。
 pub(super) const LATEST_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
+/// Antigravity CLI 的 installer 和自升级共用的发布清单地址：`manifests/<平台>.json`。
+pub(super) const AGY_UPDATER_BASE_URL: &str =
+    "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app";
+
 /// Helper function to fetch latest version from GitHub releases
-/// Antigravity CLI 的 installer 和自升级共用的发布清单：`manifests/<平台>.json` 的 `version`。
+/// Antigravity CLI 的发布清单：`manifests/<平台>.json` 的 `version`。
 async fn fetch_agy_latest_version(client: &reqwest::Client) -> Option<String> {
     let os = match std::env::consts::OS {
         "macos" => "darwin",
@@ -974,9 +1251,7 @@ async fn fetch_agy_latest_version(client: &reqwest::Client) -> Option<String> {
         "aarch64" => "arm64",
         _ => return None,
     };
-    let url = format!(
-        "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/{os}_{arch}.json"
-    );
+    let url = format!("{AGY_UPDATER_BASE_URL}/manifests/{os}_{arch}.json");
     let resp = client
         .get(&url)
         .timeout(LATEST_PROBE_TIMEOUT)
@@ -1007,6 +1282,46 @@ async fn fetch_opencode_v2_installer_version(client: &reqwest::Client) -> Option
     let version = release_display_version(metadata.get("version")?.as_str()?)?;
     (npm_package_for_version("opencode", Some(&version)) == Some(OPENCODE_V2_NPM_PACKAGE))
         .then_some(version)
+}
+
+async fn fetch_opencode_v2_npm_fallback(client: &reqwest::Client) -> Option<String> {
+    let version = fetch_npm_stable_latest(client, OPENCODE_V2_NPM_PACKAGE).await?;
+    (npm_package_for_version("opencode", Some(&version)) == Some(OPENCODE_V2_NPM_PACKAGE))
+        .then_some(version)
+}
+
+async fn fetch_opencode_v2_curl_latest_version(
+    client: &reqwest::Client,
+    local: Option<&str>,
+) -> Option<String> {
+    hedge_with_fallback(
+        fetch_opencode_v2_installer_version(client),
+        || async move {
+            let npm = async move {
+                drop_latest_behind_local(fetch_opencode_v2_npm_fallback(client).await, local)
+            };
+            let github = async move {
+                drop_latest_behind_local(fetch_opencode_v2_release(client).await, local)
+            };
+            race_first_some(npm, github).await
+        },
+        LATEST_PROBE_HEDGE_DELAY,
+        LATEST_PROBE_TIMEOUT,
+    )
+    .await
+}
+
+async fn fetch_opencode_v2_npm_with_fallback(
+    client: &reqwest::Client,
+    local: Option<&str>,
+) -> Option<String> {
+    prefer_primary_with_late_fallback(
+        fetch_npm_latest_for_tool(client, OPENCODE_V2_NPM_PACKAGE, "opencode", local),
+        || async move { drop_latest_behind_local(fetch_opencode_v2_release(client).await, local) },
+        LATEST_PROBE_HEDGE_DELAY,
+        LATEST_PROBE_TIMEOUT,
+    )
+    .await
 }
 
 /// GitHub 的 releases/latest 一直标在 1.x 上，2.x 要从发布列表里挑。
@@ -1043,8 +1358,44 @@ fn opencode_v2_release_version(releases: &[serde_json::Value]) -> Option<String>
         .map(|(_, version)| version.to_string())
 }
 
-/// 装的是 Copilot 预发布版时，从发布列表里连预发布一起比；否则只看稳定版。
+/// 原生 Copilot CLI 的 npm 兜底，口径与 GitHub Releases 一致：装的是稳定版时只看
+/// 稳定的 `latest`；装的是预发布版时，在 `latest` 与 `prerelease` 里取较高的。
+fn copilot_native_npm_fallback_version(
+    dist_tags: &serde_json::Map<String, serde_json::Value>,
+    local_version: Option<&str>,
+) -> Option<String> {
+    if !local_version.is_some_and(version_is_prerelease) {
+        return stable_npm_latest_from_dist_tags(dist_tags);
+    }
+    ["latest", "prerelease"]
+        .into_iter()
+        .filter_map(|tag| dist_tags.get(tag)?.as_str())
+        .filter_map(release_display_version)
+        .max_by(|a, b| compare_semver(a, b).unwrap_or(std::cmp::Ordering::Equal))
+}
+
 async fn fetch_copilot_github_latest_version(
+    client: &reqwest::Client,
+    local_version: Option<&str>,
+) -> Option<String> {
+    hedge_with_fallback(
+        fetch_copilot_github_release(client, local_version),
+        || async move {
+            let package = tool_spec("copilot").npm_package?;
+            let dist_tags = fetch_npm_dist_tags(client, package).await?;
+            drop_latest_behind_local(
+                copilot_native_npm_fallback_version(&dist_tags, local_version),
+                local_version,
+            )
+        },
+        LATEST_PROBE_HEDGE_DELAY,
+        LATEST_PROBE_TIMEOUT,
+    )
+    .await
+}
+
+/// 装的是 Copilot 预发布版时，从发布列表里连预发布一起比；否则只看稳定版。
+async fn fetch_copilot_github_release(
     client: &reqwest::Client,
     local_version: Option<&str>,
 ) -> Option<String> {
@@ -1149,11 +1500,16 @@ async fn fetch_hermes_latest_version(
     client: &reqwest::Client,
     local_version: Option<&str>,
 ) -> Option<String> {
-    if let Some(version) = fetch_github_latest_version(client, "NousResearch/hermes-agent").await {
-        return Some(version);
-    }
-    let pypi = fetch_pypi_latest_version(client, "hermes-agent").await;
-    drop_latest_behind_local(pypi, local_version)
+    prefer_primary_with_late_fallback(
+        fetch_github_latest_version(client, "NousResearch/hermes-agent"),
+        || async move {
+            let pypi = fetch_pypi_latest_version(client, "hermes-agent").await;
+            drop_latest_behind_local(pypi, local_version)
+        },
+        LATEST_PROBE_HEDGE_DELAY,
+        LATEST_PROBE_TIMEOUT,
+    )
+    .await
 }
 
 /// Helper function to fetch latest version from PyPI
@@ -1304,7 +1660,7 @@ pub(super) fn launch_failure_detail(tool_path: &Path, err: &std::io::Error) -> S
     format!("failed to launch {}: {err}", tool_path.display())
 }
 
-/// CLI 版本探测的三态结果，跨平台统一各 probe（`try_get_version` /
+/// CLI 版本探测结果，跨平台统一各 probe（`try_get_version` /
 /// `try_get_version_wsl` / `scan_cli_version`）的返回，进而在 `ToolVersion` 上给出
 /// 结构化的 `installed_but_broken` 信号——避免前端靠匹配错误文案反推语义。
 ///
@@ -1318,6 +1674,8 @@ pub(super) enum ShellProbe {
     FoundButFailed(String),
     /// 没找到该命令（携带描述性消息，供 UI 展示）
     NotFound(String),
+    /// 路径无法访问等探测错误；不能据此断言已安装或未安装。
+    Failed(String),
 }
 
 /// 在非 Windows 平台用用户 shell 执行 `{tool} --version` 探测版本。
@@ -1332,10 +1690,18 @@ fn try_get_version(tool: &str) -> ShellProbe {
 
     // 总览和逐处检测要读同一个 Volta 目录；新开的登录 shell 可能会盖掉升级计划用的那个缓存值。
     let deadline = CommandDeadline::from_timeout(Some(INSTALL_PROBE_TIMEOUT));
-    let volta = resolve_path_default_entry(tool, deadline)
+    let raw_default = resolve_path_default_raw_entry(tool, deadline)
         .ok()
-        .flatten()
-        .filter(|entry| verified_volta_manager(&entry.launcher).is_some());
+        .flatten();
+    // PATH 上命中的是桌面版主程序时，运行它会打开窗口，不能探测。
+    #[cfg(target_os = "linux")]
+    if raw_default
+        .as_ref()
+        .is_some_and(|entry| is_linux_opencode_desktop_gui(tool, &entry.launcher, &entry.real))
+    {
+        return ShellProbe::NotFound(NOT_INSTALLED.to_string());
+    }
+    let volta = raw_default.filter(|entry| verified_volta_manager(&entry.launcher).is_some());
     let located_volta = volta.is_some();
     let output = if let Some(entry) = volta {
         let inherited = std::env::var_os("PATH").unwrap_or_default();
@@ -2158,6 +2524,45 @@ mod tests {
                 Some("1.0.100")
             ));
         }
+
+        // OpenCode Desktop 自带的命令行由桌面版更新，不查更新。（入口，真身，同目录的桌面版文件）
+        for (launcher, real, marker) in [
+            (
+                "Programs/@opencode-aidesktop/resources/opencode-cli.exe",
+                "Programs/@opencode-aidesktop/resources/opencode-cli.exe",
+                "Programs/@opencode-aidesktop/OpenCode.exe",
+            ),
+            (
+                "Programs/ai.opencode.desktop/opencode-cli.exe",
+                "Programs/ai.opencode.desktop/opencode-cli.exe",
+                "Programs/ai.opencode.desktop/opencode-desktop.exe",
+            ),
+            (
+                "usr/local/bin/opencode",
+                "OpenCode.app/Contents/Resources/opencode-cli",
+                "OpenCode.app/Contents/Info.plist",
+            ),
+            (
+                "usr/share/opencode/opencode-cli",
+                "usr/share/opencode/opencode-cli",
+                "usr/bin/opencode",
+            ),
+        ] {
+            for file in [real, marker] {
+                let file = temp.path().join(file);
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(file, b"MZ\x90\x00").unwrap();
+            }
+            assert!(
+                !installation_supports_update_check(
+                    "opencode",
+                    &temp.path().join(launcher),
+                    &temp.path().join(real),
+                    Some("2.6.4")
+                ),
+                "{real}"
+            );
+        }
     }
 
     #[test]
@@ -2384,10 +2789,12 @@ mod tests {
         let same_name_dir = root.path().join("same-name-dir");
         std::fs::create_dir_all(same_name_dir.join("kimi")).unwrap();
 
-        let broken_detail = |paths: &[PathBuf]| match scan_cli_version_in("kimi", paths) {
+        let scan = |dirs: &[PathBuf]| scan_cli_version_in("kimi", &ToolSearchPaths::shared(dirs));
+        let broken_detail = |paths: &[PathBuf]| match scan(paths) {
             ShellProbe::FoundButFailed(detail) => detail,
             ShellProbe::Found(v) => panic!("expected broken, got version {v}"),
             ShellProbe::NotFound(e) => panic!("expected broken, got not found: {e}"),
+            ShellProbe::Failed(e) => panic!("expected broken, got probe failure: {e}"),
         };
 
         assert!(broken_detail(std::slice::from_ref(&silent)).contains("printed nothing"));
@@ -2397,13 +2804,363 @@ mod tests {
             broken_detail(std::slice::from_ref(&not_executable)).starts_with("failed to launch")
         );
         assert_eq!(broken_detail(&[silent.clone(), loud_failure]), "boom");
+        // 某个管理器的目录读不了，不能盖住后面能用的那份。
+        let inaccessible = PathBuf::from("inaccessible\0directory");
         assert!(matches!(
-            scan_cli_version_in("kimi", &[silent, working]),
+            scan(&[inaccessible, silent, working]),
             ShellProbe::Found(v) if v == "1.2.3"
         ));
         assert!(matches!(
-            scan_cli_version_in("kimi", &[empty, same_name_dir]),
+            scan(&[empty, same_name_dir]),
             ShellProbe::NotFound(_)
         ));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn hedge_with_fallback_prefers_fast_primary_without_calling_fallback() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::Duration;
+
+        let fallback_called = AtomicBool::new(false);
+        let result = hedge_with_fallback(
+            async {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                Some("2.1.352".to_string())
+            },
+            || {
+                fallback_called.store(true, Ordering::SeqCst);
+                async { Some("2.1.350".to_string()) }
+            },
+            Duration::from_secs(2),
+            Duration::from_secs(15),
+        )
+        .await;
+
+        assert_eq!(result.as_deref(), Some("2.1.352"));
+        assert!(!fallback_called.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn hedge_with_fallback_immediately_falls_back_when_primary_fails_fast() {
+        use std::time::Duration;
+
+        let start = tokio::time::Instant::now();
+        let result = hedge_with_fallback(
+            async {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                None
+            },
+            || async {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                Some("2.1.352".to_string())
+            },
+            Duration::from_secs(2),
+            Duration::from_secs(15),
+        )
+        .await;
+
+        assert_eq!(result.as_deref(), Some("2.1.352"));
+        assert!(start.elapsed() < Duration::from_secs(1));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn hedge_with_fallback_returns_fallback_when_primary_stalls() {
+        use std::time::Duration;
+
+        let start = tokio::time::Instant::now();
+        let result = hedge_with_fallback(
+            async {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                Some("2.1.352".to_string())
+            },
+            || async {
+                tokio::time::sleep(Duration::from_millis(900)).await;
+                Some("2.1.352".to_string())
+            },
+            Duration::from_secs(2),
+            Duration::from_secs(15),
+        )
+        .await;
+
+        assert_eq!(result.as_deref(), Some("2.1.352"));
+        assert_eq!(start.elapsed(), Duration::from_millis(2900));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn hedge_with_fallback_waits_for_slow_primary_if_fallback_fails() {
+        use std::time::Duration;
+
+        let result = hedge_with_fallback(
+            async {
+                tokio::time::sleep(Duration::from_secs(4)).await;
+                Some("2.1.352".to_string())
+            },
+            || async {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                None
+            },
+            Duration::from_secs(2),
+            Duration::from_secs(15),
+        )
+        .await;
+
+        assert_eq!(result.as_deref(), Some("2.1.352"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn hedge_with_fallback_caps_total_time_when_both_stall() {
+        use std::time::Duration;
+
+        let start = tokio::time::Instant::now();
+        let result = hedge_with_fallback(
+            async {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                Some("2.1.352".to_string())
+            },
+            || async {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                Some("2.1.350".to_string())
+            },
+            Duration::from_secs(2),
+            Duration::from_secs(15),
+        )
+        .await;
+
+        assert_eq!(result, None);
+        assert_eq!(start.elapsed(), Duration::from_secs(15));
+    }
+
+    #[test]
+    fn claude_native_npm_fallback_matches_official_channel() {
+        let tags = serde_json::json!({
+            "latest": "2.1.352",
+            "stable": "2.1.345",
+            "next": "2.1.360"
+        });
+        let map = tags.as_object().unwrap();
+        for (channel, expected) in [
+            (None, "2.1.352"),
+            (Some("latest"), "2.1.352"),
+            (Some("stable"), "2.1.345"),
+            (Some("next"), "2.1.352"),
+        ] {
+            assert_eq!(
+                claude_native_npm_fallback_version(map, channel).as_deref(),
+                Some(expected),
+                "{channel:?}"
+            );
+        }
+
+        let no_stable = serde_json::json!({ "latest": "2.1.352" });
+        assert_eq!(
+            claude_native_npm_fallback_version(no_stable.as_object().unwrap(), Some("stable")),
+            None
+        );
+
+        let bad_tag = serde_json::json!({ "latest": "2026.12.18" });
+        assert_eq!(
+            claude_native_npm_fallback_version(bad_tag.as_object().unwrap(), None),
+            None
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn race_first_some_returns_first_non_none_result() {
+        use std::time::Duration;
+
+        let res = race_first_some(
+            async {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                None
+            },
+            async {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                Some("0.178.0".to_string())
+            },
+        )
+        .await;
+        assert_eq!(res.as_deref(), Some("0.178.0"));
+
+        let fast_second = race_first_some(
+            async {
+                tokio::time::sleep(Duration::from_secs(10)).await;
+                Some("0.177.0".to_string())
+            },
+            async {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                Some("0.178.0".to_string())
+            },
+        )
+        .await;
+        assert_eq!(fast_second.as_deref(), Some("0.178.0"));
+
+        let both_none = race_first_some(async { None }, async { None }).await;
+        assert_eq!(both_none, None);
+    }
+
+    #[test]
+    fn stable_npm_latest_and_copilot_native_fallback_match_release_channels() {
+        let stable = serde_json::json!({ "latest": "0.178.0", "beta": "0.179.0-beta.1" });
+        assert_eq!(
+            stable_npm_latest_from_dist_tags(stable.as_object().unwrap()).as_deref(),
+            Some("0.178.0")
+        );
+
+        let prerelease_only = serde_json::json!({ "latest": "0.3.0-rc.3" });
+        assert_eq!(
+            stable_npm_latest_from_dist_tags(prerelease_only.as_object().unwrap()),
+            None
+        );
+
+        let calendar = serde_json::json!({ "latest": "2026.12.14" });
+        assert_eq!(
+            stable_npm_latest_from_dist_tags(calendar.as_object().unwrap()),
+            None
+        );
+
+        let copilot_tags = serde_json::json!({
+            "latest": "1.0.128",
+            "prerelease": "1.0.129-2",
+            "unstable": "1.0.130-1.unstable"
+        });
+        let map = copilot_tags.as_object().unwrap();
+        for (local, expected) in [
+            (Some("1.0.127"), "1.0.128"),
+            (None, "1.0.128"),
+            (Some("1.0.128-2"), "1.0.129-2"),
+        ] {
+            assert_eq!(
+                copilot_native_npm_fallback_version(map, local).as_deref(),
+                Some(expected),
+                "{local:?}"
+            );
+        }
+
+        let newer_stable = serde_json::json!({
+            "latest": "1.0.130",
+            "prerelease": "1.0.129-2"
+        });
+        assert_eq!(
+            copilot_native_npm_fallback_version(
+                newer_stable.as_object().unwrap(),
+                Some("1.0.129-1")
+            )
+            .as_deref(),
+            Some("1.0.130")
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn prefer_primary_with_late_fallback_never_preempts_slow_primary() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::Duration;
+
+        // 主源 2 秒内回来，备用源根本不启动。
+        let fallback_called = AtomicBool::new(false);
+        let fast = prefer_primary_with_late_fallback(
+            async {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                Some("2.6.1".to_string())
+            },
+            || {
+                fallback_called.store(true, Ordering::SeqCst);
+                async { Some("2.7.0".to_string()) }
+            },
+            LATEST_PROBE_HEDGE_DELAY,
+            LATEST_PROBE_TIMEOUT,
+        )
+        .await;
+        assert_eq!(fast.as_deref(), Some("2.6.1"));
+        assert!(!fallback_called.load(Ordering::SeqCst));
+
+        // 主源 12 秒才回来（没超过 15 秒），备用源 2.2 秒就好了，仍用主源的。
+        let start = tokio::time::Instant::now();
+        let slow_primary = prefer_primary_with_late_fallback(
+            async {
+                tokio::time::sleep(Duration::from_secs(12)).await;
+                Some("1.0.6".to_string())
+            },
+            || async {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                Some("0.19.0".to_string())
+            },
+            LATEST_PROBE_HEDGE_DELAY,
+            LATEST_PROBE_TIMEOUT,
+        )
+        .await;
+        assert_eq!(slow_primary.as_deref(), Some("1.0.6"));
+        assert_eq!(start.elapsed(), Duration::from_secs(12));
+
+        // 主源很快失败，立即换备用源。
+        let start = tokio::time::Instant::now();
+        let fast_fail = prefer_primary_with_late_fallback(
+            async {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                None
+            },
+            || async {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                Some("2.6.1".to_string())
+            },
+            LATEST_PROBE_HEDGE_DELAY,
+            LATEST_PROBE_TIMEOUT,
+        )
+        .await;
+        assert_eq!(fast_fail.as_deref(), Some("2.6.1"));
+        assert_eq!(start.elapsed(), Duration::from_millis(300));
+
+        // 主源卡过 15 秒：备用源 2 秒时开始、10 秒时取到，到点就用它。
+        let start = tokio::time::Instant::now();
+        let stalled_primary = prefer_primary_with_late_fallback(
+            async {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                Some("1.0.6".to_string())
+            },
+            || async {
+                tokio::time::sleep(Duration::from_secs(8)).await;
+                Some("2.6.1".to_string())
+            },
+            LATEST_PROBE_HEDGE_DELAY,
+            LATEST_PROBE_TIMEOUT,
+        )
+        .await;
+        assert_eq!(stalled_primary.as_deref(), Some("2.6.1"));
+        assert_eq!(start.elapsed(), Duration::from_secs(15));
+
+        // 主源 5 秒时失败：接着等 2 秒时已经开始的备用源（10 秒），不重新请求（13 秒）。
+        let start = tokio::time::Instant::now();
+        let late_fail = prefer_primary_with_late_fallback(
+            async {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                None
+            },
+            || async {
+                tokio::time::sleep(Duration::from_secs(8)).await;
+                Some("2.6.1".to_string())
+            },
+            LATEST_PROBE_HEDGE_DELAY,
+            LATEST_PROBE_TIMEOUT,
+        )
+        .await;
+        assert_eq!(late_fail.as_deref(), Some("2.6.1"));
+        assert_eq!(start.elapsed(), Duration::from_secs(10));
+
+        // 两边都卡住，15 秒时放弃。
+        let start = tokio::time::Instant::now();
+        let both_stalled = prefer_primary_with_late_fallback(
+            async {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                Some("1.0.6".to_string())
+            },
+            || async {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                Some("0.19.0".to_string())
+            },
+            LATEST_PROBE_HEDGE_DELAY,
+            LATEST_PROBE_TIMEOUT,
+        )
+        .await;
+        assert_eq!(both_stalled, None);
+        assert_eq!(start.elapsed(), Duration::from_secs(15));
     }
 }

@@ -367,6 +367,15 @@ export function AppsPage({ onOpenAppConfig }: AppsPageProps = {}) {
     queryFn: () => settingsApi.getDshDesktopStatus(),
     staleTime: 30_000,
   });
+  const {
+    data: opencodeDesktopStatus,
+    isPending: isOpencodeDesktopStatusPending,
+    refetch: refetchOpencodeDesktopStatus,
+  } = useQuery({
+    queryKey: ["opencode-desktop-status"],
+    queryFn: () => settingsApi.getOpencodeDesktopStatus(),
+    staleTime: 30_000,
+  });
 
   const installFromChannel = async (app: InstallApp, method: InstallMethod) => {
     if (app === "workbuddy" || app === "zcode") return;
@@ -579,7 +588,7 @@ export function AppsPage({ onOpenAppConfig }: AppsPageProps = {}) {
     status,
     isPending,
   }: {
-    app: "agy" | "dsh";
+    app: "agy" | "dsh" | "opencode";
     title: string;
     helpKey: string;
     status: DesktopAppStatus | undefined;
@@ -658,6 +667,14 @@ export function AppsPage({ onOpenAppConfig }: AppsPageProps = {}) {
     helpKey: "appsPage.dshDesktopHelp",
     status: dshDesktopStatus,
     isPending: isDshDesktopStatusPending,
+  });
+
+  const opencodeDesktopSubRow = renderCompanionDesktopSubRow({
+    app: "opencode",
+    title: "OpenCode Desktop",
+    helpKey: "appsPage.opencodeDesktopHelp",
+    status: opencodeDesktopStatus,
+    isPending: isOpencodeDesktopStatusPending,
   });
 
   // 没接入时：应用在本机写「未接入」，应用和配置文件都没找到写「未检测到」，免得被当成检测到了
@@ -809,7 +826,10 @@ export function AppsPage({ onOpenAppConfig }: AppsPageProps = {}) {
             : row.tool === "dsh" &&
                 (section !== "installed" || dshDesktopStatus?.installed)
               ? dshDesktopSubRow
-              : undefined
+              : row.tool === "opencode" &&
+                  (section !== "installed" || opencodeDesktopStatus?.installed)
+                ? opencodeDesktopSubRow
+                : undefined
         }
       />
     );
@@ -880,6 +900,7 @@ export function AppsPage({ onOpenAppConfig }: AppsPageProps = {}) {
                   refreshWorkBuddy(),
                   refetchAgyDesktopStatus(),
                   refetchDshDesktopStatus(),
+                  refetchOpencodeDesktopStatus(),
                 ])
               }
             >
@@ -1062,6 +1083,7 @@ export function AppsPage({ onOpenAppConfig }: AppsPageProps = {}) {
               toolVersionByName: tools.toolVersionByName,
               overviews: tools.overviews,
               installReports: tools.installReports,
+              pendingToolVersionRequests: tools.pendingToolVersionRequests,
             });
             // 桌面版装在服务端本机，说明不了 WSL 里装没装
             if (
@@ -1070,6 +1092,9 @@ export function AppsPage({ onOpenAppConfig }: AppsPageProps = {}) {
             ) {
               if (app === "agy") return Boolean(agyDesktopStatus?.installed);
               if (app === "dsh") return Boolean(dshDesktopStatus?.installed);
+              if (app === "opencode") {
+                return Boolean(opencodeDesktopStatus?.installed);
+              }
             }
             return cliInstalled === true;
           }}
@@ -1305,6 +1330,7 @@ function ToolRow({
   const desktop = info?.desktop_installation;
   const {
     detectedInstalls,
+    detectionError,
     checkIndependentUpdates,
     updates: installationUpdates,
   } = tools.installationsByTool[tool];
@@ -1419,8 +1445,9 @@ function ToolRow({
     Boolean(info?.installed_but_broken) && (!desktopManaged || tool === "dsh");
   const isBusy = tools.busyTools.has(tool);
   const busyAction = tools.busyTools.get(tool);
-  const installed = isToolPresent(info, report);
-  const canUninstall = !desktopManaged && installed;
+  const installed = isToolPresent(info, nativeReport);
+  const canUninstall =
+    !desktopManaged && installed && (!detectionError || installs.length > 0);
   // 安装报告只枚举本机路径，不能据此判断 WSL 中是否已安装。
   const hasLocalInstall =
     Boolean(defaultInstall || tools.overviews?.[tool]?.installs?.length) &&
@@ -1490,6 +1517,12 @@ function ToolRow({
       (Boolean(displayLatestVersion) ||
         (tool === "opencode" && !info?.latest_version))) ||
       (primaryUnmanaged && Boolean(displayLatestVersion)));
+  // 离线报告不锁定版本，npm 一类的预发布副本在那里一律算 unmanaged；
+  // 查到锁定了确切版本的计划就照常升级
+  const reportUnmanaged =
+    !selectedIsNonDefault &&
+    Boolean(nativeReport?.unmanaged) &&
+    !primaryUpdatePlan;
   const action:
     | Exclude<ToolLifecycleAction, "uninstall">
     | "manual-update"
@@ -1497,12 +1530,13 @@ function ToolRow({
     (busyAction !== "uninstall" ? busyAction : undefined) ??
     (isVersionLoading ||
     primaryBroken ||
+    detectionError ||
     desktopManaged ||
     (!info?.version && !desktop && !selectedCopy && hasLocalInstall)
       ? null
       : showManualUpdate
         ? "manual-update"
-        : (selectedIsNonDefault ? false : Boolean(nativeReport?.unmanaged))
+        : reportUnmanaged
           ? null
           : !installed
             ? "install"
@@ -1564,6 +1598,10 @@ function ToolRow({
         </div>
       )}
     </div>
+  ) : detectionError ? (
+    <span className="text-xs text-amber-600">
+      {t("appsPage.detectionFailed")}
+    </span>
   ) : installed ? (
     <span className="text-xs text-muted-foreground">
       {t("appsPage.detectedInstalled")}
@@ -1774,6 +1812,14 @@ function ToolRow({
       ? desktop.path
       : (primaryInstall?.path ?? desktop?.path);
   const otherInstalls = Math.max(0, rows.length - 1);
+  // 「全部升级」按副本计数，折叠起来的副本也算；这里写明其中几处可升级，数字才对得上
+  const otherUpdatable = checkIndependentUpdates
+    ? rows.filter(
+        ({ path }) =>
+          path !== shownPath &&
+          availableInstallationUpdate(detailsByPath.get(path)),
+      ).length
+    : 0;
   const selectionIssue =
     policy?.supported &&
     (!desktop || cliCopies.length > 0 || policy.selected_path) &&
@@ -1820,7 +1866,14 @@ function ToolRow({
         {shownPath}
       </span>
       {otherInstalls > 0 &&
-        expandButton(t("appsPage.otherInstalls", { count: otherInstalls }))}
+        expandButton(
+          otherUpdatable > 0
+            ? t("appsPage.otherInstallsUpdatable", {
+                count: otherInstalls,
+                updatable: otherUpdatable,
+              })
+            : t("appsPage.otherInstalls", { count: otherInstalls }),
+        )}
       {selectionIssue && (
         <span
           role="status"
@@ -1831,6 +1884,10 @@ function ToolRow({
         </span>
       )}
     </>
+  ) : detectionError && !isVersionLoading ? (
+    <span className="text-xs text-muted-foreground">
+      {t("appsPage.detectionFailedHint")}
+    </span>
   ) : null;
 
   const wslControls =
@@ -1885,12 +1942,10 @@ function ToolRow({
       </div>
     ) : null;
 
+  const probeError = detectionError || (!info?.version && info?.error);
   const errorLine =
-    !isVersionLoading &&
-    (!desktopManaged || broken) &&
-    !info?.version &&
-    info?.error ? (
-      <ToolErrorMessage message={info.error} />
+    !isVersionLoading && (!desktopManaged || broken) && probeError ? (
+      <ToolErrorMessage message={probeError} />
     ) : null;
 
   const nodeLine =
@@ -2176,21 +2231,23 @@ function ToolRow({
       version={version}
       action={
         <>
-          {!info?.version && !desktopManaged && !desktop && !isBusy && (
-            // 只放图标：整列都要给它留宽，带文字时窄窗口里应用名称只剩一个字母
-            <HoverTip content={t("common.retry")}>
-              <Button
-                variant="outline"
-                size="icon-compact"
-                onClick={() => void tools.retryToolDetection(tool)}
-                disabled={isVersionLoading}
-                aria-label={t("common.retry")}
-              >
-                <RefreshCw className="h-3.5 w-3.5" />
-              </Button>
-            </HoverTip>
-          )}
-          {repairPlan && !actionButton ? (
+          {(detectionError ||
+            (!info?.version && !desktopManaged && !desktop)) &&
+            !isBusy && (
+              // 只放图标：整列都要给它留宽，带文字时窄窗口里应用名称只剩一个字母
+              <HoverTip content={t("common.retry")}>
+                <Button
+                  variant="outline"
+                  size="icon-compact"
+                  onClick={() => void tools.retryToolDetection(tool)}
+                  disabled={isVersionLoading}
+                  aria-label={t("common.retry")}
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                </Button>
+              </HoverTip>
+            )}
+          {repairPlan && !detectionError && !actionButton ? (
             <Button
               size="sm"
               variant="outline"

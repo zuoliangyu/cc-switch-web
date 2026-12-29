@@ -29,7 +29,7 @@ pub(super) fn candidates(
         }]);
     }
     let _ = pref;
-    let installs = enumerate_tool_installations(tool);
+    let installs = enumerate_tool_installations(tool)?;
     if installs.is_empty() {
         return Err(format!(
             "Cannot identify the installation of {} to uninstall. Check installations and try again.",
@@ -88,6 +88,7 @@ fn plan_and_removals(
     // 桌面版带着的 CLI 归桌面版管，删了它自己也会装回来，还可能弄坏桌面版。
     if desktop_managed_codex_cli(tool, &inst.real)
         || desktop_managed_agy_cli(tool, Path::new(&inst.path), &inst.real)
+        || desktop_managed_opencode_cli(tool, Path::new(&inst.path), &inst.real)
     {
         return Err("This CLI is managed by the desktop application.".to_string());
     }
@@ -170,7 +171,7 @@ pub(super) fn uninstall(
     }
     let _ = pref;
     // Re-derive the plan for the installation the user picked, not whichever is the default now.
-    let installs = enumerate_tool_installations(tool);
+    let installs = enumerate_tool_installations(tool)?;
     let inst = installs
         .iter()
         .find(|inst| inst.path == confirmed.path)
@@ -2245,6 +2246,45 @@ mod tests {
         let inst = installation(&agy_bin);
         let error = plan_for_install("agy", &inst).unwrap_err();
         assert_eq!(error, "This CLI is managed by the desktop application.");
+    }
+
+    #[test]
+    fn rejects_uninstall_of_opencode_desktop_bundled_cli() {
+        let temp = tempfile::tempdir().unwrap();
+        // （自带的命令行，同目录的桌面版文件，PATH 上的入口）
+        for (sidecar, marker, launcher) in [
+            (
+                "Programs/@opencode-aidesktop/resources/opencode-cli.exe",
+                "Programs/@opencode-aidesktop/OpenCode.exe",
+                None,
+            ),
+            (
+                "Programs/ai.opencode.desktop/opencode-cli.exe",
+                "Programs/ai.opencode.desktop/opencode-desktop.exe",
+                None,
+            ),
+            (
+                "OpenCode.app/Contents/Resources/opencode-cli",
+                "OpenCode.app/Contents/Info.plist",
+                Some("usr/local/bin/opencode"),
+            ),
+            ("usr/share/opencode/opencode-cli", "usr/bin/opencode", None),
+        ] {
+            for file in [sidecar, marker] {
+                let file = temp.path().join(file);
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(file, b"MZfixture").unwrap();
+            }
+            let mut inst = installation(&temp.path().join(sidecar));
+            if let Some(launcher) = launcher {
+                inst.path = temp.path().join(launcher).to_string_lossy().into_owned();
+            }
+            assert_eq!(
+                plan_for_install("opencode", &inst).unwrap_err(),
+                "This CLI is managed by the desktop application.",
+                "{sidecar}"
+            );
+        }
     }
 
     /// 前端传回来的卸载计划，路径不在扫描结果里就拒绝，文件原样留着。

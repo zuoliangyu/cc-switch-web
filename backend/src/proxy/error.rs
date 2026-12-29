@@ -355,10 +355,10 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         drop(listener);
 
-        let error = reqwest::Client::new()
-            .get(format!(
-                "http://127.0.0.1:{port}/v1/responses?key=secret-token"
-            ))
+        // 开着系统代理时，代理会把「本机连接被拒」变成一个正常的 HTTP 响应，所以要直连
+        let target = format!("http://127.0.0.1:{port}/v1/responses?key=secret-token");
+        let error = crate::proxy::http_client::get_for_url(&target)
+            .get(target)
             .send()
             .await
             .expect_err("connection should be refused");

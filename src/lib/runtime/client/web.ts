@@ -1125,6 +1125,9 @@ export const agyWeb = {
   desktopStatus: <T>() => requestJson<T>("/api/agy/desktop-status"),
   /** 服务端这台机器上 DeepSeek Harness 桌面端的安装状态（上游 90266a60a） */
   dshDesktopStatus: <T>() => requestJson<T>("/api/dsh/desktop-status"),
+  /** 服务端这台机器上 OpenCode 桌面端的安装状态（上游 04d62a086） */
+  opencodeDesktopStatus: <T>() =>
+    requestJson<T>("/api/opencode/desktop-status"),
   /** 服务端是 macOS、且签名核对通过时，官方 Claude Desktop 的位置与版本；否则为 null */
   officialClaudeDesktop: <T>() =>
     requestJson<T>("/api/claude-desktop/official-installation"),

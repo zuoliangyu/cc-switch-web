@@ -217,7 +217,7 @@ pub(crate) async fn query_kimi_at(
 }
 
 async fn query_kimi_with_base(base_url: &str, api_key: &str) -> SubscriptionQuota {
-    let client = crate::proxy::http_client::get();
+    let client = crate::proxy::http_client::get_for_url(base_url);
 
     let request = client
         .get(format!("{}/usages", base_url.trim_end_matches('/')))
@@ -415,7 +415,7 @@ async fn query_zhipu(base_url: &str, api_key: &str) -> CodingPlanOutcome {
 /// 拆出 url 参数便于用本地 server 测试鉴权失败 / 没有套餐两条路径。
 async fn query_zhipu_at(url: &str, api_key: &str) -> CodingPlanOutcome {
     use CodingPlanOutcome::Quota;
-    let client = crate::proxy::http_client::get();
+    let client = crate::proxy::http_client::get_for_url(url);
 
     let request = client
         .get(url)
@@ -1071,7 +1071,7 @@ fn parse_command_code_quota(
 }
 
 async fn query_command_code_at(base_url: &str, api_key: &str) -> Result<SubscriptionQuota, String> {
-    let client = crate::proxy::http_client::get();
+    let client = crate::proxy::http_client::get_for_url(base_url);
 
     let whoami = match fetch_command_code_json(
         &client,
@@ -1868,7 +1868,6 @@ mod tests {
 
     #[tokio::test]
     async fn command_code_401_maps_to_expired_credentials() {
-        ensure_no_proxy_for_loopback();
         let (base_url, handle) = spawn_once_server(Some(http_response("401 Unauthorized", "{}")));
 
         let quota = query_command_code_at(&base_url, "k")
@@ -1886,7 +1885,6 @@ mod tests {
 
     #[tokio::test]
     async fn command_code_403_is_reported_with_body() {
-        ensure_no_proxy_for_loopback();
         let (base_url, handle) = spawn_once_server(Some(http_response(
             "403 Forbidden",
             r#"{"error":{"code":"upgrade_required"}}"#,
@@ -1903,7 +1901,6 @@ mod tests {
 
     #[tokio::test]
     async fn command_code_429_is_reported_as_deterministic_error() {
-        ensure_no_proxy_for_loopback();
         let (base_url, handle) =
             spawn_once_server(Some(http_response("429 Too Many Requests", "slow down")));
 
@@ -1918,7 +1915,6 @@ mod tests {
 
     #[tokio::test]
     async fn command_code_invalid_json_is_deterministic_parse_error() {
-        ensure_no_proxy_for_loopback();
         let (base_url, handle) = spawn_once_server(Some(http_response("200 OK", "not-json")));
 
         let quota = query_command_code_at(&base_url, "k")
@@ -1935,7 +1931,6 @@ mod tests {
 
     #[tokio::test]
     async fn command_code_subscription_transient_is_err() {
-        ensure_no_proxy_for_loopback();
         let responses = vec![
             Some(http_response(
                 "200 OK",
@@ -1957,7 +1952,6 @@ mod tests {
 
     #[tokio::test]
     async fn command_code_summary_transient_is_err() {
-        ensure_no_proxy_for_loopback();
         let responses = vec![
             Some(http_response(
                 "200 OK",
@@ -1983,7 +1977,6 @@ mod tests {
 
     #[tokio::test]
     async fn command_code_summary_http_error_is_deterministic() {
-        ensure_no_proxy_for_loopback();
         let responses = vec![
             Some(http_response(
                 "200 OK",
@@ -2011,7 +2004,6 @@ mod tests {
 
     #[tokio::test]
     async fn command_code_queries_all_four_alpha_endpoints_in_order() {
-        ensure_no_proxy_for_loopback();
         let responses = vec![
             Some(http_response(
                 "200 OK",
@@ -2052,14 +2044,6 @@ mod tests {
         assert_eq!(quota.tiers[1].name, TIER_WEEKLY_LIMIT);
         assert_eq!(quota.tiers[2].name, TIER_MONTHLY);
         handle.join().expect("server thread");
-    }
-
-    fn ensure_no_proxy_for_loopback() {
-        static ONCE: std::sync::Once = std::sync::Once::new();
-        ONCE.call_once(|| {
-            std::env::set_var("NO_PROXY", "127.0.0.1,localhost");
-            std::env::set_var("no_proxy", "127.0.0.1,localhost");
-        });
     }
 
     fn http_response(status_line: &str, body: &str) -> String {
@@ -2121,7 +2105,6 @@ mod tests {
 
     #[tokio::test]
     async fn kimi_global_monthly_tiers_do_not_invent_weekly_quota() {
-        ensure_no_proxy_for_loopback();
         let body = json!({
             "limits": [{"detail": {"limit": "100", "remaining": "77",
                 "resetTime": "2030-01-01T05:00:00Z"}}],
@@ -2154,7 +2137,6 @@ mod tests {
 
     #[tokio::test]
     async fn kimi_ratio_only_tiers_support_weekly_and_zero_usage() {
-        ensure_no_proxy_for_loopback();
         let body = json!({"usages": {
             "limit_5h": {"used_ratio": 0, "reset_time": "2030-01-01T05:00:00Z"},
             "limit_7d": {"used_ratio": "0.6", "reset_time": "2030-01-08T00:00:00Z"}
@@ -2176,7 +2158,6 @@ mod tests {
 
     #[tokio::test]
     async fn kimi_legacy_counters_take_precedence_without_duplicate_tiers() {
-        ensure_no_proxy_for_loopback();
         let body = json!({
             "limits": [{"detail": {"limit": "100", "remaining": "75"}}],
             "usage": {"limit": "100", "remaining": "40"},
@@ -2195,7 +2176,6 @@ mod tests {
 
     #[tokio::test]
     async fn kimi_invalid_ratio_fields_do_not_create_quota_tiers() {
-        ensure_no_proxy_for_loopback();
         let body = json!({"usages": {
             "limit_5h": null,
             "limit_7d": {"reset_time": "2030-01-08T00:00:00Z"},
@@ -2357,8 +2337,6 @@ mod tests {
 
     #[tokio::test]
     async fn zhipu_personal_query_routes_plan_no_plan_and_auth_failure() {
-        ensure_no_proxy_for_loopback();
-
         // 有套餐 → 套餐档位
         let plan_body = json!({
             "success": true,

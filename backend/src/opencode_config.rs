@@ -10,6 +10,11 @@ use std::sync::{Mutex, OnceLock};
 
 const STANDARD_OMO_PLUGIN_PREFIXES: [&str; 2] = ["oh-my-openagent", "oh-my-opencode"];
 const SLIM_OMO_PLUGIN_PREFIXES: [&str; 1] = ["oh-my-opencode-slim"];
+#[cfg(windows)]
+const WINDOWS_DESKTOP_EXES: &[&str] = &["opencode-desktop.exe", "OpenCode.exe"];
+#[cfg(any(windows, test))]
+pub(crate) const WINDOWS_DESKTOP_DIRS: &[&str] = &["ai.opencode.desktop", "@opencode-aidesktop"];
+
 fn opencode_config_lock() -> &'static Mutex<()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
     LOCK.get_or_init(|| Mutex::new(()))
@@ -734,6 +739,268 @@ fn remove_plugins(config: &mut Value, prefixes: &[&str]) {
                 .remove("plugin");
         }
     }
+}
+
+/// 桌面版在自带的命令行旁边放的版本号文件。
+fn read_sidecar_version_file(dir: &Path) -> Option<String> {
+    let raw = std::fs::read_to_string(dir.join("opencode-cli.version")).ok()?;
+    crate::desktop_app::sanitize_version(&raw)
+}
+
+/// `<prefix>/bin/{opencode,opencode-desktop}` 是不是桌面版主程序。
+///
+/// 官方 CLI 也叫 `opencode`，可以和桌面版装在同一前缀（Arch 的 `opencode` 与 AUR 的
+/// `opencode-desktop-bin`），所以桌面版的文件在场不算数，以启动项实际运行的程序为准；
+/// 没有启动项或看不出它运行什么时才按附带文件判断。
+#[cfg(any(target_os = "linux", test))]
+fn is_linux_desktop_gui_in_prefix(path: &Path, file_name: &str, prefix: &Path) -> bool {
+    let entry = prefix.join("share/applications/ai.opencode.desktop.desktop");
+    if let Some(program) = desktop_entry_exec_program(&entry) {
+        let program = Path::new(&program);
+        if program.is_absolute() {
+            return program == path
+                || std::fs::canonicalize(program)
+                    .ok()
+                    .zip(std::fs::canonicalize(path).ok())
+                    .is_some_and(|(program, path)| program == path);
+        }
+        // 其余写法（如 `sh -c …`）看不出真正的程序，落到下面按附带文件判断
+        if let Some(name @ ("opencode" | "opencode-desktop")) = program.to_str() {
+            return name == file_name;
+        }
+    }
+    if file_name == "opencode" && prefix.join("bin/opencode-desktop").is_file() {
+        return false;
+    }
+    prefix.join("share/opencode/opencode-cli").is_file()
+        || prefix.join("share/opencode/apparmor-profile").is_file()
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn is_linux_desktop_gui_at(path: &Path) -> bool {
+    let Some(file_name) = path.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    if matches!(file_name, "opencode" | "opencode-desktop")
+        && parent.file_name().and_then(|name| name.to_str()) == Some("bin")
+        && parent
+            .parent()
+            .is_some_and(|prefix| is_linux_desktop_gui_in_prefix(path, file_name, prefix))
+    {
+        return true;
+    }
+    matches!(file_name, "ai.opencode" | "opencode-desktop" | "opencode")
+        && parent.join("resources/app.asar").is_file()
+        && !crate::desktop_app::is_vscode_ide(parent)
+}
+
+/// 这个文件（或它链接到的文件）是不是 Linux 桌面版的主程序。
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn is_linux_desktop_gui_binary(path: &Path) -> bool {
+    is_linux_desktop_gui_at(path)
+        || std::fs::canonicalize(path).is_ok_and(|real| is_linux_desktop_gui_at(&real))
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn read_package_json_version(parent: &Path) -> Option<String> {
+    let raw = std::fs::read_to_string(parent.join("resources/app/package.json")).ok()?;
+    let json: Value = serde_json::from_str(&raw).ok()?;
+    json.get("version")
+        .and_then(Value::as_str)
+        .and_then(crate::desktop_app::sanitize_version)
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn linux_desktop_version_for_gui(gui_path: &Path) -> Option<String> {
+    let real = std::fs::canonicalize(gui_path).unwrap_or_else(|_| gui_path.to_path_buf());
+    for candidate in [gui_path, real.as_path()] {
+        let Some(parent) = candidate.parent() else {
+            continue;
+        };
+        if candidate
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| matches!(name, "opencode" | "opencode-desktop"))
+            && parent.file_name().and_then(|name| name.to_str()) == Some("bin")
+        {
+            if let Some(version) = parent
+                .parent()
+                .and_then(|prefix| read_sidecar_version_file(&prefix.join("share/opencode")))
+            {
+                return Some(version);
+            }
+        }
+        if let Some(version) = read_sidecar_version_file(&parent.join("resources"))
+            .or_else(|| read_sidecar_version_file(parent))
+            .or_else(|| read_package_json_version(parent))
+        {
+            return Some(version);
+        }
+    }
+    None
+}
+
+/// `.desktop` 启动项里 `Exec=` 实际运行的程序。
+#[cfg(any(target_os = "linux", test))]
+fn desktop_entry_exec_program(desktop_file: &Path) -> Option<String> {
+    let content = std::fs::read_to_string(desktop_file).ok()?;
+    let mut in_desktop_entry = false;
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            in_desktop_entry = trimmed == "[Desktop Entry]";
+            continue;
+        }
+        if !in_desktop_entry {
+            continue;
+        }
+        let Some(exec_value) = trimmed.strip_prefix("Exec=") else {
+            continue;
+        };
+        let mut exec = exec_value.trim();
+        for code in ["%u", "%U", "%f", "%F"] {
+            exec = exec.trim_end().strip_suffix(code).unwrap_or(exec);
+        }
+        let mut exec = exec.trim();
+        // AppImage 管理工具常写成 `env NAME=value /path/App.AppImage`
+        if let Some(rest) = ["env ", "/usr/bin/env "]
+            .iter()
+            .find_map(|env| exec.strip_prefix(env))
+        {
+            exec = rest.trim_start();
+            while let Some((head, rest)) = exec.split_once(char::is_whitespace) {
+                if head.starts_with(['"', '/']) || !head.contains('=') {
+                    break;
+                }
+                exec = rest.trim_start();
+            }
+        }
+        let target = if let Some(rest) = exec.strip_prefix('"') {
+            rest.split_once('"').map(|(head, _)| head)?
+        } else {
+            exec.split_whitespace().next()?
+        };
+        return (!target.is_empty()).then(|| target.to_string());
+    }
+    None
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn detect_linux_desktop(
+    bin_candidates: &[PathBuf],
+    desktop_entries: &[PathBuf],
+) -> Option<crate::desktop_app::DetectedApp> {
+    let gui = bin_candidates
+        .iter()
+        .find(|bin| bin.is_file() && is_linux_desktop_gui_binary(bin))
+        .cloned()
+        .or_else(|| {
+            desktop_entries
+                .iter()
+                .filter_map(|entry| desktop_entry_exec_program(entry).map(PathBuf::from))
+                .find(|target| {
+                    let is_appimage = target
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("appimage"));
+                    target.is_absolute()
+                        && target.is_file()
+                        && (is_appimage || is_linux_desktop_gui_binary(target))
+                })
+        })?;
+    let version = linux_desktop_version_for_gui(&gui);
+    Some((gui, version))
+}
+
+#[cfg(any(windows, test))]
+fn is_windows_opencode_desktop_exe(exe: &Path) -> bool {
+    if exe
+        .file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case("opencode-desktop.exe"))
+    {
+        return true;
+    }
+    let Some(parent) = exe.parent() else {
+        return false;
+    };
+    [
+        "resources/app.asar",
+        "opencode-cli.exe",
+        "resources/opencode-cli.exe",
+        "opencode-desktop.dll",
+        "WebView2Loader.dll",
+    ]
+    .iter()
+    .any(|marker| parent.join(marker).is_file())
+}
+
+/// 找 Windows 上的桌面版主程序；卸载注册表里同名的 winget 独立 CLI 不算。
+#[cfg(windows)]
+pub(crate) fn detect_windows_desktop() -> Option<crate::desktop_app::DetectedApp> {
+    crate::desktop_app::detect_windows_candidates(
+        "OpenCode",
+        WINDOWS_DESKTOP_EXES,
+        WINDOWS_DESKTOP_DIRS,
+        is_windows_opencode_desktop_exe,
+    )
+}
+
+/// 服务端所在机器上的 OpenCode Desktop 安装位置与版本（不联网）。
+fn detect_current_platform_desktop() -> Option<crate::desktop_app::DetectedApp> {
+    #[cfg(windows)]
+    {
+        let (exe, version) = detect_windows_desktop()?;
+        let version = version.or_else(|| {
+            let dir = exe.parent()?;
+            read_sidecar_version_file(dir)
+                .or_else(|| read_sidecar_version_file(&dir.join("resources")))
+        });
+        Some((exe, version))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let (bundle, version) = crate::desktop_app::detect("OpenCode", "")?;
+        let version =
+            version.or_else(|| read_sidecar_version_file(&bundle.join("Contents/Resources")));
+        Some((bundle, version))
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let home = crate::config::get_home_dir();
+        let bin_candidates = [
+            PathBuf::from("/usr/bin/opencode"),
+            PathBuf::from("/usr/local/bin/opencode"),
+            home.join(".local/bin/opencode"),
+            // AUR 的桌面版把主程序改名，给官方 CLI 让出 /usr/bin/opencode
+            PathBuf::from("/usr/bin/opencode-desktop"),
+            // 旧版 Electron 安装包
+            PathBuf::from("/opt/OpenCode/ai.opencode"),
+            PathBuf::from("/opt/OpenCode/opencode-desktop"),
+            PathBuf::from("/opt/OpenCode/opencode"),
+        ];
+        const ENTRY: &str = "applications/ai.opencode.desktop.desktop";
+        let mut desktop_entries = vec![PathBuf::from("/usr/share").join(ENTRY)];
+        if let Some(xdg_data) = std::env::var_os("XDG_DATA_HOME").filter(|value| !value.is_empty())
+        {
+            desktop_entries.push(PathBuf::from(xdg_data).join(ENTRY));
+        }
+        let default_user_entry = home.join(".local/share").join(ENTRY);
+        if !desktop_entries.contains(&default_user_entry) {
+            desktop_entries.push(default_user_entry);
+        }
+        detect_linux_desktop(&bin_candidates, &desktop_entries)
+    }
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+    {
+        None
+    }
+}
+
+/// OpenCode 桌面应用的安装状态（只查服务端所在的机器，不联网）。
+pub fn desktop_status() -> crate::desktop_app::DesktopAppStatus {
+    crate::desktop_app::DesktopAppStatus::from_detected(detect_current_platform_desktop())
 }
 
 #[cfg(test)]
@@ -1863,5 +2130,180 @@ mod tests {
             assert!(document.save().is_err());
             assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
         }
+    }
+
+    /// 在临时目录里写一个文件，连同上层目录一起建好。
+    fn write_in(root: &std::path::Path, path: &str, content: &str) -> PathBuf {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, content).unwrap();
+        path
+    }
+
+    #[test]
+    fn reads_sanitized_sidecar_version_file() {
+        let temp = tempfile::tempdir().unwrap();
+        assert_eq!(read_sidecar_version_file(temp.path()), None);
+        write_in(temp.path(), "opencode-cli.version", " v2.6.4\n");
+        assert_eq!(
+            read_sidecar_version_file(temp.path()),
+            Some("2.6.4".to_string())
+        );
+        write_in(temp.path(), "opencode-cli.version", "not-a-version");
+        assert_eq!(read_sidecar_version_file(temp.path()), None);
+    }
+
+    #[test]
+    fn linux_desktop_gui_detection_distinguishes_desktop_from_standalone_cli() {
+        let temp = tempfile::tempdir().unwrap();
+        let write = |path: &str, content: &str| write_in(temp.path(), path, content);
+
+        let standalone = write("standalone/bin/opencode", "");
+        assert!(!is_linux_desktop_gui_binary(&standalone));
+
+        let with_cli = write("rune-cli/bin/opencode", "");
+        write("rune-cli/share/opencode/opencode-cli", "");
+        assert!(is_linux_desktop_gui_binary(&with_cli));
+
+        let with_apparmor = write("rune-aa/bin/opencode", "");
+        write("rune-aa/share/opencode/apparmor-profile", "");
+        assert!(is_linux_desktop_gui_binary(&with_apparmor));
+
+        let with_entry = write("rune-entry/bin/opencode", "");
+        write(
+            "rune-entry/share/applications/ai.opencode.desktop.desktop",
+            &format!("[Desktop Entry]\nExec={} %u\n", with_entry.display()),
+        );
+        assert!(is_linux_desktop_gui_binary(&with_entry));
+
+        // 旧版 Electron 布局
+        let legacy = write("opt/OpenCode/ai.opencode", "");
+        write("opt/OpenCode/resources/app.asar", "");
+        assert!(is_linux_desktop_gui_binary(&legacy));
+
+        // VS Code 系 IDE 带 product.json，不算
+        let ide = write("opt/IDE/opencode", "");
+        write("opt/IDE/resources/app.asar", "");
+        write("opt/IDE/resources/app/product.json", "{}");
+        assert!(!is_linux_desktop_gui_binary(&ide));
+    }
+
+    #[test]
+    fn linux_standalone_cli_next_to_desktop_in_the_same_prefix_is_not_the_gui() {
+        let temp = tempfile::tempdir().unwrap();
+        let write = |path: &str, content: &str| write_in(temp.path(), path, content);
+
+        // Arch 的 `opencode` + AUR 的 `opencode-desktop-bin`：桌面版主程序改了名
+        let cli = write("arch/bin/opencode", "");
+        let gui = write("arch/bin/opencode-desktop", "");
+        write("arch/share/opencode/opencode-cli", "");
+        write("arch/share/opencode/opencode-cli.version", "2.6.7\n");
+        write("arch/share/opencode/apparmor-profile", "");
+        let entry = write(
+            "arch/share/applications/ai.opencode.desktop.desktop",
+            "[Desktop Entry]\nExec=opencode-desktop %u\n",
+        );
+        assert!(!is_linux_desktop_gui_binary(&cli));
+        assert!(is_linux_desktop_gui_binary(&gui));
+        let candidates = [cli.clone(), gui.clone()];
+        let expected = Some((gui, Some("2.6.7".to_string())));
+        assert_eq!(detect_linux_desktop(&candidates, &[]), expected);
+        // 没有启动项，单凭改名后的主程序也分得开
+        std::fs::remove_file(&entry).unwrap();
+        assert!(!is_linux_desktop_gui_binary(&cli));
+        assert_eq!(detect_linux_desktop(&candidates, &[]), expected);
+        // 卸载 CLI 后只剩桌面版，仍找得到
+        std::fs::remove_file(&cli).unwrap();
+        assert_eq!(detect_linux_desktop(&candidates, &[]), expected);
+
+        // 旧版 Electron deb + 前缀为 /usr 的 `npm -g`
+        let cli = write("electron/usr/bin/opencode", "");
+        let gui = write("electron/opt/OpenCode/ai.opencode", "");
+        write("electron/opt/OpenCode/resources/app.asar", "");
+        write(
+            "electron/usr/share/applications/ai.opencode.desktop.desktop",
+            &format!("[Desktop Entry]\nExec={} %U\n", gui.display()),
+        );
+        assert!(!is_linux_desktop_gui_binary(&cli));
+        assert_eq!(
+            detect_linux_desktop(&[cli, gui.clone()], &[]),
+            Some((gui, None))
+        );
+
+        // 登记在 ~/.local/share 的 AppImage + ~/.local/bin 里的 CLI；第二种写法是
+        // AppImage 管理工具改写过的启动项
+        let cli = write("home/.local/bin/opencode", "");
+        let appimage = write("home/Apps/OpenCode.AppImage", "");
+        for exec in [
+            format!("\"{}\" %u", appimage.display()),
+            format!("env DESKTOPINTEGRATION=1 {} %u", appimage.display()),
+        ] {
+            let entry = write(
+                "home/.local/share/applications/ai.opencode.desktop.desktop",
+                &format!("[Desktop Entry]\nExec={exec}\n"),
+            );
+            assert!(!is_linux_desktop_gui_binary(&cli), "{exec}");
+            assert_eq!(
+                detect_linux_desktop(std::slice::from_ref(&cli), &[entry]),
+                Some((appimage.clone(), None)),
+                "{exec}"
+            );
+        }
+
+        // Exec 看不出真正的程序时，按附带文件判断
+        let gui = write("wrapped/bin/opencode", "");
+        write("wrapped/share/opencode/opencode-cli", "");
+        write(
+            "wrapped/share/applications/ai.opencode.desktop.desktop",
+            "[Desktop Entry]\nExec=sh -c opencode\n",
+        );
+        assert!(is_linux_desktop_gui_binary(&gui));
+    }
+
+    #[test]
+    fn detect_linux_desktop_reads_versions_of_each_layout() {
+        let temp = tempfile::tempdir().unwrap();
+        let write = |path: &str, content: &str| write_in(temp.path(), path, content);
+
+        let bin = write("rune/bin/opencode", "");
+        write("rune/share/opencode/opencode-cli", "");
+        write("rune/share/opencode/opencode-cli.version", "2.6.4\n");
+        assert_eq!(
+            detect_linux_desktop(std::slice::from_ref(&bin), &[]),
+            Some((bin, Some("2.6.4".to_string())))
+        );
+
+        let legacy = write("legacy/ai.opencode", "");
+        write("legacy/resources/app.asar", "");
+        write(
+            "legacy/resources/app/package.json",
+            r#"{"version":"2.5.1"}"#,
+        );
+        assert_eq!(
+            detect_linux_desktop(std::slice::from_ref(&legacy), &[]),
+            Some((legacy, Some("2.5.1".to_string())))
+        );
+    }
+
+    #[test]
+    fn windows_desktop_exe_is_told_apart_from_the_winget_cli() {
+        let temp = tempfile::tempdir().unwrap();
+        let write = |path: &str| write_in(temp.path(), path, "");
+
+        assert!(is_windows_opencode_desktop_exe(&write(
+            "ai.opencode.desktop/opencode-desktop.exe"
+        )));
+        write("@opencode-aidesktop/resources/app.asar");
+        assert!(is_windows_opencode_desktop_exe(&write(
+            "@opencode-aidesktop/OpenCode.exe"
+        )));
+        write("tauri/opencode-cli.exe");
+        assert!(is_windows_opencode_desktop_exe(&write(
+            "tauri/OpenCode.exe"
+        )));
+        // winget 装的独立 CLI 旁边没有桌面版的文件
+        assert!(!is_windows_opencode_desktop_exe(&write(
+            "winget/opencode.exe"
+        )));
     }
 }

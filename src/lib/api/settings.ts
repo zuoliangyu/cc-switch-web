@@ -70,7 +70,7 @@ export interface ToolHostPlatform {
   arch: string;
 }
 
-/** 服务端这台机器上 Antigravity / DeepSeek Harness 桌面端的安装状态（只做本机检测）。 */
+/** 服务端这台机器上 Antigravity / DeepSeek Harness / OpenCode 桌面端的安装状态（只做本机检测）。 */
 export interface DesktopAppStatus {
   supported: boolean;
   installed: boolean;
@@ -146,6 +146,10 @@ export const settingsApi = {
 
   async getDshDesktopStatus(): Promise<DesktopAppStatus> {
     return await invoke("get_dsh_desktop_status");
+  },
+
+  async getOpencodeDesktopStatus(): Promise<DesktopAppStatus> {
+    return await invoke("get_opencode_desktop_status");
   },
 
   /** 服务端是 macOS 且签名核对通过时才有值 */
@@ -544,6 +548,8 @@ export interface ToolInstallationOverview {
   is_wsl?: boolean;
   /** 只在服务端是 macOS 时出现 */
   desktop_installed?: boolean;
+  /** 没扫完整（专属安装目录读不了）：列表为空不等于没装。 */
+  error?: string | null;
 }
 
 /** 卸载对话框里的一处安装：能自动卸载就带 plan，否则给出原因。对应后端 ToolUninstallCandidate。 */

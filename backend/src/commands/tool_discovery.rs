@@ -107,18 +107,25 @@ fn extend_existing_child_search_paths(
 
 #[cfg(target_os = "windows")]
 fn extend_windows_cli_manager_search_paths(paths: &mut IndexSet<std::path::PathBuf>, home: &Path) {
-    if let Some(pnpm_home) = std::env::var_os("PNPM_HOME").filter(|value| !value.is_empty()) {
+    // 服务进程继承的环境可能是旧的（装完管理器没重新登录），缺的变量从注册表补。
+    let registry = super::WindowsRegistryEnv::open();
+    let env_var_os = |name: &str| registry.var_os(name);
+
+    if let Some(pnpm_home) = env_var_os("PNPM_HOME") {
         let pnpm_home = std::path::PathBuf::from(pnpm_home);
         push_unique_path(paths, pnpm_home.join("bin"));
         push_unique_path(paths, pnpm_home);
     }
-    push_env_child_dir(paths, std::env::var_os("VOLTA_HOME"), "bin");
-    push_env_single_dir(paths, std::env::var_os("NVM_SYMLINK"));
-    push_env_child_dir(paths, std::env::var_os("SCOOP"), "shims");
-    push_env_child_dir(paths, std::env::var_os("SCOOP_GLOBAL"), "shims");
+    push_env_child_dir(paths, env_var_os("VOLTA_HOME"), "bin");
+    push_env_single_dir(paths, env_var_os("NVM_SYMLINK"));
+    push_env_child_dir(paths, env_var_os("SCOOP"), "shims");
+    push_env_child_dir(paths, env_var_os("SCOOP_GLOBAL"), "shims");
 
-    if let Some(nvm_home) = std::env::var_os("NVM_HOME") {
+    if let Some(nvm_home) = env_var_os("NVM_HOME") {
         let nvm_home = std::path::PathBuf::from(nvm_home);
+        // nvm-windows 2.x 的 shim 模式把命令放在这两个目录
+        push_unique_path(paths, nvm_home.join(".nodejs"));
+        push_unique_path(paths, nvm_home.join(".shim"));
         push_unique_path(paths, nvm_home.clone());
         extend_existing_child_search_paths(paths, &nvm_home, None);
     }
@@ -134,6 +141,9 @@ fn extend_windows_cli_manager_search_paths(paths: &mut IndexSet<std::path::PathB
     }
 
     if let Some(local_data) = dirs::data_local_dir() {
+        let author_nvm = local_data.join("Author Software").join("nvm");
+        push_unique_path(paths, author_nvm.join(".nodejs"));
+        push_unique_path(paths, author_nvm.join(".shim"));
         let local_pnpm = local_data.join("pnpm");
         push_unique_path(paths, local_pnpm.join("bin"));
         push_unique_path(paths, local_pnpm);
@@ -141,37 +151,88 @@ fn extend_windows_cli_manager_search_paths(paths: &mut IndexSet<std::path::PathB
         push_unique_path(paths, local_data.join("Yarn").join("bin"));
     }
 
-    let program_data = std::env::var_os("ProgramData")
+    let program_data = env_var_os("ProgramData")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| std::path::PathBuf::from("C:\\ProgramData"));
     push_unique_path(paths, program_data.join("scoop").join("shims"));
+}
+
+const OPENCODE_DESKTOP_GUI_EXES: &[&str] =
+    &["opencode-desktop.exe", "opencode.exe", "OpenCode.exe"];
+
+#[cfg(target_os = "windows")]
+fn windows_local_data_dirs() -> Vec<PathBuf> {
+    let mut dirs_set = IndexSet::new();
+    if let Some(local_app_data) =
+        manager_directory_env("LOCALAPPDATA").filter(|path| !path.as_os_str().is_empty())
+    {
+        push_unique_path(&mut dirs_set, local_app_data);
+    }
+    if let Some(local_data) = dirs::data_local_dir() {
+        push_unique_path(&mut dirs_set, local_data);
+    }
+    dirs_set.into_iter().collect()
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn opencode_desktop_sidecar_in_dir(dir: &Path) -> Option<PathBuf> {
+    [
+        dir.join("opencode-cli.exe"),
+        dir.join("resources").join("opencode-cli.exe"),
+    ]
+    .into_iter()
+    .find(|path| path.is_file())
+}
+
+/// OpenCode Desktop 在 Windows 上的安装目录：两代安装包的默认位置，加上从卸载注册表找到的
+/// 自定义位置（要同时有主程序和自带的命令行才算）。
+#[cfg(any(target_os = "windows", test))]
+fn opencode_windows_desktop_search_paths(
+    local_data_dirs: &[PathBuf],
+    program_files: Option<std::ffi::OsString>,
+    detected_exe: Option<PathBuf>,
+) -> Vec<PathBuf> {
+    let mut paths = IndexSet::new();
+    let program_files = program_files
+        .as_deref()
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    for dir_name in crate::opencode_config::WINDOWS_DESKTOP_DIRS {
+        for local_data in local_data_dirs {
+            push_unique_path(&mut paths, local_data.join("Programs").join(dir_name));
+        }
+        if let Some(program_files) = &program_files {
+            push_unique_path(&mut paths, program_files.join(dir_name));
+        }
+    }
+    if let Some(dir) = detected_exe
+        .as_deref()
+        .and_then(Path::parent)
+        .filter(|dir| has_opencode_gui_exe(dir) && opencode_desktop_sidecar_in_dir(dir).is_some())
+    {
+        push_unique_path(&mut paths, dir.to_path_buf());
+    }
+    paths.into_iter().collect()
 }
 
 /// OpenCode install.sh 路径优先级（见 https://github.com/anomalyco/opencode README）:
 ///   $OPENCODE_INSTALL_DIR > $XDG_BIN_DIR > $HOME/bin > $HOME/.opencode/bin
 /// 额外扫描 Bun 默认全局安装路径（~/.bun/bin）
 /// 和 Go 安装路径（~/go/bin、$GOPATH/*/bin）。
-fn opencode_extra_search_paths(
-    home: &Path,
-    opencode_install_dir: Option<std::ffi::OsString>,
-    xdg_bin_dir: Option<std::ffi::OsString>,
-    gopath: Option<std::ffi::OsString>,
-) -> Vec<std::path::PathBuf> {
-    let mut paths = IndexSet::new();
-
-    push_env_single_dir(&mut paths, opencode_install_dir);
-    push_env_single_dir(&mut paths, xdg_bin_dir);
+fn extend_opencode_search_paths(paths: &mut ToolSearchPaths, home: &Path) {
+    if let Some(dir) = std::env::var_os("OPENCODE_INSTALL_DIR") {
+        paths.add_dedicated(dir.into());
+    }
+    push_env_single_dir(&mut paths.dirs, std::env::var_os("XDG_BIN_DIR"));
 
     if !home.as_os_str().is_empty() {
-        push_unique_path(&mut paths, home.join("bin"));
-        push_unique_path(&mut paths, home.join(".opencode").join("bin"));
-        push_unique_path(&mut paths, home.join(".bun").join("bin"));
-        push_unique_path(&mut paths, home.join("go").join("bin"));
+        push_unique_path(&mut paths.dirs, home.join("bin"));
+        paths.add_dedicated(home.join(".opencode").join("bin"));
+        push_unique_path(&mut paths.dirs, home.join(".bun").join("bin"));
+        push_unique_path(&mut paths.dirs, home.join("go").join("bin"));
     }
 
-    extend_from_path_list(&mut paths, gopath, Some("bin"));
-
-    paths.into_iter().collect()
+    extend_from_path_list(&mut paths.dirs, std::env::var_os("GOPATH"), Some("bin"));
 }
 
 /// Grok's official installer writes the launcher to `$GROK_BIN_DIR` or, by
@@ -289,6 +350,10 @@ pub(super) fn tool_executable_candidates(tool: &str, dir: &Path) -> Vec<std::pat
     {
         let candidate = dir.join(tool);
         if is_vscode_copilot_shim_launcher(tool, &candidate) {
+            return Vec::new();
+        }
+        #[cfg(target_os = "linux")]
+        if is_linux_opencode_desktop_gui(tool, &candidate, &candidate) {
             return Vec::new();
         }
         vec![candidate]
@@ -505,41 +570,76 @@ fn is_launchable_file(path: &Path) -> bool {
 /// 单探兜底 (`scan_cli_version`) 与全量枚举 (`enumerate_tool_installations`) 共用，
 /// 确保两条路径看到的是同一组安装位置。
 pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
-    let mut search_paths = tool_install_search_paths(tool);
-    extend_from_cli_path_env(&mut search_paths, effective_path_os());
-    for path in super::manager_bin_paths() {
-        push_unique_path(&mut search_paths, path);
+    tool_search_paths(tool).dirs.into_iter().collect()
+}
+
+/// 搜索目录，保留先后顺序，并记住哪些是这个工具专属的安装目录。
+/// 共用的 PATH 或包管理器目录读不了时对每个工具都一样，说明不了某个工具装没装；
+/// 专属目录读不了，才不能断言「未安装」。
+#[derive(Default)]
+pub(super) struct ToolSearchPaths {
+    dirs: IndexSet<PathBuf>,
+    dedicated: IndexSet<PathBuf>,
+}
+
+impl ToolSearchPaths {
+    #[cfg(test)]
+    pub(super) fn shared(dirs: &[PathBuf]) -> Self {
+        Self {
+            dirs: dirs.iter().cloned().collect(),
+            ..Self::default()
+        }
     }
-    search_paths.into_iter().collect()
+
+    fn add_dedicated(&mut self, dir: PathBuf) {
+        if !dir.as_os_str().is_empty() {
+            self.dedicated.insert(dir.clone());
+            self.dirs.insert(dir);
+        }
+    }
+}
+
+fn tool_search_paths(tool: &str) -> ToolSearchPaths {
+    let mut paths = tool_install_search_paths(tool);
+    extend_from_cli_path_env(&mut paths.dirs, effective_path_os());
+    for path in super::manager_bin_paths() {
+        push_unique_path(&mut paths.dirs, path);
+    }
+    // `npm prefix -g` 可能没查到（超时、失败），nvm 2.x 的启用版本从它自己的设置里补上。
+    #[cfg(target_os = "windows")]
+    if let Some(dir) = nvm_windows_active_version_dir() {
+        push_unique_path(&mut paths.dirs, dir);
+    }
+    paths
 }
 
 /// Paths added by discovery itself, before the user's PATH and manager cache.
-fn tool_install_search_paths(tool: &str) -> IndexSet<PathBuf> {
+fn tool_install_search_paths(tool: &str) -> ToolSearchPaths {
     let home = crate::config::get_home_dir();
     let platform = current_install_platform();
 
     // 常见的安装路径（原生安装优先）
     // Preserve search priority without scanning all previous paths for every insertion.
-    let mut search_paths = IndexSet::new();
+    let mut paths = ToolSearchPaths::default();
     if tool == "kimi" {
         if let Some(root) = kimi_install_dir(Some(&home)) {
-            push_unique_path(&mut search_paths, root.join("bin"));
+            paths.add_dedicated(root.join("bin"));
         }
     }
     #[cfg(not(target_os = "windows"))]
     if tool_documents_install_channel(tool, "nix", platform) && !home.as_os_str().is_empty() {
-        push_unique_path(&mut search_paths, home.join(".nix-profile").join("bin"));
+        push_unique_path(&mut paths.dirs, home.join(".nix-profile").join("bin"));
     }
     if tool == "grok" {
         let extra_paths = grok_extra_search_paths(&home, std::env::var_os("GROK_BIN_DIR"));
         for path in extra_paths {
-            push_unique_path(&mut search_paths, path);
+            paths.add_dedicated(path);
         }
     }
     if tool == "mcode" {
         let extra_paths = mcode_extra_search_paths(&home, std::env::var_os("MCODE_INSTALL_DIR"));
         for path in extra_paths {
-            push_unique_path(&mut search_paths, path);
+            paths.add_dedicated(path);
         }
     }
     if matches!(tool, "qoder" | "qodercn") {
@@ -549,27 +649,24 @@ fn tool_install_search_paths(tool: &str) -> IndexSet<PathBuf> {
         } else {
             crate::qoder_config::QoderEdition::Global
         };
-        push_unique_path(
-            &mut search_paths,
-            crate::qoder_config::data_dir(edition).join("bin"),
-        );
+        paths.add_dedicated(crate::qoder_config::data_dir(edition).join("bin"));
     }
     if tool_documents_install_channel(tool, "bun", platform) {
         if let Some(bun_install) =
             manager_directory_env("BUN_INSTALL").filter(|path| path.is_absolute())
         {
-            push_unique_path(&mut search_paths, bun_install.join("bin"));
+            push_unique_path(&mut paths.dirs, bun_install.join("bin"));
         }
         if !home.as_os_str().is_empty() {
-            push_unique_path(&mut search_paths, home.join(".bun").join("bin"));
+            push_unique_path(&mut paths.dirs, home.join(".bun").join("bin"));
         }
     }
     if tool_documents_install_channel(tool, "vite", platform) {
         if let Some(vp_home) = manager_directory_env("VP_HOME").filter(|path| path.is_absolute()) {
-            push_unique_path(&mut search_paths, vp_home.join("bin"));
+            push_unique_path(&mut paths.dirs, vp_home.join("bin"));
         }
         if !home.as_os_str().is_empty() {
-            push_unique_path(&mut search_paths, home.join(".vite-plus").join("bin"));
+            push_unique_path(&mut paths.dirs, home.join(".vite-plus").join("bin"));
         }
     }
     if tool == "pi" {
@@ -577,47 +674,44 @@ fn tool_install_search_paths(tool: &str) -> IndexSet<PathBuf> {
             .filter(|value| !value.is_empty())
             .map(PathBuf::from)
         {
-            push_unique_path(&mut search_paths, agent_dir.join("bin"));
+            paths.add_dedicated(agent_dir.join("bin"));
         }
         if !home.as_os_str().is_empty() {
-            push_unique_path(
-                &mut search_paths,
-                home.join(".pi").join("agent").join("bin"),
-            );
+            paths.add_dedicated(home.join(".pi").join("agent").join("bin"));
         }
     }
     if !home.as_os_str().is_empty() {
         // One segment per join: on Windows `join(".local/bin")` keeps the `/`
         // and the Apps page shows `C:\Users\me\.local/bin\claude.exe` (#10454).
-        push_unique_path(&mut search_paths, home.join(".local").join("bin"));
-        push_unique_path(&mut search_paths, home.join(".npm-global").join("bin"));
-        push_unique_path(&mut search_paths, home.join(".yarn").join("bin"));
+        push_unique_path(&mut paths.dirs, home.join(".local").join("bin"));
+        push_unique_path(&mut paths.dirs, home.join(".npm-global").join("bin"));
+        push_unique_path(&mut paths.dirs, home.join(".yarn").join("bin"));
         let yarn_global = yarn_global_dir();
         if yarn_global.is_absolute() {
             push_unique_path(
-                &mut search_paths,
+                &mut paths.dirs,
                 yarn_global.join("node_modules").join(".bin"),
             );
         }
         #[cfg(target_os = "windows")]
         if let Some(local) = manager_directory_env("LOCALAPPDATA") {
-            push_unique_path(&mut search_paths, local.join("Yarn").join("bin"));
+            push_unique_path(&mut paths.dirs, local.join("Yarn").join("bin"));
         }
         if let Some(prefix) = manager_directory_env("YARN_PREFIX").filter(|path| path.is_absolute())
         {
-            push_unique_path(&mut search_paths, prefix.join("bin"));
+            push_unique_path(&mut paths.dirs, prefix.join("bin"));
         }
-        push_unique_path(&mut search_paths, home.join("n").join("bin"));
-        push_unique_path(&mut search_paths, home.join(".volta").join("bin"));
-        extend_mise_node_search_paths(&mut search_paths, &home);
+        push_unique_path(&mut paths.dirs, home.join("n").join("bin"));
+        push_unique_path(&mut paths.dirs, home.join(".volta").join("bin"));
+        extend_mise_node_search_paths(&mut paths.dirs, &home);
     }
 
     #[cfg(not(target_os = "windows"))]
     {
         if let Some(pnpm_home) = std::env::var_os("PNPM_HOME").filter(|value| !value.is_empty()) {
             let pnpm_home = std::path::PathBuf::from(pnpm_home);
-            push_unique_path(&mut search_paths, pnpm_home.join("bin"));
-            push_unique_path(&mut search_paths, pnpm_home);
+            push_unique_path(&mut paths.dirs, pnpm_home.join("bin"));
+            push_unique_path(&mut paths.dirs, pnpm_home);
         }
     }
 
@@ -625,17 +719,14 @@ fn tool_install_search_paths(tool: &str) -> IndexSet<PathBuf> {
     {
         if !home.as_os_str().is_empty() {
             let pnpm_home = home.join("Library").join("pnpm");
-            push_unique_path(&mut search_paths, pnpm_home.join("bin"));
-            push_unique_path(&mut search_paths, pnpm_home);
+            push_unique_path(&mut paths.dirs, pnpm_home.join("bin"));
+            push_unique_path(&mut paths.dirs, pnpm_home);
         }
         push_unique_path(
-            &mut search_paths,
+            &mut paths.dirs,
             std::path::PathBuf::from("/opt/homebrew/bin"),
         );
-        push_unique_path(
-            &mut search_paths,
-            std::path::PathBuf::from("/usr/local/bin"),
-        );
+        push_unique_path(&mut paths.dirs, std::path::PathBuf::from("/usr/local/bin"));
         if tool == "hermes" {
             let python_base = home.join("Library").join("Python");
             if python_base.exists() {
@@ -643,7 +734,7 @@ fn tool_install_search_paths(tool: &str) -> IndexSet<PathBuf> {
                     for entry in entries.flatten() {
                         let bin_path = entry.path().join("bin");
                         if bin_path.exists() {
-                            push_unique_path(&mut search_paths, bin_path);
+                            push_unique_path(&mut paths.dirs, bin_path);
                         }
                     }
                 }
@@ -655,21 +746,18 @@ fn tool_install_search_paths(tool: &str) -> IndexSet<PathBuf> {
     {
         if !home.as_os_str().is_empty() {
             let pnpm_home = home.join(".local/share/pnpm");
-            push_unique_path(&mut search_paths, pnpm_home.join("bin"));
-            push_unique_path(&mut search_paths, pnpm_home);
+            push_unique_path(&mut paths.dirs, pnpm_home.join("bin"));
+            push_unique_path(&mut paths.dirs, pnpm_home);
         }
-        push_unique_path(
-            &mut search_paths,
-            std::path::PathBuf::from("/usr/local/bin"),
-        );
-        push_unique_path(&mut search_paths, std::path::PathBuf::from("/usr/bin"));
+        push_unique_path(&mut paths.dirs, std::path::PathBuf::from("/usr/local/bin"));
+        push_unique_path(&mut paths.dirs, std::path::PathBuf::from("/usr/bin"));
     }
 
     #[cfg(not(target_os = "windows"))]
     if tool == "agy" && !home.as_os_str().is_empty() {
         // The Antigravity desktop app ships `agy` here without adding it to
         // PATH (#10162; the Windows counterpart is #10105).
-        push_unique_path(&mut search_paths, home.join(".gemini").join("bin"));
+        paths.add_dedicated(home.join(".gemini").join("bin"));
     }
 
     #[cfg(target_os = "windows")]
@@ -681,24 +769,12 @@ fn tool_install_search_paths(tool: &str) -> IndexSet<PathBuf> {
         // drop the user PATH (#6061), so add them explicitly here. Placed ahead
         // of the npm directory so a native install wins over a stale npm shim
         // (#4701).
-        let local_data_dirs: Vec<PathBuf> = {
-            let mut dirs_set = IndexSet::new();
-            if let Some(local_app_data) =
-                manager_directory_env("LOCALAPPDATA").filter(|path| !path.as_os_str().is_empty())
-            {
-                push_unique_path(&mut dirs_set, local_app_data);
-            }
-            if let Some(local_data) = dirs::data_local_dir() {
-                push_unique_path(&mut dirs_set, local_data);
-            }
-            dirs_set.into_iter().collect()
-        };
+        let local_data_dirs = windows_local_data_dirs();
         for local_data in &local_data_dirs {
             if tool == "codex" {
                 // OpenAI Codex Installer.exe / .msi standalone install location
                 // (#6061, #6047).
-                push_unique_path(
-                    &mut search_paths,
+                paths.add_dedicated(
                     local_data
                         .join("Programs")
                         .join("OpenAI")
@@ -709,31 +785,28 @@ fn tool_install_search_paths(tool: &str) -> IndexSet<PathBuf> {
             if tool == "claude" {
                 // `winget install Anthropic.ClaudeCode` / official native
                 // installer location (#6278).
-                push_unique_path(
-                    &mut search_paths,
-                    local_data.join("Programs").join("claude"),
-                );
+                paths.add_dedicated(local_data.join("Programs").join("claude"));
             }
             if tool == "agy" {
                 // Antigravity CLI official install.ps1 location.
-                push_unique_path(&mut search_paths, local_data.join("agy").join("bin"));
+                paths.add_dedicated(local_data.join("agy").join("bin"));
             }
             if tool == "codebuddy" {
                 // CodeBuddy CLI official install.ps1 location.
-                push_unique_path(&mut search_paths, local_data.join("codebuddy").join("bin"));
+                paths.add_dedicated(local_data.join("codebuddy").join("bin"));
             }
             if tool == "copilot" {
                 // GitHub Copilot CLI official per-user MSI install location (also used by VS Code copilot-shim).
-                push_unique_path(&mut search_paths, local_data.join("GitHubCopilotCLI"));
+                paths.add_dedicated(local_data.join("GitHubCopilotCLI"));
             }
         }
         if tool == "agy" && !home.as_os_str().is_empty() {
             // The Antigravity desktop installer ships `agy.exe` here without
             // adding it to PATH (#10105).
-            push_unique_path(&mut search_paths, home.join(".gemini").join("bin"));
+            paths.add_dedicated(home.join(".gemini").join("bin"));
         }
         if let Some(appdata) = dirs::data_dir() {
-            push_unique_path(&mut search_paths, appdata.join("npm"));
+            push_unique_path(&mut paths.dirs, appdata.join("npm"));
             if tool == "hermes" {
                 let python_base = appdata.join("Python");
                 if python_base.exists() {
@@ -741,7 +814,7 @@ fn tool_install_search_paths(tool: &str) -> IndexSet<PathBuf> {
                         for entry in entries.flatten() {
                             let scripts_path = entry.path().join("Scripts");
                             if scripts_path.exists() {
-                                push_unique_path(&mut search_paths, scripts_path);
+                                push_unique_path(&mut paths.dirs, scripts_path);
                             }
                         }
                     }
@@ -756,7 +829,7 @@ fn tool_install_search_paths(tool: &str) -> IndexSet<PathBuf> {
                         for entry in entries.flatten() {
                             let scripts_path = entry.path().join("Scripts");
                             if scripts_path.exists() {
-                                push_unique_path(&mut search_paths, scripts_path);
+                                push_unique_path(&mut paths.dirs, scripts_path);
                             }
                         }
                     }
@@ -764,31 +837,28 @@ fn tool_install_search_paths(tool: &str) -> IndexSet<PathBuf> {
             }
         }
         push_unique_path(
-            &mut search_paths,
+            &mut paths.dirs,
             std::path::PathBuf::from("C:\\Program Files\\nodejs"),
         );
-        extend_windows_cli_manager_search_paths(&mut search_paths, &home);
+        extend_windows_cli_manager_search_paths(&mut paths.dirs, &home);
         if tool_documents_install_channel(tool, "winget", "windows") {
             for local_data in &local_data_dirs {
                 push_unique_path(
-                    &mut search_paths,
+                    &mut paths.dirs,
                     local_data.join("Microsoft").join("WinGet").join("Links"),
                 );
             }
         }
         if tool_documents_install_channel(tool, "choco", "windows") {
             push_env_child_dir(
-                &mut search_paths,
+                &mut paths.dirs,
                 std::env::var_os("ChocolateyInstall"),
                 "bin",
             );
             let program_data = std::env::var_os("ProgramData")
                 .map(std::path::PathBuf::from)
                 .unwrap_or_else(|| std::path::PathBuf::from("C:\\ProgramData"));
-            push_unique_path(
-                &mut search_paths,
-                program_data.join("chocolatey").join("bin"),
-            );
+            push_unique_path(&mut paths.dirs, program_data.join("chocolatey").join("bin"));
         }
     }
 
@@ -798,7 +868,7 @@ fn tool_install_search_paths(tool: &str) -> IndexSet<PathBuf> {
             for entry in entries.flatten() {
                 let bin_path = entry.path().join("bin");
                 if bin_path.exists() {
-                    push_unique_path(&mut search_paths, bin_path);
+                    push_unique_path(&mut paths.dirs, bin_path);
                 }
             }
         }
@@ -810,26 +880,29 @@ fn tool_install_search_paths(tool: &str) -> IndexSet<PathBuf> {
             for entry in entries.flatten() {
                 let bin_path = entry.path().join("bin");
                 if bin_path.exists() {
-                    push_unique_path(&mut search_paths, bin_path);
+                    push_unique_path(&mut paths.dirs, bin_path);
                 }
             }
         }
     }
 
     if tool == "opencode" {
-        let extra_paths = opencode_extra_search_paths(
-            &home,
-            std::env::var_os("OPENCODE_INSTALL_DIR"),
-            std::env::var_os("XDG_BIN_DIR"),
-            std::env::var_os("GOPATH"),
-        );
+        extend_opencode_search_paths(&mut paths, &home);
 
-        for path in extra_paths {
-            push_unique_path(&mut search_paths, path);
+        #[cfg(target_os = "windows")]
+        {
+            let detected_exe = crate::opencode_config::detect_windows_desktop().map(|(exe, _)| exe);
+            for path in opencode_windows_desktop_search_paths(
+                &windows_local_data_dirs(),
+                std::env::var_os("ProgramFiles"),
+                detected_exe,
+            ) {
+                paths.add_dedicated(path);
+            }
         }
     }
 
-    search_paths
+    paths
 }
 
 #[cfg(target_os = "windows")]
@@ -945,26 +1018,22 @@ fn windows_preferred_tool_executable(tool: &str, path: &Path) -> Option<std::pat
     {
         return None;
     }
-    if tool == "opencode"
-        && path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.eq_ignore_ascii_case("opencode.exe"))
-    {
-        if let Some(parent) = path.parent() {
-            let sidecar = parent.join("opencode-cli.exe");
-            if sidecar.is_file() {
-                return Some(sidecar);
-            }
-
-            let resources = parent.join("resources");
-            let bundled_sidecar = resources.join("opencode-cli.exe");
-            if bundled_sidecar.is_file() {
-                return Some(bundled_sidecar);
-            }
-
-            if resources.join("app.asar").is_file() {
-                return None;
+    if tool == "opencode" {
+        let file_name = path.file_name().and_then(|name| name.to_str());
+        let is_legacy_gui_name =
+            file_name.is_some_and(|name| name.eq_ignore_ascii_case("opencode.exe"));
+        let is_v26_gui_name =
+            file_name.is_some_and(|name| name.eq_ignore_ascii_case("opencode-desktop.exe"));
+        if is_legacy_gui_name || is_v26_gui_name {
+            if let Some(parent) = path.parent() {
+                if has_opencode_gui_exe(parent) {
+                    if let Some(sidecar) = opencode_desktop_sidecar_in_dir(parent) {
+                        return Some(sidecar);
+                    }
+                }
+                if is_v26_gui_name || parent.join("resources").join("app.asar").is_file() {
+                    return None;
+                }
             }
         }
     }
@@ -1043,13 +1112,22 @@ pub(super) fn build_windows_tool_command(
     cmd
 }
 
+/// 记下探测失败时的环境，方便从日志里分清是工具坏了，还是 PATH 上没有 node。
 #[cfg(target_os = "windows")]
-fn run_windows_tool_command(
+fn log_windows_version_probe_failure(
+    tool: &str,
     tool_path: &Path,
-    args: &[&str],
-    new_path: &str,
-) -> std::io::Result<std::process::Output> {
-    build_windows_tool_command(tool_path, args, new_path).output()
+    status: Option<std::process::ExitStatus>,
+    probe_path: &str,
+    detail: &str,
+) {
+    let has_node = std::env::split_paths(probe_path).any(|dir| dir.join("node.exe").is_file());
+    let redirection_guard = super::is_redirection_trust_enforced();
+    let code = status.and_then(|status| status.code());
+    log::warn!(
+        "[tool-probe] Windows version probe failed: tool={tool}, path={}, exit_code={code:?}, node_on_path={has_node}, redirection_guard={redirection_guard}, detail={detail}",
+        windows_shell_compatible_path(tool_path).display()
+    );
 }
 
 #[cfg(target_os = "windows")]
@@ -1057,7 +1135,7 @@ fn run_windows_tool_version_command(
     tool_path: &Path,
     new_path: &str,
 ) -> std::io::Result<std::process::Output> {
-    run_windows_tool_command(tool_path, &["--version"], new_path)
+    build_windows_tool_command(tool_path, &["--version"], new_path).output()
 }
 
 /// Probe the version of the PATH-default entry on Windows. Uses
@@ -1076,48 +1154,79 @@ fn run_windows_tool_version_command(
 pub(super) fn probe_path_default_version(tool: &str) -> ShellProbe {
     let path_default = match resolve_path_default(tool, None) {
         Ok(Some(p)) => p,
-        _ => return ShellProbe::NotFound(NOT_INSTALLED.to_string()),
+        Ok(None) => return ShellProbe::NotFound(NOT_INSTALLED.to_string()),
+        Err(error) => return ShellProbe::Failed(error),
     };
     let current_path = effective_path_string();
     match run_windows_tool_version_command(&path_default, &current_path) {
         Ok(out) => {
             let stdout = decode_command_output(&out.stdout).trim().to_string();
             let stderr = decode_command_output(&out.stderr).trim().to_string();
+            let failed = |detail: String| {
+                log_windows_version_probe_failure(
+                    tool,
+                    &path_default,
+                    Some(out.status),
+                    &current_path,
+                    &detail,
+                );
+                ShellProbe::FoundButFailed(detail)
+            };
             if out.status.success() {
-                let raw = if stdout.is_empty() { &stderr } else { &stdout };
-                if raw.is_empty() {
-                    ShellProbe::FoundButFailed(silent_version_probe_detail(out.status))
+                if stdout.is_empty() && stderr.is_empty() {
+                    failed(silent_version_probe_detail(out.status))
                 } else {
-                    parse_tool_version_output(tool, &stdout, &stderr)
-                        .map(ShellProbe::Found)
-                        .unwrap_or_else(|| {
-                            ShellProbe::FoundButFailed(
-                                "Cannot verify the reported OpenCode version.".into(),
-                            )
-                        })
+                    match parse_tool_version_output(tool, &stdout, &stderr) {
+                        Some(version) => ShellProbe::Found(version),
+                        None => failed("Cannot verify the reported OpenCode version.".into()),
+                    }
                 }
             } else {
                 let err = if stderr.is_empty() { stdout } else { stderr };
-                if err.is_empty() {
-                    ShellProbe::FoundButFailed(silent_version_probe_detail(out.status))
+                failed(if err.is_empty() {
+                    silent_version_probe_detail(out.status)
                 } else {
-                    ShellProbe::FoundButFailed(version_probe_error(&err))
-                }
+                    version_probe_error(&err)
+                })
             }
         }
         // 启动不了不一定是装坏了：`where` 会列出 npm 留下的无扩展名 sh shim，同目录
         // 没有 .cmd 时它可能排在最前，而终端会跳过它、去跑后面那份。交给目录扫描判断：
         // 别处有能跑的就以它为准，都跑不起来扫描也会报「装了但跑不起来」。
-        Err(_) => ShellProbe::NotFound(NOT_INSTALLED.to_string()),
+        Err(error) => ShellProbe::Failed(launch_failure_detail(&path_default, &error)),
     }
+}
+
+/// 读不到文件信息不等于没装。Windows 会在打开可执行文件之前就拒绝上层的目录联接
+/// （错误 448）。把路径和系统错误留给界面与日志。
+fn tool_path_is_file(path: &Path) -> Result<bool, String> {
+    match std::fs::metadata(path) {
+        Ok(metadata) => Ok(metadata.is_file()),
+        Err(error) if path_is_missing(&error) => Ok(false),
+        Err(error) => Err(format!("Failed to inspect {}: {error}", path.display())),
+    }
+}
+
+fn path_is_missing(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+    )
+}
+
+fn log_tool_discovery_error(tool: &str, error: &str) {
+    log::warn!(
+        "[tool-discovery] pid={} tool={tool}: {error}",
+        std::process::id()
+    );
 }
 
 /// 扫描常见路径查找 CLI（PATH 主命令未命中时的兜底单探）。
 pub(super) fn scan_cli_version(tool: &str) -> ShellProbe {
-    scan_cli_version_in(tool, &build_tool_search_paths(tool))
+    scan_cli_version_in(tool, &tool_search_paths(tool))
 }
 
-pub(super) fn scan_cli_version_in(tool: &str, search_paths: &[std::path::PathBuf]) -> ShellProbe {
+pub(super) fn scan_cli_version_in(tool: &str, search_paths: &ToolSearchPaths) -> ShellProbe {
     #[cfg(not(target_os = "windows"))]
     use std::process::Command;
 
@@ -1133,8 +1242,9 @@ pub(super) fn scan_cli_version_in(tool: &str, search_paths: &[std::path::PathBuf
     // 文件在、却启动失败或没有任何输出时的首个诊断。没有更具体的报错时才用它：
     // 文件在就不算没装（安装位置列表也会列出它）。
     let mut silent_diagnostic: Option<String> = None;
+    let mut discovery_error = None;
 
-    for path in search_paths {
+    for path in &search_paths.dirs {
         #[cfg(target_os = "windows")]
         let new_path = format!("{};{}", path.display(), current_path);
 
@@ -1143,8 +1253,15 @@ pub(super) fn scan_cli_version_in(tool: &str, search_paths: &[std::path::PathBuf
 
         for tool_path in tool_executable_candidates(tool, path) {
             // 只认文件：与工具同名的目录不是安装，否则启动失败会被当成「装了跑不起来」
-            if !tool_path.is_file() {
-                continue;
+            match tool_path_is_file(&tool_path) {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(error) => {
+                    if search_paths.dedicated.contains(path) {
+                        discovery_error.get_or_insert(error);
+                    }
+                    continue;
+                }
             }
 
             #[cfg(target_os = "windows")]
@@ -1192,10 +1309,17 @@ pub(super) fn scan_cli_version_in(tool: &str, search_paths: &[std::path::PathBuf
         }
     }
 
-    // 有诊断 = 找到了可执行文件但拿不到版本（装了跑不起来），具体报错优先；否则视作未安装。
+    // 有诊断 = 找到了可执行文件但拿不到版本（装了跑不起来），具体报错优先；专属目录读不了时
+    // 装没装仍不清楚，不能当成未安装。
     match exec_diagnostic.or(silent_diagnostic) {
         Some(detail) => ShellProbe::FoundButFailed(detail),
-        None => ShellProbe::NotFound(NOT_INSTALLED.to_string()),
+        None => match discovery_error {
+            Some(error) => {
+                log_tool_discovery_error(tool, &error);
+                ShellProbe::Failed(error)
+            }
+            None => ShellProbe::NotFound(NOT_INSTALLED.to_string()),
+        },
     }
 }
 
@@ -2217,10 +2341,7 @@ pub(super) fn infer_install_source_for_install(
     } else {
         "curl"
     };
-    if desktop_managed_codex_cli(tool, real) {
-        return "desktop";
-    }
-    if desktop_managed_agy_cli(tool, launcher, real) || is_dsh_desktop_cli(tool, real) {
+    if is_desktop_managed_cli(tool, launcher, real) {
         return "desktop";
     }
     // A Homebrew-installed Volta template owns the shim, not its npm app.
@@ -2300,9 +2421,21 @@ pub(super) fn infer_install_source_for_install(
     }
 }
 
-/// OpenCode Desktop 自带的命令行（`opencode-cli.exe`，在 GUI 的 `opencode.exe` 同目录或其
-/// `resources/` 下）由 Desktop 应用自己更新；不和 GUI 在一起的 `opencode-cli.exe` 不算。
-fn is_opencode_desktop_sidecar(path: &Path) -> bool {
+/// 桌面应用自带、由它自己更新的命令行。
+fn is_desktop_managed_cli(tool: &str, launcher: &Path, real: &Path) -> bool {
+    desktop_managed_codex_cli(tool, real)
+        || desktop_managed_agy_cli(tool, launcher, real)
+        || desktop_managed_opencode_cli(tool, launcher, real)
+        || is_dsh_desktop_cli(tool, real)
+}
+
+fn has_opencode_gui_exe(dir: &Path) -> bool {
+    OPENCODE_DESKTOP_GUI_EXES
+        .iter()
+        .any(|name| dir.join(name).is_file())
+}
+
+fn is_windows_opencode_desktop_sidecar(path: &Path) -> bool {
     if !path.file_name().is_some_and(|name| {
         name.to_string_lossy()
             .eq_ignore_ascii_case("opencode-cli.exe")
@@ -2312,24 +2445,109 @@ fn is_opencode_desktop_sidecar(path: &Path) -> bool {
     let Some(parent) = path.parent() else {
         return false;
     };
-    if parent.join("opencode.exe").is_file() {
-        return true;
-    }
-    parent
-        .file_name()
-        .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("resources"))
-        && parent
-            .parent()
-            .is_some_and(|root| root.join("opencode.exe").is_file())
+    has_opencode_gui_exe(parent)
+        || (parent
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("resources"))
+            && parent.parent().is_some_and(has_opencode_gui_exe))
 }
 
-/// 安装来源，在 [`infer_install_source_for_install`] 之上认出 OpenCode Desktop 自带的命令行。
-fn infer_install_source_for_tool(tool: &str, launcher: &Path, real: &Path) -> &'static str {
-    if tool == "opencode" && is_opencode_desktop_sidecar(launcher) {
-        "desktop"
-    } else {
-        infer_install_source_for_install(tool, launcher, real)
+fn is_macos_opencode_desktop_sidecar(path: &Path) -> bool {
+    let named = |path: &Path, expected: &str| {
+        path.file_name().and_then(|name| name.to_str()) == Some(expected)
+    };
+    if !named(path, "opencode-cli") {
+        return false;
     }
+    let Some(resources) = path.parent().filter(|dir| named(dir, "Resources")) else {
+        return false;
+    };
+    let Some(contents) = resources.parent().filter(|dir| named(dir, "Contents")) else {
+        return false;
+    };
+    let Some(bundle) = contents.parent().filter(|dir| {
+        dir.extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
+    }) else {
+        return false;
+    };
+    let plist_path = contents.join("Info.plist");
+    if !plist_path.is_file() || resources.join("app/product.json").is_file() {
+        return false;
+    }
+    bundle
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.to_ascii_lowercase().starts_with("opencode"))
+        || std::fs::read_to_string(&plist_path).is_ok_and(|xml| xml.contains("ai.opencode.desktop"))
+}
+
+fn is_linux_opencode_desktop_sidecar(path: &Path) -> bool {
+    let named = |path: &Path, expected: &str| {
+        path.file_name().and_then(|name| name.to_str()) == Some(expected)
+    };
+    if !named(path, "opencode-cli") {
+        return false;
+    }
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    if named(parent, "opencode") {
+        if let Some(prefix) = parent
+            .parent()
+            .filter(|share| named(share, "share"))
+            .and_then(Path::parent)
+        {
+            if prefix.join("bin/opencode").is_file()
+                || prefix.join("share/opencode/apparmor-profile").is_file()
+                || prefix
+                    .join("share/applications/ai.opencode.desktop.desktop")
+                    .is_file()
+            {
+                return true;
+            }
+        }
+    }
+    let root = if parent
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("resources"))
+    {
+        parent.parent()
+    } else {
+        Some(parent)
+    };
+    root.is_some_and(|root| {
+        root.join("resources/app.asar").is_file()
+            || root.join("ai.opencode").is_file()
+            || root.join("opencode-desktop").is_file()
+    })
+}
+
+/// OpenCode Desktop 自带的命令行，由桌面应用自己更新：
+/// - Windows：`opencode-cli.exe`，在主程序（`opencode-desktop.exe` / `OpenCode.exe`）同目录或其 `resources/` 下
+/// - macOS：`<OpenCode>.app/Contents/Resources/opencode-cli`，包括从别处链接过来的
+/// - Linux：`<prefix>/share/opencode/opencode-cli`，或旧版 Electron 的 `<root>/{resources/,}opencode-cli`
+///
+/// 不和桌面版放在一起的 `opencode-cli` 不算。
+fn is_opencode_desktop_sidecar(path: &Path) -> bool {
+    is_windows_opencode_desktop_sidecar(path)
+        || is_macos_opencode_desktop_sidecar(path)
+        || is_linux_opencode_desktop_sidecar(path)
+}
+
+pub(super) fn desktop_managed_opencode_cli(tool: &str, launcher: &Path, real: &Path) -> bool {
+    tool == "opencode"
+        && (is_opencode_desktop_sidecar(launcher) || is_opencode_desktop_sidecar(real))
+}
+
+/// Linux 上桌面版主程序也叫 `opencode`，运行它会打开窗口，不能当命令行探测。
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn is_linux_opencode_desktop_gui(tool: &str, launcher: &Path, real: &Path) -> bool {
+    tool == "opencode"
+        && (crate::opencode_config::is_linux_desktop_gui_binary(launcher)
+            || crate::opencode_config::is_linux_desktop_gui_binary(real))
 }
 
 /// 从 shell 输出里挑出第一个绝对路径行（trim 后以 `/` 开头），跳过交互式登录 shell
@@ -2524,9 +2742,9 @@ pub(super) struct ResolvedPathDefault {
 }
 
 /// 用与 `try_get_version` 相同的登录 shell 解析 PATH 默认命中的可执行文件路径，
-/// 同时返回原始入口与 canonicalize 后的真身。
+/// 同时返回原始入口与 canonicalize 后的真身。命中的是 OpenCode 桌面版主程序时也照样返回。
 #[cfg(not(target_os = "windows"))]
-pub(super) fn resolve_path_default_entry(
+pub(super) fn resolve_path_default_raw_entry(
     tool: &str,
     deadline: Option<CommandDeadline>,
 ) -> Result<Option<ResolvedPathDefault>, String> {
@@ -2566,6 +2784,19 @@ pub(super) fn resolve_path_default_entry(
         return Ok(None);
     }
     Ok(Some(ResolvedPathDefault { launcher, real }))
+}
+
+/// 同上，但桌面版主程序不算命令行的默认入口。
+#[cfg(not(target_os = "windows"))]
+pub(super) fn resolve_path_default_entry(
+    tool: &str,
+    deadline: Option<CommandDeadline>,
+) -> Result<Option<ResolvedPathDefault>, String> {
+    let entry = resolve_path_default_raw_entry(tool, deadline)?;
+    #[cfg(target_os = "linux")]
+    let entry =
+        entry.filter(|entry| !is_linux_opencode_desktop_gui(tool, &entry.launcher, &entry.real));
+    Ok(entry)
 }
 
 /// 用与 `try_get_version` 相同的登录 shell 解析 PATH 默认命中的可执行文件路径，
@@ -2623,7 +2854,16 @@ pub(super) fn resolve_path_default_entry(
         .map_err(|e| format!("Failed to locate {tool}: {e}"))?;
     let out = wait_child_output(child, deadline)?;
     if !out.status.success() {
-        return Ok(None);
+        // where.exe 找不到时退出码是 1，别的退出码不代表没装。
+        return if out.status.code() == Some(1) {
+            Ok(None)
+        } else {
+            Err(format!(
+                "Failed to locate {tool}: where.exe exited with {}: {}",
+                out.status,
+                decode_command_output(&out.stderr).trim()
+            ))
+        };
     }
     let raw = decode_command_output(&out.stdout);
     // `where` lists every match on PATH in order. Skip entries that cannot be
@@ -2633,8 +2873,15 @@ pub(super) fn resolve_path_default_entry(
     let Some(preferred) = windows_preferred_path_default(tool, &raw, pathext.as_deref()) else {
         return Ok(None);
     };
-    let Some(real) = std::fs::canonicalize(&preferred).ok() else {
-        return Ok(None);
+    let real = match std::fs::canonicalize(&preferred) {
+        Ok(real) => real,
+        Err(error) if path_is_missing(&error) => return Ok(None),
+        Err(error) => {
+            return Err(format!(
+                "Failed to resolve {}: {error}",
+                preferred.display()
+            ));
+        }
     };
     Ok(Some(ResolvedPathDefault {
         launcher: preferred,
@@ -2737,37 +2984,41 @@ pub(super) struct LocatedInstall {
 }
 
 /// 定位工具的所有安装（不短路、不跑 `--version`）：搜索目录与 `scan_cli_version` 共用
-/// `build_tool_search_paths`，按真身去重，并做和诊断 / 升级预检一样的校正——Windows 上
+/// `tool_search_paths`，按真身去重，并做和诊断 / 升级预检一样的校正——Windows 上
 /// Hermes 被 PATHEXT 遮住的旧入口不算（#8839）、mise shim 换成真身（#9515）、命令行默认
 /// 那处（登录 shell `command -v` / Windows `where`）标出来并排最前。
 ///
 /// 第二个返回值是解析到的命令行默认入口真身（可能不在搜索目录里，例如只在登录 shell
-/// PATH 里的 asdf、pnpm 全局安装）。
+/// PATH 里的 asdf、pnpm 全局安装）；第三个是「没找到安装，且专属目录读不了」时的错误。
 fn locate_tool_installations(
     tool: &str,
     only_path: Option<&Path>,
-) -> (Vec<LocatedInstall>, Option<std::path::PathBuf>) {
-    let mut search_paths = build_tool_search_paths(tool);
+) -> (Vec<LocatedInstall>, Option<PathBuf>, Option<String>) {
+    let search_paths = tool_search_paths(tool);
     // 必须带超时：deadline 传 None 时 wait_child_output 无限等，登录 shell 一挂
     // 整个预检就永久卡死（且前端此阶段无任何反馈）。定位失败仅丢失 is_path_default
-    // 标记，非致命。
+    // 标记，不影响目录扫描。
     let deadline = CommandDeadline::from_timeout(Some(INSTALL_PROBE_TIMEOUT));
-    #[cfg(target_os = "windows")]
-    let mut path_default = resolve_path_default(tool, deadline).ok().flatten();
+    let path_default = resolve_path_default_entry(tool, deadline);
+    locate_tool_installations_in(tool, search_paths, path_default, only_path)
+}
+
+fn locate_tool_installations_in(
+    tool: &str,
+    search: ToolSearchPaths,
+    path_default: Result<Option<ResolvedPathDefault>, String>,
+    only_path: Option<&Path>,
+) -> (Vec<LocatedInstall>, Option<PathBuf>, Option<String>) {
+    let mut search_paths: Vec<_> = search.dirs.into_iter().collect();
+    let entry = path_default.ok().flatten();
+    let mut discovery_error = None;
     #[cfg(not(target_os = "windows"))]
-    let mut path_default = resolve_path_default_entry(tool, deadline)
-        .ok()
-        .flatten()
-        .map(|entry| {
-            if let Some(dir) = entry
-                .launcher
-                .parent()
-                .filter(|dir| !search_paths.iter().any(|path| path == *dir))
-            {
-                search_paths.push(dir.to_path_buf());
-            }
-            entry.real
-        });
+    if let Some(dir) = entry.as_ref().and_then(|entry| entry.launcher.parent()) {
+        if !search_paths.iter().any(|path| path == dir) {
+            search_paths.push(dir.to_path_buf());
+        }
+    }
+    let mut path_default = entry.map(|entry| entry.real);
 
     // The GUI PATH can omit the desktop CLI selected by a login shell.
     if let Some(dir) = path_default
@@ -2784,12 +3035,21 @@ fn locate_tool_installations(
     let mut installs: Vec<LocatedInstall> = Vec::new();
     #[cfg(target_os = "windows")]
     let pathext = std::env::var("PATHEXT").ok();
+    #[cfg(target_os = "windows")]
+    let nvm_active = nvm_windows_active_version_dir();
 
     for dir in &search_paths {
         for tool_path in tool_executable_candidates(tool, dir) {
             // 与 scan_cli_version 一致，只认文件，同名目录不算一处安装
-            if !tool_path.is_file() {
-                continue;
+            match tool_path_is_file(&tool_path) {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(error) => {
+                    if search.dedicated.contains(dir) {
+                        discovery_error.get_or_insert(error);
+                    }
+                    continue;
+                }
             }
             // Hermes 发布启动器时换成 .exe 不会删掉旧的 .cmd，两者同在它自己的 bin 目录，
             // 只算命令行实际命中的那个（#8839）。其他工具同目录并存可能是两处真实安装
@@ -2808,10 +3068,27 @@ fn locate_tool_installations(
                 &mut path_default,
                 CommandDeadline::from_timeout(Some(INSTALL_PROBE_TIMEOUT)),
             );
+            #[cfg(target_os = "windows")]
+            let (tool_path, real) = resolve_nvm_windows_proxy_install(
+                tool,
+                tool_path,
+                real,
+                nvm_active.as_deref(),
+                &search_paths,
+                &mut path_default,
+            );
+            #[cfg(target_os = "windows")]
+            let (tool_path, real) = resolve_windows_forwarder_install(
+                tool,
+                tool_path,
+                real,
+                &search_paths,
+                &mut path_default,
+            );
             if only_path.is_some_and(|path| path != tool_path) || !seen.insert(real.clone()) {
                 continue;
             }
-            let source = infer_install_source_for_tool(tool, &tool_path, &real);
+            let source = infer_install_source_for_install(tool, &tool_path, &real);
             installs.push(LocatedInstall {
                 path: tool_path,
                 real,
@@ -2827,13 +3104,217 @@ fn locate_tool_installations(
     }
     // PATH 默认那处排最前，UI 一眼看到"命令行默认用的是哪处"。
     installs.sort_by_key(|i| std::cmp::Reverse(i.is_path_default));
-    (installs, path_default)
+    if let Some(error) = &discovery_error {
+        log_tool_discovery_error(tool, error);
+    }
+    // 找到了能用的一处，就仍可升级、卸载，不因别的目录读不了而报错。
+    if !installs.is_empty() {
+        discovery_error = None;
+    }
+    (installs, path_default, discovery_error)
+}
+
+/// NVM for Windows 2.x 的 shim 模式给每个全局 CLI 在 `<nvm>\.shim`（PATH 上是指向它的
+/// `.nodejs` 目录联接）放一份 `<nvm>\proxy.exe` 的拷贝，运行时转发到某个
+/// `<nvm>\installs\v<版本>` 下的真实入口。拷贝不是软链，canonicalize 去不了重，于是和
+/// npm 入口算成两处安装（#10710）。返回这类代理所属的 nvm 根目录；只认与根目录
+/// `proxy.exe` 逐字节相同的 `.exe`，其它文件一律不算。
+#[cfg(any(target_os = "windows", test))]
+pub(super) fn nvm_windows_proxy_root(launcher: &Path, real: &Path) -> Option<std::path::PathBuf> {
+    const MAX_PROXY_BYTES: u64 = 64 * 1024 * 1024;
+    if !launcher
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+    {
+        return None;
+    }
+    // 从入口（`.nodejs\x.exe`）而不是真身取根目录：真身带 `\\?\` 前缀，拼出的
+    // `installs` 入口会原样进界面和探测命令。
+    let root = launcher.parent()?.parent()?;
+    let proxy = root.join("proxy.exe");
+    let len = std::fs::metadata(real).ok()?.len();
+    if len == 0 || len > MAX_PROXY_BYTES || std::fs::metadata(&proxy).ok()?.len() != len {
+        return None;
+    }
+    (std::fs::read(real).ok()? == std::fs::read(&proxy).ok()?).then(|| root.to_path_buf())
+}
+
+/// NVM for Windows 2.x 当前启用的 Node 版本目录，取自它自己的设置（代理也读这两个值）：
+/// `InstallRoot` 缺省是 `%LOCALAPPDATA%\Author Software\nvm\installs`。注册表只读。
+#[cfg(target_os = "windows")]
+pub(super) fn nvm_windows_active_version_dir() -> Option<std::path::PathBuf> {
+    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+
+    let settings = RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey("Software\\Author Software\\Preferences\\nvm")
+        .ok()?;
+    let version: String = settings.get_value("ActiveVersion").ok()?;
+    let root = settings
+        .get_value::<String, _>("InstallRoot")
+        .ok()
+        .filter(|root| !root.trim().is_empty())
+        .unwrap_or_else(|| "%LOCALAPPDATA%\\Author Software\\nvm\\installs".to_owned());
+    nvm_windows_version_dir(Path::new(expand_env_chars(&root).trim()), &version)
+}
+
+/// `<root>\v<版本>`；`version` 带不带 `v` 都行。`root` 不是绝对路径（变量没展开）、不是版本号
+/// 或目录不存在时返回 None。
+#[cfg(any(target_os = "windows", test))]
+fn nvm_windows_version_dir(root: &Path, version: &str) -> Option<std::path::PathBuf> {
+    let version = version.trim().trim_start_matches(['v', 'V']);
+    if !root.is_absolute()
+        || !version.starts_with(|c: char| c.is_ascii_digit())
+        || version.contains(['/', '\\'])
+    {
+        return None;
+    }
+    Some(root.join(format!("v{version}"))).filter(|dir| dir.is_dir())
+}
+
+/// 代理转发到的真实入口。代理只在当前启用的版本目录里找命令，所以 `active`
+/// （[`nvm_windows_active_version_dir`]）里装了该工具就是它（和搜索目录一样 `.cmd` 优先），
+/// 没装就是 None，不去别的版本里找。读不到启用版本时才靠推断：nvm 根目录 `installs` 下
+/// 恰好只有一个版本装了该工具，且那个版本目录就在搜索目录里（PATH 或当前 Node 的
+/// `npm prefix -g`）时取那处，路径按搜索目录的写法返回；`npm prefix -g` 没查到时这条路
+/// 走不通（#10995）。返回 None 时代理照旧单独列出。
+#[cfg(any(target_os = "windows", test))]
+pub(super) fn nvm_windows_proxy_target(
+    tool: &str,
+    launcher: &Path,
+    real: &Path,
+    active: Option<&Path>,
+    search_paths: &[std::path::PathBuf],
+) -> Option<std::path::PathBuf> {
+    let root = nvm_windows_proxy_root(launcher, real)?;
+    let installed_in = |dir: &Path| {
+        tool_executable_candidates(tool, dir)
+            .into_iter()
+            .find(|path| path.is_file())
+    };
+    if let Some(active) = active {
+        return installed_in(active);
+    }
+    let mut targets = std::fs::read_dir(root.join("installs"))
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|dir| dir.is_dir())
+        .filter_map(|dir| installed_in(&dir));
+    let target = match (targets.next(), targets.next()) {
+        (Some(target), None) => target,
+        _ => return None,
+    };
+    let version_dir = std::fs::canonicalize(target.parent()?).ok()?;
+    let dir = search_paths
+        .iter()
+        .find(|dir| std::fs::canonicalize(dir).ok().as_ref() == Some(&version_dir))?;
+    Some(dir.join(target.file_name()?))
+}
+
+/// 把 NVM for Windows 2.x 的代理换成它转发到的真实入口再去重（同 mise shim，#9515），
+/// 命令行默认入口若是代理也一并换掉。不是代理或判断不了时原样返回。
+#[cfg(any(target_os = "windows", test))]
+fn resolve_nvm_windows_proxy_install(
+    tool: &str,
+    tool_path: std::path::PathBuf,
+    real: std::path::PathBuf,
+    active: Option<&Path>,
+    search_paths: &[std::path::PathBuf],
+    path_default: &mut Option<std::path::PathBuf>,
+) -> (std::path::PathBuf, std::path::PathBuf) {
+    let Some(target) = nvm_windows_proxy_target(tool, &tool_path, &real, active, search_paths)
+    else {
+        return (tool_path, real);
+    };
+    let target_real = std::fs::canonicalize(&target).unwrap_or_else(|_| target.clone());
+    if path_default.as_ref() == Some(&real) {
+        *path_default = Some(target_real.clone());
+    }
+    (target, target_real)
+}
+
+/// 执行安装前重新检查一遍：页面加载后目录可能变得读不了，这时不能再装第二份。
+pub(super) fn ensure_installation_scan_complete(tool: &str) -> Result<(), String> {
+    let (_, _, error) = locate_tool_installations(tool, None);
+    error.map_or(Ok(()), Err)
+}
+
+/// 只做转发的 `.cmd` 里写的目标路径：除 `@echo off` 外只有一行
+/// `"<绝对路径>" %*`。多一个参数就可能是另一处安装（`"node.exe" "a\cli.js" %*`），
+/// 其余写法（npm 启动器的控制流、相对路径、多条命令）一律不认。
+#[cfg(any(target_os = "windows", test))]
+fn windows_forwarder_command(launcher: &Path) -> Option<std::path::PathBuf> {
+    const MAX_FORWARDER_BYTES: u64 = 1024;
+    if !launcher
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd"))
+        || std::fs::metadata(launcher).ok()?.len() > MAX_FORWARDER_BYTES
+    {
+        return None;
+    }
+    let script = decode_command_output(&std::fs::read(launcher).ok()?);
+    let mut commands = script
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .map(|line| line.trim().trim_start_matches('@').trim_start())
+        .filter(|line| !line.is_empty() && !line.eq_ignore_ascii_case("echo off"));
+    let (Some(command), None) = (commands.next(), commands.next()) else {
+        return None;
+    };
+    let target = command
+        .strip_prefix('"')?
+        .strip_suffix("%*")?
+        .trim_end()
+        .strip_suffix('"')?;
+    (!target.contains('"') && Path::new(target).is_absolute()).then(|| target.into())
+}
+
+/// 转发壳（见 [`windows_forwarder_command`]）运行的那处安装，返回入口和真身。目标必须是
+/// 搜索目录里同一工具的另一处入口，路径按搜索目录的写法返回；不是就返回 None，壳照旧单独
+/// 列出；目标还是转发壳时也不认。只按路径文本比对，不去访问脚本里写的路径（可能是连不上的
+/// 网络共享）。
+#[cfg(any(target_os = "windows", test))]
+fn windows_forwarder_target(
+    tool: &str,
+    launcher: &Path,
+    search_paths: &[std::path::PathBuf],
+) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
+    let normalize = |path: &Path| PathBuf::from(path.to_string_lossy().to_ascii_lowercase());
+    let target = normalize(&windows_forwarder_command(launcher)?);
+    let entry = search_paths
+        .iter()
+        .flat_map(|dir| tool_executable_candidates(tool, dir))
+        .find(|path| normalize(path) == target && path.is_file())
+        .filter(|path| windows_forwarder_command(path).is_none())?;
+    let real = std::fs::canonicalize(&entry).ok()?;
+    Some((entry, real))
+}
+
+/// 用户或其他工具放在别的目录里的转发壳是普通文本文件，canonicalize 去不了重，会和它运行的
+/// 那处算成两处安装（#8259）。同 mise shim、NVM 代理，先换成目标再去重，命令行默认入口若是
+/// 壳也一并换掉。
+#[cfg(any(target_os = "windows", test))]
+fn resolve_windows_forwarder_install(
+    tool: &str,
+    tool_path: std::path::PathBuf,
+    real: std::path::PathBuf,
+    search_paths: &[std::path::PathBuf],
+    path_default: &mut Option<std::path::PathBuf>,
+) -> (std::path::PathBuf, std::path::PathBuf) {
+    let Some((target, target_real)) = windows_forwarder_target(tool, &tool_path, search_paths)
+    else {
+        return (tool_path, real);
+    };
+    if path_default.as_ref() == Some(&real) {
+        *path_default = Some(target_real.clone());
+    }
+    (target, target_real)
 }
 
 /// 枚举工具在系统中的所有安装（不短路），并对每个去重后的真实可执行文件都跑一次
 /// `--version`，从而能发现"升级写入 A 处、PATH 实际用 B 处"。定位见
-/// [`locate_tool_installations`]。
-pub(super) fn enumerate_tool_installations(tool: &str) -> Vec<ToolInstallation> {
+/// [`locate_tool_installations`]。没找到安装、专属目录又读不了时返回错误。
+pub(super) fn enumerate_tool_installations(tool: &str) -> Result<Vec<ToolInstallation>, String> {
     enumerate_tool_installations_at(tool, None)
 }
 
@@ -2842,10 +3323,13 @@ pub(super) fn enumerate_tool_installations(tool: &str) -> Vec<ToolInstallation> 
 pub(super) fn enumerate_tool_installations_at(
     tool: &str,
     only_path: Option<&Path>,
-) -> Vec<ToolInstallation> {
-    let (located, _) = locate_tool_installations(tool, only_path);
+) -> Result<Vec<ToolInstallation>, String> {
+    let (located, _, error) = locate_tool_installations(tool, only_path);
+    if let Some(error) = error {
+        return Err(error);
+    }
     if located.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     #[cfg(target_os = "windows")]
     let current_path = effective_path_string();
@@ -2855,7 +3339,7 @@ pub(super) fn enumerate_tool_installations_at(
         &effective_path_os().unwrap_or_default(),
     );
 
-    located
+    Ok(located
         .into_iter()
         .map(|install| {
             // 探测时把入口所在目录前置到 PATH（mise shim 换成真身后就是真身的 bin 目录：
@@ -2863,7 +3347,10 @@ pub(super) fn enumerate_tool_installations_at(
             // 重新选版本，可能找不到或选错 Node）。
             let dir = install.path.parent().unwrap_or(Path::new(""));
             #[cfg(target_os = "windows")]
-            let new_path = format!("{};{}", dir.display(), current_path);
+            let new_path = {
+                let dir = windows_shell_compatible_path(dir);
+                merge_path_segments_win(&[&dir.to_string_lossy(), &current_path])
+            };
             #[cfg(not(target_os = "windows"))]
             let new_path = prepend_search_dir_to_path(dir, &current_path);
 
@@ -2897,9 +3384,25 @@ pub(super) fn enumerate_tool_installations_at(
                     } else {
                         Some(version_probe_error(detail))
                     };
+                    #[cfg(target_os = "windows")]
+                    if is_windows_command_script(&install.path) {
+                        log_windows_version_probe_failure(
+                            tool,
+                            &install.path,
+                            Some(out.status),
+                            &new_path,
+                            error.as_deref().unwrap_or(""),
+                        );
+                    }
                     (None, false, error, true)
                 }
-                Err(e) => (None, false, Some(e), false),
+                Err(e) => {
+                    #[cfg(target_os = "windows")]
+                    if is_windows_command_script(&install.path) {
+                        log_windows_version_probe_failure(tool, &install.path, None, &new_path, &e);
+                    }
+                    (None, false, Some(e), false)
+                }
             };
 
             ToolInstallation {
@@ -2915,7 +3418,7 @@ pub(super) fn enumerate_tool_installations_at(
                 real: install.real,
             }
         })
-        .collect()
+        .collect())
 }
 
 /// 「应用」页安装概览里的一处安装：只有路径和来源，不跑命令。
@@ -2929,19 +3432,23 @@ pub(super) struct ToolInstallLocation {
 /// 「应用」页打开时的安装概览：和诊断 / 升级预检同一份定位（同样的去重与默认判定），
 /// 但不对每处安装跑 `--version`。命令行默认入口不在搜索目录里时（只在登录 shell PATH
 /// 里的 asdf、pnpm 全局、自定义 npm prefix 等）也列出来，免得装了的工具先被归进「未安装」。
-pub(super) fn list_tool_install_locations(tool: &str) -> Vec<ToolInstallLocation> {
-    let (located, path_default) = locate_tool_installations(tool, None);
+/// 第二个返回值同 [`locate_tool_installations`]：清单是空的、又有专属目录读不了。
+pub(super) fn list_tool_install_locations(
+    tool: &str,
+) -> (Vec<ToolInstallLocation>, Option<String>) {
+    let (located, path_default, mut discovery_error) = locate_tool_installations(tool, None);
     let mut locations: Vec<ToolInstallLocation> = Vec::with_capacity(located.len() + 1);
     if let Some(default) = path_default
         .filter(|path| path.is_file() && !located.iter().any(|install| &install.real == path))
     {
+        discovery_error = None;
         // 默认入口是 canonicalize 过的真身，Windows 上带 `\\?\` 前缀，展示时去掉。
         #[cfg(target_os = "windows")]
         let shown = windows_shell_compatible_path(&default);
         #[cfg(not(target_os = "windows"))]
         let shown = default.clone();
         locations.push(ToolInstallLocation {
-            source: infer_install_source_for_tool(tool, &default, &default),
+            source: infer_install_source_for_install(tool, &default, &default),
             path: shown.display().to_string(),
             is_path_default: true,
         });
@@ -2951,7 +3458,7 @@ pub(super) fn list_tool_install_locations(tool: &str) -> Vec<ToolInstallLocation
         source: install.source,
         is_path_default: install.is_path_default,
     }));
-    locations
+    (locations, discovery_error)
 }
 
 /// mise 的 shim 是指向 mise 本体的软链，canonicalize 只能解析到 mise（Homebrew 装的 mise
@@ -3085,7 +3592,9 @@ pub(super) fn locate_enabled_tool(
     let path_default = match resolve_path_default_entry(tool, lookup_deadline) {
         Ok(entry) => entry,
         // A failed shell startup cannot invalidate an enabled native agy binary.
-        Err(_) if tool == "agy" => None,
+        // Windows 的 `where.exe` 可能列出解析不了的入口；搜索目录本来就含 PATH，
+        // 别处能读的那份照样可用。
+        Err(_) if tool == "agy" || cfg!(target_os = "windows") => None,
         Err(error) => return Err(CliLookupError::Probe(error)),
     };
     locate_enabled_tool_in(
@@ -3106,6 +3615,14 @@ fn locate_enabled_tool_in(
     search_paths: &[PathBuf],
     mut is_runnable: impl FnMut(&Path) -> bool,
 ) -> Result<PathBuf, CliLookupError> {
+    // 命令行默认入口是转发壳时直接用它运行的那处，和安装列表一致（#8259）。
+    #[cfg(any(target_os = "windows", test))]
+    let default_entry = default_entry.map(|entry| {
+        windows_forwarder_target(tool, &entry.launcher, search_paths).map_or(
+            entry,
+            |(launcher, real)| ResolvedPathDefault { launcher, real },
+        )
+    });
     let mut saw_disabled = false;
     let mut seen = std::collections::HashSet::new();
     let mut candidates = Vec::new();
@@ -3114,6 +3631,11 @@ fn locate_enabled_tool_in(
     for dir in search_paths {
         for launcher in tool_executable_candidates(tool, dir) {
             if !launcher.is_file() {
+                continue;
+            }
+            // 转发壳不单独算候选，它运行的那处自己也在搜索目录里。
+            #[cfg(target_os = "windows")]
+            if windows_forwarder_target(tool, &launcher, search_paths).is_some() {
                 continue;
             }
             let real = std::fs::canonicalize(&launcher).unwrap_or_else(|_| launcher.clone());
@@ -3163,11 +3685,24 @@ fn locate_enabled_tool_in(
             candidates.retain(|(_, target)| *target != path);
         }
     }
-    candidates.retain(|(candidate, _)| {
-        let runnable = is_runnable(candidate);
-        saw_unrunnable |= !runnable;
-        runnable
-    });
+    // 没有命令行默认入口时，先用独立安装的，都不行才用桌面应用自带的。
+    let (mut standalone, mut desktop): (Vec<_>, Vec<_>) = candidates
+        .into_iter()
+        .partition(|(candidate, target)| !is_desktop_managed_cli(tool, candidate, target));
+    let mut keep_runnable = |candidates: &mut Vec<(PathBuf, PathBuf)>| {
+        candidates.retain(|(candidate, _)| {
+            let runnable = is_runnable(candidate);
+            saw_unrunnable |= !runnable;
+            runnable
+        });
+    };
+    keep_runnable(&mut standalone);
+    let candidates = if standalone.is_empty() {
+        keep_runnable(&mut desktop);
+        desktop
+    } else {
+        standalone
+    };
     if candidates.len() > 1 {
         if let Some((candidate, _)) = candidates
             .iter()

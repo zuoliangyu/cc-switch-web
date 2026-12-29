@@ -16,6 +16,7 @@ import { writeLocalCache } from "@/lib/localCache";
 import type { Settings } from "@/types";
 import {
   ensureInstallReportsLoaded,
+  toolDetectionError,
   TOOL_APP_IDS,
   TOOL_NAMES,
   useToolInstallState,
@@ -164,53 +165,54 @@ export function writeInstalledAppsCache(
   installedAppsListeners.forEach((listener) => listener());
 }
 
-/** 命令行工具在服务端上装没装；还没探完时返回 null，继续沿用缓存。 */
+type CliInstallationContext = {
+  toolVersionByName: ReadonlyMap<string, ToolVersion>;
+  overviews: Partial<Record<ToolName, ToolInstallationOverview>> | null;
+  installReports: Partial<
+    Record<ToolName, ToolInstallationReport | ToolInstallationOverview>
+  > | null;
+  pendingToolVersionRequests: ReadonlyMap<string, number>;
+};
+
+/** 命令行工具在服务端上装没装；还没探完、或没查成时返回 null，继续沿用缓存。 */
 export function resolveCliInstalledStatus(
   tool: ToolName,
-  ctx: {
-    toolVersionByName: ReadonlyMap<string, ToolVersion>;
-    overviews: Partial<Record<ToolName, ToolInstallationOverview>> | null;
-    installReports: Partial<
-      Record<ToolName, ToolInstallationReport | ToolInstallationOverview>
-    > | null;
-  },
+  ctx: CliInstallationContext,
 ): boolean | null {
   const info = ctx.toolVersionByName.get(tool);
   const overview = ctx.overviews?.[tool];
   const report = ctx.installReports?.[tool];
-  const reportIsWsl = Boolean(report && "is_wsl" in report && report.is_wsl);
-  if (overview && !overview.is_wsl) {
-    return (
-      Boolean(overview.desktop_installed) ||
-      overview.installs.length > 0 ||
-      isToolPresent(info, report)
-    );
+  const usesWsl =
+    info?.env_type === "wsl" ||
+    overview?.is_wsl ||
+    (report && "is_wsl" in report && report.is_wsl);
+  if (
+    isToolPresent(info, usesWsl ? undefined : report) ||
+    (!usesWsl && (overview?.desktop_installed || overview?.installs.length))
+  ) {
+    return true;
   }
-  if (report && !overview?.is_wsl && !reportIsWsl) {
-    return report.installs.length > 0 || isToolPresent(info, report);
-  }
-  if (!info) {
-    // 版本结果逐个写入；别的工具先返回不能说明当前工具已完成探测。
-    // 尤其 WSL 不能靠本机安装清单判断，未知时继续沿用缓存。
+  // 正在探测、或安装目录读不了时，空清单不能盖掉上次的结果；
+  // 本机安装清单也说明不了 WSL 里装没装。
+  if (
+    ctx.pendingToolVersionRequests.has(tool) ||
+    toolDetectionError(info, overview)
+  ) {
     return null;
   }
-  return isToolPresent(info, report);
+  return info || (!usesWsl && (overview || report)) ? false : null;
 }
 
 function resolveAppInstalledStatus(
   app: AppId,
-  ctx: {
-    toolVersionByName: ReadonlyMap<string, ToolVersion>;
-    overviews: Partial<Record<ToolName, ToolInstallationOverview>> | null;
-    installReports: Partial<
-      Record<ToolName, ToolInstallationReport | ToolInstallationOverview>
-    > | null;
+  ctx: CliInstallationContext & {
     qoderTool: ToolName;
     desktopInstalled: boolean | null;
     workbuddyInstalled: boolean | null;
     zcodeInstalled: boolean | null;
     agyDesktopInstalled: boolean | null;
     dshDesktopInstalled: boolean | null;
+    opencodeDesktopInstalled: boolean | null;
   },
 ): boolean | null {
   if (app === "claude-desktop") return ctx.desktopInstalled;
@@ -242,6 +244,13 @@ function resolveAppInstalledStatus(
     if (ctx.dshDesktopInstalled === null || cliInstalled === null) return null;
     return ctx.dshDesktopInstalled;
   }
+  if (tool === "opencode") {
+    if (cliInstalled === true) return true;
+    if (ctx.opencodeDesktopInstalled === null || cliInstalled === null) {
+      return null;
+    }
+    return ctx.opencodeDesktopInstalled;
+  }
   return cliInstalled;
 }
 
@@ -270,8 +279,12 @@ export function useAppDisplayOrder(
   /** 「应用」页正在保存 WorkBuddy 版本时先不查：后端还按旧版本作答 */
   options?: { workbuddyStatusEnabled?: boolean },
 ): AppDisplayOrderResult {
-  const { installReports, overviews, toolVersionsCache } =
-    useToolInstallState();
+  const {
+    installReports,
+    overviews,
+    toolVersionsCache,
+    pendingToolVersionRequests,
+  } = useToolInstallState();
 
   useEffect(() => {
     void ensureInstallReportsLoaded();
@@ -307,6 +320,15 @@ export function useAppDisplayOrder(
       queryFn: () => settingsApi.getDshDesktopStatus(),
       staleTime: 30_000,
     });
+
+  const {
+    data: opencodeDesktopStatus,
+    isPending: isOpencodeDesktopStatusPending,
+  } = useQuery({
+    queryKey: ["opencode-desktop-status"],
+    queryFn: () => settingsApi.getOpencodeDesktopStatus(),
+    staleTime: 30_000,
+  });
 
   const { data: officialClaude, isPending: isOfficialClaudePending } = useQuery(
     {
@@ -360,6 +382,12 @@ export function useAppDisplayOrder(
       : isDshDesktopStatusPending
         ? null
         : false;
+  const opencodeDesktopInstalled =
+    opencodeDesktopStatus !== undefined
+      ? Boolean(opencodeDesktopStatus.installed)
+      : isOpencodeDesktopStatusPending
+        ? null
+        : false;
 
   const liveMap = useMemo(() => {
     const map: Partial<Record<AppId, boolean | null>> = {};
@@ -368,12 +396,14 @@ export function useAppDisplayOrder(
         toolVersionByName,
         overviews,
         installReports,
+        pendingToolVersionRequests,
         qoderTool,
         desktopInstalled,
         workbuddyInstalled,
         zcodeInstalled,
         agyDesktopInstalled,
         dshDesktopInstalled,
+        opencodeDesktopInstalled,
       });
     }
     return map;
@@ -383,7 +413,9 @@ export function useAppDisplayOrder(
     desktopInstalled,
     dshDesktopInstalled,
     installReports,
+    opencodeDesktopInstalled,
     overviews,
+    pendingToolVersionRequests,
     qoderTool,
     toolVersionByName,
     workbuddyInstalled,

@@ -2,6 +2,12 @@
 fn shell_single_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\"'\"'"))
 }
+#[cfg(any(target_os = "windows", test))]
+#[path = "tool_agy_update.rs"]
+mod tool_agy_update;
+#[cfg(any(target_os = "windows", test))]
+#[path = "tool_curl_home.rs"]
+mod tool_curl_home;
 #[path = "tool_discovery.rs"]
 pub(super) mod tool_discovery;
 #[path = "tool_lifecycle_command.rs"]
@@ -10,13 +16,27 @@ mod tool_lifecycle_command;
 mod tool_lifecycle_progress;
 #[path = "tool_node_requirement.rs"]
 mod tool_node_requirement;
+#[cfg(any(target_os = "windows", test))]
+#[path = "tool_scoop.rs"]
+mod tool_scoop;
 #[path = "tool_uninstall.rs"]
 mod tool_uninstall;
 #[path = "tool_version.rs"]
 pub(super) mod tool_version;
+#[cfg(any(target_os = "windows", test))]
+#[path = "tool_windows_path.rs"]
+mod tool_windows_path;
 use tool_discovery::*;
 use tool_lifecycle_command::*;
+#[cfg(target_os = "windows")]
+use tool_scoop::{process_elevated, scoop_global_update_denied, scoop_update_command};
 use tool_version::*;
+#[cfg(target_os = "windows")]
+pub(super) use tool_windows_path::effective_path_string;
+#[cfg(target_os = "windows")]
+use tool_windows_path::{is_redirection_trust_enforced, WindowsRegistryEnv};
+#[cfg(any(target_os = "windows", test))]
+pub(super) use tool_windows_path::{merge_path_segments_win, windows_shell_compatible_path};
 
 use indexmap::IndexSet;
 use regex::Regex;
@@ -206,7 +226,11 @@ static TOOLS: [ToolSpec; 17] = [
         " --ignore-scripts=false --include=optional \"--allow-scripts=@minimax-ai/code,better-sqlite3\"",
     ),
     ToolSpec::npm("kimi", "Kimi Code", "@moonshot-ai/kimi-code").official_update("upgrade --yes"),
-    ToolSpec::npm("dsh", "DeepSeek Harness", "@deepseek-ai/dsh").npm_install_args(" --engine-strict"),
+    // dsh 有四个依赖要在安装脚本里准备原生模块，npm 12 起默认拦截安装脚本；npm 10 / 11
+    // 上这个参数没有副作用。`appInstallers.json` 里的 npm 渠道要同步改。
+    ToolSpec::npm("dsh", "DeepSeek Harness", "@deepseek-ai/dsh").npm_install_args(
+        " --engine-strict --allow-scripts=@deepseek-ai/dsh-subprocess-local,koffi,node-pty,protobufjs",
+    ),
     ToolSpec::not_on_npm("agy", "Antigravity CLI").official_update("update"),
     ToolSpec::npm("omp", "Oh My Pi", "@oh-my-pi/pi-coding-agent")
         .not_npm_installable()
@@ -488,7 +512,7 @@ pub async fn get_tool_installation_updates(
     }
     let selected = tool.clone();
     let installs = tokio::task::spawn_blocking(move || {
-        enumerate_tool_installations_at(&selected, path.as_deref())
+        let installs = enumerate_tool_installations_at(&selected, path.as_deref())?
             .into_iter()
             .map(|install| {
                 let launcher = Path::new(&install.path);
@@ -506,10 +530,11 @@ pub async fn get_tool_installation_updates(
                         ));
                 (install, package_version, plan, can_check_latest)
             })
-            .collect::<Vec<_>>()
+            .collect::<Vec<_>>();
+        Ok::<_, String>(installs)
     })
     .await
-    .map_err(|error| error.to_string())?;
+    .map_err(|error| error.to_string())??;
     let client = crate::proxy::http_client::get();
     Ok(futures::future::join_all(installs.into_iter().map(
         |(install, package_version, plan, can_check_latest)| {
@@ -529,36 +554,44 @@ pub async fn get_tool_installation_updates(
                     None
                 };
                 // npm 一类的计划装的是 @latest。探测到更新的预发布版本，不等于可以拿这份计划去装稳定版。
-                let plan = plan
-                    .and_then(|plan| {
-                        if is_node_package_manager_source(&plan.source) && latest_version.is_some()
-                        {
-                            plan_selected_tool_update_for_version(
-                                tool,
-                                &install,
-                                latest_version.as_deref(),
-                            )
-                        } else {
-                            Some(plan)
-                        }
-                    })
-                    .filter(|plan| {
-                        !is_node_package_manager_source(&plan.source)
-                            || !latest_version
-                                .as_deref()
-                                .is_some_and(tool_version::version_is_prerelease)
-                    });
+                // 已经装着预发布版的，可以升到确切的更新预发布版：不锁版本的计划前面已被拒，
+                // 这里按查到的版本号重新生成。
+                let pinned_prerelease =
+                    pinned_prerelease_update(install.version.as_deref(), latest_version.as_deref());
+                let pinned = || {
+                    plan_selected_tool_update_for_version(tool, &install, latest_version.as_deref())
+                };
+                let plan = match plan {
+                    Some(plan)
+                        if !is_node_package_manager_source(&plan.source)
+                            || latest_version.is_none() =>
+                    {
+                        Some(plan)
+                    }
+                    Some(_) => pinned(),
+                    None if pinned_prerelease => {
+                        pinned().filter(|plan| is_node_package_manager_source(&plan.source))
+                    }
+                    None => None,
+                }
+                .filter(|plan| {
+                    !is_node_package_manager_source(&plan.source)
+                        || pinned_prerelease
+                        || !latest_version
+                            .as_deref()
+                            .is_some_and(tool_version::version_is_prerelease)
+                });
                 let update_blocked_by_node = match (
                     plan.as_ref(),
                     install.version.as_deref(),
                     latest_version.as_deref(),
                 ) {
                     (Some(plan), Some(current), Some(target))
-                        if plan.source == "npm"
+                        if matches!(plan.source.as_str(), "npm" | "pnpm")
                             && tool_version::compare_semver(current, target)
                                 == Some(std::cmp::Ordering::Less) =>
                     {
-                        tool_node_requirement::selected_npm_update_node_gap(
+                        tool_node_requirement::selected_node_update_node_gap(
                             client,
                             tool,
                             PathBuf::from(&install.path),
@@ -604,10 +637,15 @@ fn matching_tool_update_plan(
 }
 
 fn checked_tool_update_command(tool: &str, confirmed: &ToolUpdatePlan) -> Result<String, String> {
-    let installs = enumerate_tool_installations(tool);
+    let installs = enumerate_tool_installations(tool)?;
     let plan = matching_tool_update_plan(tool, &installs, confirmed).ok_or(
         "Installation changed since the update preview. Check installations and confirm again.",
     )?;
+    tool_node_requirement::check_codex_platform_package(&plan)?;
+    #[cfg(target_os = "windows")]
+    if let Some(error) = scoop_global_update_denied(&plan.path, process_elevated) {
+        return Err(error);
+    }
     #[cfg(target_os = "windows")]
     return Ok(format!(
         "@chcp 65001>nul\r\n@echo off\r\n{}\r\nexit /b %errorlevel%",
@@ -1376,6 +1414,10 @@ async fn install_with_method(tools: &[String], method: InstallMethod) -> Result<
             move || queued.queued(),
             move |_| {
                 progress.running();
+                // 按渠道安装总是装在本机，和 WSL 无关；目录读不了时不能再装第二份。
+                if app_id != "claude-desktop" {
+                    ensure_installation_scan_complete(app_id)?;
+                }
                 let manager = match method {
                     InstallMethod::Npm | InstallMethod::NpmLegacy | InstallMethod::NpmModern => {
                         "npm"
@@ -1581,6 +1623,14 @@ pub async fn run_tool_lifecycle_action(
                         confirmed_update.as_deref(),
                     )?
                 };
+                #[cfg(target_os = "windows")]
+                if let Some(plan) = update_plan
+                    .as_ref()
+                    .filter(|plan| plan.tool == "agy" && plan.source == "powershell")
+                {
+                    // checked_tool_update_command 刚核对过就是这一处。
+                    return tool_agy_update::run(Path::new(&plan.path), &progress);
+                }
                 #[cfg(target_os = "windows")]
                 if let Some(plan) = update_plan
                     .as_ref()
@@ -1846,6 +1896,11 @@ fn run_tool_lifecycle_silently(
     crate::services::claude_account::login::apply_global_proxy_env(&mut command);
     apply_windows_system_proxy_env(&mut command);
     apply_windows_git_bash_env(&mut command, &effective_path);
+    tool_curl_home::apply_windows_curl_revocation_env(
+        &mut command,
+        script_dir.path(),
+        &effective_path,
+    );
     let output = tool_lifecycle_progress::run_with_progress(command, progress);
 
     finish_lifecycle_output(&output.map_err(|e| format!("启动安装进程失败: {e}"))?)
@@ -1875,16 +1930,9 @@ fn windows_lifecycle_command(bat_file: &Path, effective_path: &str) -> std::proc
     command
 }
 
-/// PowerShell 5.1 用 `-EncodedCommand` 时会往管道 stderr 写 `#< CLIXML`。取出其中
-/// `<S S="Error">` 的文字；只有进度 / 信息记录时返回 `Some("")`，让 `finish_lifecycle_output`
-/// 改看 stdout。
-fn clean_powershell_clixml(raw: &str) -> Option<String> {
-    let trimmed = raw.trim_start();
-    if !trimmed.starts_with("#< CLIXML") {
-        return None;
-    }
-    let mut decoded = String::new();
-    let mut rest = trimmed;
+/// 取出一段 CLIXML 里的 `<S S="Error">` 文字。
+fn decode_clixml_error_segments(xml: &str, out: &mut Vec<String>) {
+    let mut rest = xml;
     while let Some(start) = rest.find("<S S=\"Error\">") {
         let after_open = &rest[start + "<S S=\"Error\">".len()..];
         let Some(end) = after_open.find("</S>") else {
@@ -1899,13 +1947,49 @@ fn clean_powershell_clixml(raw: &str) -> Option<String> {
             .replace("&quot;", "\"")
             .replace("&apos;", "'")
             .replace("&amp;", "&");
-        if !decoded.is_empty() && !decoded.ends_with('\n') && !segment.starts_with('\n') {
-            decoded.push('\n');
+        let trimmed = segment.trim_matches(['\r', '\n']);
+        if !trimmed.is_empty() {
+            out.push(trimmed.to_string());
         }
-        decoded.push_str(&segment);
         rest = &after_open[end + "</S>".len()..];
     }
-    Some(decoded.trim().to_string())
+}
+
+fn push_non_clixml_lines(plain: &str, out: &mut Vec<String>) {
+    for line in plain.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed == "#< CLIXML" {
+            continue;
+        }
+        out.push(line.trim_end_matches('\r').to_string());
+    }
+}
+
+/// PowerShell 5.1 用 `-EncodedCommand` 时会往管道 stderr 写 `#< CLIXML` 和
+/// `<Objs ...>...</Objs>`，而它启动的程序（如 `curl.exe`）仍把普通文字写在这些块外面。
+/// 去掉标记和进度 / 信息 / 警告记录，保留块外的普通文字与 `<S S="Error">`；
+/// 两样都没有时返回 `Some("")`，让 `finish_lifecycle_output` 改看 stdout。
+fn clean_powershell_clixml(raw: &str) -> Option<String> {
+    if !raw.contains("#< CLIXML") {
+        return None;
+    }
+    let mut parts = Vec::new();
+    let mut rest = raw;
+    while let Some(start) = rest.find("<Objs ") {
+        push_non_clixml_lines(&rest[..start], &mut parts);
+        let xml_rest = &rest[start..];
+        if let Some(end) = xml_rest.find("</Objs>") {
+            let end = end + "</Objs>".len();
+            decode_clixml_error_segments(&xml_rest[..end], &mut parts);
+            rest = &xml_rest[end..];
+        } else {
+            decode_clixml_error_segments(xml_rest, &mut parts);
+            rest = "";
+            break;
+        }
+    }
+    push_non_clixml_lines(rest, &mut parts);
+    Some(parts.join("\n").trim().to_string())
 }
 
 /// stderr 只有一行笼统的「installation failed」：真正的原因在 stdout 里。
@@ -1923,8 +2007,8 @@ fn finish_lifecycle_output(output: &std::process::Output) -> Result<(), String> 
     if output.status.success() {
         return Ok(());
     }
-    let stderr = decode_command_output(&output.stderr);
-    let stdout = decode_command_output(&output.stdout);
+    let stderr = collapse_progress_updates(&decode_command_output(&output.stderr));
+    let stdout = collapse_progress_updates(&decode_command_output(&output.stdout));
     let cleaned_stderr = clean_powershell_clixml(&stderr);
     let stderr_text = cleaned_stderr.as_deref().unwrap_or(stderr.as_str()).trim();
     let stdout_text = stdout.trim();
@@ -1943,6 +2027,18 @@ fn finish_lifecycle_output(output: &std::process::Output) -> Result<(), String> 
     } else {
         append_npm_bin_collision_hint(detail, raw)
     })
+}
+
+/// 进度条用 `\r` 反复覆盖同一行，失败时整段会被当成一行塞进错误提示；每行只留最后一次
+/// 覆盖后的内容。
+fn collapse_progress_updates(text: &str) -> String {
+    text.split('\n')
+        .map(|line| {
+            let line = line.trim_end_matches('\r');
+            line.rsplit('\r').next().unwrap_or(line)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// npm 全局安装在链接可执行文件时若目标路径已被其他安装方式留下的启动器
@@ -2161,92 +2257,6 @@ fn default_flag_for_shell(shell: &str) -> &'static str {
         "dash" | "sh" => "-c",
         "fish" => "-lc",
         _ => "-lic",
-    }
-}
-
-/// The "effective PATH" used for CLI detection and lifecycle commands. On Windows
-/// the inherited process PATH can be incomplete — most notably after an in-app self-update,
-/// where the MSI/WiX-auto-launched process inherits only the machine-level PATH
-/// and drops the user-level PATH (see #6061). Any CLI installed in a user-PATH
-/// location (winget Claude `%LOCALAPPDATA%\Programs\claude`, the standalone
-/// Codex installer `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin`, a custom npm
-/// prefix `D:\npm-global`, …) then reads as "not installed".
-///
-/// Reconstruct the effective PATH by merging the process PATH with the machine
-/// and user registry PATH values (`REG_EXPAND_SZ` expanded), so detection sees
-/// the same installations a freshly logged-in shell would — regardless of how
-/// the current process was launched. Process entries are kept first (a runtime
-/// override wins); registry entries fill whatever the process is missing;
-/// duplicates are removed.
-///
-/// See `env_checker::check_system_env` for the same set of registry keys; here
-/// we read only the `Path` value.
-#[cfg(target_os = "windows")]
-pub(super) fn effective_path_string() -> String {
-    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
-    use winreg::RegKey;
-
-    let process = std::env::var_os("PATH")
-        .map(|value| value.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let user = RegKey::predef(HKEY_CURRENT_USER)
-        .open_subkey("Environment")
-        .and_then(|k| k.get_value::<String, &str>("Path"))
-        .map(|raw| expand_env_chars(&raw))
-        .unwrap_or_default();
-    let machine = RegKey::predef(HKEY_LOCAL_MACHINE)
-        .open_subkey("SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment")
-        .and_then(|k| k.get_value::<String, &str>("Path"))
-        .map(|raw| expand_env_chars(&raw))
-        .unwrap_or_default();
-    let fnm = fnm_default_alias_dir_candidates(
-        std::env::var_os("FNM_DIR"),
-        &crate::config::get_home_dir(),
-        dirs::data_dir(),
-    )
-    .into_iter()
-    .filter(|dir| dir.is_dir())
-    .map(|dir| dir.to_string_lossy().into_owned())
-    .collect::<Vec<_>>()
-    .join(";");
-    merge_path_segments_win(&[&process, &user, &machine, &fnm])
-}
-
-/// Merge several Windows PATH strings (`;`-separated) in order, keeping only
-/// the first occurrence of each segment (case-insensitive). Process segments
-/// come first to respect runtime overrides, followed by user- and
-/// machine-level registry segments.
-#[cfg(target_os = "windows")]
-pub(super) fn merge_path_segments_win(parts: &[&str]) -> String {
-    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let mut merged: Vec<&str> = Vec::new();
-    for part in parts {
-        for seg in part.split(';') {
-            let s = seg.trim();
-            if s.is_empty() || !seen.insert(s.to_ascii_lowercase()) {
-                continue;
-            }
-            merged.push(s);
-        }
-    }
-    merged.join(";")
-}
-
-/// Convert a canonicalized Windows path back to the form accepted by shell
-/// commands. `std::fs::canonicalize` prefixes local paths with `\\?\` (and UNC
-/// paths with `\\?\UNC\`), but `cmd.exe` cannot `call` a batch file through
-/// those verbatim paths and reports "The system cannot find the path
-/// specified." Direct Win32 executable launches accept the prefix; batch
-/// scripts do not.
-#[cfg(any(target_os = "windows", test))]
-fn windows_shell_compatible_path(path: &Path) -> std::path::PathBuf {
-    let raw = path.to_string_lossy();
-    if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
-        std::path::PathBuf::from(format!(r"\\{unc}"))
-    } else if let Some(local) = raw.strip_prefix(r"\\?\") {
-        std::path::PathBuf::from(local)
-    } else {
-        path.to_path_buf()
     }
 }
 
@@ -2539,7 +2549,7 @@ async fn tool_installation_reports(
                 let installs = if uses_wsl {
                     Vec::new()
                 } else {
-                    enumerate_tool_installations(tool)
+                    enumerate_tool_installations(tool)?
                 };
                 let package_version = default_install(&installs)
                     .filter(|install| !install.runnable)
@@ -2563,7 +2573,7 @@ async fn tool_installation_reports(
                     }
                 };
                 let is_conflict = is_conflicting(&installs);
-                ToolInstallationReport {
+                Ok(ToolInstallationReport {
                     tool: tool.to_string(),
                     confirmation_token: (!unmanaged
                         && (needs_confirmation
@@ -2579,12 +2589,15 @@ async fn tool_installation_reports(
                     unmanaged,
                     package_version,
                     update_plan,
-                }
+                })
             })
-            .collect()
+            // 应用页另有逐工具的概览会带上错误，这里只丢掉出错的那个；
+            // 用户明确点的升级预览则整个报错，不能当成没装。
+            .filter(|report| !apps_listing || report.is_ok())
+            .collect::<Result<Vec<_>, String>>()
     })
     .await
-    .map_err(|e| format!("probe task join error: {e}"))?;
+    .map_err(|e| format!("probe task join error: {e}"))??;
     if pin_updates {
         let client = crate::proxy::http_client::get();
         for report in &mut reports {
@@ -2651,6 +2664,8 @@ pub struct ToolInstallationOverview {
     desktop_installed: bool,
     /// 这个工具跑在 WSL 里：本机清单说明不了 WSL 里装没装，前端等版本探测再分组。
     is_wsl: bool,
+    /// 没扫描完整（例如目录拒绝访问）：清单为空不能说明没安装。
+    error: Option<String>,
 }
 
 /// 「应用」页展示路径、来源和多处安装。和升级前的预检是同一份定位，但不对每处安装跑
@@ -2661,13 +2676,17 @@ pub async fn list_tool_installations(
 ) -> Result<Vec<ToolInstallationOverview>, String> {
     let requested = normalize_requested_tools(&tools);
     let tasks = requested.into_iter().map(|tool| {
-        tokio::task::spawn_blocking(move || ToolInstallationOverview {
-            tool,
-            installs: list_tool_install_locations(tool),
-            #[cfg(target_os = "macos")]
-            desktop_installed: tool == "codex"
-                && crate::codex_config::codex_macos_official_installation().is_some(),
-            is_wsl: tool_runs_in_wsl(tool),
+        tokio::task::spawn_blocking(move || {
+            let (installs, error) = list_tool_install_locations(tool);
+            ToolInstallationOverview {
+                tool,
+                installs,
+                #[cfg(target_os = "macos")]
+                desktop_installed: tool == "codex"
+                    && crate::codex_config::codex_macos_official_installation().is_some(),
+                is_wsl: tool_runs_in_wsl(tool),
+                error,
+            }
         })
     });
     futures::future::join_all(tasks)
@@ -2831,7 +2850,7 @@ pub async fn set_preferred_tool_installation(
             } else {
                 is_discovered_tool_launcher(&tool, Path::new(path))
                     && (enabled.is_some()
-                        || enumerate_tool_installations(&tool)
+                        || enumerate_tool_installations(&tool)?
                             .iter()
                             .any(|entry| entry.path == *path && entry.runnable))
             };
@@ -4144,7 +4163,7 @@ mod tests {
         std::fs::write(&cli, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
         std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
         let installs =
-            serde_json::to_value(tool_discovery::list_tool_install_locations("agy")).unwrap();
+            serde_json::to_value(tool_discovery::list_tool_install_locations("agy").0).unwrap();
         assert!(installs
             .as_array()
             .unwrap()
@@ -4679,6 +4698,50 @@ mod tests {
     }
 
     #[test]
+    fn finish_lifecycle_output_collapses_progress_updates() {
+        #[cfg(unix)]
+        use std::os::unix::process::ExitStatusExt;
+        #[cfg(windows)]
+        use std::os::windows::process::ExitStatusExt;
+
+        let frames = (1..=5000)
+            .map(|i| format!("### {i}%"))
+            .collect::<Vec<_>>()
+            .join("\r");
+        let output = std::process::Output {
+            status: std::process::ExitStatus::from_raw(1),
+            stdout: Vec::new(),
+            stderr: format!("{frames}\r\ncurl: (28) Operation timed out\n").into_bytes(),
+        };
+        assert_eq!(
+            finish_lifecycle_output(&output).unwrap_err(),
+            "### 5000%\ncurl: (28) Operation timed out"
+        );
+    }
+
+    #[test]
+    fn dsh_install_command_allows_runtime_dependency_scripts() {
+        let command = tool_spec("dsh").npm_install_command().unwrap();
+        assert!(command.contains("--engine-strict"), "{command}");
+        assert!(
+            command.contains(
+                "--allow-scripts=@deepseek-ai/dsh-subprocess-local,koffi,node-pty,protobufjs"
+            ),
+            "{command}"
+        );
+        // 安装弹窗里的 npm 渠道另有一份命令，两边要一致
+        for platform in ["windows", "macos", "linux"] {
+            let dialog = app_install_command("dsh", InstallMethod::Npm, platform).unwrap();
+            assert!(
+                dialog.contains(
+                    "--allow-scripts=@deepseek-ai/dsh-subprocess-local,koffi,node-pty,protobufjs"
+                ),
+                "{dialog}"
+            );
+        }
+    }
+
+    #[test]
     fn finish_lifecycle_output_decodes_powershell_clixml_stderr() {
         #[cfg(unix)]
         use std::os::unix::process::ExitStatusExt;
@@ -4732,6 +4795,49 @@ mod tests {
         assert_eq!(
             finish_lifecycle_output(&generic_wrapper).unwrap_err(),
             "line 1\nnetwork timeout reaching downloads.claude.ai\nInstallation failed (exit code 1)"
+        );
+
+        let mixed_plain_and_clixml = concat!(
+            "#< CLIXML\r\n",
+            "curl: (35) schannel: next InitializeSecurityContext failed: CRYPT_E_REVOCATION_OFFLINE\r\n",
+            "error: Node.js archive download failed validation.\r\n",
+            "<Objs Version=\"1.1.0.1\" xmlns=\"http://schemas.microsoft.com/powershell/2004/04\">",
+            "<Obj S=\"progress\"><PR N=\"Record\"><AV>Preparing</AV></PR></Obj>",
+            "<S S=\"warning\">Node.js archive download failed (attempt 1/3)</S>",
+            "</Objs>\r\n",
+            "MiniMax Code installation failed.\r\n"
+        );
+        let mixed_output = Output {
+            status: failed_status,
+            stdout: b"==> Downloading https://nodejs.org/dist/v22.19.0/node-v22.19.0-win-x64.zip\n"
+                .to_vec(),
+            stderr: mixed_plain_and_clixml.as_bytes().to_vec(),
+        };
+        let mixed_err = finish_lifecycle_output(&mixed_output).unwrap_err();
+        for noise in ["#< CLIXML", "<Objs", "attempt 1/3"] {
+            assert!(!mixed_err.contains(noise), "{mixed_err}");
+        }
+        for kept in [
+            "CRYPT_E_REVOCATION_OFFLINE",
+            "error: Node.js archive download failed validation.",
+            "MiniMax Code installation failed.",
+        ] {
+            assert!(mixed_err.contains(kept), "{mixed_err}");
+        }
+
+        let plain_before_clixml = concat!(
+            "native stderr before marker\n",
+            "#< CLIXML\n",
+            "<Objs Version=\"1.1.0.1\"><S S=\"Error\">script error_x000D__x000A_</S></Objs>\n"
+        );
+        let pre_marker_output = Output {
+            status: failed_status,
+            stdout: Vec::new(),
+            stderr: plain_before_clixml.as_bytes().to_vec(),
+        };
+        assert_eq!(
+            finish_lifecycle_output(&pre_marker_output).unwrap_err(),
+            "native stderr before marker\nscript error"
         );
     }
 
@@ -5183,11 +5289,6 @@ mod tests {
             !is_valid_wsl_distro_name("")
                 && !is_valid_wsl_distro_name("distro with spaces")
                 && !is_valid_wsl_distro_name(&"a".repeat(65))
-        );
-
-        assert_eq!(
-            merge_path_segments_win(&[r"C:\a;C:\B;%SystemRoot%\system32", r"C:\b;C:\a", "",]),
-            r"C:\a;C:\B;%SystemRoot%\system32"
         );
     }
 

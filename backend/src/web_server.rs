@@ -1516,6 +1516,15 @@ async fn get_dsh_desktop_status() -> Result<Json<crate::desktop_app::DesktopAppS
         .map_err(|e| ApiError::internal(format!("检测 DeepSeek Harness 桌面应用失败: {e}")))
 }
 
+/// 服务端这台机器上 OpenCode 桌面端的安装状态（上游 `get_opencode_desktop_status`，只做本机检测）
+async fn get_opencode_desktop_status(
+) -> Result<Json<crate::desktop_app::DesktopAppStatus>, ApiError> {
+    tokio::task::spawn_blocking(crate::opencode_config::desktop_status)
+        .await
+        .map(Json)
+        .map_err(|e| ApiError::internal(format!("检测 OpenCode 桌面应用失败: {e}")))
+}
+
 /// 服务端这台机器上签名核对过的 Claude 桌面版（只有 macOS 查得到，其余平台恒为 `null`）
 async fn get_official_claude_desktop_installation(
 ) -> Json<Option<crate::commands::tool_management::OfficialDesktopInstallation>> {
@@ -6418,6 +6427,10 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
         .route("/api/auth/claude/login-switch", get(claude_login_switch))
         .route("/api/agy/desktop-status", get(get_agy_desktop_status))
         .route("/api/dsh/desktop-status", get(get_dsh_desktop_status))
+        .route(
+            "/api/opencode/desktop-status",
+            get(get_opencode_desktop_status),
+        )
         .route(
             "/api/claude-desktop/official-installation",
             get(get_official_claude_desktop_installation),

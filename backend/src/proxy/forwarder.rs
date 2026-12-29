@@ -9,6 +9,7 @@ mod headers;
 mod managed_auth;
 mod opencode;
 mod request_body;
+mod request_compression;
 mod response_check;
 mod send;
 
@@ -33,6 +34,7 @@ use super::{
         normalize_thinking_type, rectify_anthropic_request, should_rectify_thinking_signature,
     },
     types::{OptimizerConfig, PrivacyFilterConfig, ProxyStatus, RectifierConfig},
+    upstream_stream_mode::{self, UpstreamStreamMode, UpstreamWire},
     ProxyError,
 };
 use crate::proxy::providers::codex_oauth_auth::CodexOAuthManager;
@@ -1405,6 +1407,23 @@ impl RequestForwarder {
         } = *attempt;
         self.record_codex_upstream_format(None);
         self.record_outbound_model(None);
+
+        // 卡片选了上游流式模式（#10139、#8884）：在任何协议转换之前改 `stream`
+        // （Gemini CLI 改端点），成功响应在下方还原成客户端要的形态。
+        let stream_mode = UpstreamStreamMode::for_provider(provider)
+            .filter(|_| upstream_stream_mode::is_conversation_endpoint(app_type, endpoint));
+        let client_streaming = upstream_stream_mode::client_wants_streaming(endpoint, &body);
+        let mut body = body;
+        let stream_mode_endpoint;
+        let endpoint: &str = match stream_mode {
+            Some(mode) => {
+                stream_mode_endpoint =
+                    upstream_stream_mode::rewrite_request(mode, app_type, endpoint, &mut body);
+                &stream_mode_endpoint
+            }
+            None => endpoint,
+        };
+
         // 使用适配器提取 base_url
         let mut base_url = adapter.extract_base_url(provider)?;
         // GitHub Copilot API 使用 /chat/completions（无 /v1 前缀）。Codex 只按供应商类型认
@@ -1477,21 +1496,22 @@ impl RequestForwarder {
         // injection site below). It has to be derived here: `mapped_body` is moved
         // by the format conversion further down.
         //
-        // Only that upstream consumes it, and only when the client neither sent
+        // Only OpenCode and Command Code consume it, and only when the client neither sent
         // `x-opencode-session` nor supplied a session id, so guard the work: the
         // digest serialises the system prompt plus the first user message, which
         // routinely carry files and images and can reach megabytes. The host check
         // uses `base_url` - none of the URL-construction branches below rewrites the
         // authority (the only one that replaces the host wholesale is Copilot's
-        // dynamic endpoint, which points at GitHub, never opencode.ai).
+        // dynamic endpoint, which points at GitHub, never at either gateway).
         let base_url_host = base_url
             .parse::<http::Uri>()
             .ok()
             .and_then(|u| u.authority().map(|a| a.to_string()));
-        let opencode_conversation_fingerprint = if !self.session_client_provided
+        let gateway_conversation_fingerprint = if !self.session_client_provided
             && !headers.contains_key("x-opencode-session")
             && native_session_header(headers).is_none()
-            && is_opencode_upstream(base_url_host.as_deref())
+            && (is_opencode_upstream(base_url_host.as_deref())
+                || is_command_code_upstream(base_url_host.as_deref()))
         {
             conversation_fingerprint(&mapped_body)
         } else {
@@ -1899,14 +1919,27 @@ impl RequestForwarder {
                         provider.id
                     );
                 }
-            } else if super::providers::codex_compaction::prepare_native_third_party_request(
-                &mut request_body,
-            ) {
-                privacy_dirty = true;
-                log::debug!(
-                    "[Codex] Rewrote compaction items for a native Responses upstream (provider={})",
-                    provider.id
+            } else {
+                if super::providers::codex_compaction::prepare_native_third_party_request(
+                    &mut request_body,
+                ) {
+                    privacy_dirty = true;
+                    log::debug!(
+                        "[Codex] Rewrote compaction items for a native Responses upstream (provider={})",
+                        provider.id
+                    );
+                }
+
+                // 只去掉编号，内容没变，不用再过一遍隐私过滤。
+                let stripped = super::providers::codex_compaction::strip_converted_reasoning_ids(
+                    &mut request_body,
                 );
+                if stripped > 0 {
+                    log::debug!(
+                        "[Codex] Dropped {stripped} converted reasoning id(s) for a native Responses upstream (provider={})",
+                        provider.id
+                    );
+                }
             }
 
             // Kimi 会在工具调用后再吐一条空助手消息，下一轮又拒收这段历史；DeepSeek 同样
@@ -1969,12 +2002,25 @@ impl RequestForwarder {
             provider,
             codex_responses_to_chat,
             codex_responses_to_anthropic,
-        ) && super::providers::strip_codex_openai_only_request_fields(&mut request_body)
-        {
-            log::debug!(
-                "[Codex] Dropped OpenAI-only request fields for a third-party upstream (provider={})",
-                provider.id
-            );
+        ) {
+            if super::providers::strip_codex_openai_only_request_fields(&mut request_body) {
+                log::debug!(
+                    "[Codex] Dropped OpenAI-only request fields for a third-party upstream (provider={})",
+                    provider.id
+                );
+            }
+            // 本地压缩的 `tools: []` + `tool_choice: "auto"` 会被严格的上游拒绝（#10850）。
+            // 官方和 ChatGPT 托管账号不进这里；带工具的请求逐字节不变。
+            if super::providers::is_codex_responses_endpoint(endpoint)
+                && super::providers::codex_compaction::drop_auto_tool_choice_without_tools(
+                    &mut request_body,
+                )
+            {
+                log::debug!(
+                    "[Codex] Dropped tool_choice from a request without tools (provider={})",
+                    provider.id
+                );
+            }
         }
 
         // Stack 请求发往禁用或拒收托管 `web_search` 的原生 Responses 上游时，去掉这个工具，
@@ -2058,12 +2104,26 @@ impl RequestForwarder {
                 .and_then(Value::as_str)
                 .map(str::to_string),
         );
-        let request_is_streaming =
-            should_force_identity_encoding(&effective_endpoint, &filtered_body, headers);
+        // 选了模式时以它为准：客户端的 `Accept: text/event-stream` 头会原样带给
+        // 上游，不能让它把强制非流式的请求又算成流式（超时按流式首包算）。
+        let request_is_streaming = match stream_mode {
+            Some(mode) => mode.upstream_streaming(),
+            None => should_force_identity_encoding(&effective_endpoint, &filtered_body, headers),
+        };
+        // 还原响应要读正文，压缩过的上游响应省得再解一遍。
         let force_identity_encoding = needs_transform
             || codex_responses_to_chat
             || codex_responses_to_anthropic
-            || request_is_streaming;
+            || request_is_streaming
+            || stream_mode.is_some();
+        let stream_mode_wire = stream_mode.and_then(|_| {
+            stream_mode_wire(
+                app_type,
+                resolved_claude_api_format.as_deref(),
+                codex_upstream_format,
+                &effective_endpoint,
+            )
+        });
 
         let mut codex_oauth_account_id: Option<String> = None;
 
@@ -2144,25 +2204,31 @@ impl RequestForwarder {
         // 2) Session header: without `x-opencode-session` the gateway answers
         //    400 MissingSessionID. Pass it through when the client already sends
         //    one, otherwise send the most stable identity we have
-        //    (`pick_opencode_session`) - a native client header, the client's
+        //    (`pick_gateway_session`) - a native client header, the client's
         //    session id, the conversation fingerprint, or the generated id.
+        let gateway_session = || {
+            pick_gateway_session(
+                native_session_header(headers),
+                self.session_client_provided
+                    .then_some(self.session_id.as_str()),
+                gateway_conversation_fingerprint.as_deref(),
+                &self.session_id,
+            )
+        };
         if is_opencode_upstream(upstream_host.as_deref())
             && !headers.contains_key("x-opencode-session")
         {
-            let client_id = self
-                .session_client_provided
-                .then_some(self.session_id.as_str());
-            if let Some(session) = pick_opencode_session(
-                native_session_header(headers),
-                client_id,
-                opencode_conversation_fingerprint.as_deref(),
-                &self.session_id,
-            ) {
+            if let Some(session) = gateway_session() {
                 if let Ok(value) = http::HeaderValue::from_str(&session) {
                     auth_headers.push((http::HeaderName::from_static("x-opencode-session"), value));
                 }
             }
         }
+        // Command Code has the same rule under another name, filled in below once
+        // the outbound headers are final.
+        let command_code_session = is_command_code_upstream(upstream_host.as_deref())
+            .then(gateway_session)
+            .flatten();
 
         // 只有发往 Anthropic 格式上游时才带 anthropic-beta / anthropic-version（上游 03a0f966）。
         let should_send_anthropic_headers = adapter.name() == "Claude"
@@ -2225,6 +2291,9 @@ impl RequestForwarder {
                 crate::proxy::providers::agy::upstream_headers(provider),
             );
         }
+
+        // After the user's own header overrides, so a session id set there wins.
+        fill_command_code_session(&mut ordered_headers, command_code_session);
 
         // 托管 OAuth 的 workspace 由账号绑定决定，覆盖客户端或本地代理配置的旧值。
         if let Some(ref account_id) = codex_oauth_account_id {
@@ -2368,6 +2437,15 @@ impl RequestForwarder {
                     auto_deadline,
                 )
                 .await?;
+            if let Some(wire) = stream_mode_wire {
+                response = upstream_stream_mode::restore_client_shape(
+                    response,
+                    client_streaming,
+                    wire,
+                    Some(self.non_streaming_timeout),
+                )
+                .await?;
+            }
             // 压缩回合用完 Auto 会话：压缩成功结束（语义上的成功终点）后作废这个 session，
             // 下一轮重新选模。
             if let Some(route) = auto_route {
@@ -2423,6 +2501,36 @@ impl RequestForwarder {
             // 其他错误（数据库/内部错误等）：不是换供应商能解决的问题
             _ => ErrorCategory::NonRetryable,
         }
+    }
+}
+
+/// 选了上游流式模式的对话请求实际发出的协议，决定成功响应怎么还原。
+fn stream_mode_wire(
+    app_type: &AppType,
+    resolved_claude_api_format: Option<&str>,
+    codex_upstream_format: Option<CodexUpstreamFormat>,
+    effective_endpoint: &str,
+) -> Option<UpstreamWire> {
+    if let Some(api_format) = resolved_claude_api_format {
+        return UpstreamWire::from_claude_api_format(api_format);
+    }
+    if let Some(format) = codex_upstream_format {
+        return Some(match format {
+            CodexUpstreamFormat::NativeResponses => UpstreamWire::OpenAiResponses,
+            CodexUpstreamFormat::ChatCompletions => UpstreamWire::OpenAiChat,
+            CodexUpstreamFormat::Anthropic => UpstreamWire::AnthropicMessages,
+        });
+    }
+    match app_type {
+        AppType::Gemini => Some(UpstreamWire::GeminiNative),
+        AppType::Codex | AppType::GrokBuild
+            if split_endpoint_and_query(effective_endpoint)
+                .0
+                .ends_with("/chat/completions") =>
+        {
+            Some(UpstreamWire::OpenAiChat)
+        }
+        _ => None,
     }
 }
 

@@ -26,6 +26,10 @@ import {
 import { BasicFormFields } from "./BasicFormFields";
 import { CodexOAuthSection } from "./CodexOAuthSection";
 import { CopilotAuthSection } from "./CopilotAuthSection";
+import {
+  ClaudeDesktopAdvancedOptions,
+  useClaudeDesktopAdvancedOptions,
+} from "./ClaudeDesktopAdvancedOptions";
 import { XaiOAuthSection } from "./XaiOAuthSection";
 import { ApiKeySection } from "./shared/ApiKeySection";
 import { EndpointField } from "./shared/EndpointField";
@@ -287,6 +291,7 @@ export function ClaudeDesktopProviderForm({
       ? "ANTHROPIC_API_KEY"
       : "ANTHROPIC_AUTH_TOKEN",
   );
+  const advancedOptions = useClaudeDesktopAdvancedOptions(initialData?.meta);
   const [selectedGitHubAccountId, setSelectedGitHubAccountId] = useState<
     string | null
   >(() => resolveManagedAccountId(initialData?.meta, "github_copilot"));
@@ -425,6 +430,8 @@ export function ClaudeDesktopProviderForm({
     isOAuthProviderType(activeProviderType);
   const effectiveMode: "direct" | "proxy" = usesManagedOAuth ? "proxy" : mode;
   const needsModelMapping = effectiveMode === "proxy";
+  // 直连卡也能当路由、进聚合，所以不看接入方式；Copilot 的转发会跳过 UA 和请求覆盖。
+  const supportsRequestOverrides = !isOfficial && !usesAutomaticCopilotFormat;
   const routes = needsModelMapping ? proxyRoutes : directRoutes;
   const setRoutes = needsModelMapping ? setProxyRoutes : setDirectRoutes;
 
@@ -494,6 +501,7 @@ export function ClaudeDesktopProviderForm({
 
   const handlePresetChange = (value: string) => {
     setSelectedPresetId(value);
+    advancedOptions.reset();
 
     if (value === "custom") {
       setActivePreset(null);
@@ -714,8 +722,13 @@ export function ClaudeDesktopProviderForm({
         apiKey.trim(),
         undefined,
         undefined,
-        undefined,
-        { apiFormat: claudeModelFetchApiFormat(apiFormat, apiKeyField) },
+        supportsRequestOverrides ? advancedOptions.customUserAgent : undefined,
+        {
+          apiFormat: claudeModelFetchApiFormat(apiFormat, apiKeyField),
+          requestHeaders: supportsRequestOverrides
+            ? advancedOptions.modelFetchHeaders()
+            : undefined,
+        },
       );
       setFetchedModels(models);
       toast.success(
@@ -840,6 +853,18 @@ export function ClaudeDesktopProviderForm({
       return;
     }
 
+    const advancedMeta = supportsRequestOverrides
+      ? advancedOptions.buildMeta()
+      : {};
+    if (advancedMeta.error) {
+      toast.error(
+        t("providerForm.localProxyRequestOverridesInvalid", {
+          error: advancedMeta.error,
+        }),
+      );
+      return;
+    }
+
     const routeEntries = routes
       .map((route) => ({
         ...route,
@@ -940,6 +965,7 @@ export function ClaudeDesktopProviderForm({
     };
 
     meta.claudeDesktopModelRoutes = routeMap;
+    Object.assign(meta, advancedMeta.meta);
     if (
       effectiveMode === "proxy" &&
       (meta.apiFormat === "openai_chat" ||
@@ -1479,6 +1505,10 @@ export function ClaudeDesktopProviderForm({
                 </div>
               )}
             </div>
+
+            {supportsRequestOverrides && (
+              <ClaudeDesktopAdvancedOptions options={advancedOptions} />
+            )}
 
             <FormField
               control={form.control}

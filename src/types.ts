@@ -179,6 +179,9 @@ export interface CodexChatReasoning {
 
 export type PromptCacheRoutingMode = "auto" | "enabled" | "disabled";
 
+/** 本地路由发给上游时用不用流式（#10139、#8884）；缺省 = 跟随客户端。 */
+export type UpstreamStreamMode = "stream" | "nonStream";
+
 export interface LocalProxyRequestOverrides {
   headers?: Record<string, string>;
   body?: Record<string, unknown>;
@@ -249,6 +252,8 @@ export interface ProviderMeta {
   customUserAgent?: string;
   // 协议转换完成后应用到上游请求的本地代理覆盖项
   localProxyRequestOverrides?: LocalProxyRequestOverrides;
+  // 本地代理发往上游时是否流式；返回时由代理还原成客户端要的形态
+  upstreamStreamMode?: UpstreamStreamMode;
   // 累加模式应用中，该 provider 是否已写入 live config
   liveConfigManaged?: boolean;
   // Source format is needed for package-less OpenCode built-in overrides.

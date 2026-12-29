@@ -12,9 +12,19 @@ use super::ProxyError;
 /// - 连接失败：502 Bad Gateway
 /// - 无可用 Provider：503 Service Unavailable
 /// - 重试耗尽：503 Service Unavailable
-/// - 其他错误：500 Internal Server Error
+/// - 认证错误：401 Unauthorized
+/// - 配置/请求错误：400 Bad Request
+/// - 转换错误：422 Unprocessable Entity
+/// - 请求体超限：413；上游响应体超限：502
+/// - 本地服务与内部错误：500 Internal Server Error
+///
+/// 不用通配分支：新增 `ProxyError` 变体时编译器会要求在这里给出状态码。
 pub fn map_proxy_error_to_status(error: &ProxyError) -> u16 {
     match error {
+        // 服务状态错误：与 IntoResponse 保持一致
+        ProxyError::AlreadyRunning => 409,
+        ProxyError::NotRunning => 503,
+
         // 上游错误：使用实际状态码
         ProxyError::UpstreamError { status, .. } => *status,
 
@@ -36,17 +46,28 @@ pub fn map_proxy_error_to_status(error: &ProxyError) -> u16 {
         // 重试耗尽：503 Service Unavailable
         ProxyError::MaxRetriesExceeded => 503,
 
+        // 配置错误/无效请求：400 Bad Request
+        ProxyError::ConfigError(_) | ProxyError::InvalidRequest(_) => 400,
+
+        // 认证错误：401 Unauthorized
+        ProxyError::AuthError(_) => 401,
+
         // 额度保护：本地拒绝，403 Forbidden
         ProxyError::CodexQuotaProtection(_) | ProxyError::CodexOfficialLoginPaused => 403,
 
-        // 数据库错误：500 Internal Server Error
-        ProxyError::DatabaseError(_) => 500,
+        // 转换错误：422 Unprocessable Entity
+        ProxyError::TransformError(_) => 422,
 
-        // 转换错误：500 Internal Server Error
-        ProxyError::TransformError(_) => 500,
+        // 请求体超限：413；上游响应体超限：502（与 IntoResponse 保持一致）
+        ProxyError::RequestBodyTooLarge(_) => 413,
+        ProxyError::ResponseBodyTooLarge(_) => 502,
 
-        // 其他未知错误：500 Internal Server Error
-        _ => 500,
+        // 本地服务与内部错误：500 Internal Server Error
+        ProxyError::DatabaseError(_)
+        | ProxyError::BindFailed(_)
+        | ProxyError::StopTimeout
+        | ProxyError::StopFailed(_)
+        | ProxyError::Internal(_) => 500,
     }
 }
 
@@ -148,5 +169,46 @@ mod tests {
             get_error_message(&error_none),
             "上游错误 (502): 上游未返回错误内容"
         );
+    }
+
+    /// 日志记的状态码必须和 `IntoResponse` 给客户端的一致
+    #[test]
+    fn test_map_status_matches_into_response_for_every_variant() {
+        use axum::response::IntoResponse;
+
+        let errors = vec![
+            ProxyError::RequestBodyTooLarge(1024),
+            ProxyError::ResponseBodyTooLarge(1024),
+            ProxyError::AlreadyRunning,
+            ProxyError::NotRunning,
+            ProxyError::BindFailed("bind".to_string()),
+            ProxyError::StopTimeout,
+            ProxyError::StopFailed("stop".to_string()),
+            ProxyError::ForwardFailed("forward".to_string()),
+            ProxyError::NoAvailableProvider,
+            ProxyError::AllProvidersCircuitOpen,
+            ProxyError::NoProvidersConfigured,
+            ProxyError::UpstreamError {
+                status: 429,
+                body: None,
+            },
+            ProxyError::MaxRetriesExceeded,
+            ProxyError::DatabaseError("db".to_string()),
+            ProxyError::ConfigError("config".to_string()),
+            ProxyError::TransformError("transform".to_string()),
+            ProxyError::InvalidRequest("request".to_string()),
+            ProxyError::Timeout("timeout".to_string()),
+            ProxyError::AuthError("auth".to_string()),
+            ProxyError::CodexQuotaProtection("quota".to_string()),
+            ProxyError::CodexOfficialLoginPaused,
+            ProxyError::Internal("internal".to_string()),
+        ];
+
+        for error in errors {
+            let label = format!("{error:?}");
+            let mapped = map_proxy_error_to_status(&error);
+            let response = error.into_response().status().as_u16();
+            assert_eq!(mapped, response, "status mismatch for {label}");
+        }
     }
 }

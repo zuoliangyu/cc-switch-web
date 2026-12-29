@@ -103,6 +103,10 @@ import {
 } from "@/lib/api/model-fetch";
 import { CustomUserAgentField } from "./CustomUserAgentField";
 import { LocalProxyRequestOverridesField } from "./LocalProxyRequestOverridesField";
+import {
+  UpstreamStreamModeField,
+  type UpstreamStreamModeChoice,
+} from "./UpstreamStreamModeField";
 import { BillingMultiplierField } from "./BillingMultiplierField";
 import type {
   CodexApiFormat,
@@ -236,6 +240,9 @@ interface CodexFormFieldsProps {
   onLocalProxyHeadersOverrideChange: (value: string) => void;
   localProxyBodyOverride: string;
   onLocalProxyBodyOverrideChange: (value: string) => void;
+  /** 不传则不显示「上游流式」（官方卡等不走这层的场景）。 */
+  upstreamStreamMode?: UpstreamStreamModeChoice;
+  onUpstreamStreamModeChange?: (value: UpstreamStreamModeChoice) => void;
 }
 
 type CodexCatalogRow = CodexCatalogModel & { rowId: string };
@@ -448,6 +455,8 @@ export function CodexFormFields({
   onLocalProxyHeadersOverrideChange,
   localProxyBodyOverride,
   onLocalProxyBodyOverrideChange,
+  upstreamStreamMode = "auto",
+  onUpstreamStreamModeChange,
 }: CodexFormFieldsProps) {
   const { t } = useTranslation();
   const [fetchedModels, setFetchedModels] = useState<FetchedModel[]>([]);
@@ -486,7 +495,9 @@ export function CodexFormFields({
   // 高级区在有任何可见配置时自动展开（仅折叠→展开）：自定义 UA / 请求覆盖 / 非默认的
   // 上游格式 / Grok Build 的路由开关 / 完整 URL。模型列表在高级区外面，不算。
   const hasRequestOverrides = Boolean(
-    localProxyHeadersOverride.trim() || localProxyBodyOverride.trim(),
+    localProxyHeadersOverride.trim() ||
+    localProxyBodyOverride.trim() ||
+    upstreamStreamMode !== "auto",
   );
   const hasAnyAdvancedValue =
     !!isCopilotPreset ||
@@ -1413,7 +1424,14 @@ export function CodexFormFields({
         onChange={onCustomUserAgentChange}
         help={t("providerForm.customUserAgentHelp")}
       />
-      <div className="border-t border-border-default pt-3">
+      <div className="space-y-3 border-t border-border-default pt-3">
+        {onUpstreamStreamModeChange && (
+          <UpstreamStreamModeField
+            id="codex-upstream-stream-mode"
+            value={upstreamStreamMode}
+            onChange={onUpstreamStreamModeChange}
+          />
+        )}
         <LocalProxyRequestOverridesField
           headersJson={localProxyHeadersOverride}
           bodyJson={localProxyBodyOverride}

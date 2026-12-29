@@ -274,7 +274,7 @@ async fn handle_messages_for_app(
     let extensions = parts.extensions;
     let body_bytes = read_request_body_limited(body, MAX_REQUEST_BODY_BYTES).await?;
     let body: Value = serde_json::from_slice(&body_bytes)
-        .map_err(|e| ProxyError::Internal(format!("Failed to parse request body: {e}")))?;
+        .map_err(|e| ProxyError::InvalidRequest(format!("Failed to parse request body: {e}")))?;
 
     let mut body = body;
     let stack = match resolve_stack_target(&state, &app_type, &mut body) {
@@ -734,7 +734,7 @@ fn should_use_claude_transform_streaming(
 /// 复用 `proxy::sse` 的 `SseBlocks`/`strip_sse_field`：`SseBlocks` 支持
 /// `\n\n`、`\r\n\r\n`、`\n\r\n` 和 `\r\n\n` 四种分隔符；
 /// `strip_sse_field` 兼容带/不带空格的字段写法。
-fn responses_sse_to_response_value(body: &str) -> Result<Value, ProxyError> {
+pub(crate) fn responses_sse_to_response_value(body: &str) -> Result<Value, ProxyError> {
     let mut sse_blocks = SseBlocks::new(body.trim_start_matches('\u{feff}'));
     let mut completed_response: Option<Value> = None;
     let mut output_items = Vec::new();
@@ -839,7 +839,7 @@ fn responses_sse_to_response_value(body: &str) -> Result<Value, ProxyError> {
 /// 仅在 JSON 解析已失败后调用：合法 JSON 不可能以这些前缀开头，误判面为零。
 /// 覆盖 SSE 规范的全部四种字段行；包含 ":" 是因为 OpenRouter 等会在流前发
 /// `: PROCESSING` 注释行。
-fn body_looks_like_sse(body: &str) -> bool {
+pub(crate) fn body_looks_like_sse(body: &str) -> bool {
     let trimmed = body.trim_start_matches('\u{feff}').trim_start();
     ["data:", "event:", "id:", "retry:", ":"]
         .iter()
@@ -887,7 +887,7 @@ fn sse_block_parts(block: &str) -> Option<(String, String)> {
 /// reasoning / reasoning_details）经 codex_chat_common 公共提取器并入同一累加器；
 /// finish_reason 首个非 null 即锁定（kimi-k2.6 会在 tool_use 后再发带
 /// finish_reason 的尾块，见 streaming.rs）。
-fn chat_sse_to_response_value(body: &str) -> Result<Value, ProxyError> {
+pub(crate) fn chat_sse_to_response_value(body: &str) -> Result<Value, ProxyError> {
     // 剥 BOM：嗅探器接受 BOM 开头，但 strip_sse_field 按行首精确匹配，
     // 不剥会让首个 data 行静默丢失
     let mut sse_blocks = SseBlocks::new(body.trim_start_matches('\u{feff}'));
@@ -1234,7 +1234,7 @@ pub async fn handle_chat_completions(
     let extensions = parts.extensions;
     let body_bytes = read_request_body_limited(req_body, MAX_REQUEST_BODY_BYTES).await?;
     let body: Value = serde_json::from_slice(&body_bytes)
-        .map_err(|e| ProxyError::Internal(format!("Failed to parse request body: {e}")))?;
+        .map_err(|e| ProxyError::InvalidRequest(format!("Failed to parse request body: {e}")))?;
 
     let mut body = body;
     let stack = match resolve_stack_target(&state, &AppType::Codex, &mut body) {
@@ -1373,7 +1373,7 @@ async fn handle_responses_for_app(
     let extensions = parts.extensions;
     let body_bytes = read_request_body_limited(req_body, MAX_REQUEST_BODY_BYTES).await?;
     let body: Value = serde_json::from_slice(&body_bytes)
-        .map_err(|e| ProxyError::Internal(format!("Failed to parse request body: {e}")))?;
+        .map_err(|e| ProxyError::InvalidRequest(format!("Failed to parse request body: {e}")))?;
 
     let mut body = body;
     let stack = match resolve_stack_target(&state, &app_type, &mut body) {
@@ -2301,7 +2301,7 @@ pub async fn handle_gemini(
     let extensions = parts.extensions;
     let body_bytes = read_request_body_limited(req_body, MAX_REQUEST_BODY_BYTES).await?;
     let body: Value = serde_json::from_slice(&body_bytes)
-        .map_err(|e| ProxyError::Internal(format!("Failed to parse request body: {e}")))?;
+        .map_err(|e| ProxyError::InvalidRequest(format!("Failed to parse request body: {e}")))?;
 
     // Gemini 的模型名称在 URI 中
     let mut ctx = RequestContext::new(&state, &body, &headers, AppType::Gemini, "Gemini", "gemini")
@@ -2388,7 +2388,7 @@ pub async fn handle_agy(
         Value::Null
     } else {
         serde_json::from_slice(&body_bytes)
-            .map_err(|e| ProxyError::Internal(format!("Failed to parse request body: {e}")))?
+            .map_err(|e| ProxyError::InvalidRequest(format!("Failed to parse request body: {e}")))?
     };
     let mut body_bytes = body_bytes;
 
@@ -5362,5 +5362,71 @@ mod request_body_limit_tests {
             .expect_err("body exceeding limit must be rejected");
         assert!(matches!(err, ProxyError::RequestBodyTooLarge(1024)));
         assert_eq!(err.into_response().status(), StatusCode::PAYLOAD_TOO_LARGE);
+    }
+
+    /// 客户端发来的请求体不是合法 JSON 属于请求错误（400），不是代理内部错误（500）：
+    /// 5xx 会让 Claude Code / Codex 反复重试，还会被当成代理故障记录。
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn malformed_json_request_body_is_rejected_with_400() {
+        fn malformed(path: &str) -> axum::extract::Request {
+            axum::http::Request::builder()
+                .method("POST")
+                .uri(path)
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from("{\"model\":"))
+                .unwrap()
+        }
+        let _home = crate::mode::controller::tests::Fixture::new();
+        let state = ProxyState::for_test(std::sync::Arc::new(
+            crate::database::Database::memory().unwrap(),
+        ));
+        let results = [
+            (
+                "messages",
+                handle_messages(State(state.clone()), malformed("/v1/messages")).await,
+            ),
+            (
+                "responses",
+                handle_responses(State(state.clone()), malformed("/v1/responses")).await,
+            ),
+            (
+                "chat",
+                handle_chat_completions(State(state.clone()), malformed("/v1/chat/completions"))
+                    .await,
+            ),
+            (
+                "gemini",
+                handle_gemini(
+                    State(state.clone()),
+                    "/v1beta/models/gemini-x:generateContent".parse().unwrap(),
+                    malformed("/v1beta/models/gemini-x:generateContent"),
+                )
+                .await,
+            ),
+            (
+                "agy",
+                handle_agy(
+                    State(state),
+                    "/agy/v1beta/models/gemini-x:generateContent"
+                        .parse()
+                        .unwrap(),
+                    malformed("/agy/v1beta/models/gemini-x:generateContent"),
+                )
+                .await,
+            ),
+        ];
+        for (name, result) in results {
+            let err = result.expect_err(name);
+            assert!(
+                matches!(err, ProxyError::InvalidRequest(_)),
+                "{name}: expected InvalidRequest, got {err:?}"
+            );
+            assert_eq!(
+                err.into_response().status(),
+                StatusCode::BAD_REQUEST,
+                "{name}"
+            );
+        }
     }
 }

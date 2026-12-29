@@ -45,6 +45,7 @@ pub(crate) mod tool_media;
 pub(crate) mod types;
 pub(crate) mod upstream_guard;
 pub(crate) mod upstream_pool;
+pub(crate) mod upstream_stream_mode;
 pub(crate) mod usage;
 
 // 公开导出给外部使用（commands, services等模块需要）
@@ -57,3 +58,5 @@ mod aggregation_tests;
 mod compaction_tests;
 #[cfg(test)]
 mod tests_issue_7271;
+#[cfg(test)]
+mod tests_upstream_stream_mode;

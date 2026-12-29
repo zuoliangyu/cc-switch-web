@@ -682,6 +682,11 @@ pub struct ProviderMeta {
         skip_serializing_if = "Option::is_none"
     )]
     pub local_proxy_request_overrides: Option<LocalProxyRequestOverrides>,
+    /// 本地路由发给上游时用不用流式（#10139、#8884）。缺省 = 跟随客户端；
+    /// "stream" 一律流式、"nonStream" 一律非流式，返回时由代理还原成客户端要的形态
+    /// （见 `proxy::upstream_stream_mode`）。其余值按缺省处理，留给同步往返。
+    #[serde(rename = "upstreamStreamMode", skip_serializing_if = "Option::is_none")]
+    pub upstream_stream_mode: Option<String>,
     /// Codex → Anthropic bridge 的供应商级输出上限。
     #[serde(rename = "maxOutputTokens", skip_serializing_if = "Option::is_none")]
     pub max_output_tokens: Option<u64>,

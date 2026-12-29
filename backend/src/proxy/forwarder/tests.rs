@@ -131,6 +131,56 @@ fn opencode_upstream_host_matching() {
 }
 
 #[test]
+fn command_code_upstream_host_matching() {
+    for host in [
+        "commandcode.ai",
+        "api.commandcode.ai",
+        "API.commandcode.ai:443",
+    ] {
+        assert!(is_command_code_upstream(Some(host)), "{host}");
+    }
+    for host in [
+        "notcommandcode.ai",
+        "commandcode.ai.example.com",
+        "opencode.ai",
+    ] {
+        assert!(!is_command_code_upstream(Some(host)), "{host}");
+    }
+    assert!(!is_command_code_upstream(None));
+}
+
+#[test]
+fn command_code_session_only_fills_a_missing_id() {
+    let session = || Some("ccsw-1".to_string());
+
+    // Claude Desktop's availability probe sends no session id at all.
+    let mut bare = HeaderMap::new();
+    fill_command_code_session(&mut bare, session());
+    assert_eq!(bare["commandcode-session-id"], "ccsw-1");
+
+    // A recognised header goes out unchanged, with nothing added beside it.
+    for name in COMMAND_CODE_SESSION_HEADERS {
+        let mut headers = HeaderMap::new();
+        headers.insert(*name, HeaderValue::from_static("client"));
+        let before = headers.clone();
+        fill_command_code_session(&mut headers, session());
+        assert_eq!(headers, before, "{name}");
+    }
+
+    // Command Code treats an empty value as missing and does not know this name.
+    let mut unusable = HeaderMap::new();
+    unusable.insert("session-id", HeaderValue::from_static(" "));
+    unusable.insert("x-conversation-id", HeaderValue::from_static("client"));
+    fill_command_code_session(&mut unusable, session());
+    assert_eq!(unusable["commandcode-session-id"], "ccsw-1");
+
+    // Other upstreams resolve no session, so nothing is added.
+    let mut other = HeaderMap::new();
+    fill_command_code_session(&mut other, None);
+    assert!(other.is_empty());
+}
+
+#[test]
 fn conversation_fingerprint_is_stable_per_conversation() {
     let turn1 = json!({
         "system": "You are an assistant.",
@@ -199,30 +249,30 @@ fn conversation_fingerprint_ignores_cache_control() {
 }
 
 #[test]
-fn opencode_session_precedence() {
+fn gateway_session_precedence() {
     // native client header > client-provided id > fingerprint > generated id
     assert_eq!(
-        pick_opencode_session(Some("native"), Some("client"), Some("fp"), "gen").as_deref(),
+        pick_gateway_session(Some("native"), Some("client"), Some("fp"), "gen").as_deref(),
         Some("native")
     );
     assert_eq!(
-        pick_opencode_session(None, Some("client"), Some("fp"), "gen").as_deref(),
+        pick_gateway_session(None, Some("client"), Some("fp"), "gen").as_deref(),
         Some("client")
     );
     assert_eq!(
-        pick_opencode_session(None, None, Some("fp"), "gen").as_deref(),
+        pick_gateway_session(None, None, Some("fp"), "gen").as_deref(),
         Some("fp")
     );
     assert_eq!(
-        pick_opencode_session(None, None, None, "gen").as_deref(),
+        pick_gateway_session(None, None, None, "gen").as_deref(),
         Some("gen")
     );
     // Blank candidates are skipped, and nothing is sent when all are blank.
     assert_eq!(
-        pick_opencode_session(Some("   "), None, None, "gen").as_deref(),
+        pick_gateway_session(Some("   "), None, None, "gen").as_deref(),
         Some("gen")
     );
-    assert_eq!(pick_opencode_session(None, None, None, "  "), None);
+    assert_eq!(pick_gateway_session(None, None, None, "  "), None);
 }
 
 #[test]
@@ -2442,6 +2492,40 @@ async fn streaming_first_chunk_error_is_retryable_before_success_record() {
     assert!(matches!(err, ProxyError::ForwardFailed(_)));
 }
 
+#[tokio::test(start_paused = true)]
+async fn responses_stream_start_deadline_is_absolute_across_lifecycle_events() {
+    use std::time::Duration;
+    let forwarder = timeout_test_forwarder(1, 1);
+    let response = ProxyResponse::streamed(
+        http::StatusCode::OK,
+        HeaderMap::new(),
+        async_stream::stream! {
+            for _ in 0..5 {
+                tokio::time::sleep(Duration::from_millis(400)).await;
+                yield Ok::<Bytes, std::io::Error>(Bytes::from_static(
+                    b"event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\"}}\n\n",
+                ));
+            }
+        },
+    );
+
+    let started = tokio::time::Instant::now();
+    let error = match forwarder.validate_responses_stream_start(response).await {
+        Ok(_) => panic!("lifecycle events must not keep resetting the priming deadline"),
+        Err(error) => error,
+    };
+
+    assert!(
+        matches!(error, ProxyError::Timeout(_)),
+        "expected priming timeout, got {error:?}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_millis(1100),
+        "priming deadline should expire once after one second, elapsed {:?}",
+        started.elapsed()
+    );
+}
+
 /// 上游 1a0e8c7a：非 2xx 的错误体按 content-encoding 解压后再取文本，压缩过的限流 / 鉴权
 /// 详情不再因非 UTF-8 被丢掉；不支持的编码退回原始字节。
 #[tokio::test]
@@ -2486,6 +2570,30 @@ async fn upstream_error_decodes_compressed_error_body() {
     assert!(matches!(
         error,
         ProxyError::UpstreamError { status: 400, body: Some(ref body) } if body == "plain"
+    ));
+}
+
+/// 没有总截止时间时，错误体卡住最多等 10 秒，按状态码报错、不带正文，好尽快换下一家。
+#[tokio::test(start_paused = true)]
+async fn stalled_error_body_without_auto_deadline_keeps_status() {
+    let stalled = ProxyResponse::streamed(
+        http::StatusCode::SERVICE_UNAVAILABLE,
+        HeaderMap::new(),
+        futures::stream::pending::<Result<Bytes, std::io::Error>>(),
+    );
+    let err = tokio::time::timeout(
+        std::time::Duration::from_secs(11),
+        upstream_error(stalled, None),
+    )
+    .await
+    .expect("error details must not block failover")
+    .unwrap();
+    assert!(matches!(
+        err,
+        ProxyError::UpstreamError {
+            status: 503,
+            body: None
+        }
     ));
 }
 
@@ -2929,6 +3037,241 @@ async fn does_not_retry_when_the_optional_param_error_is_a_value_error() {
             error.error
         );
         assert_eq!(requests.lock().await.len(), 1, "{code:?}");
+        task.abort();
+    }
+}
+
+/// 把一条 Codex 请求发给原生 Responses 第三方，返回上游收到的请求体。
+async fn send_codex_to_native_third_party(endpoint: &str, body: Value) -> Value {
+    let (mut provider, requests, task) = scripted_responses_upstream(vec![(
+        200,
+        json!({ "id": "r1", "object": "response", "status": "completed", "output": [] }),
+    )])
+    .await;
+    let base = provider.settings_config["env"]["ANTHROPIC_BASE_URL"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    provider.settings_config = json!({
+        "base_url": format!("{base}/v1"),
+        "auth": { "OPENAI_API_KEY": "test-key" }
+    });
+    let result = forward_to_scripted(&AppType::Codex, endpoint, provider, body).await;
+    assert!(result.is_ok(), "{endpoint}");
+    let requests = requests.lock().await;
+    assert_eq!(requests.len(), 1, "{endpoint}");
+    task.abort();
+    requests[0].clone()
+}
+
+/// Chat / Anthropic 转换合成的推理 id（`rs_resp_…`）别家查不到，会报 400 / 404（#10613）：
+/// 发往原生 Responses 第三方前去掉。上游自己签发的 id 原样发。
+#[tokio::test]
+#[serial_test::serial]
+async fn native_third_party_strips_converted_reasoning_ids() {
+    let _home = crate::mode::controller::tests::Fixture::new();
+    let request = json!({
+        "model": "m",
+        "store": false,
+        "input": [
+            {
+                "type": "reasoning",
+                "id": "rs_resp_deepseek_0",
+                "summary": [{ "type": "summary_text", "text": "kept summary" }],
+                "content": [{ "type": "reasoning_text", "text": "kept reasoning" }],
+                "encrypted_content": null
+            },
+            {
+                "type": "function_call",
+                "id": "fc_call_1",
+                "call_id": "call_1",
+                "name": "exec_command",
+                "arguments": "{}"
+            },
+            {
+                "type": "function_call_output",
+                "id": "fco_output_1",
+                "call_id": "call_1",
+                "output": "ok"
+            },
+            {
+                "type": "reasoning",
+                "id": "070fee_rs",
+                "summary": [],
+                "content": [{ "type": "reasoning_text", "text": "native reasoning" }]
+            },
+            {
+                "type": "reasoning",
+                "id": "rs_encrypted_1",
+                "summary": [],
+                "encrypted_content": "gAAAA-upstream-state"
+            }
+        ]
+    });
+    let mut expected = request["input"].clone();
+    expected[0].as_object_mut().unwrap().remove("id");
+
+    let seen = send_codex_to_native_third_party("/responses", request).await;
+    assert_eq!(seen["input"], expected);
+}
+
+/// Codex 本地压缩固定带 `tools: []` + `tool_choice: "auto"`，严格的第三方会拒绝
+/// （#10850）：发往第三方前去掉；带工具的普通回合原样转发。
+#[tokio::test]
+#[serial_test::serial]
+async fn native_third_party_local_compaction_omits_tool_choice_without_tools() {
+    let _home = crate::mode::controller::tests::Fixture::new();
+    let request = |tools: Value| {
+        json!({
+            "model": "m",
+            "input": [{ "type": "message", "role": "user", "content": [{ "type": "input_text", "text": "hi" }] }],
+            "tools": tools,
+            "tool_choice": "auto",
+            "parallel_tool_calls": false
+        })
+    };
+    for endpoint in ["/responses", "/v1/responses"] {
+        let mut expected = request(json!([]));
+        let obj = expected.as_object_mut().unwrap();
+        obj.remove("tool_choice");
+        obj.remove("parallel_tool_calls");
+        let seen = send_codex_to_native_third_party(endpoint, request(json!([]))).await;
+        assert_eq!(seen, expected, "{endpoint}");
+
+        let with_tools = request(json!([{ "type": "function", "name": "shell" }]));
+        let seen = send_codex_to_native_third_party(endpoint, with_tools.clone()).await;
+        assert_eq!(seen, with_tools, "{endpoint}");
+    }
+}
+
+/// Claude Code 转 Responses（#10930）：DeepSeek 类网关签发的推理条目带着思考原文，会话中途
+/// 换到 OpenAI 时报「array too long」，同样去掉推理条目重试一次；历史里没有原文就不重试。
+#[tokio::test]
+#[serial_test::serial]
+async fn claude_responses_replay_with_plaintext_reasoning_is_retried_once() {
+    use crate::proxy::providers::reasoning_bridge::encode_openai_reasoning_item;
+
+    let _home = crate::mode::controller::tests::Fixture::new();
+    let content = json!([{ "type": "reasoning_text", "text": "Need to call lookup." }]);
+    let cases = [
+        (
+            json!({ "type": "reasoning", "id": "rs_1", "summary": [],
+                "encrypted_content": "uuid-placeholder", "content": content }),
+            true,
+        ),
+        (
+            json!({ "type": "reasoning", "id": "rs_1", "summary": [], "content": content }),
+            true,
+        ),
+        (
+            json!({ "type": "reasoning", "id": "rs_1", "summary": [],
+                "encrypted_content": "gAAAA" }),
+            false,
+        ),
+    ];
+    for (item, retried) in cases {
+        let request = json!({
+            "model": "gpt-6.1-sol",
+            "max_tokens": 64,
+            "stream": false,
+            "messages": [
+                { "role": "user", "content": "hi" },
+                { "role": "assistant", "content": [
+                    { "type": "thinking", "thinking": "Need to call lookup.",
+                      "signature": encode_openai_reasoning_item(&item).unwrap() },
+                    { "type": "tool_use", "id": "c1", "name": "lookup", "input": {} }
+                ] },
+                { "role": "user", "content": [
+                    { "type": "tool_result", "tool_use_id": "c1", "content": "ok" }
+                ] }
+            ]
+        });
+        let (provider, requests, task) = scripted_responses_upstream(vec![
+            (
+                400,
+                json!({ "error": { "type": "invalid_request_error", "code": "array_above_max_length",
+                    "message": "Invalid 'input[1].content': array too long. Expected an array with maximum length 0, but got an array with length 1 instead." } }),
+            ),
+            (
+                200,
+                json!({ "id": "resp_1", "object": "response", "output": [] }),
+            ),
+        ])
+        .await;
+        let result = forward_claude_responses(provider, request).await;
+
+        assert_eq!(result.is_ok(), retried, "{item}");
+        let requests = requests.lock().await;
+        assert_eq!(requests.len(), if retried { 2 } else { 1 }, "{item}");
+        assert_eq!(requests[0]["input"][1], item);
+        if retried {
+            let input = requests[1]["input"].as_array().unwrap();
+            assert!(input.iter().all(|entry| entry["type"] != "reasoning"));
+            assert_eq!(input[1]["type"], "function_call");
+        }
+        task.abort();
+    }
+}
+
+/// Claude Desktop 的请求应用供应商的 body 覆写，直连卡也一样（#10358）。
+#[tokio::test]
+#[serial_test::serial]
+async fn claude_desktop_requests_apply_local_body_overrides() {
+    use crate::provider::{ClaudeDesktopMode, ClaudeDesktopModelRoute, LocalProxyRequestOverrides};
+
+    let _home = crate::mode::controller::tests::Fixture::new();
+    for (mode, upstream_model) in [
+        (ClaudeDesktopMode::Proxy, "kimi-k2"),
+        (ClaudeDesktopMode::Direct, "claude-sonnet-5"),
+    ] {
+        let (mut provider, requests, task) = scripted_responses_upstream(vec![(
+            200,
+            json!({
+                "id": "msg_1", "type": "message", "role": "assistant",
+                "content": [{ "type": "text", "text": "ok" }],
+                "usage": { "input_tokens": 1, "output_tokens": 1 }
+            }),
+        )])
+        .await;
+        provider.meta = Some(crate::provider::ProviderMeta {
+            claude_desktop_mode: Some(mode),
+            claude_desktop_model_routes: [(
+                "claude-sonnet-5".to_string(),
+                ClaudeDesktopModelRoute {
+                    model: upstream_model.to_string(),
+                    label_override: None,
+                    supports_1m: None,
+                },
+            )]
+            .into_iter()
+            .collect(),
+            local_proxy_request_overrides: Some(LocalProxyRequestOverrides {
+                headers: Default::default(),
+                body: Some(json!({ "temperature": 1, "top_p": 0.95 })),
+            }),
+            ..Default::default()
+        });
+
+        forward_to_scripted(
+            &AppType::ClaudeDesktop,
+            "/v1/messages",
+            provider,
+            json!({
+                "model": "claude-sonnet-5",
+                "max_tokens": 16,
+                "temperature": 0.3,
+                "messages": [{ "role": "user", "content": "hi" }]
+            }),
+        )
+        .await
+        .map_err(|e| e.error)
+        .expect("sent");
+
+        let requests = requests.lock().await;
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0]["model"], upstream_model);
+        assert_eq!(requests[0]["temperature"], 1);
+        assert_eq!(requests[0]["top_p"], 0.95);
         task.abort();
     }
 }
@@ -3614,5 +3957,310 @@ mod system_proxy_quit {
             "request must not bypass the explicit proxy: {error:?}"
         );
         assert_eq!(http_client::generation(), generation);
+    }
+}
+
+/// 发往 ChatGPT 官方上游的请求体 zstd 压缩与原文重发。
+mod request_compression {
+    use super::super::request_compression::{accepts_zstd_request, is_compression_rejection};
+    use super::*;
+    use crate::proxy::content_encoding::get_content_encoding;
+    use std::collections::VecDeque;
+    use std::sync::Mutex;
+
+    struct Seen {
+        encoding: Option<String>,
+        body: Bytes,
+    }
+
+    struct Upstream {
+        url: String,
+        seen: Arc<Mutex<Vec<Seen>>>,
+        task: tokio::task::JoinHandle<()>,
+    }
+
+    impl Drop for Upstream {
+        fn drop(&mut self) {
+            self.task.abort();
+        }
+    }
+
+    impl Upstream {
+        fn encodings(&self) -> Vec<Option<String>> {
+            let seen = self.seen.lock().unwrap();
+            seen.iter().map(|seen| seen.encoding.clone()).collect()
+        }
+    }
+
+    /// 按顺序回 `script` 里的响应，用完后一律回 200。
+    async fn upstream(script: Vec<(u16, Value)>) -> Upstream {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let script = Arc::new(Mutex::new(VecDeque::from(script)));
+        let app = {
+            let seen = seen.clone();
+            axum::Router::new()
+                .fallback(move |headers: HeaderMap, body: Bytes| {
+                    seen.lock().unwrap().push(Seen {
+                        encoding: get_content_encoding(&headers),
+                        body,
+                    });
+                    let (status, reply) = script
+                        .lock()
+                        .unwrap()
+                        .pop_front()
+                        .unwrap_or((200, json!({ "id": "r1" })));
+                    async move {
+                        (
+                            http::StatusCode::from_u16(status).unwrap(),
+                            [(http::header::CONTENT_TYPE, "application/json")],
+                            reply.to_string(),
+                        )
+                    }
+                })
+                .layer(axum::extract::DefaultBodyLimit::disable())
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        Upstream {
+            url: format!("http://{address}/backend-api/codex/responses"),
+            seen,
+            task,
+        }
+    }
+
+    fn forwarder(session: Option<&str>) -> RequestForwarder {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let mut forwarder = timeout_test_forwarder(5, 5);
+        if let Some(session) = session {
+            forwarder.session_id = session.to_string();
+            forwarder.session_client_provided = true;
+        }
+        forwarder
+    }
+
+    /// 不带单独代理配置的供应商，走全局客户端。
+    fn provider() -> Provider {
+        Provider::with_id("upstream".into(), "upstream".into(), json!({}), None)
+    }
+
+    fn body(len: usize) -> Vec<u8> {
+        let text: String = (0..)
+            .map(|n: u32| format!("line {n}\n"))
+            .take(len / 8)
+            .collect();
+        serde_json::to_vec(&json!({ "input": text })).unwrap()
+    }
+
+    async fn send_with(
+        forwarder: &RequestForwarder,
+        upstream: &Upstream,
+        compress: bool,
+        headers: HeaderMap,
+        body: Vec<u8>,
+    ) -> ProxyResponse {
+        forwarder
+            .send_maybe_compressed(
+                compress,
+                &upstream.url,
+                &provider(),
+                headers,
+                &Extensions::new(),
+                body,
+                true,
+                false,
+                None,
+            )
+            .await
+            .expect("send")
+    }
+
+    async fn send(
+        forwarder: &RequestForwarder,
+        upstream: &Upstream,
+        body: Vec<u8>,
+    ) -> ProxyResponse {
+        send_with(forwarder, upstream, true, HeaderMap::new(), body).await
+    }
+
+    fn zstd() -> Option<String> {
+        Some("zstd".to_string())
+    }
+
+    fn bad_request() -> (u16, Value) {
+        (400, json!({ "detail": "Bad Request" }))
+    }
+
+    #[test]
+    fn only_the_chatgpt_responses_endpoint_is_compressed() {
+        for url in [
+            "https://chatgpt.com/backend-api/codex/responses",
+            "https://chatgpt.com/backend-api/codex/responses?client_version=0.179.0",
+        ] {
+            assert!(accepts_zstd_request(url), "{url}");
+        }
+        for url in [
+            "https://chatgpt.com/backend-api/codex/responses/compact",
+            "https://chatgpt.com/backend-api/codex/images/generations",
+            "https://chatgpt.com/backend-api/codex/alpha/search",
+            "https://chatgpt.com.example.com/backend-api/codex/responses",
+            "https://relay.example/backend-api/codex/responses",
+            "http://chatgpt.com/backend-api/codex/responses",
+            "https://api.openai.com/v1/responses",
+            "https://api.anthropic.com/v1/messages",
+            "not a url",
+        ] {
+            assert!(!accepts_zstd_request(url), "{url}");
+        }
+    }
+
+    #[test]
+    fn compression_rejections_are_told_apart_from_request_errors() {
+        for body in [
+            json!({ "detail": "Bad Request" }),
+            json!({ "error": { "code": "request_body_encoding_invalid", "message": "bad" } }),
+            json!({ "error": { "message": "Failed to decompress request body" } }),
+            json!({ "detail": "Unsupported Content-Encoding" }),
+        ] {
+            assert!(
+                is_compression_rejection(body.to_string().as_bytes()),
+                "{body}"
+            );
+        }
+        for body in [
+            json!({ "detail": "The model is not supported" }),
+            json!({ "error": { "code": "invalid_encrypted_content", "message": "could not be verified" } }),
+            json!({ "error": { "message": "Bad Request" } }),
+            json!("Bad Request"),
+        ] {
+            assert!(
+                !is_compression_rejection(body.to_string().as_bytes()),
+                "{body}"
+            );
+        }
+        assert!(!is_compression_rejection(b"Bad Request"));
+        assert!(!is_compression_rejection(b""));
+    }
+
+    /// 两个大小分别走当前线程和阻塞线程池。
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn compressed_body_decodes_to_the_same_bytes() {
+        for len in [100 * 1024, 2 * 1024 * 1024] {
+            let upstream = upstream(vec![]).await;
+            let plain = body(len);
+            let response = send(&forwarder(None), &upstream, plain.clone()).await;
+
+            assert_eq!(response.status(), 200);
+            let seen = upstream.seen.lock().unwrap();
+            assert_eq!(seen.len(), 1);
+            assert_eq!(seen[0].encoding, zstd());
+            assert!(seen[0].body.len() < plain.len() / 2);
+            let decoded = crate::proxy::content_encoding::decompress_body("zstd", &seen[0].body)
+                .unwrap()
+                .unwrap();
+            assert!(decoded == plain, "len={len}");
+        }
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn rejected_compression_is_resent_plain_and_remembered_for_the_session() {
+        for (session, rejection) in [
+            ("zstd-rejected-400", bad_request()),
+            ("zstd-rejected-415", (415, json!({ "detail": "x" }))),
+        ] {
+            let upstream = upstream(vec![rejection]).await;
+            let plain = body(100 * 1024);
+            let response = send(&forwarder(Some(session)), &upstream, plain.clone()).await;
+            assert_eq!(response.status(), 200, "{session}");
+            assert_eq!(upstream.encodings(), [zstd(), None], "{session}");
+            assert!(upstream.seen.lock().unwrap()[1].body == plain, "{session}");
+
+            // 同一会话的下一轮直接发原文，别的会话照常压
+            send(&forwarder(Some(session)), &upstream, plain.clone()).await;
+            let other = format!("{session}-other");
+            send(&forwarder(Some(&other)), &upstream, plain).await;
+            assert_eq!(upstream.encodings()[2..], [None, zstd()], "{session}");
+        }
+    }
+
+    /// 原文也被拒说明问题不在压缩：把原文那次的错误交出去，下一轮照常压。
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn plain_resend_that_also_fails_keeps_compression_on() {
+        let upstream = upstream(vec![bad_request(), bad_request()]).await;
+        let forwarder = forwarder(Some("zstd-both-rejected"));
+        let response = send(&forwarder, &upstream, body(100 * 1024)).await;
+        assert_eq!(response.status(), 400);
+
+        send(&forwarder, &upstream, body(100 * 1024)).await;
+        assert_eq!(upstream.encodings(), [zstd(), None, zstd()]);
+    }
+
+    /// 普通错误不重发，正文原样留给后面的错误处理。
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn ordinary_errors_are_returned_untouched() {
+        for status in [400, 401, 413, 429, 500] {
+            let error = json!({ "error": { "code": "nope", "message": "try again" } });
+            let upstream = upstream(vec![(status, error.clone())]).await;
+            let response = send(&forwarder(None), &upstream, body(100 * 1024)).await;
+            assert_eq!(upstream.encodings(), [zstd()], "{status}");
+            match upstream_error(response, None).await.unwrap() {
+                ProxyError::UpstreamError {
+                    status: seen,
+                    body: Some(body),
+                } => {
+                    assert_eq!(seen, status);
+                    assert_eq!(body, error.to_string());
+                }
+                other => panic!("{status}: {other:?}"),
+            }
+        }
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn small_already_encoded_and_unlisted_requests_are_sent_as_is() {
+        let upstream = upstream(vec![]).await;
+        let forwarder = forwarder(None);
+        let large = body(100 * 1024);
+        let mut encoded = HeaderMap::new();
+        encoded.insert(http::header::CONTENT_ENCODING, "gzip".parse().unwrap());
+
+        send(&forwarder, &upstream, b"{}".to_vec()).await;
+        send_with(&forwarder, &upstream, true, encoded, large.clone()).await;
+        send_with(
+            &forwarder,
+            &upstream,
+            false,
+            HeaderMap::new(),
+            large.clone(),
+        )
+        .await;
+        // `send_upstream` 按地址判断：本机上游不在名单里
+        forwarder
+            .send_upstream(
+                &upstream.url,
+                &provider(),
+                HeaderMap::new(),
+                &Extensions::new(),
+                large.clone(),
+                true,
+                false,
+                None,
+            )
+            .await
+            .expect("send");
+
+        assert_eq!(
+            upstream.encodings(),
+            [None, Some("gzip".to_string()), None, None]
+        );
+        let seen = upstream.seen.lock().unwrap();
+        assert!(seen[1..].iter().all(|seen| seen.body == large));
     }
 }

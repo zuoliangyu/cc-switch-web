@@ -114,6 +114,11 @@ import {
   toClaudeReasoningEffortChoice,
   type ClaudeReasoningEffortChoice,
 } from "./ClaudeReasoningEffortField";
+import {
+  toUpstreamStreamModeChoice,
+  upstreamStreamModeMeta,
+  type UpstreamStreamModeChoice,
+} from "./UpstreamStreamModeField";
 import { CodexFormFields } from "./CodexFormFields";
 import { CodexOAuthSection } from "./CodexOAuthSection";
 import { GeminiFormFields } from "./GeminiFormFields";
@@ -436,6 +441,10 @@ function ProviderFormFull({
       initialData?.meta?.localProxyRequestOverrides?.body,
     ),
   );
+  const [upstreamStreamMode, setUpstreamStreamMode] =
+    useState<UpstreamStreamModeChoice>(() =>
+      toUpstreamStreamModeChoice(initialData?.meta?.upstreamStreamMode),
+    );
 
   const { category } = useProviderCategory({
     appId,
@@ -505,6 +514,9 @@ function ProviderFormFull({
       formatRequestOverrideObject(
         initialData?.meta?.localProxyRequestOverrides?.body,
       ),
+    );
+    setUpstreamStreamMode(
+      toUpstreamStreamModeChoice(initialData?.meta?.upstreamStreamMode),
     );
     setClaudeStackRows(initialClaudeStackRows(initialData?.meta?.stackModels));
   }, [appId, initialData, supportsFullUrl]);
@@ -2030,6 +2042,9 @@ function ProviderFormFull({
       localProxyRequestOverrides: shouldApplyLocalProxyRequestOverrides
         ? overridesResult.overrides
         : undefined,
+      upstreamStreamMode: shouldApplyLocalProxyRequestOverrides
+        ? upstreamStreamModeMeta(upstreamStreamMode)
+        : undefined,
       testConfig: testConfig.enabled ? testConfig : undefined,
       proxyConfig: proxyConfig.enabled ? proxyConfig : undefined,
       apiFormat:
@@ -2773,6 +2788,12 @@ function ProviderFormFull({
               onLocalProxyHeadersOverrideChange={setLocalProxyHeadersOverride}
               localProxyBodyOverride={localProxyBodyOverride}
               onLocalProxyBodyOverrideChange={setLocalProxyBodyOverride}
+              upstreamStreamMode={upstreamStreamMode}
+              onUpstreamStreamModeChange={
+                shouldApplyLocalProxyRequestOverrides
+                  ? setUpstreamStreamMode
+                  : undefined
+              }
             />
           )}
 
@@ -2872,6 +2893,12 @@ function ProviderFormFull({
                 onLocalProxyHeadersOverrideChange={setLocalProxyHeadersOverride}
                 localProxyBodyOverride={localProxyBodyOverride}
                 onLocalProxyBodyOverrideChange={setLocalProxyBodyOverride}
+                upstreamStreamMode={upstreamStreamMode}
+                onUpstreamStreamModeChange={
+                  shouldApplyLocalProxyRequestOverrides
+                    ? setUpstreamStreamMode
+                    : undefined
+                }
               />
             </>
           )}

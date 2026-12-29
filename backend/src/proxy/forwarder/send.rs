@@ -45,7 +45,7 @@ impl RequestForwarder {
     /// （`provider.meta.proxy_config`）；`preserve_exact_header_case` 由调用方按 xAI OAuth
     /// 判断（xAI 用标准 header 编码，其余走 hyper 保持大小写）。
     #[allow(clippy::too_many_arguments)]
-    pub(super) async fn send_upstream(
+    pub(super) async fn send_once(
         &self,
         url: &str,
         provider: &Provider,

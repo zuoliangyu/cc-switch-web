@@ -30,6 +30,13 @@
       "anthropic-messages",
       "messages",
       "claude"
+    ],
+    "geminiNative": [
+      "gemini_native",
+      "gemini-native",
+      "gemini",
+      "google_generative_ai",
+      "google-generative-ai"
     ]
   },
   "hermesProviderSource": {

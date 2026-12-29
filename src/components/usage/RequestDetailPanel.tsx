@@ -14,7 +14,11 @@ import {
 } from "@/components/ui/sheet";
 import { useRequestDetail } from "@/lib/query/usage";
 import { copyText } from "@/lib/clipboard";
-import { isUnpricedUsage, type RequestLog } from "@/types/usage";
+import {
+  isAgyUsagePending,
+  isUnpricedUsage,
+  type RequestLog,
+} from "@/types/usage";
 import { cn } from "@/lib/utils";
 import { useMoneyFormat } from "@/hooks/useMoneyFormat";
 import { extractErrorMessage } from "@/utils/errorUtils";
@@ -357,6 +361,17 @@ function useDetailSections(request: RequestLog) {
     }
   }
 
+  if (isAgyUsagePending(request)) {
+    const unknown = (label: string) => [
+      { key: "unknown", label, value: t("common.unknown"), muted: true },
+    ];
+    return {
+      basic,
+      performance,
+      tokens: unknown(t("usage.detail.total")),
+      cost: unknown(t("usage.detail.total")),
+    };
+  }
   return { basic, tokens, cost, performance };
 }
 

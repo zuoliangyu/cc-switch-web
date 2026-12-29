@@ -108,6 +108,7 @@ fn backend_constants_match_shared_fixture() {
         "codexWireApis": {
             "chat": crate::codex_config::CHAT_WIRE_APIS,
             "anthropic": crate::codex_config::ANTHROPIC_WIRE_APIS,
+            "geminiNative": crate::codex_config::GEMINI_NATIVE_WIRE_APIS,
         },
         "hermesProviderSource": {
             "field": crate::hermes_config::PROVIDER_SOURCE_FIELD,

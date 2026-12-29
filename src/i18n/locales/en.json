@@ -1913,6 +1913,7 @@
     "upstreamFormatHint": "Choose Responses for providers that natively support the Responses API and can connect directly. Choose Chat for Chat Completions providers, which require local routing for format conversion. Whether a model is GPT does not determine the need for routing.",
     "upstreamFormatChat": "Chat Completions (convert)",
     "upstreamFormatResponses": "Responses (native)",
+    "upstreamFormatGeminiNative": "Gemini Native (convert)",
     "promptCacheRoutingLabel": "Prompt cache routing",
     "promptCacheRoutingAuto": "Auto (recommended)",
     "promptCacheRoutingEnabled": "Enabled",

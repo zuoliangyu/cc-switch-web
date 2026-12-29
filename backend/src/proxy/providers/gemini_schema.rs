@@ -108,7 +108,17 @@ fn object_requires_parameters_json_schema(obj: &Map<String, Value>) -> bool {
                     return true;
                 }
             }
-            "format" | "title" | "description" | "nullable" | "enum" | "maxItems" | "minItems"
+            // Gemini 的 `Schema.enum` 只收字符串；`parameters` 里有整数或布尔 enum 时整条
+            // 请求会报 `enum[0] (TYPE_STRING)`（#10706），改用 JSON Schema 发送。
+            "enum" => {
+                let all_strings = value
+                    .as_array()
+                    .is_some_and(|values| values.iter().all(Value::is_string));
+                if !all_strings {
+                    return true;
+                }
+            }
+            "format" | "title" | "description" | "nullable" | "maxItems" | "minItems"
             | "required" | "minProperties" | "maxProperties" | "minLength" | "maxLength"
             | "pattern" | "example" | "propertyOrdering" | "default" | "minimum" | "maximum" => {}
             "properties" => {
@@ -297,6 +307,49 @@ mod tests {
 
         assert!(result.get("parameters").is_none());
         assert!(result.get("parametersJsonSchema").is_some());
+    }
+
+    #[test]
+    fn keeps_string_enums_in_parameters() {
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "unit": { "type": "string", "enum": ["c", "f"] }
+            }
+        });
+
+        let result = build_gemini_function_declaration("weather", None, schema);
+
+        assert!(result.get("parametersJsonSchema").is_none());
+        assert_eq!(
+            result["parameters"]["properties"]["unit"]["enum"],
+            json!(["c", "f"])
+        );
+    }
+
+    /// #10706：Gemini 的 `Schema.enum` 只收字符串，整数 / 布尔 enum（顶层、`items` 或
+    /// `anyOf` 里）要走 `parametersJsonSchema`，取值原样保留。
+    #[test]
+    fn uses_parameters_json_schema_for_non_string_enums() {
+        for property in [
+            json!({ "type": "integer", "enum": [1, 2, 3] }),
+            json!({ "type": "boolean", "enum": [true] }),
+            json!({ "type": "array", "items": { "type": "number", "enum": [0.5] } }),
+            json!({ "anyOf": [{ "type": "integer", "enum": [0] }, { "type": "string" }] }),
+        ] {
+            let schema = json!({
+                "type": "object",
+                "properties": { "level": property.clone() }
+            });
+
+            let result = build_gemini_function_declaration("t", None, schema);
+
+            assert!(result.get("parameters").is_none(), "{property}");
+            assert_eq!(
+                result["parametersJsonSchema"]["properties"]["level"], property,
+                "{property}"
+            );
+        }
     }
 
     /// Regression for P2 (Vertex AI rejecting empty schemas): zero-argument

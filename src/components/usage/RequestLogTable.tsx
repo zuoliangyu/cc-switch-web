@@ -14,6 +14,7 @@ import { HelpTip } from "@/components/ui/help-tip";
 import { AppGlyph, APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import type { AppId } from "@/lib/api";
 import {
+  isAgyUsagePending,
   isUnpricedUsage,
   omitsCacheWrites,
   type LogFilters,
@@ -610,6 +611,25 @@ export function RequestLogTable({
         </td>
       ),
     };
+
+    if (isAgyUsagePending(log)) {
+      const unknown = t("common.unknown");
+      const muted = cn(usageTable.td, usageTable.muted);
+      cells.cost = <td className={muted}>{unknown}</td>;
+      for (const id of [
+        "freshInput",
+        "output",
+        "cacheRead",
+        "cacheWrite",
+        "hitRate",
+      ] as const) {
+        cells[id] = (
+          <td className={muted} title={unknown}>
+            —
+          </td>
+        );
+      }
+    }
 
     return (
       <tr

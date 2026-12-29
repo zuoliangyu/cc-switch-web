@@ -1622,8 +1622,8 @@ fn native_responses_keeps_hosted_search_and_async_history() {
     assert_eq!(body, original);
 }
 
-/// 官方 ChatGPT 后端认这些字段；转 Chat / Anthropic 的路径本来就不带它们。都跳过，
-/// 其余原生 Responses 的 Codex 请求都要去掉（#9042）。
+/// 官方 ChatGPT 后端认这些字段；转 Chat / Anthropic / Gemini Native 的路径本来就不带它们。
+/// 都跳过，其余原生 Responses 的 Codex 请求都要去掉（#9042）。
 #[test]
 fn openai_only_fields_gate_skips_official_and_converted_requests() {
     let mut third_party = test_provider_with_type(None);
@@ -1638,11 +1638,13 @@ fn openai_only_fields_gate_skips_official_and_converted_requests() {
         &AppType::Codex,
         &third_party,
         false,
+        false,
         false
     ));
     assert!(!should_strip_codex_openai_only_fields(
         &AppType::Codex,
         &official,
+        false,
         false,
         false
     ));
@@ -1652,25 +1654,28 @@ fn openai_only_fields_gate_skips_official_and_converted_requests() {
         &AppType::Codex,
         &managed,
         false,
-        false
-    ));
-    // 转 Chat / 转 Anthropic 的路径不带原生 Responses 字段。
-    assert!(!should_strip_codex_openai_only_fields(
-        &AppType::Codex,
-        &third_party,
-        true,
-        false
-    ));
-    assert!(!should_strip_codex_openai_only_fields(
-        &AppType::Codex,
-        &third_party,
         false,
-        true
+        false
     ));
+    // 转 Chat / 转 Anthropic / 转 Gemini Native 的路径不带原生 Responses 字段。
+    for (chat, anthropic, gemini) in [
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+    ] {
+        assert!(!should_strip_codex_openai_only_fields(
+            &AppType::Codex,
+            &third_party,
+            chat,
+            anthropic,
+            gemini
+        ));
+    }
     // Grok Build 走 xAI 自己的清洗，不归这里管。
     assert!(!should_strip_codex_openai_only_fields(
         &AppType::GrokBuild,
         &third_party,
+        false,
         false,
         false
     ));
@@ -2190,6 +2195,7 @@ fn outbound_header_plan_rewrites_headers_in_client_order() {
         codex_official_auth_passthrough: false,
         codex_impersonate_claude_code: false,
         codex_responses_to_anthropic: false,
+        codex_responses_to_gemini_native: false,
         codex_unmanaged_upstream: false,
         force_identity_encoding: true,
         is_copilot: false,
@@ -2242,6 +2248,7 @@ fn outbound_header_plan_drops_client_copilot_fingerprint_headers() {
         codex_official_auth_passthrough: false,
         codex_impersonate_claude_code: false,
         codex_responses_to_anthropic: false,
+        codex_responses_to_gemini_native: false,
         codex_unmanaged_upstream: false,
         force_identity_encoding: false,
         is_copilot: true,
@@ -2279,6 +2286,7 @@ fn outbound_header_plan_drops_anthropic_headers_for_non_anthropic_formats() {
         codex_official_auth_passthrough: false,
         codex_impersonate_claude_code: false,
         codex_responses_to_anthropic: false,
+        codex_responses_to_gemini_native: false,
         codex_unmanaged_upstream: false,
         force_identity_encoding: true,
         is_copilot: false,

@@ -384,7 +384,7 @@ const getTopLevelModelProviderLineIndex = (lines: string[]): number => {
 // Chat Completions 发到上游；这里提供 wire_api 的解析/写回工具。
 // ---------------------------------------------------------------------------
 
-// 后端 codex_config::CHAT_WIRE_APIS / ANTHROPIC_WIRE_APIS 的前端副本（上游 #9576），
+// 后端 codex_config::CHAT_WIRE_APIS / ANTHROPIC_WIRE_APIS / GEMINI_NATIVE_WIRE_APIS 的前端副本（上游 #9576），
 // 由 tests/config/backendConstants.test.ts 对照后端生成的夹具核对。
 export const CODEX_CHAT_WIRE_API_VALUES: readonly string[] = [
   "chat",
@@ -403,6 +403,14 @@ export const CODEX_ANTHROPIC_WIRE_API_VALUES: readonly string[] = [
   "claude",
 ];
 
+export const CODEX_GEMINI_NATIVE_WIRE_API_VALUES: readonly string[] = [
+  "gemini_native",
+  "gemini-native",
+  "gemini",
+  "google_generative_ai",
+  "google-generative-ai",
+];
+
 // 判断给定的 wire_api 字符串是否表示 Codex 的 Chat Completions 协议
 export const isCodexChatWireApi = (
   wireApi: string | undefined | null,
@@ -416,11 +424,19 @@ export const isCodexAnthropicWireApi = (
     (wireApi ?? "").trim().toLowerCase(),
   );
 
+export const isCodexGeminiNativeWireApi = (
+  wireApi: string | undefined | null,
+): boolean =>
+  CODEX_GEMINI_NATIVE_WIRE_API_VALUES.includes(
+    (wireApi ?? "").trim().toLowerCase(),
+  );
+
 export const codexApiFormatFromWireApi = (
   wireApi: string | undefined | null,
 ): CodexApiFormat | undefined => {
   if (isCodexChatWireApi(wireApi)) return "openai_chat";
   if (isCodexAnthropicWireApi(wireApi)) return undefined;
+  if (isCodexGeminiNativeWireApi(wireApi)) return "gemini_native";
   return ["responses", "openai_responses", "openai-responses"].includes(
     (wireApi ?? "").trim().toLowerCase(),
   )

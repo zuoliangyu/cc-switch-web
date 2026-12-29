@@ -122,11 +122,13 @@ const NATIVE_VALUES: Partial<
     anthropic: "anthropic",
     openai_chat: "openai_chat",
     openai_responses: "openai_responses",
+    gemini_native: "gemini_native",
   },
   grokbuild: {
     anthropic: "anthropic",
     openai_chat: "openai_chat",
     openai_responses: "openai_responses",
+    gemini_native: "gemini_native",
   },
   gemini: { gemini_native: "gemini_native" },
   // Antigravity 写进行 `gateway.wireProtocol`（live/project/agy.rs 的 genai / openai，上游 28773ef6）

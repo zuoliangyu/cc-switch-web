@@ -8,6 +8,7 @@
 use super::{AuthInfo, AuthStrategy, ProviderAdapter};
 use crate::codex_config::{
     active_provider_str, extract_codex_base_url, is_anthropic_wire_api, is_chat_wire_api,
+    is_gemini_native_wire_api,
 };
 use crate::provider::{CodexChatReasoningConfig, Provider};
 use crate::proxy::error::ProxyError;
@@ -291,14 +292,46 @@ pub fn codex_provider_uses_anthropic(provider: &Provider) -> bool {
 }
 
 pub fn should_convert_codex_responses_to_anthropic(provider: &Provider, endpoint: &str) -> bool {
-    let path = endpoint
-        .split_once('?')
-        .map_or(endpoint, |(path, _query)| path);
+    is_codex_responses_endpoint(endpoint) && codex_provider_uses_anthropic(provider)
+}
 
-    matches!(
-        path,
-        "/responses" | "/v1/responses" | "/responses/compact" | "/v1/responses/compact"
-    ) && codex_provider_uses_anthropic(provider)
+/// Codex 供应商是否显式声明 Gemini Native（`generateContent`）上游。只看明确的配置
+/// （`apiFormat` / `wire_api`），不按 base_url 猜。
+pub fn codex_provider_uses_gemini_native(provider: &Provider) -> bool {
+    if let Some(api_format) = provider
+        .meta
+        .as_ref()
+        .and_then(|meta| meta.api_format.as_deref())
+        .or_else(|| {
+            provider
+                .settings_config
+                .get("api_format")
+                .and_then(|value| value.as_str())
+        })
+        .or_else(|| {
+            provider
+                .settings_config
+                .get("apiFormat")
+                .and_then(|value| value.as_str())
+        })
+    {
+        return is_gemini_native_wire_api(api_format);
+    }
+
+    provider
+        .settings_config
+        .get("config")
+        .and_then(|value| value.as_str())
+        .and_then(extract_codex_wire_api_from_toml)
+        .map(|wire_api| is_gemini_native_wire_api(&wire_api))
+        .unwrap_or(false)
+}
+
+pub fn should_convert_codex_responses_to_gemini_native(
+    provider: &Provider,
+    endpoint: &str,
+) -> bool {
+    is_codex_responses_endpoint(endpoint) && codex_provider_uses_gemini_native(provider)
 }
 
 /// 原生 Responses 上游是否需要展开 Codex 私有 namespace 工具：xAI（见
@@ -448,6 +481,9 @@ pub fn resolve_codex_catalog_tool_profile(
     }
     if codex_provider_uses_anthropic(provider) {
         return CodexCatalogToolProfile::Anthropic;
+    }
+    if codex_provider_uses_gemini_native(provider) {
+        return CodexCatalogToolProfile::GeminiNative;
     }
 
     // Defensive fallback for providers saved in SQLite before their preset
@@ -653,13 +689,51 @@ const CODEX_OPENAI_ONLY_ENCRYPTED_CONTENT_ITEM_TYPES: &[&str] = &[
     "image_generation_call",
 ];
 
+/// Codex 会话中途切换推理档位时，只在 `input` 末尾追加一条 `configuration_update`，顶层
+/// `reasoning.effort` 仍是会话起始档位（#11005）。返回最后一条带非空档位的更新；没有就是
+/// `None`，以顶层为准。
+pub(crate) fn codex_configuration_update_effort(body: &JsonValue) -> Option<&str> {
+    body.get("input")?
+        .as_array()?
+        .iter()
+        .rev()
+        .filter(|item| item.get("type").and_then(JsonValue::as_str) == Some("configuration_update"))
+        .filter_map(|item| item.pointer("/reasoning/effort")?.as_str())
+        .find(|effort| !effort.trim().is_empty())
+}
+
+/// 把 [`codex_configuration_update_effort`] 写进顶层 `reasoning.effort`，给不认更新条目的
+/// 上游和只读顶层的格式转换用；`reasoning` 的其余字段不动。没有更新条目时请求不变。返回
+/// 是否改了请求。
+pub(crate) fn sync_codex_configuration_update_effort(body: &mut JsonValue) -> bool {
+    let Some(effort) = codex_configuration_update_effort(body).map(str::to_owned) else {
+        return false;
+    };
+    if body
+        .pointer("/reasoning/effort")
+        .and_then(JsonValue::as_str)
+        == Some(effort.as_str())
+    {
+        return false;
+    }
+    match body.get_mut("reasoning").and_then(JsonValue::as_object_mut) {
+        Some(reasoning) => {
+            reasoning.insert("effort".to_string(), JsonValue::String(effort));
+        }
+        None => body["reasoning"] = serde_json::json!({ "effort": effort }),
+    }
+    true
+}
+
 /// 去掉 Codex 只在 provider 是内置 openai 时才发的请求内容，让第三方上游收到的请求和
 /// Codex 自己对非 OpenAI provider 发的一样。照 codex-rs `core/src/client.rs`
 /// `build_responses_request` 里 `is_openai()`（`name == "OpenAI"`）的分支：
 ///
 /// - `include` 里的 `output.encrypted_content`（`output_token_replay` 只对 OpenAI 开）；
 /// - `stream_options.reasoning_summary_delivery`（同上，`stream_options` 只有这一个字段）；
-/// - `input` 里的 `configuration_update` 条目（推理档位更新只对 OpenAI 开，否则整条滤掉）；
+/// - `input` 里的 `configuration_update` 条目（推理档位更新只对 OpenAI 开，否则整条滤掉；
+///   滤掉前先把最后一条的档位写进顶层 `reasoning.effort`，见
+///   [`sync_codex_configuration_update_effort`]）；
 /// - 每个条目的 `internal_chat_message_metadata_passthrough`；
 /// - 推理、压缩以外条目的 `encrypted_content`，以及 `function_call` 的 `encrypted_function_args`。
 ///
@@ -672,6 +746,8 @@ const CODEX_OPENAI_ONLY_ENCRYPTED_CONTENT_ITEM_TYPES: &[&str] = &[
 /// 改了请求。
 pub fn strip_codex_openai_only_request_fields(body: &mut JsonValue) -> bool {
     let mut changed = strip_codex_private_include_markers(body);
+    // 须在下面删掉更新条目之前。
+    changed |= sync_codex_configuration_update_effort(body);
     let Some(obj) = body.as_object_mut() else {
         return changed;
     };
@@ -1066,14 +1142,28 @@ impl CodexAdapter {
     fn extract_key(&self, provider: &Provider) -> Option<String> {
         // 1. 尝试从 env 中获取
         if let Some(env) = provider.settings_config.get("env") {
-            if let Some(key) = env.get("OPENAI_API_KEY").and_then(|v| v.as_str()) {
+            if let Some(key) = env
+                .get("OPENAI_API_KEY")
+                .or_else(|| env.get("GEMINI_API_KEY"))
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|key| !key.is_empty())
+            {
                 return Some(key.to_string());
             }
         }
 
         // 2. 尝试从 auth 中获取 (Codex CLI 格式)
         if let Some(auth) = provider.settings_config.get("auth") {
-            if let Some(key) = auth.get("OPENAI_API_KEY").and_then(|v| v.as_str()) {
+            if let Some(key) = crate::codex_config::extract_codex_auth_api_key(auth) {
+                return Some(key);
+            }
+            if let Some(key) = auth
+                .get("GEMINI_API_KEY")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|key| !key.is_empty())
+            {
                 return Some(key.to_string());
             }
         }
@@ -1202,6 +1292,19 @@ impl ProviderAdapter for CodexAdapter {
             ));
         }
 
+        if codex_provider_uses_gemini_native(provider) {
+            let key = self.extract_key(provider)?;
+            if key.starts_with("ya29.") || key.starts_with('{') {
+                return match super::gemini::GeminiAdapter::new().parse_oauth_credentials(&key) {
+                    Some(creds) if !creds.access_token.is_empty() => {
+                        Some(AuthInfo::with_access_token(key, creds.access_token))
+                    }
+                    _ => Some(AuthInfo::new(key, AuthStrategy::GoogleOAuth)),
+                };
+            }
+            return Some(AuthInfo::new(key, AuthStrategy::Google));
+        }
+
         let strategy = if codex_provider_uses_anthropic(provider)
             && provider
                 .meta
@@ -1268,6 +1371,13 @@ impl ProviderAdapter for CodexAdapter {
                 http::HeaderName::from_static("x-api-key"),
                 http::HeaderValue::from_str(&auth.api_key).unwrap(),
             )];
+        }
+        // Gemini Native 上游的鉴权头与 Gemini 适配器相同（API Key 用 x-goog-api-key，OAuth 用 Bearer）。
+        if matches!(
+            auth.strategy,
+            AuthStrategy::Google | AuthStrategy::GoogleOAuth
+        ) {
+            return super::gemini::GeminiAdapter::new().get_auth_headers(auth);
         }
         let bearer = format!("Bearer {}", auth.api_key);
         vec![(

@@ -11,9 +11,12 @@ import {
 import {
   CODEX_ANTHROPIC_WIRE_API_VALUES,
   CODEX_CHAT_WIRE_API_VALUES,
+  CODEX_GEMINI_NATIVE_WIRE_API_VALUES,
   CODEX_RESERVED_MODEL_PROVIDER_IDS,
+  codexApiFormatFromWireApi,
   isCodexAnthropicWireApi,
   isCodexChatWireApi,
+  isCodexGeminiNativeWireApi,
 } from "@/utils/codexConfigUtils";
 import backend from "./backendConstants.json";
 
@@ -46,6 +49,16 @@ describe("frontend copies of backend constants", () => {
       expect(isCodexAnthropicWireApi(` ${value.toUpperCase()} `)).toBe(true);
       expect(isCodexChatWireApi(value)).toBe(false);
     }
+    expect([...CODEX_GEMINI_NATIVE_WIRE_API_VALUES]).toEqual(
+      backend.codexWireApis.geminiNative,
+    );
+    for (const value of backend.codexWireApis.geminiNative) {
+      expect(isCodexGeminiNativeWireApi(` ${value.toUpperCase()} `)).toBe(true);
+      expect(isCodexChatWireApi(value)).toBe(false);
+      expect(isCodexAnthropicWireApi(value)).toBe(false);
+      expect(codexApiFormatFromWireApi(value)).toBe("gemini_native");
+    }
+    expect(isCodexGeminiNativeWireApi("responses")).toBe(false);
   });
 
   it("reads the Hermes provider source marker the backend writes", () => {

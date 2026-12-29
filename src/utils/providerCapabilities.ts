@@ -8,6 +8,7 @@ import {
   hasExplicitNonOpenAiCodexModelProvider,
   isCodexAnthropicWireApi,
   isCodexChatWireApi,
+  isCodexGeminiNativeWireApi,
 } from "@/utils/codexConfigUtils";
 import { resolveManagedAccountId } from "@/lib/authBinding";
 import { isCopilotOfficialCard } from "@/config/copilotConfig";
@@ -184,7 +185,8 @@ export function providerNeedsRouting(
   if (
     provider.meta?.isFullUrl === true ||
     format === "openai_chat" ||
-    format === "anthropic"
+    format === "anthropic" ||
+    format === "gemini_native"
   ) {
     return true;
   }
@@ -192,5 +194,9 @@ export function providerNeedsRouting(
   const config = (provider.settingsConfig as Record<string, unknown>)?.config;
   if (typeof config !== "string") return false;
   const wireApi = extractCodexWireApi(config);
-  return isCodexChatWireApi(wireApi) || isCodexAnthropicWireApi(wireApi);
+  return (
+    isCodexChatWireApi(wireApi) ||
+    isCodexAnthropicWireApi(wireApi) ||
+    isCodexGeminiNativeWireApi(wireApi)
+  );
 }

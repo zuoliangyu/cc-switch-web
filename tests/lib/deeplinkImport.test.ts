@@ -238,11 +238,17 @@ describe("deeplink 解析阶段的检查", () => {
     expect(() => parseDeepLinkUrl(url.toString())).toThrow("model");
   });
 
+  it("Codex 与 Grok Build 的链接接受 Gemini Native", () => {
+    for (const app of ["codex", "grokbuild"]) {
+      expect(
+        parseDeepLinkUrl(providerLink(app, { apiFormat: "gemini_native" })),
+      ).toMatchObject({ app, apiFormat: "gemini_native" });
+    }
+  });
+
   it("拒绝未知或应用不支持的 apiFormat", () => {
     for (const [app, format] of [
       ["claude", "openai"],
-      ["codex", "gemini_native"],
-      ["grokbuild", "gemini_native"],
       ["gemini", "openai_chat"],
       ["hermes", "gemini_native"],
     ]) {

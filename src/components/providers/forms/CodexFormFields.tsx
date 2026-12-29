@@ -505,6 +505,7 @@ export function CodexFormFields({
       : copilotApiFormat
     : apiFormat;
   const isChatFormat = effectiveApiFormat === "openai_chat";
+  const isGeminiNativeFormat = effectiveApiFormat === "gemini_native";
   const isGrokBuild = appId === "grokbuild";
   const canEditCatalog = Boolean(onCatalogModelsChange);
   const showChatOptions =
@@ -523,6 +524,7 @@ export function CodexFormFields({
     hasRequestOverrides ||
     (isGrokBuild && takeoverEnabled) ||
     (!isGrokBuild && isChatFormat) ||
+    isGeminiNativeFormat ||
     isFullUrl;
   const [advancedExpanded, setAdvancedExpanded] = useState(hasAnyAdvancedValue);
   const isStack = variant === "stack";
@@ -551,10 +553,14 @@ export function CodexFormFields({
 
   useEffect(() => {
     fetchModelsSeqRef.current += 1;
+    // 作废的在途请求不会再清加载状态，在这里清，否则按钮一直停在加载中
+    setIsFetchingModels(false);
     setFetchedModels((current) => (current.length === 0 ? current : []));
   }, [
     codexBaseUrl,
     isFullUrl,
+    // 协议决定 /models 怎么取，换了就清掉旧列表
+    isGeminiNativeFormat,
     codexApiKey,
     customUserAgent,
     isCopilotPreset,
@@ -1122,6 +1128,7 @@ export function CodexFormFields({
       undefined,
       customUserAgent,
       {
+        apiFormat: isGeminiNativeFormat ? "google-generative-ai" : undefined,
         requestHeaders: modelFetchRequestHeaders(localProxyHeadersOverride),
       },
     )
@@ -1154,6 +1161,7 @@ export function CodexFormFields({
     isCopilotAuthenticated,
     isCopilotPreset,
     isFullUrl,
+    isGeminiNativeFormat,
     isXaiOauthAuthenticated,
     isXaiOauthPreset,
     localProxyHeadersOverride,
@@ -1410,11 +1418,18 @@ export function CodexFormFields({
               ? t("codexConfig.upstreamFormatCopilotResponses")
               : t("codexConfig.upstreamFormatResponses")}
           </SelectItem>
+          {!isCopilotPreset && (
+            <SelectItem value="gemini_native">
+              {t("codexConfig.upstreamFormatGeminiNative")}
+            </SelectItem>
+          )}
         </SelectContent>
       </Select>
-      {directModeFormatNotice && !isCopilotPreset && isChatFormat && (
-        <DirectModeFormatWarning notice={directModeFormatNotice} />
-      )}
+      {directModeFormatNotice &&
+        !isCopilotPreset &&
+        (isChatFormat || isGeminiNativeFormat) && (
+          <DirectModeFormatWarning notice={directModeFormatNotice} />
+        )}
       {isCopilotPreset && (
         <p className="text-xs leading-relaxed text-muted-foreground">
           {t("codexConfig.upstreamFormatCopilotRouteHint")}
@@ -1528,8 +1543,16 @@ export function CodexFormFields({
           label={t("codexConfig.apiUrlLabel")}
           value={codexBaseUrl}
           onChange={onBaseUrlChange}
-          placeholder={t("providerForm.codexApiEndpointPlaceholder")}
-          help={t("providerForm.codexApiHint")}
+          placeholder={
+            isGeminiNativeFormat
+              ? "https://generativelanguage.googleapis.com"
+              : t("providerForm.codexApiEndpointPlaceholder")
+          }
+          help={
+            isGeminiNativeFormat
+              ? t("providerForm.apiHintGeminiNative")
+              : t("providerForm.codexApiHint")
+          }
           error={errorFor?.("codexBaseUrl")}
           onManageClick={() => onEndpointModalToggle(true)}
         />
@@ -1812,6 +1835,7 @@ export function CodexFormFields({
                 <FullUrlToggle
                   checked={isFullUrl}
                   onCheckedChange={onFullUrlChange}
+                  geminiNative={isGeminiNativeFormat}
                 />
               )}
               {!isStack &&
@@ -1842,6 +1866,7 @@ export function CodexFormFields({
                       <FullUrlToggle
                         checked={isFullUrl}
                         onCheckedChange={onFullUrlChange}
+                        geminiNative={isGeminiNativeFormat}
                         className="border-t border-border-default pt-3"
                       />
                     )}

@@ -6,6 +6,7 @@ import {
   extractCodexWireApi,
   isCodexAnthropicWireApi,
   isCodexChatWireApi,
+  isCodexGeminiNativeWireApi,
 } from "@/utils/codexConfigUtils";
 import { providerNeedsRouting } from "@/utils/providerCapabilities";
 
@@ -36,6 +37,16 @@ export function getRoutingReason(
       (typeof (provider.settingsConfig as Record<string, any>)?.config ===
         "string" &&
         isCodexAnthropicWireApi(
+          extractCodexWireApi(
+            (provider.settingsConfig as Record<string, any>).config,
+          ),
+        )));
+  const isCodexGeminiNativeFormat =
+    (app === "codex" || app === "grokbuild") &&
+    (provider.meta?.apiFormat === "gemini_native" ||
+      (typeof (provider.settingsConfig as Record<string, any>)?.config ===
+        "string" &&
+        isCodexGeminiNativeWireApi(
           extractCodexWireApi(
             (provider.settingsConfig as Record<string, any>).config,
           ),
@@ -76,8 +87,8 @@ export function getRoutingReason(
         defaultValue: "使用 Anthropic Messages 接口格式",
       });
     } else if (
-      provider.meta?.apiFormat === "gemini_native" &&
-      app === "claude"
+      isCodexGeminiNativeFormat ||
+      (provider.meta?.apiFormat === "gemini_native" && app === "claude")
     ) {
       proxyRequiredReason = t("notifications.proxyReasonGeminiNative", {
         defaultValue: "使用 Gemini Native generateContent 接口格式",

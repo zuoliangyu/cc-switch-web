@@ -243,6 +243,12 @@ const codexApiFormatFromWireApi = (
     case "openai_responses":
     case "openai-responses":
       return "openai_responses";
+    case "gemini_native":
+    case "gemini-native":
+    case "gemini":
+    case "google_generative_ai":
+    case "google-generative-ai":
+      return "gemini_native";
     default:
       return undefined;
   }
@@ -849,6 +855,8 @@ function ProviderFormFull({
       if (initialData?.meta?.providerType === "github_copilot")
         return "openai_responses";
       if (initialData?.meta?.apiFormat === "openai_chat") return "openai_chat";
+      if (initialData?.meta?.apiFormat === "gemini_native")
+        return "gemini_native";
       if (initialData?.meta?.apiFormat === "openai_responses")
         return "openai_responses";
       return (

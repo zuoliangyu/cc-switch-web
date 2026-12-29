@@ -21,7 +21,7 @@ use serde_json::Value;
 use std::{
     collections::VecDeque,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU8, Ordering},
         Arc, OnceLock,
     },
     time::Duration,
@@ -433,6 +433,56 @@ struct SseUsageCollectorInner {
     /// 观察的流是不是转换层合成的（上游格式与客户端格式不同）。
     converted_stream: bool,
     finished: AtomicBool,
+    /// 只给 Gemini 流用：到目前为止收到了什么，以及上游随后有没有关闭流。
+    thought_stream: Option<Arc<ThoughtOnlyStream>>,
+}
+
+/// 认出只发了思考就关闭的 Gemini 流：没有回答、工具调用、finishReason、拦截原因或错误。
+/// agy 正是对这种情况重试；有回答但没有 finishReason 的，agy 当作完整回答，不能报成失败。
+#[derive(Default)]
+struct ThoughtOnlyStream {
+    /// 0 = 还没解析到内容，1 = 只有思考，2 = 有别的内容。
+    seen: AtomicU8,
+    ended: AtomicBool,
+}
+
+impl ThoughtOnlyStream {
+    fn observe(&self, data: &str) {
+        if self.seen.load(Ordering::Relaxed) == 2 {
+            return;
+        }
+        let Ok(value) = serde_json::from_str::<Value>(data) else {
+            return;
+        };
+        let candidates = value.get("candidates").and_then(Value::as_array);
+        let candidates = candidates.map_or(&[][..], Vec::as_slice);
+        let mut parts = candidates
+            .iter()
+            .filter_map(|c| c.pointer("/content/parts")?.as_array())
+            .flatten()
+            .peekable();
+        // 有的网关会给这些字段带上 null 或 "" 占位。
+        let given = |field: Option<&Value>| {
+            field
+                .and_then(Value::as_str)
+                .is_some_and(|text| !text.is_empty() && text != "FINISH_REASON_UNSPECIFIED")
+        };
+        let concluded = json_value_non_empty(value.get("error"))
+            || given(value.pointer("/promptFeedback/blockReason"))
+            || candidates.iter().any(|c| given(c.get("finishReason")));
+        let has_parts = parts.peek().is_some();
+        let only_thoughts = parts
+            .all(|part| part["thought"].as_bool() == Some(true) && part["functionCall"].is_null());
+        if concluded || !only_thoughts {
+            self.seen.store(2, Ordering::Relaxed);
+        } else if has_parts {
+            self.seen.fetch_max(1, Ordering::Relaxed);
+        }
+    }
+
+    fn ended_early(&self) -> bool {
+        self.ended.load(Ordering::Relaxed) && self.seen.load(Ordering::Relaxed) == 1
+    }
 }
 
 impl SseUsageCollector {
@@ -475,7 +525,22 @@ impl SseUsageCollector {
                 should_collect,
                 converted_stream,
                 finished: AtomicBool::new(false),
+                thought_stream: None,
             }),
+        }
+    }
+
+    fn with_thought_stream(mut self, stream: Option<Arc<ThoughtOnlyStream>>) -> Self {
+        if let Some(inner) = Arc::get_mut(&mut self.inner) {
+            inner.thought_stream = stream;
+        }
+        self
+    }
+
+    /// 上游自己关闭了流（不是出错、超时或客户端断开）。
+    fn upstream_ended(&self) {
+        if let Some(stream) = &self.inner.thought_stream {
+            stream.ended.store(true, Ordering::Relaxed);
         }
     }
 
@@ -492,6 +557,9 @@ impl SseUsageCollector {
     /// usage 的事件，上游的开头事件不带 usage 时，首个被收下的就是结尾的
     /// completed，生成时长被压到几毫秒，TPS 随之虚高。
     pub fn observe_data(&self, event_name: Option<&str>, data: &str) {
+        if let Some(stream) = &self.inner.thought_stream {
+            stream.observe(data);
+        }
         if self.inner.first_output_time.get().is_some() {
             return;
         }
@@ -720,80 +788,78 @@ pub(crate) fn create_usage_collector(
     let provider_id = ctx.provider.id.clone();
     let multiplier = crate::provider::billing_multiplier(&ctx.provider);
     let request_model = ctx.request_model.clone();
-    let app_type_str = parser_config.app_type_str;
-    let tag = ctx.tag;
     let start_time = ctx.start_time;
     let stream_parser = parser_config.stream_parser;
     let model_extractor = parser_config.model_extractor;
     let session_id = ctx.session_id.clone();
     let usage_request_id = ctx.usage_request_id.clone();
+    // Gemini 协议可能在 HTTP 200 之后才在流里报 `{"error": ...}`。
+    let gemini_protocol = parser_config.app_type_str == "gemini";
+    // Antigravity 也用 Gemini 协议：要记在 agy 名下，才能和会话导入按同一个 ID 对账。
+    let app_type_str = if gemini_protocol {
+        ctx.app_type_str
+    } else {
+        parser_config.app_type_str
+    };
+    let thought_stream = gemini_protocol.then(Arc::<ThoughtOnlyStream>::default);
+    let ended_early = thought_stream.clone();
 
-    SseUsageCollector::new(
+    let collector = SseUsageCollector::new(
         start_time,
         parser_config.stream_event_filter,
         move |events, first_token_ms| {
             if !logging_enabled {
                 return;
             }
-            if let Some(usage) = stream_parser(&events) {
-                let model = model_extractor(&events, &request_model);
-                let latency_ms = start_time.elapsed().as_millis() as u64;
-
-                let state = state.clone();
-                let provider_id = provider_id.clone();
-                let session_id = session_id.clone();
-                let request_model = request_model.clone();
-                let usage_request_id = usage_request_id.clone();
-
-                tokio::spawn(async move {
-                    log_usage_internal(
-                        &state,
-                        &provider_id,
-                        multiplier,
-                        app_type_str,
-                        &model,
-                        &request_model,
-                        usage,
-                        latency_ms,
-                        first_token_ms,
-                        true, // is_streaming
-                        status_code,
-                        Some(session_id),
-                        usage_request_id,
-                    )
-                    .await;
-                });
+            let stream_error = if gemini_protocol {
+                events.iter().rev().find_map(|event| {
+                    let code = event.pointer("/error/code")?.as_u64()?;
+                    (400..=599).contains(&code).then_some(code as u16)
+                })
             } else {
-                let model = model_extractor(&events, &request_model);
-                let latency_ms = start_time.elapsed().as_millis() as u64;
-                let state = state.clone();
-                let provider_id = provider_id.clone();
-                let session_id = session_id.clone();
-                let request_model = request_model.clone();
-                let usage_request_id = usage_request_id.clone();
-
-                tokio::spawn(async move {
-                    log_usage_internal(
-                        &state,
-                        &provider_id,
-                        multiplier,
-                        app_type_str,
-                        &model,
-                        &request_model,
-                        TokenUsage::default(),
-                        latency_ms,
-                        first_token_ms,
-                        true, // is_streaming
-                        status_code,
-                        Some(session_id),
-                        usage_request_id,
-                    )
-                    .await;
+                None
+            };
+            let stream_error = stream_error
+                .map(|code| (code, format!("SSE {code}")))
+                .or_else(|| {
+                    let early = ended_early.as_ref().is_some_and(|s| s.ended_early());
+                    early.then(|| (502, "SSE ended without finishReason".to_string()))
                 });
-                log::debug!("[{tag}] 流式响应缺少 usage 统计，跳过消费记录");
-            }
+            let usage = stream_parser(&events).unwrap_or_default();
+            // Gemini CLI 的会话日志按 Token 和代理的行对账，而且只认成功的行：已经有用量的
+            // 必须仍记成功，否则会计两遍。
+            let stream_error =
+                stream_error.filter(|_| app_type_str == "agy" || !usage.has_billable_tokens());
+            let model = model_extractor(&events, &request_model);
+            let latency_ms = start_time.elapsed().as_millis() as u64;
+            let state = state.clone();
+            let provider_id = provider_id.clone();
+            let session_id = session_id.clone();
+            let request_model = request_model.clone();
+            let usage_request_id = usage_request_id.clone();
+
+            tokio::spawn(async move {
+                log_usage_internal(
+                    &state,
+                    &provider_id,
+                    multiplier,
+                    app_type_str,
+                    &model,
+                    &request_model,
+                    usage,
+                    latency_ms,
+                    first_token_ms,
+                    true, // is_streaming
+                    status_code,
+                    Some(session_id),
+                    usage_request_id,
+                    stream_error,
+                )
+                .await;
+            });
         },
-    )
+    );
+    collector.with_thought_stream(thought_stream)
 }
 
 /// 异步记录使用量
@@ -838,6 +904,7 @@ fn spawn_log_usage(
             status_code,
             Some(session_id),
             usage_request_id,
+            None,
         )
         .await;
     });
@@ -859,16 +926,21 @@ async fn log_usage_internal(
     status_code: u16,
     session_id: Option<String>,
     request_id: Option<String>,
+    stream_error: Option<(u16, String)>,
 ) {
     use super::usage::logger::UsageLogger;
 
     // Antigravity 的会话日志导入也记这些请求（`agy:<会话>:<步骤>`）。代理这一份只在能用同一个
     // ID 时记（genai 请求的 `labels`，见 `handle_agy`）：同 ID 的两份以代理为准，后到的一方
-    // 跳过或替换。openai 请求没有会话标识，对不上，记了就是两遍，成功请求留给会话导入。没有
-    // Token 的也不记：记下这个 ID，会话导入就会跳过这一步，把会话里的用量丢掉。
+    // 跳过或替换。openai 请求没有会话标识，对不上，记了就是两遍，成功请求留给会话导入。
+    // 非流式没有 Token 的也不记；流式的照记，用量没送到时也看得见这次请求，会话导入之后会
+    // 把同一步的计数补上。
     let request_id = if app_type == crate::app_config::AppType::Agy.as_str() {
         match request_id {
-            Some(id) if usage.has_billable_tokens() => id,
+            Some(id) if is_streaming || usage.has_billable_tokens() => id,
+            None if stream_error.is_some() && !usage.has_billable_tokens() => {
+                format!("agy:sse:{}", uuid::Uuid::new_v4())
+            }
             _ => return,
         }
     } else {
@@ -894,7 +966,7 @@ async fn log_usage_internal(
     let model = model.to_string();
     let request_model = request_model.to_string();
     let write = tokio::task::spawn_blocking(move || {
-        let logger = UsageLogger::new(&db);
+        let logger = UsageLogger::new(&db).with_stream_error(stream_error);
         let pricing_model_source = logger.resolve_pricing_config(&app_type);
         let pricing_model = if pricing_model_source == "request" {
             request_model.clone()
@@ -1418,12 +1490,24 @@ fn create_logged_passthrough_stream_with_max_pending_bytes(
                 }
                 None => {
                     // The shared SSE parser also accepts a final event without a
-                    // trailing blank line. Inspect this tail when rewriting models or
-                    // when a protocol callback is present; the ordinary passthrough
-                    // path stays lazy.
-                    if rewrite_active || terminal_hook.is_some() {
+                    // trailing blank line. Inspect this tail when rewriting models, when a
+                    // protocol callback is present, or when collecting usage (Gemini puts
+                    // usageMetadata in the last event); otherwise stay lazy.
+                    if let Some(c) = collector.as_ref().filter(|_| sse.dropped_oversized_events() == 0) {
+                        c.upstream_ended();
+                    }
+                    if rewrite_active || terminal_hook.is_some() || collector.is_some() {
                         let tail = sse.take_tail();
                         if !tail.trim().is_empty() {
+                            // 回调在下面处理，这里只喂给用量收集器。
+                            inspect_sse_event_block(
+                                tag,
+                                &tail,
+                                &collector,
+                                &mut None,
+                                &mut terminal_tracker,
+                            )
+                            .await;
                             if terminal_hook.is_some() {
                                 let tail_lines = super::sse::split_sse_lines(&tail);
                                 let event_name = tail_lines
@@ -1553,6 +1637,7 @@ mod tests {
                 None,
                 index == 1,
                 200,
+                None,
                 None,
                 None,
             )
@@ -2148,6 +2233,7 @@ mod tests {
             200,
             None,
             None,
+            None,
         )
         .await;
 
@@ -2168,10 +2254,11 @@ mod tests {
         Ok(())
     }
 
-    /// Antigravity 只记能和会话日志对上 ID 的成功请求（genai 的 `labels`），而且要有 Token；
-    /// 别的留给会话导入，免得记两遍或把会话里的那一步挡掉。
+    /// Antigravity 的非流式请求只记能和会话日志对上 ID 的成功请求（genai 的 `labels`），而且
+    /// 要有 Token；别的留给会话导入，免得记两遍或把会话里的那一步挡掉。
     #[tokio::test]
-    async fn agy_usage_is_logged_only_under_the_session_log_id() -> Result<(), AppError> {
+    async fn agy_non_stream_usage_is_logged_only_under_the_session_log_id() -> Result<(), AppError>
+    {
         let db = Arc::new(Database::memory()?);
         let state = build_state(db.clone());
         let usage = TokenUsage {
@@ -2194,10 +2281,11 @@ mod tests {
                 usage,
                 10,
                 None,
-                true,
+                false,
                 200,
                 Some("session".into()),
                 id.map(str::to_string),
+                None,
             )
             .await;
         }
@@ -2256,6 +2344,7 @@ mod tests {
             None,
             false,
             200,
+            None,
             None,
             None,
         )
@@ -2331,6 +2420,7 @@ mod tests {
                 200,
                 None,
                 None,
+                None,
             )
             .await;
         });
@@ -2357,6 +2447,105 @@ mod tests {
             .map_err(|e| AppError::Database(e.to_string()))?;
         assert_eq!(count, 1);
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn agy_gemini_stream_logs_inner_error_without_changing_the_wire() {
+        use crate::mode::stack::StackTarget;
+        use crate::provider::Provider;
+        use crate::proxy::handler_config::GEMINI_PARSER_CONFIG;
+        let db = Arc::new(Database::memory().unwrap());
+        let state = build_state(db.clone());
+        let target = StackTarget {
+            provider: Provider::with_id("p".into(), "P".into(), serde_json::json!({}), None),
+            upstream_model: "gemini".into(),
+            original_model: "gemini".into(),
+        };
+        let mut ctx = RequestContext::new_with_stack(
+            &state,
+            &Value::Null,
+            &HeaderMap::new(),
+            AppType::Agy,
+            "Antigravity",
+            "agy",
+            Some(target),
+        )
+        .await
+        .unwrap();
+        let thought = "data: {\"candidates\":[{\"content\":{\"parts\":[{\"thought\":true,\"text\":\"private\"}]}}]}\n\n";
+        let error = "data: {\"error\":{\"code\":429,\"status\":\"RESOURCE_EXHAUSTED\",\"message\":\"private\"}}\n\n";
+        let usage =
+            "data: {\"usageMetadata\":{\"promptTokenCount\":10,\"totalTokenCount\":13}}\n\n";
+        let stop = "data: {\"candidates\":[{\"finishReason\":\"STOP\"}]}\n\n";
+        let early = Some("HTTP 200 / SSE ended without finishReason");
+        for (step, tail, status, input, reason) in [
+            (1, error.to_owned(), 429, 0, Some("HTTP 200 / SSE 429")),
+            (
+                3,
+                format!("{usage}{error}"),
+                429,
+                10,
+                Some("HTTP 200 / SSE 429"),
+            ),
+            (5, format!("{stop}{usage}"), 200, 10, None),
+            (7, stop.to_owned(), 200, 0, None),
+            (9, usage.to_owned(), 502, 10, early),
+            (11, String::new(), 502, 0, early),
+        ] {
+            let id = format!("agy:s:{step}");
+            ctx.usage_request_id = Some(id.clone());
+            let wire = format!("{thought}{tail}");
+            let chunks = wire
+                .as_bytes()
+                .chunks(17)
+                .map(|c| Ok(Bytes::copy_from_slice(c)))
+                .collect::<Vec<_>>();
+            let response = ProxyResponse::streamed(
+                http::StatusCode::OK,
+                HeaderMap::new(),
+                futures::stream::iter(chunks),
+            );
+            let response =
+                handle_streaming(response, &ctx, &state, &GEMINI_PARSER_CONFIG, None).await;
+            assert_eq!(response.status(), 200);
+            let bytes = axum::body::to_bytes(response.into_body(), 4096)
+                .await
+                .unwrap();
+            assert_eq!(bytes.as_ref(), wire.as_bytes());
+            let row = tokio::time::timeout(Duration::from_secs(3), async {
+                loop {
+                    if let Some(row) = db.get_request_detail(&id).unwrap() {
+                        break row;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("missing agy stream log");
+            assert_eq!((row.status_code, row.input_tokens), (status, input));
+            assert_eq!(row.error_message.as_deref(), reason);
+        }
+
+        // 客户端在思考中途断开，不算上游提前关闭。
+        ctx.usage_request_id = Some("agy:s:13".into());
+        let endless = futures::stream::iter([Ok(Bytes::from(thought))])
+            .chain(futures::stream::pending::<Result<Bytes, std::io::Error>>());
+        let response = ProxyResponse::streamed(http::StatusCode::OK, HeaderMap::new(), endless);
+        let response = handle_streaming(response, &ctx, &state, &GEMINI_PARSER_CONFIG, None).await;
+        let mut body = response.into_body().into_data_stream();
+        body.next().await.unwrap().unwrap();
+        drop(body);
+        let row = tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                if let Some(row) = db.get_request_detail("agy:s:13").unwrap() {
+                    break row;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("missing cancelled agy stream log");
+        assert_eq!((row.status_code, row.error_message), (200, None));
     }
 
     /// Gemini `alt=sse` 流式响应（Antigravity 等 Gemini 客户端）经透传流后，

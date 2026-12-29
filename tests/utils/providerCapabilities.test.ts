@@ -111,7 +111,19 @@ describe("providerNeedsRouting", () => {
     ).toBe(true);
   });
 
-  it.each(["chat_completions", "anthropic_messages"])(
+  it.each(["codex", "grokbuild"] as const)(
+    "%s 的 Gemini Native 格式需要路由",
+    (app) => {
+      expect(
+        providerNeedsRouting(
+          app,
+          provider({ meta: { apiFormat: "gemini_native" } }),
+        ),
+      ).toBe(true);
+    },
+  );
+
+  it.each(["chat_completions", "anthropic_messages", "google-generative-ai"])(
     "Codex wire_api=%s 需要路由",
     (wireApi) => {
       expect(

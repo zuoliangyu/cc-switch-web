@@ -124,6 +124,18 @@ fn needs_routing_mirrors_the_frontend_rule() {
         serde_json::json!({"config": "model_provider = \"x\"\n[model_providers.x]\nwire_api = \"chat\"\n"}),
     );
     assert!(provider_needs_routing(&AppType::Codex, &codex_chat));
+    // Codex / Grok Build 的 Gemini Native 上游也要经路由转换，写在 meta 或配置里都算
+    let gemini = provider(
+        serde_json::json!({"apiFormat": "gemini_native"}),
+        serde_json::json!({}),
+    );
+    let codex_gemini = provider(
+        serde_json::json!({}),
+        serde_json::json!({"config": "model_provider = \"x\"\n[model_providers.x]\nwire_api = \"gemini_native\"\n"}),
+    );
+    assert!(provider_needs_routing(&AppType::Codex, &gemini));
+    assert!(provider_needs_routing(&AppType::GrokBuild, &gemini));
+    assert!(provider_needs_routing(&AppType::Codex, &codex_gemini));
     // 官方卡不经过路由（Codex 官方卡除外）
     assert!(blocked_from_routing(&AppType::Claude, &official));
     assert!(!blocked_from_routing(&AppType::Claude, &plain));

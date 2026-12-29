@@ -8,10 +8,12 @@
 //! - Claude 的格式转换逻辑保留在此文件（用于 OpenRouter 旧接口回退）
 
 use super::{
+    codex_preturn_reroute,
     error_mapper::{get_error_message, map_proxy_error_to_status},
-    forwarder::{ActiveConnectionGuard, CodexUpstreamFormat, ForwardBody},
+    forwarder::{ActiveConnectionGuard, CodexUpstreamFormat, ForwardBody, ForwardResult},
     handler_config::{
-        CLAUDE_PARSER_CONFIG, CODEX_PARSER_CONFIG, GEMINI_PARSER_CONFIG, OPENAI_PARSER_CONFIG,
+        codex_stream_usage_event_filter, CLAUDE_PARSER_CONFIG, CODEX_PARSER_CONFIG,
+        GEMINI_PARSER_CONFIG, OPENAI_PARSER_CONFIG,
     },
     handler_context::RequestContext,
     providers::{
@@ -23,9 +25,12 @@ use super::{
             responses_sse_events_from_anthropic_message,
         },
         streaming_codex_chat::create_responses_sse_stream_from_chat_with_context,
+        streaming_codex_gemini::{
+            create_responses_sse_stream_from_gemini, responses_sse_events_from_gemini_response,
+        },
         streaming_gemini::create_anthropic_sse_stream_from_gemini,
         streaming_responses::create_anthropic_sse_stream_from_responses_with_web_search_options,
-        transform, transform_codex_anthropic, transform_codex_chat,
+        transform, transform_codex_anthropic, transform_codex_chat, transform_codex_gemini,
         transform_codex_responses_namespace, transform_codex_responses_xai_sanitize,
         transform_gemini, transform_responses,
     },
@@ -33,8 +38,8 @@ use super::{
         create_logged_passthrough_stream_with_model_rewrite,
         create_logged_passthrough_stream_with_terminal_hook, create_usage_collector,
         is_sse_response, process_response, read_decoded_body,
-        strip_entity_headers_for_rebuilt_body, terminal_value_response_succeeded,
-        SseUsageCollector,
+        strip_entity_headers_for_rebuilt_body, strip_hop_by_hop_response_headers,
+        terminal_value_response_succeeded, SseUsageCollector,
     },
     server::ProxyState,
     types::*,
@@ -1376,64 +1381,133 @@ async fn handle_responses_for_app(
         .map_err(|e| ProxyError::InvalidRequest(format!("Failed to parse request body: {e}")))?;
 
     let mut body = body;
-    let stack = match resolve_stack_target(&state, &app_type, &mut body) {
-        Ok(stack) => stack,
-        Err(response) => return Ok(*response),
-    };
-    let mut ctx = RequestContext::new_with_stack(
-        &state,
-        &body,
-        &headers,
-        app_type.clone(),
-        tag,
-        app_type_str,
-        stack,
-    )
-    .await?;
+    // 换模型触发的回合前压缩：失败后要改发给新模型，先留一份原始请求（都是引用计数或小对象）。
+    let preturn_switch = (matches!(app_type, AppType::Codex)
+        && responses_endpoint == ResponsesEndpoint::Responses)
+        .then(|| codex_preturn_reroute::switch_compaction_thread(&body, &headers))
+        .flatten()
+        .map(|thread_id| PreturnSwitchReplay {
+            thread_id,
+            client_model: body
+                .get("model")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            headers: headers.clone(),
+            extensions: extensions.clone(),
+            bytes: body_bytes.clone(),
+        });
     let endpoint = endpoint_with_query(&uri, responses_endpoint.path());
-
     let is_stream = body
         .get("stream")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
-    let codex_tool_context = transform_codex_chat::build_codex_tool_context_from_request(&body);
+
+    let forwarded = match resolve_stack_target(&state, &app_type, &mut body) {
+        // 上一轮的聚合模型解不出来（成员被移除、删除，或已经退出聚合）：这次压缩哪儿也
+        // 发不出去，同样改发给新模型；不是这种请求、或改投不成，照旧报「模型不存在」。
+        // 读不出路由状态（500）不算：那时也不知道该改发给谁。
+        Err(rejected) => {
+            let rerouted = match preturn_switch {
+                Some(replay) if rejected.status() == StatusCode::BAD_REQUEST => {
+                    let failed = FailedPreturnCompaction {
+                        tag,
+                        app_type_str,
+                        target: None,
+                    };
+                    reroute_preturn_switch_compaction(&state, replay, failed, &endpoint, is_stream)
+                        .await
+                }
+                _ => None,
+            };
+            match rerouted {
+                Some(rerouted) => rerouted,
+                None => return Ok(*rejected),
+            }
+        }
+        Ok(stack) => {
+            let mut ctx = RequestContext::new_with_stack(
+                &state,
+                &body,
+                &headers,
+                app_type.clone(),
+                tag,
+                app_type_str,
+                stack,
+            )
+            .await?;
+            let tool_context = transform_codex_chat::build_codex_tool_context_from_request(&body);
+            let namespace_restore_map =
+                transform_codex_responses_namespace::namespace_restore_map(&body);
+
+            let forwarder = ctx.create_forwarder(&state);
+            match forwarder
+                .forward_with_retry(
+                    &app_type,
+                    &endpoint,
+                    ForwardBody::from_parsed(body, body_bytes),
+                    headers,
+                    extensions,
+                    ctx.get_providers(),
+                )
+                .await
+            {
+                Ok(result) => ForwardedResponses {
+                    ctx,
+                    result,
+                    tool_context,
+                    namespace_restore_map,
+                },
+                Err(mut err) => {
+                    if let Some(provider) = err.provider.take() {
+                        ctx.provider = provider;
+                    }
+                    ctx.outbound_model = err.outbound_model.take();
+                    log_forward_error(&state, &ctx, is_stream, &err.error).await;
+                    let rerouted = match preturn_switch {
+                        Some(replay) if codex_preturn_reroute::worth_rerouting(&err.error) => {
+                            let failed = FailedPreturnCompaction {
+                                tag,
+                                app_type_str,
+                                target: Some((&ctx.provider, ctx.outbound_model.as_deref())),
+                            };
+                            reroute_preturn_switch_compaction(
+                                &state, replay, failed, &endpoint, is_stream,
+                            )
+                            .await
+                        }
+                        _ => None,
+                    };
+                    // 改投也没成：报上一轮那家的错，那才是会话卡住的原因。
+                    match rerouted {
+                        Some(rerouted) => rerouted,
+                        None => {
+                            if app_type == AppType::Codex {
+                                if let Some(response) = codex_context_overflow_response(
+                                    &ctx.request_model,
+                                    &endpoint,
+                                    &err.error,
+                                    is_stream,
+                                ) {
+                                    return Ok(response);
+                                }
+                            }
+                            return Err(err.error);
+                        }
+                    }
+                }
+            }
+        }
+    };
+    let ForwardedResponses {
+        mut ctx,
+        mut result,
+        tool_context: codex_tool_context,
+        namespace_restore_map,
+    } = forwarded;
     // V2 压缩回合走的是普通 `/responses`；`/responses/compact` 原样透传。
     let compaction_request = responses_endpoint == ResponsesEndpoint::Responses
         && codex_tool_context.is_compaction_request();
-    let namespace_restore_map = transform_codex_responses_namespace::namespace_restore_map(&body);
-
-    let forwarder = ctx.create_forwarder(&state);
-    let mut result = match forwarder
-        .forward_with_retry(
-            &app_type,
-            &endpoint,
-            ForwardBody::from_parsed(body, body_bytes),
-            headers,
-            extensions,
-            ctx.get_providers(),
-        )
-        .await
-    {
-        Ok(result) => result,
-        Err(mut err) => {
-            if let Some(provider) = err.provider.take() {
-                ctx.provider = provider;
-            }
-            ctx.outbound_model = err.outbound_model.take();
-            log_forward_error(&state, &ctx, is_stream, &err.error).await;
-            if app_type == AppType::Codex {
-                if let Some(response) = codex_context_overflow_response(
-                    &ctx.request_model,
-                    &endpoint,
-                    &err.error,
-                    is_stream,
-                ) {
-                    return Ok(response);
-                }
-            }
-            return Err(err.error);
-        }
-    };
 
     let connection_guard = result.connection_guard.take();
     let codex_upstream_format = result.codex_upstream_format;
@@ -1462,6 +1536,18 @@ async fn handle_responses_for_app(
             &state,
             is_stream,
             codex_tool_context,
+            connection_guard,
+        )
+        .await;
+    }
+    if codex_upstream_format == Some(CodexUpstreamFormat::GeminiNative) {
+        return handle_codex_gemini_to_responses_transform(
+            response,
+            &ctx,
+            &state,
+            is_stream,
+            codex_tool_context,
+            responses_endpoint,
             connection_guard,
         )
         .await;
@@ -2286,6 +2372,469 @@ async fn handle_codex_anthropic_to_responses_transform(
         .map_err(|error| ProxyError::Internal(format!("Failed to build response: {error}")))
 }
 
+/// 换模型触发的回合前压缩失败后，重发这次请求要用的东西（见 `codex_preturn_reroute`）。
+struct PreturnSwitchReplay {
+    thread_id: String,
+    /// 客户端发来的模型名：上一轮的模型，聚合成员带着 `ccs-` 前缀。
+    client_model: String,
+    headers: axum::http::HeaderMap,
+    extensions: axum::http::Extensions,
+    bytes: Bytes,
+}
+
+/// 一次 `/responses` 请求转发成功后，接着处理响应要用的东西。改投过的话，都是按新模型那份
+/// 请求算的。
+struct ForwardedResponses {
+    ctx: RequestContext,
+    result: ForwardResult,
+    tool_context: transform_codex_chat::CodexToolContext,
+    namespace_restore_map:
+        std::collections::HashMap<String, transform_codex_responses_namespace::NamespacedName>,
+}
+
+/// 失败的那次回合前压缩：日志标签，以及它发给了谁（解析模型时就被拒的没有）。
+struct FailedPreturnCompaction<'a> {
+    tag: &'static str,
+    app_type_str: &'static str,
+    target: Option<(&'a crate::provider::Provider, Option<&'a str>)>,
+}
+
+/// 把失败的回合前压缩改发给用户新选的模型（上游 #8911，原理见 `codex_preturn_reroute`）。
+///
+/// 聚合模式下，旧的那家用不了或已移出聚合都改投。退出聚合之后只管一种：上一轮用的是聚合
+/// 模型，带 `ccs-` 前缀的名字解析时就被拒了，这次压缩哪儿也发不出去；改发给当前路由的那家，
+/// 也就是这一轮接着要去的地方。普通模型名已经发给了当前路由，失败了没有别处可改投。
+///
+/// 查不到新模型、新模型解不出来、或它就是刚失败的那一个时返回 `None`，调用方照旧报原来的错。
+async fn reroute_preturn_switch_compaction(
+    state: &ProxyState,
+    replay: PreturnSwitchReplay,
+    failed: FailedPreturnCompaction<'_>,
+    endpoint: &str,
+    is_stream: bool,
+) -> Option<ForwardedResponses> {
+    let app_type = AppType::Codex;
+    if failed.target.is_some() && !crate::mode::stack::stack_mode_now(&app_type) {
+        return None;
+    }
+    let thread_id = replay.thread_id.clone();
+    let selected =
+        tokio::task::spawn_blocking(move || codex_preturn_reroute::selected_model(&thread_id))
+            .await
+            .ok()
+            .flatten();
+    let Some(selected) = selected else {
+        log::info!(
+            "[{}] 回合前压缩失败，但查不到会话 {} 新选的模型，不改投",
+            failed.tag,
+            replay.thread_id
+        );
+        return None;
+    };
+    if selected == replay.client_model {
+        return None;
+    }
+
+    let mut body: Value = serde_json::from_slice(&replay.bytes).ok()?;
+    body["model"] = Value::String(selected.clone());
+    // 新模型是聚合成员就解到那一家，普通模型名走默认那家；解不出来（成员已移除）就不改投。
+    let stack = resolve_stack_target(state, &app_type, &mut body).ok()?;
+    let mut ctx = RequestContext::new_with_stack(
+        state,
+        &body,
+        &replay.headers,
+        app_type.clone(),
+        failed.tag,
+        failed.app_type_str,
+        stack,
+    )
+    .await
+    .ok()?;
+    let upstream_model = body.get("model").and_then(Value::as_str);
+    if failed.target.is_some_and(|(provider, model)| {
+        provider.id == ctx.provider.id && model.is_some() && model == upstream_model
+    }) {
+        // 两个名字落到同一家的同一个模型上：再发一次也是同样的结果。
+        return None;
+    }
+    if !super::providers::is_codex_official_provider(&ctx.provider) {
+        codex_preturn_reroute::drop_previous_model_tool_carriers(&mut body);
+    }
+    log::info!(
+        "[{}] 回合前压缩在上一轮的模型 {}{} 失败，改发给会话新选的模型 {}（{}）",
+        failed.tag,
+        replay.client_model,
+        failed
+            .target
+            .map(|(provider, _)| format!("（{}）", provider.name))
+            .unwrap_or_default(),
+        selected,
+        ctx.provider.name
+    );
+
+    let tool_context = transform_codex_chat::build_codex_tool_context_from_request(&body);
+    let namespace_restore_map = transform_codex_responses_namespace::namespace_restore_map(&body);
+    // 重试时从字节重建请求体，所以字节也要是改过的这一份。
+    let bytes = Bytes::from(serde_json::to_vec(&body).ok()?);
+    let forwarder = ctx.create_forwarder(state);
+    let outcome = forwarder
+        .forward_with_retry(
+            &app_type,
+            endpoint,
+            ForwardBody::from_parsed(body, bytes),
+            replay.headers,
+            replay.extensions,
+            ctx.get_providers(),
+        )
+        .await;
+    match outcome {
+        Ok(result) => Some(ForwardedResponses {
+            ctx,
+            result,
+            tool_context,
+            namespace_restore_map,
+        }),
+        Err(mut err) => {
+            if let Some(provider) = err.provider.take() {
+                ctx.provider = provider;
+            }
+            ctx.outbound_model = err.outbound_model.take();
+            log::warn!(
+                "[{}] 回合前压缩改发给 {} 也失败: {}",
+                ctx.tag,
+                selected,
+                err.error
+            );
+            log_forward_error(state, &ctx, is_stream, &err.error).await;
+            None
+        }
+    }
+}
+
+/// Codex / Grok Build（Responses）↔ Gemini Native 上游的响应转换。
+///
+/// 独立压缩（`/responses/compact`）固定走非流式；上游没给出完整摘要时先记用量再报错。
+async fn handle_codex_gemini_to_responses_transform(
+    response: super::hyper_client::ProxyResponse,
+    ctx: &RequestContext,
+    state: &ProxyState,
+    is_stream: bool,
+    mut codex_tool_context: transform_codex_chat::CodexToolContext,
+    responses_endpoint: ResponsesEndpoint,
+    connection_guard: Option<ActiveConnectionGuard>,
+) -> Result<axum::response::Response, ProxyError> {
+    let standalone_compaction = responses_endpoint == ResponsesEndpoint::Compact;
+    let is_stream = is_stream && !standalone_compaction;
+    if standalone_compaction {
+        codex_tool_context.mark_compaction_request();
+    }
+    let status = response.status();
+    if !status.is_success() {
+        return process_response(
+            response,
+            ctx,
+            state,
+            &CODEX_PARSER_CONFIG,
+            false,
+            connection_guard,
+        )
+        .await;
+    }
+    let (response, mut terminal_hook) = response.take_success_terminal_hook();
+
+    let fallback_model = ctx
+        .outbound_model
+        .clone()
+        .or_else(|| (!ctx.request_model.is_empty()).then(|| ctx.request_model.clone()));
+    // 会话 ID 不是客户端给的就不存 thoughtSignature，避免串到别的会话。
+    let shadow_session_id = ctx.session_client_provided.then(|| ctx.session_id.clone());
+
+    let upstream_is_sse = response.is_sse();
+    if is_stream && (upstream_is_sse || !response.is_json()) {
+        let sse_stream = create_responses_sse_stream_from_gemini(
+            response.bytes_stream(),
+            codex_tool_context,
+            Some(state.gemini_shadow.clone()),
+            Some(ctx.provider.id.clone()),
+            shadow_session_id,
+            fallback_model,
+        );
+        return Ok(build_codex_gemini_sse_response(
+            sse_stream,
+            ctx,
+            state,
+            status,
+            connection_guard,
+            terminal_hook,
+            CodexGeminiStreamTiming::Streamed,
+        ));
+    }
+
+    let body_timeout =
+        if ctx.app_config.auto_failover_enabled && ctx.app_config.non_streaming_timeout > 0 {
+            std::time::Duration::from_secs(ctx.app_config.non_streaming_timeout as u64)
+        } else {
+            std::time::Duration::ZERO
+        };
+    let (mut response_headers, status, body_bytes) =
+        read_decoded_body(response, ctx.tag, body_timeout).await?;
+    let body_str = String::from_utf8_lossy(&body_bytes);
+    let gemini_response: Value = match serde_json::from_slice(&body_bytes) {
+        Ok(value) => value,
+        Err(_) if upstream_is_sse || body_looks_like_sse(&body_str) => {
+            if !upstream_is_sse {
+                log::warn!("[Codex] 上游的 Gemini SSE 没有标 Content-Type，改为聚合后再转换");
+            }
+            transform_codex_gemini::gemini_sse_to_response_value(&body_str).inspect_err(|e| {
+                log::error!("[Codex] 聚合 Gemini SSE 响应失败: {e}");
+            })?
+        }
+        Err(e) => {
+            log::error!(
+                "[Codex] 解析 Gemini 上游响应失败: {e}, body_bytes={}",
+                body_bytes.len()
+            );
+            return Err(ProxyError::TransformError(format!(
+                "Failed to parse upstream gemini response: {e}"
+            )));
+        }
+    };
+
+    if is_stream {
+        let events = responses_sse_events_from_gemini_response(
+            gemini_response,
+            &codex_tool_context,
+            Some(state.gemini_shadow.as_ref()),
+            Some(&ctx.provider.id),
+            shadow_session_id.as_deref(),
+            fallback_model.as_deref(),
+        )?;
+        let sse_stream = futures::stream::iter(events.into_iter().map(Ok::<Bytes, std::io::Error>));
+        return Ok(build_codex_gemini_sse_response(
+            sse_stream,
+            ctx,
+            state,
+            status,
+            connection_guard,
+            terminal_hook,
+            CodexGeminiStreamTiming::Buffered,
+        ));
+    }
+
+    // 非流式：guard 持有到转换完成。
+    let _connection_guard = connection_guard;
+    let mut responses_response = transform_codex_gemini::gemini_response_to_responses_with_shadow(
+        gemini_response,
+        &codex_tool_context,
+        Some(state.gemini_shadow.as_ref()),
+        Some(&ctx.provider.id),
+        shadow_session_id.as_deref(),
+        fallback_model.as_deref(),
+    )
+    .inspect_err(|e| {
+        log::error!("[Codex] Gemini → Responses 响应转换失败: {e}");
+    })?;
+
+    let succeeded = terminal_value_response_succeeded(&responses_response);
+    let failed_compaction = standalone_compaction && !succeeded;
+    if let Some(usage) = TokenUsage::from_codex_response_auto(&responses_response)
+        .filter(TokenUsage::has_billable_tokens)
+    {
+        let model = responses_response
+            .get("model")
+            .and_then(Value::as_str)
+            .filter(|model| !model.is_empty())
+            .map(str::to_string)
+            .or_else(|| ctx.outbound_model.clone())
+            .unwrap_or_else(|| ctx.request_model.clone());
+        let request_model = ctx.request_model.clone();
+        let app_type_str = ctx.app_type_str;
+        let write = {
+            let state = state.clone();
+            let provider_id = ctx.provider.id.clone();
+            let multiplier = crate::provider::billing_multiplier(&ctx.provider);
+            let latency_ms = ctx.latency_ms();
+            async move {
+                log_usage(
+                    &state,
+                    &provider_id,
+                    multiplier,
+                    app_type_str,
+                    &model,
+                    &request_model,
+                    usage,
+                    latency_ms,
+                    None,
+                    false,
+                    status.as_u16(),
+                )
+                .await;
+            }
+        };
+        if failed_compaction {
+            write.await;
+        } else {
+            tokio::spawn(write);
+        }
+    }
+
+    if failed_compaction {
+        return Err(ProxyError::TransformError(
+            "Gemini did not complete the compaction summary".to_string(),
+        ));
+    }
+    if standalone_compaction {
+        responses_response["object"] = json!("response.compaction");
+        responses_response["created_at"] = json!(chrono::Utc::now().timestamp());
+    }
+    if succeeded {
+        if let Some(hook) = terminal_hook.take() {
+            hook().await;
+        }
+    }
+
+    strip_entity_headers_for_rebuilt_body(&mut response_headers);
+    strip_hop_by_hop_response_headers(&mut response_headers);
+    // Builder::header 是追加语义，不先删会和上游的 Content-Type 重复。
+    response_headers.remove(axum::http::header::CONTENT_TYPE);
+
+    let mut builder = axum::response::Response::builder().status(status);
+    for (key, value) in response_headers.iter() {
+        builder = builder.header(key, value);
+    }
+    builder
+        .header(axum::http::header::CONTENT_TYPE, "application/json")
+        .body(axum::body::Body::from(
+            serde_json::to_vec(&responses_response).map_err(|error| {
+                ProxyError::TransformError(format!(
+                    "Failed to serialize responses response: {error}"
+                ))
+            })?,
+        ))
+        .map_err(|error| ProxyError::Internal(format!("Failed to build response: {error}")))
+}
+
+/// Gemini 上游转换后的流怎么算首字时间。
+#[derive(Clone, Copy)]
+enum CodexGeminiStreamTiming {
+    /// 上游真的在流式输出。
+    Streamed,
+    /// 上游回了整包 JSON，事件是一次性合成的，没有首字时间可言。
+    Buffered,
+}
+
+impl CodexGeminiStreamTiming {
+    fn first_token_ms(self, events: &[Value], measured_ms: Option<u64>) -> Option<u64> {
+        match self {
+            Self::Buffered => None,
+            // 转换后的流只看得到可见输出：隐藏思考照样计费，工具调用在流末尾一次性发出。
+            // 两者都照常计费，但只有纯文本回答才计生成速度。
+            Self::Streamed => measured_ms.filter(|_| {
+                events.iter().any(|event| {
+                    let Some(response) = event.get("response") else {
+                        return false;
+                    };
+                    response.get("status").and_then(Value::as_str) == Some("completed")
+                        && response
+                            .pointer("/usage/output_tokens_details/reasoning_tokens")
+                            .and_then(Value::as_u64)
+                            == Some(0)
+                        && response
+                            .get("output")
+                            .and_then(Value::as_array)
+                            .is_some_and(|items| {
+                                !items.is_empty()
+                                    && items.iter().all(|item| {
+                                        item.get("type").and_then(Value::as_str) == Some("message")
+                                    })
+                            })
+                })
+            }),
+        }
+    }
+}
+
+fn build_codex_gemini_sse_response(
+    sse_stream: impl futures::Stream<Item = Result<Bytes, std::io::Error>> + Send + 'static,
+    ctx: &RequestContext,
+    state: &ProxyState,
+    status: StatusCode,
+    connection_guard: Option<ActiveConnectionGuard>,
+    terminal_hook: Option<super::hyper_client::SuccessTerminalHook>,
+    timing: CodexGeminiStreamTiming,
+) -> axum::response::Response {
+    let logging_enabled = state
+        .config
+        .try_read()
+        .map(|config| config.enable_logging)
+        .unwrap_or(true);
+    let usage_collector = logging_enabled.then(|| {
+        let state = state.clone();
+        let provider_id = ctx.provider.id.clone();
+        let multiplier = crate::provider::billing_multiplier(&ctx.provider);
+        let request_model = ctx.request_model.clone();
+        let fallback_model = ctx
+            .outbound_model
+            .clone()
+            .unwrap_or_else(|| ctx.request_model.clone());
+        let app_type_str = ctx.app_type_str;
+        let start_time = ctx.start_time;
+        SseUsageCollector::new_for_converted_stream(
+            start_time,
+            Some(codex_stream_usage_event_filter),
+            move |events, first_token_ms| {
+                let first_token_ms = timing.first_token_ms(&events, first_token_ms);
+                let usage = TokenUsage::from_codex_stream_events_auto(&events).unwrap_or_default();
+                if !usage.has_billable_tokens() {
+                    log::debug!("[Codex] 转换后的流没有用量，不记录");
+                    return;
+                }
+                let model = usage
+                    .model
+                    .clone()
+                    .filter(|model| !model.is_empty())
+                    .unwrap_or_else(|| fallback_model.clone());
+                let latency_ms = start_time.elapsed().as_millis() as u64;
+                let state = state.clone();
+                let provider_id = provider_id.clone();
+                let request_model = request_model.clone();
+                tokio::spawn(async move {
+                    log_usage(
+                        &state,
+                        &provider_id,
+                        multiplier,
+                        app_type_str,
+                        &model,
+                        &request_model,
+                        usage,
+                        latency_ms,
+                        first_token_ms,
+                        true,
+                        status.as_u16(),
+                    )
+                    .await;
+                });
+            },
+        )
+    });
+    let logged_stream = create_logged_passthrough_stream_with_terminal_hook(
+        stamp_sequence_numbers(sse_stream),
+        ctx.tag,
+        usage_collector,
+        ctx.streaming_timeout_config(),
+        connection_guard,
+        terminal_hook,
+    );
+    (
+        [
+            (axum::http::header::CONTENT_TYPE, "text/event-stream"),
+            (axum::http::header::CACHE_CONTROL, "no-cache"),
+        ],
+        axum::body::Body::from_stream(logged_stream),
+    )
+        .into_response()
+}
+
 // ============================================================================
 // Gemini API 处理器
 // ============================================================================
@@ -2558,7 +3107,7 @@ fn resolve_agy_stack_target(
             Ok(Some(*target))
         }
         Resolved::Miss(miss) => {
-            let message = miss.message(&model);
+            let message = miss.message(&AppType::Agy, &model);
             log::warn!("[agy] {message}");
             // genai 用 Google API 的错误信封，openai 用 OpenAI 的
             let body = if path.starts_with("/v1beta/") {
@@ -2920,7 +3469,7 @@ fn resolve_stack_target(
             Ok(Some(*target))
         }
         Resolved::Miss(miss) => {
-            let message = miss.message(&model);
+            let message = miss.message(app_type, &model);
             log::warn!("[{}] {message}", app_type.as_str());
             let body = stack_miss_body(app_type, &message);
             Err(Box::new(
@@ -3379,6 +3928,818 @@ mod stack_tests {
         .expect("models");
         let (_, body) = json_of(response).await;
         assert_eq!(body, json!({ "data": [], "has_more": false }));
+    }
+
+    #[test]
+    fn codex_gemini_usage_keeps_billing_when_generation_timing_is_unavailable() {
+        let event = |output_type, reasoning_tokens| {
+            json!({
+                "type": "response.completed",
+                "response": {
+                    "status": "completed",
+                    "output": [{ "type": output_type }],
+                    "usage": {
+                        "input_tokens": 120000,
+                        "input_tokens_details": { "cached_tokens": 100000 },
+                        "output_tokens": 250,
+                        "output_tokens_details": { "reasoning_tokens": reasoning_tokens }
+                    }
+                }
+            })
+        };
+        let plain_text = [event("message", 0)];
+        let hidden_thinking = [event("message", 230)];
+        let tool_only = [event("function_call", 0)];
+        assert_eq!(
+            CodexGeminiStreamTiming::Streamed.first_token_ms(&plain_text, Some(250)),
+            Some(250)
+        );
+        assert_eq!(
+            CodexGeminiStreamTiming::Buffered.first_token_ms(&plain_text, Some(250)),
+            None
+        );
+        for events in [hidden_thinking, tool_only] {
+            assert_eq!(
+                CodexGeminiStreamTiming::Streamed.first_token_ms(&events, Some(250)),
+                None
+            );
+            let usage = TokenUsage::from_codex_stream_events_auto(&events).unwrap();
+            assert_eq!(usage.input_tokens, 120000);
+            assert_eq!(usage.cache_read_tokens, 100000);
+            assert_eq!(usage.output_tokens, 250);
+        }
+    }
+
+    /// `handle_responses` → 转发器 → 本地假 Gemini Native 上游的整条链路：
+    /// - 网址是 `/v1beta/models/{model}:streamGenerateContent?alt=sse`，用 `x-goog-api-key` 鉴权；
+    /// - 去掉 Codex 客户端指纹头；
+    /// - 多轮工具调用回放 `thoughtSignature`；
+    /// - 会话中途的 `developer` 消息留在原位（前缀缓存的字节不变）；
+    /// - `cachedContentTokenCount` 换成 `cached_tokens`。
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn e2e_codex_gemini_native_streaming_replay_and_buffered_responses() {
+        use axum::{extract::State as AxumState, routing::post, Router};
+        use std::sync::Mutex;
+
+        type Recorded = Arc<Mutex<Vec<(String, axum::http::HeaderMap, Value)>>>;
+
+        let _home = crate::mode::controller::tests::Fixture::new();
+        let recorded = Recorded::default();
+        let app = Router::new()
+            .route(
+                "/v1beta/models/:model_action",
+                post(
+                    |AxumState(rec): AxumState<Recorded>,
+                     uri: axum::http::Uri,
+                     headers: axum::http::HeaderMap,
+                     Json(body): Json<Value>| async move {
+                        let turn_idx = {
+                            let mut guard = rec.lock().unwrap();
+                            guard.push((uri.to_string(), headers, body));
+                            guard.len()
+                        };
+                        // 有的中转收到流式请求也回整包 JSON。
+                        if turn_idx == 2 {
+                            return Json(json!({
+                                "candidates": [{ "content": { "parts": [{ "text": "All done." }] }, "finishReason": "STOP" }],
+                                "usageMetadata": { "promptTokenCount": 205000, "cachedContentTokenCount": 201000,
+                                    "candidatesTokenCount": 15, "thoughtsTokenCount": 10, "totalTokenCount": 205025 }
+                            })).into_response();
+                        }
+                        if turn_idx == 5 {
+                            return Json(json!({
+                                "responseId": "failed-compact",
+                                "candidates": [],
+                                "usageMetadata": { "promptTokenCount": 123, "thoughtsTokenCount": 7 }
+                            })).into_response();
+                        }
+                        let sse = if turn_idx == 1 {
+                            concat!(
+                                "data: {\"responseId\":\"gem_1\",\"modelVersion\":\"gemini-4-pro\",\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"thought\":true,\"text\":\"Plan\"}]}}]}\n\n",
+                                "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"read_file\",\"args\":{\"path\":\"README.md\"}},\"thoughtSignature\":\"sig-turn-1\"}]},\"finishReason\":\"STOP\"}]}\n\n",
+                                "data: {\"candidates\":[],\"usageMetadata\":{\"promptTokenCount\":120000,\"cachedContentTokenCount\":0,\"candidatesTokenCount\":25,\"thoughtsTokenCount\":40,\"totalTokenCount\":120065}}\n\n"
+                            )
+                        } else {
+                            concat!(
+                                "data: {\"responseId\":\"gem_2\",\"modelVersion\":\"gemini-4-pro\",\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"All done.\"}]},\"finishReason\":\"STOP\"}]}\n\n",
+                                "data: {\"candidates\":[],\"usageMetadata\":{\"promptTokenCount\":205000,\"cachedContentTokenCount\":201000,\"candidatesTokenCount\":15,\"thoughtsTokenCount\":10,\"totalTokenCount\":205025}}\n\n"
+                            )
+                        };
+                        (
+                            [(axum::http::header::CONTENT_TYPE, "text/event-stream")],
+                            sse,
+                        )
+                            .into_response()
+                    },
+                ),
+            )
+            .with_state(recorded.clone());
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server_task = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let state = proxy_state();
+        let mut provider = crate::provider::Provider::with_id(
+            "codex-gemini-native-e2e".to_string(),
+            "Gemini Native Relay".to_string(),
+            json!({
+                "auth": { "OPENAI_API_KEY": "gem-relay-secret-key" },
+                "config": format!(
+                    "model_provider = \"custom\"\nmodel = \"gemini-4-pro\"\n\n[model_providers.custom]\nname = \"custom\"\nbase_url = \"http://{addr}\"\nwire_api = \"responses\"\n"
+                )
+            }),
+            None,
+        );
+        provider.meta = Some(crate::provider::ProviderMeta {
+            api_format: Some("gemini_native".to_string()),
+            ..Default::default()
+        });
+        state.db.save_provider(&AppType::Codex, &provider).unwrap();
+        state
+            .db
+            .set_current_provider(&AppType::Codex, &provider.id)
+            .unwrap();
+        let mut proxy_cfg = state
+            .db
+            .get_proxy_config_for_app(&AppType::Codex)
+            .await
+            .unwrap();
+        proxy_cfg.enabled = true;
+        state
+            .db
+            .update_proxy_config_for_app(proxy_cfg)
+            .await
+            .unwrap();
+
+        let parse_sse = |body: Bytes| -> Vec<Value> {
+            let mut events = Vec::new();
+            for block in SseBlocks::new(std::str::from_utf8(&body).unwrap()) {
+                let data = block
+                    .lines()
+                    .filter_map(|line| strip_sse_field(line, "data"))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                if !data.is_empty() && data.trim() != "[DONE]" {
+                    let event: Value = serde_json::from_str(&data).unwrap();
+                    assert_eq!(event["sequence_number"], events.len());
+                    events.push(event);
+                }
+            }
+            events
+        };
+
+        let session_id = "01950000-0000-7000-8000-000000000001";
+        let make_req = |path: &str, body: Value| {
+            axum::http::Request::builder()
+                .method(axum::http::Method::POST)
+                .uri(path)
+                .header("content-type", "application/json")
+                .header("accept", "text/event-stream")
+                .header("authorization", "Bearer PROXY_MANAGED")
+                .header("session_id", session_id)
+                .header("originator", "codex_cli_rs")
+                .header("x-codex-turn", "1")
+                .body(axum::body::Body::from(serde_json::to_vec(&body).unwrap()))
+                .unwrap()
+        };
+        let turn = |extra: Vec<Value>| {
+            let mut input = vec![
+                json!({ "type": "message", "role": "developer", "content": [{ "type": "input_text", "text": "Repo rules" }] }),
+                json!({ "type": "message", "role": "user", "content": [{ "type": "input_text", "text": "Read README" }] }),
+            ];
+            input.extend(extra);
+            json!({
+                "model": "gpt-5.4",
+                "stream": true,
+                "instructions": "You are Codex.",
+                "reasoning": { "effort": "medium" },
+                "tools": [{
+                    "type": "function",
+                    "name": "read_file",
+                    "parameters": {
+                        "type": "object",
+                        "properties": { "path": { "type": "string" } },
+                        "required": ["path"]
+                    }
+                }],
+                "input": input
+            })
+        };
+
+        // 第一轮：流式工具调用
+        let resp1 = handle_responses(
+            State(state.clone()),
+            make_req("/v1/responses", turn(Vec::new())),
+        )
+        .await
+        .expect("turn 1 response");
+        assert_eq!(resp1.status(), StatusCode::OK);
+        let events1 = parse_sse(resp1.into_body().collect().await.unwrap().to_bytes());
+        let completed1 = events1
+            .iter()
+            .find(|e| e["type"] == "response.completed")
+            .expect("turn 1 completed event");
+        let fn_call = completed1["response"]["output"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["type"] == "function_call")
+            .expect("function_call item");
+        let call_id = fn_call["call_id"].as_str().unwrap().to_string();
+        assert_eq!(fn_call["name"], "read_file");
+
+        // 第二轮：带回工具调用和结果，后面跟一条会话中途的 developer 消息
+        let turn2 = turn(vec![
+            json!({ "type": "function_call", "call_id": call_id, "name": "read_file", "arguments": "{\"path\":\"README.md\"}" }),
+            json!({ "type": "function_call_output", "call_id": call_id, "output": "# CC Switch" }),
+            json!({ "type": "message", "role": "developer", "content": [{ "type": "input_text", "text": "<turn_budget>5000</turn_budget>" }] }),
+        ]);
+        let resp2 = handle_responses(State(state.clone()), make_req("/v1/responses", turn2))
+            .await
+            .expect("turn 2 response");
+        assert_eq!(resp2.status(), StatusCode::OK);
+        let events2 = parse_sse(resp2.into_body().collect().await.unwrap().to_bytes());
+        let completed2 = events2
+            .iter()
+            .find(|e| e["type"] == "response.completed")
+            .expect("turn 2 completed event");
+        let usage2 = &completed2["response"]["usage"];
+        assert_eq!(usage2["input_tokens"], 205000);
+        assert_eq!(usage2["input_tokens_details"]["cached_tokens"], 201000);
+        assert_eq!(usage2["output_tokens"], 25);
+        assert_eq!(usage2["output_tokens_details"]["reasoning_tokens"], 10);
+
+        let captured = recorded.lock().unwrap().clone();
+        assert_eq!(captured.len(), 2);
+        // 网址里的模型换成了供应商配置的那个
+        assert_eq!(
+            captured[0].0,
+            "/v1beta/models/gemini-4-pro:streamGenerateContent?alt=sse"
+        );
+        assert_eq!(
+            captured[0].1.get("x-goog-api-key").unwrap(),
+            "gem-relay-secret-key"
+        );
+        assert!(captured[0].1.get("originator").is_none());
+        assert!(captured[0].1.get("x-codex-turn").is_none());
+        assert_eq!(
+            captured[0].2["generationConfig"]["thinkingConfig"],
+            json!({ "thinkingLevel": "medium" })
+        );
+        // 前缀缓存：两轮的 systemInstruction 和 contents[0] 一样
+        assert_eq!(
+            captured[0].2["systemInstruction"],
+            captured[1].2["systemInstruction"]
+        );
+        assert_eq!(captured[0].2["contents"][0], captured[1].2["contents"][0]);
+        assert_eq!(
+            captured[1].2["contents"][1]["parts"][0]["thoughtSignature"],
+            "sig-turn-1"
+        );
+        assert_eq!(captured[1].2["contents"][3]["role"], "user");
+        assert_eq!(
+            captured[1].2["contents"][3]["parts"][0]["text"],
+            "<turn_budget>5000</turn_budget>"
+        );
+
+        // 非流式
+        let response = handle_responses(
+            State(state.clone()),
+            make_req(
+                "/v1/responses",
+                json!({ "model": "gpt-5.4", "input": "Say hello" }),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            response.headers()[axum::http::header::CONTENT_TYPE],
+            "application/json"
+        );
+        let (_, response) = json_of(response).await;
+        assert_eq!(response["output"][0]["content"][0]["text"], "All done.");
+        assert_eq!(
+            response["usage"]["input_tokens_details"]["cached_tokens"],
+            201000
+        );
+
+        // 独立压缩
+        let compact = handle_responses_compact(
+            State(state.clone()),
+            make_req(
+                "/v1/responses/compact",
+                json!({
+                    "model": "gpt-5.4",
+                    "input": "Work in progress",
+                    "tools": [{ "type": "function", "name": "read_file" }]
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            compact.headers()[axum::http::header::CONTENT_TYPE],
+            "application/json"
+        );
+        let (_, compact) = json_of(compact).await;
+        assert_eq!(compact["object"], "response.compaction");
+        assert_eq!(compact["output"].as_array().unwrap().len(), 1);
+        assert_eq!(compact["output"][0]["type"], "compaction");
+        assert_eq!(
+            crate::proxy::providers::codex_compaction::decode_compaction_summary(
+                compact["output"][0]["encrypted_content"].as_str().unwrap()
+            )
+            .as_deref(),
+            Some("All done.")
+        );
+
+        // 压缩没写完：报错，但上游已经计费的用量照记
+        state.config.write().await.enable_logging = true;
+        let failed = handle_responses_compact(
+            State(state.clone()),
+            make_req(
+                "/v1/responses/compact",
+                json!({ "model": "gpt-5.4", "input": "More work" }),
+            ),
+        )
+        .await;
+        assert!(matches!(failed, Err(ProxyError::TransformError(_))));
+        let billed: u32 = state
+            .db
+            .conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM proxy_request_logs WHERE input_tokens = 123 AND output_tokens = 7",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(billed, 1);
+
+        let captured = recorded.lock().unwrap();
+        assert_eq!(captured[2].0, "/v1beta/models/gemini-4-pro:generateContent");
+        assert_eq!(captured[3].0, "/v1beta/models/gemini-4-pro:generateContent");
+        assert_eq!(
+            captured[3].2["toolConfig"]["functionCallingConfig"]["mode"],
+            "NONE"
+        );
+        assert_eq!(
+            captured[3].2["contents"][1]["parts"][0]["text"],
+            crate::proxy::providers::codex_compaction::COMPACT_PROMPT
+        );
+
+        server_task.abort();
+    }
+
+    /// 上游 #8911：聚合里换了模型，Codex 先用上一轮的模型压缩；那家不可用时改发给会话新选的
+    /// 模型。状态库建在临时主目录里，不碰本机真实的 `~/.codex`。
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn failed_switch_compaction_is_rerouted_to_the_newly_selected_model() {
+        use axum::{extract::State as AxumState, Router};
+        use std::sync::Mutex;
+
+        let _env = crate::test_support::EnvVars::new().remove("CODEX_SQLITE_HOME");
+        let _home = crate::mode::controller::tests::Fixture::new();
+        let codex_dir = crate::codex_config::get_codex_config_dir();
+        assert!(
+            codex_dir.starts_with(std::env::var_os("CC_SWITCH_TEST_HOME").unwrap()),
+            "{codex_dir:?}"
+        );
+
+        // 一个假上游：/old 下的那家额度用完，/new 下的那家正常写摘要。
+        type Seen = Arc<Mutex<Vec<(String, Value)>>>;
+        let seen: Seen = Arc::default();
+        let app = Router::new()
+            .fallback(
+                |AxumState(seen): AxumState<Seen>, uri: axum::http::Uri, Json(body): Json<Value>| async move {
+                    let path = uri.path().to_string();
+                    seen.lock().unwrap().push((path.clone(), body));
+                    if path.starts_with("/old") {
+                        return (
+                            StatusCode::PAYMENT_REQUIRED,
+                            Json(json!({ "error": { "message": "insufficient balance" } })),
+                        )
+                            .into_response();
+                    }
+                    (
+                        [(axum::http::header::CONTENT_TYPE, "text/event-stream")],
+                        concat!(
+                            "event: response.output_text.delta\n",
+                            "data: {\"type\":\"response.output_text.delta\",\"delta\":\"SUMMARY\"}\n\n",
+                            "event: response.completed\n",
+                            "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\",\"output\":[],\"usage\":{\"input_tokens\":10,\"output_tokens\":2,\"total_tokens\":12}}}\n\n",
+                        ),
+                    )
+                        .into_response()
+                },
+            )
+            .with_state(seen.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server_task = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let state = proxy_state();
+        let row = |id: &str, model: &str, prefix: &str| {
+            crate::provider::Provider::with_id(
+                id.to_string(),
+                id.to_string(),
+                json!({
+                    "auth": { "OPENAI_API_KEY": "test-key" },
+                    "config": format!(
+                        "model_provider = \"custom\"\nmodel = \"{model}\"\n\n[model_providers.custom]\nname = \"custom\"\nbase_url = \"http://{addr}/{prefix}/v1\"\nwire_api = \"responses\"\n"
+                    )
+                }),
+                None,
+            )
+        };
+        for provider in [row("old", "gpt-old", "old"), row("kimi", "k3", "new")] {
+            state.db.save_provider(&AppType::Codex, &provider).unwrap();
+        }
+        state
+            .db
+            .set_current_provider(&AppType::Codex, "old")
+            .unwrap();
+        let set_stack = |enabled: bool| {
+            crate::mode::state::update(&crate::live::engine::DeviceStore::for_device(), |live| {
+                let codex = live.apps.entry("codex".to_string()).or_default();
+                codex.mode = Some(crate::mode::state::Mode::Proxy);
+                codex.proxy_route = Some("old".to_string());
+                codex.stack.enabled = enabled;
+                codex.stack.members = vec!["old".to_string(), "kimi".to_string()];
+                codex
+                    .stack
+                    .keys
+                    .insert("kimi".to_string(), "kimi".to_string());
+            })
+            .unwrap();
+        };
+        set_stack(true);
+
+        // Codex 的状态库：这个会话已经选了 Kimi。
+        std::fs::create_dir_all(&codex_dir).unwrap();
+        let threads = rusqlite::Connection::open(
+            codex_dir.join(crate::codex_state_db::CODEX_STATE_DB_FILENAME),
+        )
+        .unwrap();
+        threads
+            .execute_batch(
+                "CREATE TABLE threads (id TEXT PRIMARY KEY, model TEXT);
+                 INSERT INTO threads VALUES ('thread-switched', 'ccs-kimi/k3');
+                 INSERT INTO threads VALUES ('thread-same', 'gpt-old');",
+            )
+            .unwrap();
+
+        let compaction = |model: &str, thread_id: &str| {
+            let metadata = json!({
+                "thread_id": thread_id,
+                "request_kind": "compaction",
+                "compaction": {
+                    "trigger": "auto",
+                    "reason": "comp_hash_changed",
+                    "implementation": "responses",
+                    "phase": "pre_turn",
+                },
+            })
+            .to_string();
+            let body = json!({
+                "model": model,
+                "stream": true,
+                "tools": [],
+                "client_metadata": { "x-codex-turn-metadata": metadata },
+                "input": [
+                    { "type": "additional_tools", "role": "developer", "tools": [{ "type": "custom", "name": "exec" }] },
+                    { "type": "message", "role": "user", "content": [{ "type": "input_text", "text": "remember violet-harbor-42" }] },
+                ],
+            });
+            axum::http::Request::builder()
+                .method(axum::http::Method::POST)
+                .uri("/v1/responses")
+                .header("content-type", "application/json")
+                .header("accept", "text/event-stream")
+                .header("authorization", "Bearer PROXY_MANAGED")
+                .body(axum::body::Body::from(serde_json::to_vec(&body).unwrap()))
+                .unwrap()
+        };
+        let input_types = |body: &Value| -> Vec<String> {
+            body["input"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|item| item["type"].as_str().unwrap().to_string())
+                .collect()
+        };
+
+        // 旧的那家 402 → 改发给 Kimi，Codex 拿到的是成功的摘要。
+        let response = handle_responses(
+            State(state.clone()),
+            compaction("gpt-old", "thread-switched"),
+        )
+        .await
+        .expect("rerouted response");
+        assert_eq!(response.status(), StatusCode::OK);
+        let text = response.into_body().collect().await.unwrap().to_bytes();
+        assert!(std::str::from_utf8(&text).unwrap().contains("SUMMARY"));
+        {
+            let seen = seen.lock().unwrap();
+            assert_eq!(seen.len(), 2, "{seen:?}");
+            // 第一次是正常路径：原样发给旧的那家。
+            assert!(seen[0].0.starts_with("/old"));
+            assert_eq!(seen[0].1["model"], "gpt-old");
+            assert_eq!(input_types(&seen[0].1), ["additional_tools", "message"]);
+            // 第二次发给新模型那家：模型名换成它的，上一轮模型的工具声明去掉，其余不动。
+            assert!(seen[1].0.starts_with("/new"));
+            assert_eq!(seen[1].1["model"], "k3");
+            assert_eq!(input_types(&seen[1].1), ["message"]);
+            assert_eq!(seen[1].1["client_metadata"], seen[0].1["client_metadata"]);
+        }
+
+        // 会话记的还是失败的那个模型、查不到会话、聚合关着：都不改投，报旧那家的错。
+        for (thread_id, stack_on) in [
+            ("thread-same", true),
+            ("thread-unknown", true),
+            ("thread-switched", false),
+        ] {
+            set_stack(stack_on);
+            seen.lock().unwrap().clear();
+            // Web 的转发错误以 `Err` 返回，由框架转成响应。
+            let response = handle_responses(State(state.clone()), compaction("gpt-old", thread_id))
+                .await
+                .into_response();
+            assert_eq!(
+                response.status(),
+                StatusCode::PAYMENT_REQUIRED,
+                "{thread_id}/{stack_on}"
+            );
+            let seen = seen.lock().unwrap();
+            assert!(
+                seen.iter().all(|(path, _)| path.starts_with("/old")),
+                "{thread_id}/{stack_on}: {seen:?}"
+            );
+        }
+
+        // 上一轮的模型那家已经移出聚合：请求在解析模型时就被拒，同样改发给新模型。
+        set_stack(true);
+        seen.lock().unwrap().clear();
+        let response = handle_responses(
+            State(state.clone()),
+            compaction("ccs-removed/gpt-old", "thread-switched"),
+        )
+        .await
+        .expect("rerouted response");
+        assert_eq!(response.status(), StatusCode::OK);
+        {
+            let seen = seen.lock().unwrap();
+            assert_eq!(seen.len(), 1, "{seen:?}");
+            assert!(seen[0].0.starts_with("/new"));
+            assert_eq!(seen[0].1["model"], "k3");
+            assert_eq!(input_types(&seen[0].1), ["message"]);
+        }
+        // 查不到新模型时，还是原来那个「模型不存在」。
+        seen.lock().unwrap().clear();
+        let response = handle_responses(
+            State(state.clone()),
+            compaction("ccs-removed/gpt-old", "thread-unknown"),
+        )
+        .await
+        .expect("miss response");
+        let (status, body) = json_of(response).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body["error"]["code"], "model_not_found");
+        assert!(seen.lock().unwrap().is_empty());
+
+        // 退出聚合、留在路由模式：上一轮的聚合模型名解析时就被拒，改发给当前路由的那家。
+        set_stack(false);
+        threads
+            .execute_batch("INSERT INTO threads VALUES ('thread-left-stack', 'gpt-new');")
+            .unwrap();
+        crate::mode::state::update(&crate::live::engine::DeviceStore::for_device(), |live| {
+            live.apps.get_mut("codex").unwrap().proxy_route = Some("kimi".to_string());
+        })
+        .unwrap();
+        state
+            .db
+            .set_current_provider(&AppType::Codex, "kimi")
+            .unwrap();
+        seen.lock().unwrap().clear();
+        let response = handle_responses(
+            State(state.clone()),
+            compaction("ccs-old/gpt-old", "thread-left-stack"),
+        )
+        .await
+        .expect("rerouted response");
+        assert_eq!(response.status(), StatusCode::OK);
+        {
+            let seen = seen.lock().unwrap();
+            assert_eq!(seen.len(), 1, "{seen:?}");
+            assert!(seen[0].0.starts_with("/new"));
+            assert_eq!(seen[0].1["model"], "gpt-new");
+            assert_eq!(input_types(&seen[0].1), ["message"]);
+        }
+        // 会话选的还是聚合模型、查不到会话：不改投，报错里带恢复步骤。
+        for thread_id in ["thread-switched", "thread-unknown"] {
+            seen.lock().unwrap().clear();
+            let response = handle_responses(
+                State(state.clone()),
+                compaction("ccs-old/gpt-old", thread_id),
+            )
+            .await
+            .expect("miss response");
+            let (status, body) = json_of(response).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{thread_id}");
+            let message = body["error"]["message"].as_str().unwrap();
+            assert!(message.contains("/compact"), "{message}");
+            assert!(seen.lock().unwrap().is_empty(), "{thread_id}");
+        }
+
+        server_task.abort();
+    }
+}
+
+#[cfg(test)]
+mod gemini_stream_logging_tests {
+    use super::*;
+    use crate::database::Database;
+    use crate::provider::Provider;
+    use std::convert::Infallible;
+    use std::sync::{Arc, Mutex};
+
+    const THOUGHT: &str = r#"data: {"candidates":[{"content":{"role":"model","parts":[{"text":"checking","thought":true}]}}]}"#;
+    const ANSWER: &str =
+        r#"data: {"candidates":[{"content":{"role":"model","parts":[{"text":"hi"}]}}]}"#;
+    const USAGE: &str = r#"data: {"candidates":[],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":2,"totalTokenCount":12}}"#;
+    const ERROR: &str =
+        r#"data: {"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"Mock exhausted"}}"#;
+
+    /// 请求日志的一行：ID、状态码、输入 / 输出 Token、错误内容。
+    type Row = (String, u16, u32, u32, Option<String>);
+
+    /// 假上游按顺序回答 `replies`（都是 HTTP 200），每个回答请求一次；返回记下的请求日志。
+    async fn logged(app: AppType, replies: &[String]) -> Vec<Row> {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _home = crate::mode::controller::tests::Fixture::new();
+        let queue = Arc::new(Mutex::new(std::collections::VecDeque::from(
+            replies.to_vec(),
+        )));
+        let upstream = axum::Router::new().fallback(move || {
+            let reply: String = queue.lock().unwrap().pop_front().unwrap();
+            // 分块发，不带 Content-Length，和真实网关一样
+            let body =
+                axum::body::Body::from_stream(futures::stream::iter([Ok::<_, Infallible>(reply)]));
+            async move { ([(http::header::CONTENT_TYPE, "text/event-stream")], body) }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
+
+        let state = ProxyState::for_test(Arc::new(Database::memory().unwrap()));
+        let provider = Provider::with_id(
+            "a".into(),
+            "A".into(),
+            json!({"env": {"GEMINI_API_KEY": "k", "GOOGLE_GEMINI_BASE_URL": format!("http://{addr}")},
+                "gateway": {"wireProtocol": "genai"}}),
+            None,
+        );
+        state.db.save_provider(&app, &provider).unwrap();
+        state.db.set_current_provider(&app, &provider.id).unwrap();
+        let mut config = state.db.get_proxy_config_for_app(&app).await.unwrap();
+        config.enabled = true;
+        state.db.update_proxy_config_for_app(config).await.unwrap();
+
+        let agy = app == AppType::Agy;
+        let prefix = if agy { "/agy" } else { "" };
+        let uri: axum::http::Uri =
+            format!("{prefix}/v1beta/models/gemini-4-hydrogen:streamGenerateContent?alt=sse")
+                .parse()
+                .unwrap();
+        let body = json!({"contents": [], "labels": {"cascade_id": "s", "last_step_index": "0"}});
+        for (index, reply) in replies.iter().enumerate() {
+            let request = axum::http::Request::post(uri.clone())
+                .body(axum::body::Body::from(body.to_string()))
+                .unwrap();
+            let response = if agy {
+                handle_agy(State(state.clone()), uri.clone(), request).await
+            } else {
+                handle_gemini(State(state.clone()), uri.clone(), request).await
+            }
+            .unwrap();
+            // 外层状态和内容原样交给客户端
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = response.into_body().collect().await.unwrap().to_bytes();
+            assert_eq!(bytes, reply.as_bytes());
+            // 日志在后台写
+            for _ in 0..200 {
+                if rows(&state).len() > index {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }
+        server.abort();
+        rows(&state)
+    }
+
+    fn rows(state: &ProxyState) -> Vec<Row> {
+        let conn = state.db.conn.lock().unwrap();
+        let mut stmt = conn
+            .prepare(
+                "SELECT request_id, status_code, input_tokens, output_tokens, error_message
+                 FROM proxy_request_logs ORDER BY rowid",
+            )
+            .unwrap();
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            })
+            .unwrap();
+        rows.collect::<Result<_, _>>().unwrap()
+    }
+
+    /// #10960：HTTP 200 的流里报 429 时，Gemini CLI 也记成失败请求，不再是成功的 0 Token。
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn gemini_cli_logs_an_error_inside_a_200_stream_as_failed() {
+        let failed = format!("{THOUGHT}\n\n{ERROR}\n\n");
+        // 已经给了用量的仍记成功：会话导入按 Token 去重，只认成功的行
+        let billed = format!("{THOUGHT}\n\n{USAGE}\n\n{ERROR}\n\n");
+        let rows = logged(AppType::Gemini, &[failed, billed]).await;
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        let (_, status, input, output, error) = &rows[0];
+        assert_eq!((*status, *input, *output), (429, 0, 0));
+        assert_eq!(error.as_deref(), Some("HTTP 200 / SSE 429"));
+        let (_, status, input, output, error) = &rows[1];
+        assert_eq!((*status, *input, *output), (200, 10, 2));
+        assert_eq!(*error, None);
+    }
+
+    /// 上游在末尾事件后面少发一个空行，里面的用量和错误也要读得到。
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn an_unterminated_last_event_is_logged() {
+        for end in ["\n", ""] {
+            let rows = logged(AppType::Agy, &[format!("{ANSWER}\n\n{USAGE}{end}")]).await;
+            assert_eq!(rows, [("agy:s:1".to_string(), 200, 10, 2, None)]);
+            let rows = logged(AppType::Agy, &[format!("{THOUGHT}\n\n{ERROR}{end}")]).await;
+            let error = Some("HTTP 200 / SSE 429".to_string());
+            assert_eq!(rows, [("agy:s:1".to_string(), 429, 0, 0, error)]);
+            // 末尾事件里的 STOP 没读到，就会误判成只有思考便断流
+            let stop = r#"data: {"candidates":[{"finishReason":"STOP"}]}"#;
+            let rows = logged(AppType::Agy, &[format!("{THOUGHT}\n\n{stop}{end}")]).await;
+            assert_eq!(rows, [("agy:s:1".to_string(), 200, 0, 0, None)]);
+        }
+    }
+
+    /// #10984：上游只发了思考就关闭流，agy 会重试，这一次记成失败。
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_stream_that_ends_after_thoughts_alone_is_logged_as_failed() {
+        let early = Some("HTTP 200 / SSE ended without finishReason".to_string());
+        let thought = format!("{THOUGHT}\n\n");
+        for app in [AppType::Agy, AppType::Gemini] {
+            let rows = logged(app, std::slice::from_ref(&thought)).await;
+            let (_, status, input, output, error) = &rows[0];
+            assert_eq!((*status, *input, *output), (502, 0, 0));
+            assert_eq!(*error, early);
+        }
+        // 有的网关会带上空的占位字段
+        let empty = r#"data: {"error":null,"promptFeedback":{"blockReason":null},"candidates":[{"finishReason":""}]}"#;
+        let rows = logged(AppType::Agy, &[format!("{THOUGHT}\n\n{empty}\n\n")]).await;
+        assert_eq!(rows, [("agy:s:1".to_string(), 502, 0, 0, early)]);
+        // 已经给了用量的 Gemini CLI 请求仍记成功，否则会话导入会再计一遍
+        let billed = format!("{THOUGHT}\n\n{USAGE}\n\n");
+        let rows = logged(AppType::Gemini, &[billed]).await;
+        let (_, status, input, output, error) = &rows[0];
+        assert_eq!((*status, *input, *output), (200, 10, 2));
+        assert_eq!(*error, None);
+    }
+
+    /// 缺 finishReason 不等于失败：已经有正文、工具调用或拦截原因的不标。
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn other_streams_without_finish_reason_stay_successful() {
+        for last in [
+            ANSWER,
+            r#"data: {"candidates":[{"content":{"parts":[{"functionCall":{"name":"f","args":{}}}]}}]}"#,
+            r#"data: {"candidates":[{"content":{"parts":[{"thought":true,"functionCall":{"name":"f","args":{}}}]}}]}"#,
+            r#"data: {"candidates":[{},{"index":1,"finishReason":"STOP"}]}"#,
+            r#"data: {"promptFeedback":{"blockReason":"SAFETY"}}"#,
+        ] {
+            let rows = logged(AppType::Agy, &[format!("{THOUGHT}\n\n{last}\n\n")]).await;
+            assert_eq!(rows, [("agy:s:1".to_string(), 200, 0, 0, None)], "{last}");
+        }
     }
 }
 

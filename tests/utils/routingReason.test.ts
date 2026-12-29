@@ -26,6 +26,15 @@ describe("getRoutingReason", () => {
         t,
       ),
     ).toBe("notifications.proxyReasonGeminiNative");
+    for (const app of ["codex", "grokbuild"] as const) {
+      expect(
+        getRoutingReason(
+          app,
+          provider({ meta: { apiFormat: "gemini_native", isFullUrl: true } }),
+          t,
+        ),
+      ).toBe("notifications.proxyReasonGeminiNative");
+    }
     expect(
       getRoutingReason(
         "codex",

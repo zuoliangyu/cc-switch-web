@@ -118,6 +118,28 @@ describe("RequestDetailPanel 新增输入", () => {
   });
 });
 
+// 上游 RequestDetailPanel.test.tsx 的同名用例（b87db925a）
+describe("RequestDetailPanel agy 流", () => {
+  it("shows the stream error without presenting absent usage as free", () => {
+    detail.current = makeLog({
+      appType: "agy",
+      requestId: "agy:s:1",
+      isStreaming: true,
+      statusCode: 429,
+      errorMessage: "HTTP 200 / SSE 429",
+      inputTokens: 0,
+      freshInputTokens: 0,
+      outputTokens: 0,
+      totalCostUsd: "0",
+    });
+    render(<RequestDetailPanel requestId="agy:s:1" onClose={() => {}} />);
+
+    expect(screen.getByText("HTTP 200 / SSE 429")).toBeInTheDocument();
+    expect(screen.getAllByText("common.unknown")).toHaveLength(2);
+    expect(screen.queryByText("usage.freshInput")).not.toBeInTheDocument();
+  });
+});
+
 // 上游 RequestDetailPanel.test.tsx 的同名用例（d4290287）
 describe("RequestDetailPanel 速度", () => {
   it("explains why buffered burst outputs have no speed", () => {

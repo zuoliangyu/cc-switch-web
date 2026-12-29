@@ -1913,6 +1913,7 @@
     "upstreamFormatHint": "供应商原生支持 Responses API 时选 Responses，可直接连接；使用 Chat Completions 协议时选 Chat，需要本地路由转换格式。模型是否属于 GPT 不决定是否需要路由。",
     "upstreamFormatChat": "Chat Completions（转换）",
     "upstreamFormatResponses": "Responses（原生）",
+    "upstreamFormatGeminiNative": "Gemini Native（转换）",
     "promptCacheRoutingLabel": "提示词缓存路由",
     "promptCacheRoutingAuto": "自动（推荐）",
     "promptCacheRoutingEnabled": "开启",

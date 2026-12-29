@@ -1913,6 +1913,7 @@
     "upstreamFormatHint": "ネイティブ Responses API をサポートし直結できる場合は Responses を選択します。Chat Completions の場合は Chat を選択し、形式変換にローカルルーティングが必要です。GPT モデルかどうかはルーティングの要否に影響しません。",
     "upstreamFormatChat": "Chat Completions（変換）",
     "upstreamFormatResponses": "Responses（ネイティブ）",
+    "upstreamFormatGeminiNative": "Gemini Native（変換）",
     "promptCacheRoutingLabel": "プロンプトキャッシュルーティング",
     "promptCacheRoutingAuto": "自動（推奨）",
     "promptCacheRoutingEnabled": "有効",

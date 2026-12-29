@@ -105,11 +105,21 @@ pub struct RequestLog {
 /// 使用量记录器
 pub struct UsageLogger<'a> {
     db: &'a Database,
+    /// HTTP 200 之后流里才报的错：记到日志的状态码和原因。
+    stream_error: Option<(u16, String)>,
 }
 
 impl<'a> UsageLogger<'a> {
     pub fn new(db: &'a Database) -> Self {
-        Self { db }
+        Self {
+            db,
+            stream_error: None,
+        }
+    }
+
+    pub(crate) fn with_stream_error(mut self, error: Option<(u16, String)>) -> Self {
+        self.stream_error = error;
+        self
     }
 
     /// 记录成功的请求
@@ -151,6 +161,31 @@ impl<'a> UsageLogger<'a> {
             };
         let semantic = UsageSemantic::from_log(log, input_token_semantics);
         let existing = Self::load_existing_semantic(&conn, &log.request_id)?;
+
+        // agy 的会话导入可能先于流的收尾回调写入计数：只补上代理这边的诊断信息，不用 0
+        // 盖掉真实计数。
+        if log.app_type == "agy"
+            && log.is_streaming
+            && !log.usage.has_billable_tokens()
+            && matches!(&existing, Some((Some(source), _)) if source == "agy_session")
+        {
+            conn.execute(
+                "UPDATE proxy_request_logs SET provider_id=?2, latency_ms=?3, first_token_ms=COALESCE(?4,first_token_ms),
+                    status_code=?5, error_message=?6
+                 WHERE request_id=?1 AND data_source='agy_session'",
+                rusqlite::params![
+                    log.request_id,
+                    log.provider_id,
+                    log.latency_ms as i64,
+                    log.first_token_ms.map(|v| v as i64),
+                    log.status_code as i64,
+                    log.error_message.as_deref().map(bound_error_message)
+                ],
+            )?;
+            crate::events::notify_log_recorded();
+            return Ok(());
+        }
+
         let (request_id, replace_session_log, collision) = match existing {
             None => (log.request_id.clone(), false, false),
             // 会话日志先导入了同一个请求（Antigravity 的 genai 请求和会话导入共用
@@ -386,8 +421,12 @@ impl<'a> UsageLogger<'a> {
             cost,
             latency_ms,
             first_token_ms,
-            status_code,
-            error_message: None,
+            // 外层和流内的两个状态码都留着，流里的错误原文不入库。
+            status_code: self.stream_error.as_ref().map_or(status_code, |e| e.0),
+            error_message: self
+                .stream_error
+                .as_ref()
+                .map(|(_, reason)| format!("HTTP {status_code} / {reason}")),
             session_id,
             provider_type,
             is_streaming,

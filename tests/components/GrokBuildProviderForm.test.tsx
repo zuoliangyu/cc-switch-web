@@ -244,10 +244,15 @@ describe("GrokBuildProviderForm", () => {
     ).toBeInTheDocument();
   });
 
-  it("keeps the Grok client on Responses when the upstream uses Chat", async () => {
-    const user = userEvent.setup();
-    const onSubmit = vi.fn();
-    const configToml = `[models]
+  it.each([
+    ["openai_chat", "chat_completions"],
+    ["gemini_native", "responses"],
+  ] as const)(
+    "keeps the Grok client on Responses when the upstream uses %s",
+    async (apiFormat, apiBackend) => {
+      const user = userEvent.setup();
+      const onSubmit = vi.fn();
+      const configToml = `[models]
 default = "grok-4.5"
 
 [model."grok-4.5"]
@@ -255,36 +260,37 @@ model = "grok-4.5"
 base_url = "https://relay.example.com/v1"
 name = "Chat Relay"
 api_key = "secret-key"
-api_backend = "chat_completions"
+api_backend = "${apiBackend}"
 context_window = 500000
 `;
-    render(
-      <GrokBuildProviderForm
-        providerId="chat-relay"
-        submitLabel="Save"
-        onSubmit={onSubmit}
-        onCancel={() => {}}
-        initialData={{
-          name: "Chat Relay",
-          category: "custom",
-          settingsConfig: { config: configToml },
-          meta: { apiFormat: "openai_chat" },
-        }}
-      />,
-    );
+      render(
+        <GrokBuildProviderForm
+          providerId="chat-relay"
+          submitLabel="Save"
+          onSubmit={onSubmit}
+          onCancel={() => {}}
+          initialData={{
+            name: "Chat Relay",
+            category: "custom",
+            settingsConfig: { config: configToml },
+            meta: { apiFormat },
+          }}
+        />,
+      );
 
-    await user.click(screen.getByRole("button", { name: "Save" }));
+      await user.click(screen.getByRole("button", { name: "Save" }));
 
-    expect(onSubmit).toHaveBeenCalledTimes(1);
-    const submitted = onSubmit.mock.calls[0][0];
-    const settings = JSON.parse(submitted.settingsConfig);
-    const config = parseToml(settings.config) as any;
-    expect(submitted.meta.apiFormat).toBe("openai_chat");
-    const selected = config.model[config.models.default];
-    expect(selected.api_backend).toBe("responses");
-    expect(selected.model).toBe("grok-4.5");
-    expect(selected.base_url).toBe("https://relay.example.com/v1");
-  });
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+      const submitted = onSubmit.mock.calls[0][0];
+      const settings = JSON.parse(submitted.settingsConfig);
+      const config = parseToml(settings.config) as any;
+      expect(submitted.meta.apiFormat).toBe(apiFormat);
+      const selected = config.model[config.models.default];
+      expect(selected.api_backend).toBe("responses");
+      expect(selected.model).toBe("grok-4.5");
+      expect(selected.base_url).toBe("https://relay.example.com/v1");
+    },
+  );
 
   it("locks the form and keeps the text as typed while the TOML is broken", async () => {
     const onSubmit = vi.fn();

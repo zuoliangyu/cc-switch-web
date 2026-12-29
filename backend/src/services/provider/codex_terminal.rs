@@ -121,7 +121,10 @@ pub(crate) fn needs_routing(provider: &Provider) -> bool {
         .filter(|fmt| !fmt.is_empty());
     managed_oauth
         || full_url
-        || matches!(api_format, Some("openai_chat" | "anthropic"))
+        || matches!(
+            api_format,
+            Some("openai_chat" | "anthropic" | "gemini_native")
+        )
         || provider
             .settings_config
             .get("config")
@@ -130,6 +133,7 @@ pub(crate) fn needs_routing(provider: &Provider) -> bool {
             .is_some_and(|wire_api| {
                 crate::codex_config::is_chat_wire_api(&wire_api)
                     || crate::codex_config::is_anthropic_wire_api(&wire_api)
+                    || crate::codex_config::is_gemini_native_wire_api(&wire_api)
             })
 }
 
@@ -696,6 +700,8 @@ default_subagent_model = "other-mini"
         assert!(!needs_routing(&provider(KIMI, "sk-kimi")));
         let chat = KIMI.replace("wire_api = \"responses\"", "wire_api = \"chat\"");
         assert!(needs_routing(&provider(&chat, "sk-kimi")));
+        let gemini = KIMI.replace("wire_api = \"responses\"", "wire_api = \"gemini_native\"");
+        assert!(needs_routing(&provider(&gemini, "sk-kimi")));
         let mut copilot = provider(KIMI, "");
         copilot.meta = Some(crate::provider::ProviderMeta {
             provider_type: Some("github_copilot".to_string()),

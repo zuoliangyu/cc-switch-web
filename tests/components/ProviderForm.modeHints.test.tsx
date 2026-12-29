@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it, vi } from "vitest";
@@ -113,15 +113,48 @@ describe("完整表单按实际模式提示（Claude Code）", () => {
 });
 
 describe("完整表单按实际模式提示（Codex）", () => {
-  it("正在直连用的卡选了 Chat 格式：提示保存后请求会失败", async () => {
-    mockAppMode("direct", "relay");
+  it.each(["openai_chat", "gemini_native"] as const)(
+    "正在直连用的卡选了 %s 格式：提示保存后请求会失败",
+    async (apiFormat) => {
+      mockAppMode("direct", "relay");
+      render(
+        <QueryClientProvider client={createTestQueryClient()}>
+          <ProviderForm
+            appId="codex"
+            providerId="relay"
+            submitLabel="save-provider"
+            onSubmit={vi.fn()}
+            onCancel={vi.fn()}
+            initialData={{
+              name: "Relay",
+              category: "third_party",
+              settingsConfig: {
+                auth: { OPENAI_API_KEY: "sk-test" },
+                config:
+                  'model_provider = "custom"\nmodel = "m-1"\n[model_providers.custom]\nname = "custom"\nbase_url = "https://relay.example/v1"\nwire_api = "responses"\n',
+              },
+              meta: { apiFormat },
+            }}
+          />
+        </QueryClientProvider>,
+      );
+      expandAdvanced();
+      expect(
+        await screen.findByText("providerForm.directModeFormatInUse"),
+      ).toBeInTheDocument();
+    },
+  );
+
+  it("Gemini Native 换用自己的地址占位，保存后格式保留", async () => {
+    mockAppMode("routing", null);
+    const onSubmit = vi.fn();
     render(
       <QueryClientProvider client={createTestQueryClient()}>
         <ProviderForm
           appId="codex"
           providerId="relay"
           submitLabel="save-provider"
-          onSubmit={vi.fn()}
+          onSubmit={onSubmit}
           onCancel={vi.fn()}
           initialData={{
             name: "Relay",
@@ -129,16 +162,19 @@ describe("完整表单按实际模式提示（Codex）", () => {
             settingsConfig: {
               auth: { OPENAI_API_KEY: "sk-test" },
               config:
-                'model_provider = "custom"\nmodel = "m-1"\n[model_providers.custom]\nname = "custom"\nbase_url = "https://relay.example/v1"\nwire_api = "responses"\n',
+                'model_provider = "custom"\nmodel = "gemini-3-pro"\n[model_providers.custom]\nname = "custom"\nbase_url = "https://relay.example"\nwire_api = "responses"\n',
             },
-            meta: { apiFormat: "openai_chat" },
+            meta: { apiFormat: "gemini_native" },
           }}
         />
       </QueryClientProvider>,
     );
-    expandAdvanced();
     expect(
-      await screen.findByText("providerForm.directModeFormatInUse"),
-    ).toBeInTheDocument();
+      screen.getByPlaceholderText("https://generativelanguage.googleapis.com"),
+    ).toHaveValue("https://relay.example");
+
+    fireEvent.click(screen.getByRole("button", { name: "save-provider" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0][0].meta.apiFormat).toBe("gemini_native");
   });
 });

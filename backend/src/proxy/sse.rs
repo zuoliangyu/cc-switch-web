@@ -105,6 +105,15 @@ impl<'a> SseBlocks<'a> {
         Self { text, pos: 0 }
     }
 
+    /// 上游正文已收完时用：最后一个事件缺结尾空行也照样返回。
+    pub(crate) fn next_including_remainder(&mut self) -> Option<&'a str> {
+        self.next().or_else(|| {
+            let tail = self.remainder();
+            self.pos = self.text.len();
+            (!tail.is_empty()).then_some(tail)
+        })
+    }
+
     pub(crate) fn remainder(&self) -> &'a str {
         &self.text[self.pos..]
     }

@@ -4,6 +4,7 @@
 //! Responses API, while the selected upstream provider only exposes an
 //! OpenAI-compatible Chat Completions endpoint.
 
+use super::codex::sync_codex_configuration_update_effort;
 use super::codex_chat_common::{
     append_reasoning_content, chat_thinking_part_text, copy_tool_call_extra_content,
     extract_reasoning_field_text, extract_reasoning_summary_text, response_function_call_item,
@@ -317,6 +318,10 @@ impl CodexToolContext {
         self.compaction_request
     }
 
+    pub(crate) fn mark_compaction_request(&mut self) {
+        self.compaction_request = true;
+    }
+
     /// 模型有时不带前缀，直接喊 `functions` 里的工具名（如 `exec`），也要认出来：custom 工具
     /// 还原成 `function_call`，Codex 会报致命错误。
     ///
@@ -492,10 +497,11 @@ pub(crate) fn build_codex_tool_context_from_request(body: &Value) -> CodexToolCo
 /// reject it with HTTP 422 (`extra_forbidden`). Callers pass `false` for those
 /// upstreams so the field never reaches them.
 pub fn responses_to_chat_completions_with_reasoning(
-    body: Value,
+    mut body: Value,
     reasoning_config: Option<&CodexChatReasoningConfig>,
     preserve_reasoning_content: bool,
 ) -> Result<Value, ProxyError> {
+    sync_codex_configuration_update_effort(&mut body);
     let mut result = json!({});
     let tool_context = build_codex_tool_context_from_request(&body);
     let model = body.get("model").and_then(Value::as_str).unwrap_or("");
@@ -3116,7 +3122,12 @@ pub fn chat_error_to_response_error(body: Option<&Value>) -> Value {
         });
     };
 
-    let source = value.get("error").unwrap_or(value);
+    // Gemini 流式端点的错误体是只有一个元素的数组。
+    let unwrapped = value
+        .as_array()
+        .and_then(|arr| arr.first())
+        .unwrap_or(value);
+    let source = unwrapped.get("error").unwrap_or(unwrapped);
 
     let message = source
         .get("message")
@@ -3133,6 +3144,7 @@ pub fn chat_error_to_response_error(body: Option<&Value>) -> Value {
 
     let error_type = source
         .get("type")
+        .or_else(|| source.get("status"))
         .and_then(|v| v.as_str())
         .map(ToString::to_string)
         .unwrap_or_else(|| "upstream_error".to_string());

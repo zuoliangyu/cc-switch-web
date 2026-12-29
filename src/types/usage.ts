@@ -310,6 +310,16 @@ export function hasUsageTokens(log: UsageCostLog): boolean {
   );
 }
 
+/** agy 的 Gemini 流可能在收到用量前中断。会话补齐计数前不把占位值显示成免费。 */
+export function isAgyUsagePending(log: RequestLog): boolean {
+  return (
+    log.appType === "agy" &&
+    log.isStreaming &&
+    log.requestId.startsWith("agy:") &&
+    !hasUsageTokens(log)
+  );
+}
+
 export function isUnpricedUsage(log: UsageCostLog): boolean {
   const totalCost = Number.parseFloat(log.totalCostUsd);
   const multiplier =

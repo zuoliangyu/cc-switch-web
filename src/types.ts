@@ -287,7 +287,11 @@ export type ClaudeReasoningEffortMode = "off" | "passthrough";
 // Codex API 格式类型（跟随上游 cc-switch 1c82b8a3）
 // - "openai_responses": OpenAI Responses API 格式，直接透传
 // - "openai_chat": OpenAI Chat Completions 格式，需要本地路由转换
-export type CodexApiFormat = "openai_responses" | "openai_chat";
+// - "gemini_native": Gemini Native generateContent 格式，需要本地路由转换（上游 2f4b9abbe）
+export type CodexApiFormat =
+  | "openai_responses"
+  | "openai_chat"
+  | "gemini_native";
 
 export type CodexCopilotApiFormat = "auto" | "openai_responses" | "openai_chat";
 

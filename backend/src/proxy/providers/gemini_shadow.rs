@@ -141,6 +141,11 @@ impl Default for GeminiShadowStore {
 }
 
 impl GeminiShadowStore {
+    #[cfg(test)]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
     pub fn with_limits(max_sessions: usize, max_turns_per_session: usize) -> Self {
         Self::with_signature_limits(
             max_sessions,

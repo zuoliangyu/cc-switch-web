@@ -11,7 +11,7 @@ import {
   type CopilotModel,
   type CopilotModelOptions,
 } from "@/lib/api/copilot";
-import type { FetchedModel } from "@/lib/api/model-fetch";
+import { fetchModelsForConfig, type FetchedModel } from "@/lib/api/model-fetch";
 
 vi.mock("@/lib/api/copilot", () => ({
   copilotGetModels: vi.fn(),
@@ -486,6 +486,38 @@ describe("Codex model-fetch lifecycle", () => {
         }),
       ]),
     );
+  });
+
+  it("Gemini Native 按 Gemini 的规则取模型，换协议后丢掉在途的旧列表", async () => {
+    let resolveFetch!: (models: FetchedModel[]) => void;
+    vi.mocked(fetchModelsForConfig).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveFetch = resolve;
+        }),
+    );
+    const props = {
+      ...makeProps("config"),
+      apiFormat: "gemini_native" as const,
+    };
+    const { rerender } = render(<Harness {...props} />);
+    fireEvent.click(fetchButton());
+    expect(vi.mocked(fetchModelsForConfig).mock.calls[0][5]).toMatchObject({
+      apiFormat: "google-generative-ai",
+    });
+
+    rerender(<Harness {...props} apiFormat="openai_responses" />);
+    await act(async () => resolveFetch([advertisedModel("stale-model")]));
+    expect(toast.info).not.toHaveBeenCalled();
+    expect(screen.queryByText(/stale-model/)).toBeNull();
+
+    vi.mocked(fetchModelsForConfig).mockResolvedValueOnce([]);
+    await waitFor(() => expect(fetchButton()).toBeEnabled());
+    fireEvent.click(fetchButton());
+    await waitFor(() => expect(fetchModelsForConfig).toHaveBeenCalledTimes(2));
+    expect(
+      vi.mocked(fetchModelsForConfig).mock.calls[1][5]?.apiFormat,
+    ).toBeUndefined();
   });
 
   it("explains Copilot models that do not support the selected format", async () => {

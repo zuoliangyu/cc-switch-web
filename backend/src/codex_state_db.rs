@@ -82,6 +82,44 @@ pub(crate) fn count_threads_with_model_provider(
     total
 }
 
+/// Codex 给 `thread_id` 这个会话记下的模型，也就是用户最后选的那个。Codex 在一轮发出第一个
+/// 请求之前就写好了，所以回合前压缩还带着旧模型名时，这里已经是新模型。
+///
+/// 哪个状态库都没有这个会话、或那一行没有模型时返回 `None`。显式配置的库排在最后，以它为准。
+///
+/// 与上游的差异：上游用普通（可读写）方式打开，这里只读打开，不可能改到 Codex 自己的库。
+/// 打不开就当查不到，调用方照旧报原来的错。
+pub(crate) fn thread_model(
+    config_dir: &Path,
+    config_text: &str,
+    thread_id: &str,
+) -> Option<String> {
+    let mut found = None;
+    for path in codex_state_db_paths(config_dir, config_text) {
+        if !path.exists() || !codex_state_db_is_lockable(&path) {
+            continue;
+        }
+        let Ok(conn) = rusqlite::Connection::open_with_flags(
+            &path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        ) else {
+            continue;
+        };
+        let _ = conn.busy_timeout(std::time::Duration::from_secs(1));
+        let model: rusqlite::Result<Option<String>> = conn.query_row(
+            "SELECT model FROM threads WHERE id = ?1",
+            [thread_id],
+            |row| row.get(0),
+        );
+        if let Ok(Some(model)) = model {
+            if !model.trim().is_empty() {
+                found = Some(model);
+            }
+        }
+    }
+    found
+}
+
 /// Whether CC Switch can open this state DB with SQLite locking intact.
 ///
 /// Windows reaches a WSL distro's files through the `\\wsl$` /
@@ -200,6 +238,111 @@ mod tests {
                 sqlite_home.join(CODEX_STATE_DB_FILENAME),
             ]
         );
+    }
+
+    fn write_threads(path: &Path, rows: &[(&str, Option<&str>)]) {
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("create dir");
+        let conn = rusqlite::Connection::open(path).expect("open");
+        conn.execute("CREATE TABLE threads (id TEXT PRIMARY KEY, model TEXT)", [])
+            .expect("create table");
+        for (id, model) in rows {
+            conn.execute(
+                "INSERT INTO threads (id, model) VALUES (?1, ?2)",
+                rusqlite::params![id, model],
+            )
+            .expect("insert");
+        }
+    }
+
+    /// 把 `sqlite_home` 写死在临时目录：不写时会看环境变量 `CODEX_SQLITE_HOME`，本机设了
+    /// 它的话用例就会读到真实的状态库。
+    fn config_at(dir: &Path) -> String {
+        format!("sqlite_home = '{}'\n", dir.display())
+    }
+
+    #[test]
+    fn thread_model_reads_the_model_codex_recorded() {
+        let temp = tempdir().expect("tempdir");
+        let config = config_at(temp.path());
+        write_threads(
+            &temp.path().join(CODEX_STATE_DB_FILENAME),
+            &[("t1", Some("ccs-kimi/k3")), ("t2", None), ("t3", Some(" "))],
+        );
+
+        assert_eq!(
+            thread_model(temp.path(), &config, "t1").as_deref(),
+            Some("ccs-kimi/k3")
+        );
+        assert_eq!(thread_model(temp.path(), &config, "t2"), None);
+        assert_eq!(thread_model(temp.path(), &config, "t3"), None);
+        assert_eq!(thread_model(temp.path(), &config, "missing"), None);
+    }
+
+    #[test]
+    fn thread_model_is_none_without_a_readable_db() {
+        let temp = tempdir().expect("tempdir");
+        let config = config_at(temp.path());
+        assert_eq!(thread_model(temp.path(), &config, "t1"), None);
+        // 别的 Codex 版本的库：没有 `model` 列。
+        let path = temp.path().join(CODEX_STATE_DB_FILENAME);
+        let conn = rusqlite::Connection::open(&path).expect("open");
+        conn.execute("CREATE TABLE threads (id TEXT PRIMARY KEY)", [])
+            .expect("create table");
+        conn.execute("INSERT INTO threads (id) VALUES ('t1')", [])
+            .expect("insert");
+        assert_eq!(thread_model(temp.path(), &config, "t1"), None);
+        assert!(!temp.path().join("sqlite").exists());
+    }
+
+    #[test]
+    fn thread_model_prefers_the_configured_sqlite_home() {
+        let temp = tempdir().expect("tempdir");
+        let sqlite_home = temp.path().join("elsewhere");
+        write_threads(
+            &temp.path().join(CODEX_STATE_DB_FILENAME),
+            &[("t1", Some("stale"))],
+        );
+        write_threads(
+            &sqlite_home.join(CODEX_STATE_DB_FILENAME),
+            &[("t1", Some("fresh"))],
+        );
+
+        assert_eq!(
+            thread_model(temp.path(), &config_at(&sqlite_home), "t1").as_deref(),
+            Some("fresh")
+        );
+    }
+
+    /// Codex 的状态库是 WAL 模式：Codex 开着（最新的模型还在 WAL 里）和退出后，只读连接都要
+    /// 读得到，并且主库文件一个字节都不变。
+    #[test]
+    fn thread_model_reads_a_wal_db_without_writing_it() {
+        let temp = tempdir().expect("tempdir");
+        let config = config_at(temp.path());
+        let path = temp.path().join(CODEX_STATE_DB_FILENAME);
+        write_threads(&path, &[("t1", Some("gpt-old"))]);
+        let codex = rusqlite::Connection::open(&path).expect("open");
+        codex
+            .execute_batch("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;")
+            .expect("wal");
+        codex
+            .execute("UPDATE threads SET model = 'gpt-new' WHERE id = 't1'", [])
+            .expect("update");
+
+        let running = std::fs::read(&path).expect("read db");
+        assert_eq!(
+            thread_model(temp.path(), &config, "t1").as_deref(),
+            Some("gpt-new")
+        );
+        assert_eq!(std::fs::read(&path).expect("read db"), running);
+
+        drop(codex);
+        let exited = std::fs::read(&path).expect("read db");
+        assert_eq!(
+            thread_model(temp.path(), &config, "t1").as_deref(),
+            Some("gpt-new")
+        );
+        assert_eq!(std::fs::read(&path).expect("read db"), exited);
     }
 
     #[cfg(windows)]

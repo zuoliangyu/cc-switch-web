@@ -545,8 +545,9 @@ describe("CodebuddyProviderForm", () => {
       // 官方登录预设不是 models.json 里的模型，没有 url
       if (preset.category === "official") continue;
       expect(preset.providerKey.trim()).toBe(preset.providerKey);
+      // 本机服务（Ollama、LM Studio 等）没有 TLS，其余一律 HTTPS
       expect(preset.settingsConfig.url).toMatch(
-        /^https:\/\/.+\/chat\/completions$/,
+        /^(https:\/\/|http:\/\/(localhost|127\.0\.0\.1):).+\/chat\/completions$/,
       );
       expect(preset.settingsConfig).not.toHaveProperty("id");
     }

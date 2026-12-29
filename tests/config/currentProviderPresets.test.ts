@@ -85,6 +85,7 @@ describe("current provider presets", () => {
       providerPresets.find((preset) => preset.name === "PackyCode")
         ?.endpointCandidates,
     ).toEqual([
+      "https://www.packyapi.net",
       "https://www.packyapi.ai",
       "https://cf.api.fan",
       "https://slb-v1.api.fan",
@@ -94,6 +95,7 @@ describe("current provider presets", () => {
       codexProviderPresets.find((preset) => preset.name === "PackyCode")
         ?.endpointCandidates,
     ).toEqual([
+      "https://www.packyapi.net/v1",
       "https://www.packyapi.ai/v1",
       "https://cf.api.fan/v1",
       "https://slb-v1.api.fan/v1",
@@ -103,6 +105,7 @@ describe("current provider presets", () => {
       geminiProviderPresets.find((preset) => preset.name === "PackyCode")
         ?.endpointCandidates,
     ).toEqual([
+      "https://www.packyapi.net",
       "https://www.packyapi.ai",
       "https://cf.api.fan",
       "https://slb-v1.api.fan",
@@ -146,6 +149,8 @@ describe("current provider presets", () => {
       "StringAI",
       "FennoAI",
       "RunAPI",
+      "LAYSO AI",
+      "ModelGo",
       "OpenModel",
       "GrooRoute Pro",
       "BuyToken",
@@ -176,6 +181,7 @@ describe("current provider presets", () => {
       "AllTokens",
       "AllTokens SI",
       "APIONE",
+      "DeepRouter",
       "FastAIToken",
       "Tu-zi",
       "E-FlowCode",
@@ -189,6 +195,7 @@ describe("current provider presets", () => {
       "YYLX",
       "TokenFlux",
       "AIComing",
+      "Gemini API",
     ]);
   });
 

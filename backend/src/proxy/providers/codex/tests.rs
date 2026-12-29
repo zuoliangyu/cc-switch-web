@@ -1193,6 +1193,11 @@ fn stepfun_reasoning_effort_is_resolved_per_model() {
     assert_eq!(v37.supports_effort, Some(true));
     assert_eq!(v37.effort_value_mode.as_deref(), Some("passthrough"));
 
+    // step-5：官方五档 low/medium/high/xhigh/max，原样下发
+    let v5 = resolve_codex_chat_reasoning_config(&provider, &json!({"model": "step-5"})).unwrap();
+    assert_eq!(v5.supports_effort, Some(true));
+    assert_eq!(v5.effort_value_mode.as_deref(), Some("passthrough"));
+
     let v35 =
         resolve_codex_chat_reasoning_config(&provider, &json!({"model": "step-3.5-flash-2603"}))
             .unwrap();

@@ -2525,7 +2525,7 @@ async fn codex_proxy_route_table_keeps_compaction_and_retry_keys() {
     exit(state, &AppType::Codex).await.unwrap();
 }
 
-/// OpenCode Go 这类预设把凭据存在 `ANTHROPIC_API_KEY`（上游跳要 x-api-key）：路由模式的本地
+/// 旧的 OpenCode Go 卡片把凭据存在 `ANTHROPIC_API_KEY`（上游跳要 x-api-key）：路由模式的本地
 /// 占位符只能写 `ANTHROPIC_AUTH_TOKEN`，残留的 `ANTHROPIC_API_KEY` 一并清掉，否则 Claude Code
 /// 弹自定义 key 确认框，默认拒绝后就是未登录会话（上游 686ba51e）。
 #[tokio::test]

@@ -1,7 +1,7 @@
 //! Token Plan / 编程套餐额度查询服务
 //!
 //! 支持 Kimi For Coding、智谱 GLM、MiniMax、OpenCode Go、Command Code、Ollama Cloud、
-//! 小米 MiMo Token Plan 的套餐额度查询。
+//! 小米 MiMo Token Plan、OpenKodo 的套餐额度查询。
 
 use super::subscription::{
     CredentialStatus, QuotaTier, SubscriptionQuota, TIER_CREDITS, TIER_FIVE_HOUR,
@@ -20,7 +20,7 @@ enum CodingPlanProvider {
     MiniMaxEn,
     /// OpenCode Go（$10/月订阅，美元额度三时间窗口）。base_url 分两个入口：
     /// `https://opencode.ai/inference/go/anthropic`（Anthropic 端，现行文档地址）
-    /// 与 `https://opencode.ai/zen/go`（旧入口），OpenAI Chat 端在各自后面加 `/v1`。
+    /// 与 `https://opencode.ai/zen/go`（旧入口），OpenAI Chat 端分别是 `/inference/go/openai/v1` 与 `/zen/go/v1`。
     OpencodeGo,
     CommandCode,
     /// Ollama Cloud（Claude 端 `https://ollama.com`，OpenAI 端 `https://ollama.com/v1`）。
@@ -29,6 +29,9 @@ enum CodingPlanProvider {
     /// 小米 MiMo Token Plan（`https://token-plan-cn.xiaomimimo.com/anthropic`、`/v1`）。
     /// 按量付费的 `api.xiaomimimo.com` 是另一套 Key，走余额查询，不在此命中。
     MimoTokenPlan,
+    /// OpenKodo（Claude 端 `https://api.openkodo.ai`，OpenAI 端加 `/v1`）。
+    /// 旧域名 `api.openkodo.dev` 仍在服务，同一套账号。
+    OpenKodo,
 }
 
 fn detect_provider(base_url: &str) -> Option<CodingPlanProvider> {
@@ -61,6 +64,8 @@ fn detect_provider(base_url: &str) -> Option<CodingPlanProvider> {
         Some(CodingPlanProvider::OllamaCloud)
     } else if host_is(&["token-plan-cn.xiaomimimo.com"]) {
         Some(CodingPlanProvider::MimoTokenPlan)
+    } else if host_is(&["api.openkodo.ai", "api.openkodo.dev"]) {
+        Some(CodingPlanProvider::OpenKodo)
     } else {
         None
     }
@@ -87,6 +92,7 @@ pub(crate) fn detect_provider_id(base_url: &str) -> Option<&'static str> {
         CodingPlanProvider::CommandCode => "command_code",
         CodingPlanProvider::OllamaCloud => "ollama_cloud",
         CodingPlanProvider::MimoTokenPlan => "mimo",
+        CodingPlanProvider::OpenKodo => "openkodo",
     })
 }
 
@@ -654,10 +660,10 @@ fn parse_opencode_go_tiers(body: &serde_json::Value) -> Vec<QuotaTier> {
 async fn query_opencode_go(api_key: &str) -> SubscriptionQuota {
     let client = crate::proxy::http_client::get();
 
-    // 用量端点只认 `Authorization: Bearer`——与推理侧 /messages 只认
+    // 用量端点只认 `Authorization: Bearer`，与旧推理入口 /zen/go 只认
     // x-api-key 正好相反，不能互换。
     let request = client
-        .get("https://opencode.ai/zen/go/v1/usage")
+        .get("https://opencode.ai/inference/go/v1/usage")
         .header("Authorization", format!("Bearer {api_key}"))
         .header("Accept", "application/json")
         .timeout(std::time::Duration::from_secs(15));
@@ -740,6 +746,92 @@ fn parse_ollama_cloud_tiers(body: &serde_json::Value) -> Vec<QuotaTier> {
         });
     }
     tiers
+}
+
+// ── OpenKodo ─────────────────────────────────────────────────
+
+const OPENKODO_USAGE_URL: &str = "https://api.openkodo.ai/api/plugin/usage";
+
+/// 解析 `GET /api/plugin/usage`（openkodo.ai/docs/api「Subscription usage」）。
+///
+/// 只取三个百分比：每个模型的月上限都等于整份套餐，混用时按占比折算，官方写明
+/// `*_micros` 不是美元余额，所以不显示金额。缺失或不可解析的窗口跳过。
+fn parse_openkodo_tiers(body: &serde_json::Value) -> Vec<QuotaTier> {
+    [
+        ("window_5h_used_pct", "resets_5h_at", TIER_FIVE_HOUR),
+        ("window_7d_used_pct", "resets_7d_at", TIER_WEEKLY_LIMIT),
+        ("plan_used_pct", "period_end", TIER_MONTHLY),
+    ]
+    .into_iter()
+    .filter_map(|(used_key, reset_key, tier_name)| {
+        let percent = body
+            .get(used_key)
+            .and_then(parse_f64)
+            .filter(|value| value.is_finite())?;
+        Some(QuotaTier {
+            name: tier_name.to_string(),
+            utilization: percent.clamp(0.0, 100.0),
+            // 没有时间时服务端会回 Go 的零值 `0001-01-01T00:00:00Z`
+            resets_at: body
+                .get(reset_key)
+                .and_then(extract_reset_time)
+                .filter(|time| !time.is_empty() && !time.starts_with("0001-")),
+            pace_window: Default::default(),
+        })
+    })
+    .collect()
+}
+
+async fn query_openkodo(api_key: &str) -> Result<SubscriptionQuota, String> {
+    query_openkodo_at(OPENKODO_USAGE_URL, api_key).await
+}
+
+async fn query_openkodo_at(url: &str, api_key: &str) -> Result<SubscriptionQuota, String> {
+    let client = crate::proxy::http_client::get_for_url(url);
+    let request = client
+        .get(url)
+        .header("Authorization", format!("Bearer {api_key}"))
+        .header("Accept", "application/json")
+        .timeout(std::time::Duration::from_secs(15));
+    let body = match send_for_json(request).await? {
+        JsonReply::Body(body) => body,
+        JsonReply::Denied(status) => return Ok(auth_error(status)),
+        JsonReply::Failed(message) => return Ok(make_error(message)),
+    };
+
+    // 只充了钱包、没订套餐的账户：额度为 0，接口也不返回钱包余额
+    let no_plan = body
+        .get("credits_included_micros")
+        .and_then(parse_f64)
+        .is_some_and(|included| included <= 0.0);
+    if no_plan {
+        return Ok(make_error(
+            "No active OpenKodo plan on this account (wallet balance is not reported)".to_string(),
+        ));
+    }
+    let tiers = parse_openkodo_tiers(&body);
+    if tiers.is_empty() {
+        return Ok(make_error("Unexpected usage response shape".to_string()));
+    }
+
+    Ok(SubscriptionQuota {
+        tool: "coding_plan".to_string(),
+        credential_status: CredentialStatus::Valid,
+        credential_message: None,
+        success: true,
+        tiers,
+        extra_usage: None,
+        reset_credits: None,
+        credits_balance: None,
+        plan_name: body
+            .get("plan")
+            .and_then(|plan| plan.as_str())
+            .map(str::trim)
+            .filter(|plan| !plan.is_empty())
+            .map(str::to_string),
+        error: None,
+        queried_at: Some(now_millis()),
+    })
 }
 
 // ── 小米 MiMo Token Plan ─────────────────────────────────────
@@ -1200,6 +1292,7 @@ pub(crate) async fn query_coding_plan(
         CodingPlanProvider::CommandCode => query_command_code(api_key).await?,
         CodingPlanProvider::OllamaCloud => query_ollama_cloud(api_key).await?,
         CodingPlanProvider::MimoTokenPlan => query_mimo_token_plan(api_key).await?,
+        CodingPlanProvider::OpenKodo => query_openkodo(api_key).await?,
     };
 
     Ok(Quota(quota))
@@ -1354,6 +1447,113 @@ mod tests {
                 super::parse_mimo_token_plan_tiers(&body).is_empty(),
                 "{body}"
             );
+        }
+    }
+
+    #[test]
+    fn openkodo_detects_only_its_own_api_hosts() {
+        for base_url in [
+            "https://api.openkodo.ai",
+            "https://API.OPENKODO.AI/v1",
+            "https://api.openkodo.dev/v1",
+        ] {
+            assert!(
+                matches!(
+                    detect_provider(base_url),
+                    Some(CodingPlanProvider::OpenKodo)
+                ),
+                "{base_url}"
+            );
+        }
+        // Key 只发往 api.openkodo.ai，相似域名、官网和中转路径都不能认成它
+        for base_url in [
+            "https://openkodo.ai",
+            "https://api.openkodo.ai.example.com/v1",
+            "https://notapi.openkodo.ai.example.com",
+            "https://api-openkodo.ai/v1",
+            "https://relay.example.com/api.openkodo.ai/v1",
+        ] {
+            assert!(detect_provider(base_url).is_none(), "{base_url}");
+        }
+        assert!(super::OPENKODO_USAGE_URL.starts_with("https://api.openkodo.ai/"));
+    }
+
+    /// 响应取自官方文档示例（openkodo.ai/docs/api）。
+    #[tokio::test]
+    async fn openkodo_shows_plan_shares_not_money() {
+        let body = json!({
+            "api_version": 1,
+            "plan": "Pro",
+            "credits_remaining_micros": 201731189,
+            "credits_included_micros": 250000000,
+            "cost_5h_micros": 35400000,
+            "plan_used_pct": 19.3,
+            "window_5h_used_pct": 94.4,
+            "window_7d_used_pct": 38.6,
+            "resets_5h_at": "2026-11-30T16:11:44Z",
+            "resets_7d_at": "0001-01-01T00:00:00Z",
+            "period_end": "2026-12-30T10:02:22Z"
+        });
+        let (base, paths, handle) =
+            spawn_sequence_server(vec![Some(http_response("200 OK", &body.to_string()))]);
+        let quota = super::query_openkodo_at(&format!("{base}/api/plugin/usage"), "ok_live_test")
+            .await
+            .unwrap();
+        handle.join().unwrap();
+
+        assert_eq!(*paths.lock().unwrap(), ["/api/plugin/usage"]);
+        assert!(quota.success);
+        assert_eq!(quota.plan_name.as_deref(), Some("Pro"));
+        assert!(quota.credits_balance.is_none());
+        let tiers: Vec<_> = quota
+            .tiers
+            .iter()
+            .map(|tier| {
+                (
+                    tier.name.as_str(),
+                    tier.utilization,
+                    tier.resets_at.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            tiers,
+            [
+                (TIER_FIVE_HOUR, 94.4, Some("2026-11-30T16:11:44Z")),
+                // Go 的零值时间不当成重置时间
+                (TIER_WEEKLY_LIMIT, 38.6, None),
+                (TIER_MONTHLY, 19.3, Some("2026-12-30T10:02:22Z")),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn openkodo_reports_missing_plan_bad_key_and_unknown_shape() {
+        let no_plan = json!({"plan": "No plan", "credits_included_micros": 0, "plan_used_pct": 0});
+        for (status, body, expired, message) in [
+            ("200 OK", no_plan, false, "No active OpenKodo plan"),
+            ("200 OK", json!({"plan": "Go"}), false, "Unexpected usage"),
+            ("401 Unauthorized", json!({"error": {}}), true, "HTTP 401"),
+            (
+                "429 Too Many Requests",
+                json!({"error": {}}),
+                false,
+                "HTTP 429",
+            ),
+        ] {
+            let (base, handle) = spawn_once_server(Some(http_response(status, &body.to_string())));
+            let quota = super::query_openkodo_at(&base, "ok_live_test")
+                .await
+                .unwrap();
+            handle.join().unwrap();
+            assert!(!quota.success && quota.tiers.is_empty(), "{status}");
+            assert_eq!(
+                matches!(quota.credential_status, CredentialStatus::Expired),
+                expired,
+                "{status}"
+            );
+            let error = quota.error.unwrap();
+            assert!(error.contains(message), "{error}");
         }
     }
 

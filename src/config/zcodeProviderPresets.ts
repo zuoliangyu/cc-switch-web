@@ -1,8 +1,10 @@
 import type { ProviderCategory, ZCodeProviderConfig } from "../types";
 import type { PresetTheme, TemplateValueConfig } from "./claudeProviderPresets";
+import type { PresetFamilyFields } from "./presetFamilies";
+import { chatCompletionsPresets } from "./workbuddyProviderPresets";
 
 /**
- * ZCode provider "kind" options (config.json provider.<id>.kind).
+ * ZCode provider "kind" options (~/.zcode/v2/provider_config.json).
  * Mirrors the values ZCode.app uses in its built-in model catalog.
  */
 export const zcodeProviderKinds = [
@@ -11,8 +13,9 @@ export const zcodeProviderKinds = [
   { value: "openai", label: "OpenAI" },
 ] as const;
 
-export interface ZCodeProviderPreset {
+export interface ZCodeProviderPreset extends PresetFamilyFields {
   name: string;
+  nameKey?: string;
   websiteUrl: string;
   apiKeyUrl?: string;
   settingsConfig: ZCodeProviderConfig;
@@ -28,7 +31,7 @@ export interface ZCodeProviderPreset {
 }
 
 /**
- * Official ZCode provider presets.
+ * Hand-written ZCode provider presets.
  *
  * cc-switch stores each provider in the ZCodeProviderConfig shape
  * { name, kind, options:{baseURL,apiKey}, enabled, source, models } and the
@@ -37,9 +40,12 @@ export interface ZCodeProviderPreset {
  * (resources/config/provider/zcode-builtin.json), the rule references that
  * templateId and inherits its endpoint + builtin models. So `kind` and
  * `baseURL` must match a real template, and `models` must list model IDs the
- * vendor actually serves — all values below mirror the ZCode 3.14 catalog.
+ * vendor actually serves — the vendor values below mirror the ZCode 3.14 catalog.
+ *
+ * Providers that serve Chat Completions don't need an entry here, see
+ * `derivedPresets`; write one only to offer other models or another protocol.
  */
-export const zcodeProviderPresets: ZCodeProviderPreset[] = [
+const handWrittenPresets: ZCodeProviderPreset[] = [
   // ===== Z.AI / BigModel (智谱) — Anthropic-compatible coding endpoints =====
   {
     name: "Z.ai API Key",
@@ -55,6 +61,7 @@ export const zcodeProviderPresets: ZCodeProviderPreset[] = [
         apiKey: "",
       },
       models: {
+        "GLM-5.4": { name: "GLM-5.4" },
         "GLM-5.3": { name: "GLM-5.3" },
         "GLM-5.3-Flash": { name: "GLM-5.3 Flash" },
       },
@@ -84,6 +91,7 @@ export const zcodeProviderPresets: ZCodeProviderPreset[] = [
         apiKey: "",
       },
       models: {
+        "GLM-5.4": { name: "GLM-5.4" },
         "GLM-5.3": { name: "GLM-5.3" },
         "GLM-5.3-Flash": { name: "GLM-5.3 Flash" },
       },
@@ -103,6 +111,9 @@ export const zcodeProviderPresets: ZCodeProviderPreset[] = [
   // ===== Other official CN providers observed in ZCode catalog =====
   {
     name: "Moonshot Kimi",
+    family: "kimi",
+    planKey: "payg",
+    regionKey: "cn",
     websiteUrl: "https://platform.moonshot.cn",
     apiKeyUrl: "https://platform.moonshot.cn/console/api-keys",
     settingsConfig: {
@@ -162,10 +173,47 @@ export const zcodeProviderPresets: ZCodeProviderPreset[] = [
   },
   {
     name: "MiniMax",
-    websiteUrl: "https://platform.minimaxi.com",
-    apiKeyUrl: "https://platform.minimaxi.com/subscribe/coding-plan",
+    family: "minimax",
+    planKey: "tokenPlan",
+    regionKey: "cn",
+    websiteUrl: "https://platform.minimax.cn",
+    apiKeyUrl: "https://platform.minimax.cn/subscribe/token-plan",
     settingsConfig: {
       name: "MiniMax",
+      kind: "anthropic",
+      enabled: true,
+      source: "custom",
+      options: {
+        baseURL: "https://api.minimax.cn/anthropic",
+        apiKey: "",
+      },
+      models: {
+        "MiniMax-M4": { name: "MiniMax M4" },
+        "MiniMax-M3.1-Flash": { name: "MiniMax M3.1 Flash" },
+        "DeepSeek-Flash": { name: "DeepSeek Flash" },
+      },
+    },
+    category: "cn_official",
+    icon: "minimax",
+    iconColor: "#FF6B6B",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+  },
+  {
+    name: "MiniMax Pay-as-you-go",
+    family: "minimax",
+    planKey: "payg",
+    regionKey: "cn",
+    websiteUrl: "https://platform.minimax.cn",
+    apiKeyUrl:
+      "https://platform.minimax.cn/user-center/basic-information/interface-key",
+    settingsConfig: {
+      name: "MiniMax Pay-as-you-go",
       kind: "anthropic",
       enabled: true,
       source: "custom",
@@ -221,6 +269,8 @@ export const zcodeProviderPresets: ZCodeProviderPreset[] = [
   },
   {
     name: "Xiaomi MiMo",
+    family: "xiaomi-mimo",
+    planKey: "payg",
     websiteUrl: "https://platform.xiaomimimo.com",
     apiKeyUrl: "https://platform.xiaomimimo.com/#/console/api-keys",
     settingsConfig: {
@@ -249,32 +299,39 @@ export const zcodeProviderPresets: ZCodeProviderPreset[] = [
     },
   },
 
-  // ===== Custom template =====
+  // ===== Not in ZCode's catalog, written as a custom API endpoint =====
   {
-    name: "Custom OpenAI-Compatible",
-    websiteUrl: "",
+    // https://modelgo.ai/docs/agents/zcode (Chat Completions, base URL ends in /v1).
+    // Limits are explicit: without them ZCode asks for 128000 output tokens.
+    name: "ModelGo",
+    websiteUrl: "https://modelgo.ai",
     settingsConfig: {
-      name: "Custom OpenAI-Compatible",
+      name: "ModelGo",
       kind: "openai-compatible",
       enabled: true,
       source: "custom",
       options: {
-        baseURL: "",
+        baseURL: "https://api.modelgo.ai/v1",
         apiKey: "",
       },
-      models: {},
-    },
-    category: "custom",
-    icon: "zcode",
-    iconColor: "#7C3AED",
-    isCustomTemplate: true,
-    templateValues: {
-      baseURL: {
-        label: "Base URL",
-        placeholder: "https://api.example.com/v1",
-        defaultValue: "",
-        editorValue: "",
+      models: {
+        "gpt-6.2-sol": {
+          name: "GPT-6.2 Sol",
+          limit: { context: 272000, output: 128000 },
+        },
+        "gpt-6-astra": {
+          name: "GPT-6 Astra",
+          limit: { context: 272000, output: 128000 },
+        },
+        "deepseek-flash": {
+          name: "DeepSeek V4.1 Flash",
+          limit: { context: 1000000, output: 384000 },
+        },
       },
+    },
+    category: "aggregator",
+    icon: "modelgo",
+    templateValues: {
       apiKey: {
         label: "API Key",
         placeholder: "",
@@ -282,4 +339,237 @@ export const zcodeProviderPresets: ZCodeProviderPreset[] = [
       },
     },
   },
+  {
+    // https://deeprouter.top (Chat Completions, base URL ends in /v1). Every GPT
+    // group serves both models (deeprouter.top/api/pricing, 2026-12-25).
+    name: "DeepRouter",
+    websiteUrl: "https://deeprouter.top",
+    settingsConfig: {
+      name: "DeepRouter",
+      kind: "openai-compatible",
+      enabled: true,
+      source: "custom",
+      options: {
+        baseURL: "https://deeprouter.top/v1",
+        apiKey: "",
+      },
+      models: {
+        "gpt-6.3-astra": {
+          name: "GPT-6.3 Astra",
+          limit: { context: 272000, output: 128000 },
+        },
+        "gpt-6.2-sol": {
+          name: "GPT-6.2 Sol",
+          limit: { context: 272000, output: 128000 },
+        },
+      },
+    },
+    category: "aggregator",
+    icon: "deeprouter",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+  },
+  {
+    // OpenModel has no Chat Completions route, so this one uses Responses
+    // (checked upstream with an invalid key, 2026-12-25).
+    name: "OpenModel",
+    websiteUrl: "https://www.openmodel.ai",
+    settingsConfig: {
+      name: "OpenModel",
+      kind: "openai",
+      enabled: true,
+      source: "custom",
+      options: {
+        baseURL: "https://api.openmodel.ai/v1",
+        apiKey: "",
+      },
+      models: {
+        "gpt-6.2-sol": {
+          name: "GPT-6.2 Sol",
+          limit: { context: 272000, output: 128000 },
+        },
+      },
+    },
+    category: "aggregator",
+    icon: "openmodel",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+  },
+  {
+    // https://openkodo.ai/docs/api (Chat Completions, base URL ends in /v1).
+    // Only models every plan includes; limits from api.openkodo.ai/api/public/models.
+    name: "OpenKodo",
+    websiteUrl: "https://openkodo.ai",
+    apiKeyUrl: "https://openkodo.ai/dashboard/keys",
+    settingsConfig: {
+      name: "OpenKodo",
+      kind: "openai-compatible",
+      enabled: true,
+      source: "custom",
+      options: {
+        baseURL: "https://api.openkodo.ai/v1",
+        apiKey: "",
+      },
+      models: {
+        "deepseek-v4.1-flash-1214": {
+          name: "DeepSeek V4.1 Flash",
+          limit: { context: 1000000, output: 65536 },
+        },
+        "glm-5.3": {
+          name: "GLM-5.3",
+          limit: { context: 1000000, output: 131072 },
+        },
+        "glm-5.3-flash": {
+          name: "GLM-5.3 Flash",
+          limit: { context: 1000000, output: 131072 },
+        },
+      },
+    },
+    category: "third_party",
+    icon: "openkodo",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "ok_live_...",
+        editorValue: "",
+      },
+    },
+  },
+  {
+    // https://router.open-design.ai/models/ (Chat Completions, base URL ends in /v1).
+    // Only models the entry Go plan includes; limits from each model page.
+    name: "OpenDesign",
+    websiteUrl: "https://open-design.ai",
+    apiKeyUrl: "https://open-design.ai/cloud/api-keys",
+    settingsConfig: {
+      name: "OpenDesign",
+      kind: "openai-compatible",
+      enabled: true,
+      source: "custom",
+      options: {
+        baseURL: "https://amr-link.open-design.ai/v1",
+        apiKey: "",
+      },
+      models: {
+        "deepseek-v4.1-flash": {
+          name: "DeepSeek V4.1 Flash",
+          limit: { context: 1000000, output: 393216 },
+        },
+        "glm-5.3-flash": {
+          name: "GLM-5.3 Flash",
+          limit: { context: 1000000, output: 131072 },
+        },
+        "minimax-m4": {
+          name: "MiniMax M4",
+          limit: { context: 1000000, output: 32000 },
+        },
+      },
+    },
+    category: "third_party",
+    icon: "opendesign",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+  },
+];
+
+// 上面已有、只是名字不同的同一家同一套餐；StepFun Step Plan 与 StepFun 是同一个地址和 Key。
+const SAME_AS_ANOTHER_PRESET = new Set([
+  "Kimi",
+  "Zhipu GLM",
+  "Zhipu GLM en",
+  "StepFun Step Plan",
+]);
+
+// 其余能走 Chat Completions 的都按自定义接口派生，手写的同名优先。上限也写明：不写 ZCode 会按
+// 128000 输出去要；预设里没有核对过上限的模型不写。
+const derivedPresets: ZCodeProviderPreset[] = chatCompletionsPresets
+  .filter(
+    ({ name }) =>
+      !SAME_AS_ANOTHER_PRESET.has(name) &&
+      !handWrittenPresets.some((preset) => preset.name === name),
+  )
+  .map(
+    ({ settingsConfig: source, providerKey: _providerKey, ...identity }) => ({
+      ...identity,
+      settingsConfig: {
+        name: identity.name,
+        kind: "openai-compatible",
+        enabled: true,
+        source: "custom",
+        options: { baseURL: source.baseUrl, apiKey: "" },
+        models: Object.fromEntries(
+          source.models.map(({ id, name, contextWindow, maxTokens }) => [
+            id,
+            {
+              name,
+              ...(contextWindow || maxTokens
+                ? {
+                    limit: {
+                      ...(contextWindow ? { context: contextWindow } : {}),
+                      ...(maxTokens ? { output: maxTokens } : {}),
+                    },
+                  }
+                : {}),
+            },
+          ]),
+        ),
+      },
+      templateValues: {
+        apiKey: { label: "API Key", placeholder: "", editorValue: "" },
+      },
+    }),
+  );
+
+const customTemplate: ZCodeProviderPreset = {
+  name: "Custom OpenAI-Compatible",
+  websiteUrl: "",
+  settingsConfig: {
+    name: "Custom OpenAI-Compatible",
+    kind: "openai-compatible",
+    enabled: true,
+    source: "custom",
+    options: {
+      baseURL: "",
+      apiKey: "",
+    },
+    models: {},
+  },
+  category: "custom",
+  icon: "zcode",
+  iconColor: "#7C3AED",
+  isCustomTemplate: true,
+  templateValues: {
+    baseURL: {
+      label: "Base URL",
+      placeholder: "https://api.example.com/v1",
+      defaultValue: "",
+      editorValue: "",
+    },
+    apiKey: {
+      label: "API Key",
+      placeholder: "",
+      editorValue: "",
+    },
+  },
+};
+
+export const zcodeProviderPresets: ZCodeProviderPreset[] = [
+  ...handWrittenPresets,
+  ...derivedPresets,
+  customTemplate,
 ];

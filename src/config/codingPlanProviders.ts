@@ -6,7 +6,7 @@
  * 出现在中转站路径或查询串里的域名、`api.z.ai.example.com` 这类伪造后缀都不认。
  * 前端这里用 RegExp 做同效匹配（见 `urlHostPattern`），两边对同一组地址的识别结果由
  * tests/config/backendConstants.test.ts 校验。Web 后端目前支持 Kimi / 智谱 / MiniMax /
- * OpenCode Go / Command Code / Ollama Cloud / 小米 MiMo Token Plan 七类，新增供应商时改这一处即可
+ * OpenCode Go / Command Code / Ollama Cloud / 小米 MiMo Token Plan / OpenKodo 八类，新增供应商时改这一处即可
  * （UsageScriptModal 下拉 + useProviderActions 新建自动注入复用）。
  */
 import type { UsageScript } from "@/types";
@@ -24,7 +24,8 @@ export interface CodingPlanProviderEntry {
     | "opencode_go"
     | "command_code"
     | "ollama_cloud"
-    | "mimo";
+    | "mimo"
+    | "openkodo";
   /** UsageScriptModal 下拉显示用 */
   label: string;
   /** base_url 匹配规则 */
@@ -57,7 +58,7 @@ export const CODING_PLAN_PROVIDERS: readonly CodingPlanProviderEntry[] = [
     // OpenCode Go（$10/月订阅，三时间窗口美元额度）。用量端点只认
     // Authorization: Bearer；/inference/go/v1/usage 与 /zen/go/v1/usage 返回同一份数据。
     // base 分两个入口：Anthropic 端 /inference/go/anthropic 与旧入口 /zen/go，
-    // OpenAI Chat 端分别是 /inference/go/v1 与 /zen/go/v1；
+    // OpenAI Chat 端分别是 /inference/go/openai/v1 与 /zen/go/v1；
     // Zen 按量版（/zen/v1）没有用量 API，刻意不命中。
     id: "opencode_go",
     label: "OpenCode Go",
@@ -85,6 +86,13 @@ export const CODING_PLAN_PROVIDERS: readonly CodingPlanProviderEntry[] = [
     id: "mimo",
     label: "Xiaomi MiMo Token Plan",
     pattern: urlHostPattern(String.raw`token-plan-cn\.xiaomimimo\.com`),
+  },
+  {
+    // OpenKodo（GET https://api.openkodo.ai/api/plugin/usage，Bearer 推理 Key）。
+    // 旧域名 api.openkodo.dev 仍在服务，同一套账号。
+    id: "openkodo",
+    label: "OpenKodo",
+    pattern: urlHostPattern(String.raw`api\.openkodo\.(?:ai|dev)`),
   },
 ] as const;
 

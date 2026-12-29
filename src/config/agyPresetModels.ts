@@ -63,12 +63,14 @@ export function agyGemini4ModelOptions(
 export function agyPresetSettings(preset: {
   settingsConfig: object;
   agyModels?: readonly AgyPresetModel[];
+  apiFormat?: "openai_chat";
 }): object {
   const models = preset.agyModels;
   if (!models?.length) return preset.settingsConfig;
   return {
     ...preset.settingsConfig,
     gateway: {
+      ...(preset.apiFormat === "openai_chat" && { wireProtocol: "openai" }),
       models: [...models],
       defaultModel: models[0],
       modelOptions: Object.fromEntries(

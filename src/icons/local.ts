@@ -53,6 +53,9 @@ import icon_xingchenagi from "@/icons/extracted/xingchenagi.png";
 import icon_fastaitoken from "@/icons/extracted/fastaitoken.png";
 import icon_apione from "@/icons/extracted/apione.png";
 import icon_zcode from "@/icons/extracted/zcode.png";
+import icon_deeprouter from "@/icons/extracted/deeprouter.png";
+import icon_layso from "@/icons/extracted/layso.svg";
+import icon_modelgo from "@/icons/extracted/modelgo.svg";
 
 const localIcons: Record<string, string> = {
   tuzi: icon_tuzi,
@@ -110,6 +113,9 @@ const localIcons: Record<string, string> = {
   fastaitoken: icon_fastaitoken,
   apione: icon_apione,
   zcode: icon_zcode,
+  deeprouter: icon_deeprouter,
+  layso: icon_layso,
+  modelgo: icon_modelgo,
 };
 
 export const localIconList = Object.keys(localIcons);

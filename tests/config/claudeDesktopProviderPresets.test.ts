@@ -3,7 +3,7 @@ import { claudeDesktopProviderPresets } from "@/config/claudeDesktopProviderPres
 
 describe("Claude Desktop provider presets", () => {
   it("includes the complete upstream catalog and managed OAuth presets", () => {
-    expect(claudeDesktopProviderPresets).toHaveLength(134);
+    expect(claudeDesktopProviderPresets).toHaveLength(142);
     // 文件顺序跟上游（TokenPlus 排在官方卡前面）；应用内按分组与名称展示，不看文件顺序
     expect(
       claudeDesktopProviderPresets.find(
@@ -69,4 +69,54 @@ describe("Claude Desktop Command Code 预设", () => {
       "deepseek/deepseek-v4.1-flash",
     );
   });
+});
+
+describe("Claude Desktop Kimi 预设的 1M 窗口声明", () => {
+  for (const name of ["Kimi", "Kimi Global"]) {
+    it(`${name} 的路由都声明 supports1m`, () => {
+      const preset = claudeDesktopProviderPresets.find(
+        (item) => item.name === name,
+      );
+      expect(preset).toBeDefined();
+      // brandedRoutes 会把指向同一上游模型的三档去重成一条路由
+      const routes = preset?.modelRoutes ?? [];
+      expect(routes.length).toBeGreaterThan(0);
+      expect(routes.every((route) => route.supports1m)).toBe(true);
+    });
+  }
+});
+
+describe("Claude Desktop 1M 模型预设的窗口声明", () => {
+  for (const name of [
+    "Volcengine Doubao",
+    "Gemini Native",
+    "StepFun",
+    "StepFun en",
+    "Novita AI",
+  ]) {
+    it(`${name} 的路由都声明 supports1m`, () => {
+      const preset = claudeDesktopProviderPresets.find(
+        (item) => item.name === name,
+      );
+      const routes = preset?.modelRoutes ?? [];
+      expect(routes.length).toBeGreaterThan(0);
+      expect(routes.every((route) => route.supports1m)).toBe(true);
+    });
+  }
+});
+
+describe("Claude Desktop Zhipu GLM 预设的档位分工", () => {
+  for (const name of ["Zhipu GLM", "Zhipu GLM en"]) {
+    it(`${name} 主档用 5.4、Haiku 档用 5.3-Flash 且都声明 1M`, () => {
+      const preset = claudeDesktopProviderPresets.find(
+        (item) => item.name === name,
+      );
+      const routes = preset?.modelRoutes ?? [];
+      expect(routes.map((route) => route.upstreamModel).sort()).toEqual([
+        "glm-5.3-flash",
+        "glm-5.4",
+      ]);
+      expect(routes.every((route) => route.supports1m)).toBe(true);
+    });
+  }
 });

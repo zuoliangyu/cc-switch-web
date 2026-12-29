@@ -933,12 +933,17 @@ pub(crate) fn infer_chat_reasoning_config(
     }
 
     // StepFun：step-3.5-flash-2603 支持 low/high；step-3.7-flash 支持
-    // low/medium/high。3.7 必须透传，否则 medium 会被 low_high 映射压成 high。
+    // low/medium/high；step-5 支持 low..max 五档（2026-12-18，step-5-preview 的
+    // xhigh/max 由服务端折成 high）。后两者必须透传，否则 medium 会被 low_high 映射压成 high。
     // 第二个 OR 分支覆盖「经中转/聚合跑该模型、但平台 name/base_url 不含 stepfun」的情况。
     if haystack.contains("stepfun") || haystack.contains("step-3.5-flash-2603") {
         return Some(CodexChatReasoningConfig {
             supports_thinking: Some(true),
-            supports_effort: Some(model.contains("2603") || model.contains("step-3.7-flash")),
+            supports_effort: Some(
+                model.contains("2603")
+                    || model.contains("step-3.7-flash")
+                    || model.contains("step-5"),
+            ),
             thinking_param: Some("none".to_string()),
             effort_param: Some("reasoning_effort".to_string()),
             effort_value_mode: Some(

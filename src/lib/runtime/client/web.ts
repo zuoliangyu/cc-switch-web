@@ -1113,6 +1113,11 @@ export const agyWeb = {
   supported: <T>() => requestJson<T>("/api/auth/agy/supported"),
   /** 服务端这台机器上 Antigravity 桌面端的安装状态（上游 `get_agy_desktop_status`） */
   desktopStatus: <T>() => requestJson<T>("/api/agy/desktop-status"),
+  /** 服务端这台机器上 DeepSeek Harness 桌面端的安装状态（上游 90266a60a） */
+  dshDesktopStatus: <T>() => requestJson<T>("/api/dsh/desktop-status"),
+  /** 服务端是 macOS、且签名核对通过时，官方 Claude Desktop 的位置与版本；否则为 null */
+  officialClaudeDesktop: <T>() =>
+    requestJson<T>("/api/claude-desktop/official-installation"),
   /**
    * 服务端这台机器上开着网关、会压过 CC Switch 设置的 Antigravity 系统级配置的路径，
    * 没有则为 null（上游 06ff9e44 `get_agy_admin_gateway_path`）
@@ -3014,9 +3019,27 @@ export const manageWebTools = <T>(
     | "installations"
     | "install-locations"
     | "action"
-    | "uninstall-plan",
+    | "uninstall-plan"
+    | "installation-reports"
+    | "installation-updates"
+    | "install-managers",
   payload: Record<string, unknown>,
 ): Promise<T> => requestWithBody<T>(`/api/tools/${path}`, "POST", payload);
+
+/** 服务端这台机器的系统与架构（Web 自有）：安装命令按它显示，不看浏览器。 */
+export const getWebToolHostPlatform = <T>(): Promise<T> =>
+  requestJson<T>("/api/tools/host-platform");
+
+/** CC Switch 调用某个命令行工具时用服务端上的哪一处安装。 */
+export const getWebPreferredToolInstallation = <T>(tool: string): Promise<T> =>
+  requestJson<T>(
+    `/api/tools/preferred-installation?tool=${encodeURIComponent(tool)}`,
+  );
+
+export const setWebPreferredToolInstallation = <T>(
+  payload: Record<string, unknown>,
+): Promise<T> =>
+  requestWithBody<T>("/api/tools/preferred-installation", "PUT", payload);
 
 /** 插件页的命令（上游 Tauri 命令同名），对应后端 `/api/plugins/:app/*`；CLI 跑在服务端机器上。 */
 export type WebPluginCommand =

@@ -2,7 +2,10 @@ import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { settingsApi, type AppId } from "@/lib/api";
 import { claudeDesktopApi } from "@/lib/api/claudeDesktop";
-import type { ToolInstallationOverview } from "@/lib/api/settings";
+import type {
+  ToolInstallationOverview,
+  ToolInstallationReport,
+} from "@/lib/api/settings";
 import { providersApi } from "@/lib/api/providers";
 import { CLAUDE_DESKTOP_STATUS_QUERY_KEY } from "@/lib/query/queries";
 import { orderAppIds } from "@/config/appConfig";
@@ -31,7 +34,12 @@ export async function getDesktopAppStatus(app: "workbuddy" | "zcode") {
       : providersApi.getZCodeConfigStatus(),
     settingsApi.isDesktopAppInstalled(app),
   ]);
-  return { connected: config.exists, installed: config.exists || appFound };
+  return {
+    connected: config.exists,
+    installed: config.exists || appFound,
+    // 安装命令弹窗的「已安装」只看应用本体，不看配置文件
+    appFound,
+  };
 }
 
 const INSTALLED_APPS_CACHE_KEY = "installed-apps";
@@ -84,12 +92,22 @@ const CLI_TOOL_BY_APP = Object.fromEntries(
 
 /** 本机有这个命令行应用：探到了版本、装了但跑不起来，或安装清单里有安装位置（和「卸载」出现的条件一致）。 */
 export function isToolPresent(
-  info: { version?: string | null; installed_but_broken?: boolean } | undefined,
-  report: ToolInstallationOverview | undefined,
+  info:
+    | {
+        version?: string | null;
+        installed_but_broken?: boolean;
+        desktop_installation?: unknown;
+      }
+    | undefined,
+  report:
+    | Pick<ToolInstallationOverview, "installs">
+    | Pick<ToolInstallationReport, "installs">
+    | undefined,
 ): boolean {
   return Boolean(
     info?.version ||
     info?.installed_but_broken ||
+    info?.desktop_installation ||
     (report?.installs?.length ?? 0) > 0,
   );
 }
@@ -121,16 +139,53 @@ export function writeInstalledAppsCache(
   installedAppsListeners.forEach((listener) => listener());
 }
 
+/** 命令行工具在服务端上装没装；还没探完时返回 null，继续沿用缓存。 */
+export function resolveCliInstalledStatus(
+  tool: ToolName,
+  ctx: {
+    toolVersionByName: ReadonlyMap<string, ToolVersion>;
+    overviews: Partial<Record<ToolName, ToolInstallationOverview>> | null;
+    installReports: Partial<
+      Record<ToolName, ToolInstallationReport | ToolInstallationOverview>
+    > | null;
+  },
+): boolean | null {
+  const info = ctx.toolVersionByName.get(tool);
+  const overview = ctx.overviews?.[tool];
+  const report = ctx.installReports?.[tool];
+  const reportIsWsl = Boolean(report && "is_wsl" in report && report.is_wsl);
+  if (overview && !overview.is_wsl) {
+    return (
+      Boolean(overview.desktop_installed) ||
+      overview.installs.length > 0 ||
+      isToolPresent(info, report)
+    );
+  }
+  if (report && !overview?.is_wsl && !reportIsWsl) {
+    return report.installs.length > 0 || isToolPresent(info, report);
+  }
+  if (!info) {
+    // 版本结果逐个写入；别的工具先返回不能说明当前工具已完成探测。
+    // 尤其 WSL 不能靠本机安装清单判断，未知时继续沿用缓存。
+    return null;
+  }
+  return isToolPresent(info, report);
+}
+
 function resolveAppInstalledStatus(
   app: AppId,
   ctx: {
     toolVersionByName: ReadonlyMap<string, ToolVersion>;
-    installReports: Partial<Record<ToolName, ToolInstallationOverview>> | null;
+    overviews: Partial<Record<ToolName, ToolInstallationOverview>> | null;
+    installReports: Partial<
+      Record<ToolName, ToolInstallationReport | ToolInstallationOverview>
+    > | null;
     qoderTool: ToolName;
     desktopInstalled: boolean | null;
     workbuddyInstalled: boolean | null;
     zcodeInstalled: boolean | null;
     agyDesktopInstalled: boolean | null;
+    dshDesktopInstalled: boolean | null;
   },
 ): boolean | null {
   if (app === "claude-desktop") return ctx.desktopInstalled;
@@ -141,23 +196,26 @@ function resolveAppInstalledStatus(
     app === "qoder" ? ctx.qoderTool : CLI_TOOL_BY_APP[app];
   if (!tool) return null;
 
-  const info = ctx.toolVersionByName.get(tool);
-  const report = ctx.installReports?.[tool];
-  let cliInstalled: boolean | null;
-  if (report && !report.is_wsl) {
-    cliInstalled = report.installs.length > 0 || isToolPresent(info, report);
-  } else if (!info) {
-    // 版本结果逐个写入；别的工具先返回不能说明当前工具已完成探测。
-    // 尤其 WSL 不能靠本机安装清单判断，未知时继续沿用缓存。
-    cliInstalled = null;
-  } else {
-    cliInstalled = isToolPresent(info, report);
+  // 只装了另一个 Qoder 版本时也算已安装
+  if (app === "qoder") {
+    const otherQoderTool: ToolName =
+      ctx.qoderTool === "qoder" ? "qodercn" : "qoder";
+    if (resolveCliInstalledStatus(otherQoderTool, ctx) === true) {
+      return true;
+    }
   }
+
+  const cliInstalled = resolveCliInstalledStatus(tool, ctx);
 
   if (tool === "agy") {
     if (cliInstalled === true) return true;
     if (ctx.agyDesktopInstalled === null || cliInstalled === null) return null;
     return ctx.agyDesktopInstalled;
+  }
+  if (tool === "dsh") {
+    if (cliInstalled === true) return true;
+    if (ctx.dshDesktopInstalled === null || cliInstalled === null) return null;
+    return ctx.dshDesktopInstalled;
   }
   return cliInstalled;
 }
@@ -178,7 +236,8 @@ export function useAppDisplayOrder(
   settings?: Pick<Settings, "appOrder" | "qoderEdition" | "language"> | null,
   language?: string,
 ): AppDisplayOrderResult {
-  const { installReports, toolVersionsCache } = useToolInstallState();
+  const { installReports, overviews, toolVersionsCache } =
+    useToolInstallState();
 
   useEffect(() => {
     void ensureInstallReportsLoaded();
@@ -210,6 +269,21 @@ export function useAppDisplayOrder(
       staleTime: 30_000,
     });
 
+  const { data: dshDesktopStatus, isPending: isDshDesktopStatusPending } =
+    useQuery({
+      queryKey: ["dsh-desktop-status"],
+      queryFn: () => settingsApi.getDshDesktopStatus(),
+      staleTime: 30_000,
+    });
+
+  const { data: officialClaude, isPending: isOfficialClaudePending } = useQuery(
+    {
+      queryKey: ["official-claude-desktop-installation"],
+      queryFn: () => settingsApi.getOfficialClaudeDesktopInstallation(),
+      staleTime: 30_000,
+    },
+  );
+
   const edition = qoderEdition(settings, language);
   const qoderTool = qoderToolId(edition);
   const appOrder = settings?.appOrder;
@@ -222,12 +296,13 @@ export function useAppDisplayOrder(
     [toolVersionsCache],
   );
 
-  const desktopInstalled =
-    desktopStatus !== undefined
+  const desktopInstalled = officialClaude
+    ? true
+    : desktopStatus !== undefined && officialClaude !== undefined
       ? Boolean(desktopStatus.installed)
-      : isDesktopStatusPending
+      : isDesktopStatusPending || isOfficialClaudePending
         ? null
-        : false;
+        : Boolean(desktopStatus?.installed);
   const workbuddyInstalled =
     workbuddyStatus !== undefined
       ? Boolean(workbuddyStatus.installed)
@@ -246,18 +321,26 @@ export function useAppDisplayOrder(
       : isAgyDesktopStatusPending
         ? null
         : false;
+  const dshDesktopInstalled =
+    dshDesktopStatus !== undefined
+      ? Boolean(dshDesktopStatus.installed)
+      : isDshDesktopStatusPending
+        ? null
+        : false;
 
   const liveMap = useMemo(() => {
     const map: Partial<Record<AppId, boolean | null>> = {};
     for (const app of baseOrder) {
       map[app] = resolveAppInstalledStatus(app, {
         toolVersionByName,
+        overviews,
         installReports,
         qoderTool,
         desktopInstalled,
         workbuddyInstalled,
         zcodeInstalled,
         agyDesktopInstalled,
+        dshDesktopInstalled,
       });
     }
     return map;
@@ -265,7 +348,9 @@ export function useAppDisplayOrder(
     agyDesktopInstalled,
     baseOrder,
     desktopInstalled,
+    dshDesktopInstalled,
     installReports,
+    overviews,
     qoderTool,
     toolVersionByName,
     workbuddyInstalled,

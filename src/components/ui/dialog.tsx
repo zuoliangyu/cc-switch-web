@@ -37,6 +37,18 @@ const DialogOverlay = React.forwardRef<
 });
 DialogOverlay.displayName = DialogPrimitive.Overlay.displayName;
 
+function isScrollableForWheel(node: Element, event: WheelEvent): boolean {
+  const horizontal = Math.abs(event.deltaX) > Math.abs(event.deltaY);
+  if (horizontal) {
+    if (node.scrollWidth <= node.clientWidth + 0.5) return false;
+    const { overflowX } = window.getComputedStyle(node);
+    return overflowX === "auto" || overflowX === "scroll";
+  }
+  if (node.scrollHeight <= node.clientHeight + 0.5) return false;
+  const { overflowY } = window.getComputedStyle(node);
+  return overflowY === "auto" || overflowY === "scroll";
+}
+
 const DialogContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & {
@@ -74,11 +86,47 @@ const DialogContent = React.forwardRef<
         "fixed inset-0 flex flex-col w-screen h-screen translate-x-0 translate-y-0 bg-background text-foreground p-0 sm:rounded-none shadow-none",
     }[variant];
 
+    // 弹窗里能滚的区域自己处理滚轮，不让外层的滚动锁定拦掉（上游 2e51075bd）
+    const cleanupWheelRef = React.useRef<(() => void) | null>(null);
+    const setRefs = React.useCallback(
+      (node: React.ElementRef<typeof DialogPrimitive.Content> | null) => {
+        cleanupWheelRef.current?.();
+        cleanupWheelRef.current = null;
+        if (node) {
+          const onWheel = (event: WheelEvent) => {
+            if (event.ctrlKey) return;
+            for (
+              let current: Element | null =
+                event.target instanceof Element ? event.target : null;
+              current;
+              current = current.parentElement
+            ) {
+              if (isScrollableForWheel(current, event)) {
+                event.stopPropagation();
+                return;
+              }
+              if (current === node) break;
+            }
+          };
+          node.addEventListener("wheel", onWheel, { passive: true });
+          cleanupWheelRef.current = () => {
+            node.removeEventListener("wheel", onWheel);
+          };
+        }
+        if (typeof ref === "function") {
+          ref(node);
+        } else if (ref) {
+          ref.current = node;
+        }
+      },
+      [ref],
+    );
+
     return (
       <DialogPortal>
         <DialogOverlay zIndex={zIndex} className={overlayClassName} />
         <DialogPrimitive.Content
-          ref={ref}
+          ref={setRefs}
           className={cn(variantClass, zIndexMap[zIndex], className)}
           onInteractOutside={(e) => {
             // 防止点击遮罩层关闭对话框

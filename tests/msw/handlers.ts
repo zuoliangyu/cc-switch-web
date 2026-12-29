@@ -677,7 +677,45 @@ export const handlers = [
       installed: false,
       version: null,
       installPath: null,
-      dataDirExists: false,
+    }),
+  ),
+  // 服务端这台机器上没装 DeepSeek Harness 桌面端
+  http.post(`${RUNTIME_ENDPOINT}/get_dsh_desktop_status`, () =>
+    success({
+      supported: true,
+      installed: false,
+      version: null,
+      installPath: null,
+    }),
+  ),
+  // 不是 macOS，或没装官方 Claude Desktop
+  http.post(
+    `${RUNTIME_ENDPOINT}/get_official_claude_desktop_installation`,
+    () => success(null),
+  ),
+  // 服务端是 Linux
+  http.post(`${RUNTIME_ENDPOINT}/get_tool_host_platform`, () =>
+    success({ os: "linux", arch: "x86_64" }),
+  ),
+  http.post(`${RUNTIME_ENDPOINT}/get_tool_installation_reports`, () =>
+    success([]),
+  ),
+  http.post(`${RUNTIME_ENDPOINT}/get_tool_installation_updates`, () =>
+    success([]),
+  ),
+  http.post(`${RUNTIME_ENDPOINT}/get_install_manager_availability`, () =>
+    success({}),
+  ),
+  http.post(`${RUNTIME_ENDPOINT}/get_preferred_tool_installation`, () =>
+    success({
+      supported: false,
+      bundled_available: false,
+      path: null,
+      disabled_paths: [],
+      disabled_real_paths: [],
+      selected_path: null,
+      selected_real_path: null,
+      selection: "automatic",
     }),
   ),
   // 服务端这台机器上没有开着网关的 Antigravity 系统级配置

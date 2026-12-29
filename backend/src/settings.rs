@@ -569,6 +569,13 @@ pub struct AppSettings {
     /// 应用页和侧栏的应用顺序（应用 ID）。缺的应用由前端按默认顺序插回，不认识的忽略
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_order: Option<Vec<String>>,
+    /// 各工具指定使用的那处 CLI（键是工具 ID，值是服务端上的绝对路径或 `bundled`）。
+    /// 只经 [`set_cli_installation_policy`] 修改，整份保存时忽略传来的值
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub preferred_cli_paths: std::collections::BTreeMap<String, String>,
+    /// 各工具停用的 CLI 路径，修改方式同上
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub disabled_cli_paths: std::collections::BTreeMap<String, Vec<String>>,
 
     // ===== 设备级目录覆盖 =====
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -726,6 +733,8 @@ impl Default for AppSettings {
             official_quota_manual_only: false,
             visible_apps: None,
             app_order: None,
+            preferred_cli_paths: Default::default(),
+            disabled_cli_paths: Default::default(),
             claude_config_dir: None,
             claude_desktop_config_dir: None,
             codex_config_dir: None,
@@ -1120,6 +1129,9 @@ fn update_settings_inner(
     if from_frontend {
         keep_current_providers(&mut new_settings, &guard);
     }
+    // CLI 首选 / 停用只能经自己的接口改（路径要先对上后端扫描到的安装），整份保存不接受传来的值。
+    new_settings.preferred_cli_paths = guard.preferred_cli_paths.clone();
+    new_settings.disabled_cli_paths = guard.disabled_cli_paths.clone();
     save_settings_file(&new_settings)?;
     *guard = new_settings;
     Ok(())
@@ -1136,6 +1148,88 @@ where
     save_settings_file(&next)?;
     *guard = next;
     Ok(())
+}
+
+/// 某个工具的 CLI 首选路径和停用列表。
+pub(crate) fn cli_installation_policy(tool: &str) -> (Option<String>, Vec<String>) {
+    let settings = read_settings();
+    (
+        settings.preferred_cli_paths.get(tool).cloned(),
+        settings
+            .disabled_cli_paths
+            .get(tool)
+            .cloned()
+            .unwrap_or_default(),
+    )
+}
+
+/// 存的路径指的是不是这处安装：入口路径相同，或解析软链后是同一个文件。
+pub(crate) fn matches_cli_installation(saved: &str, launcher: &Path, real: Option<&Path>) -> bool {
+    let saved = Path::new(saved);
+    saved == launcher
+        || real.is_some_and(|real| {
+            saved.is_absolute()
+                && (saved == real || saved.canonicalize().is_ok_and(|path| path == real))
+        })
+}
+
+/// 卸载后清掉指向它的首选；期间用户改选了别的就不动。
+pub(crate) fn clear_cli_preference_if_unchanged(
+    tool: &str,
+    expected: &str,
+) -> Result<(), AppError> {
+    mutate_settings(|settings| {
+        if settings
+            .preferred_cli_paths
+            .get(tool)
+            .is_some_and(|saved| saved == expected)
+        {
+            settings.preferred_cli_paths.remove(tool);
+        }
+    })
+}
+
+/// 改一个工具的 CLI 首选或停用状态。只负责存；路径是不是真的扫描得到由调用方先核对。
+pub(crate) fn set_cli_installation_policy(
+    tool: String,
+    path: Option<String>,
+    enabled: Option<bool>,
+) -> Result<(), AppError> {
+    mutate_settings(|settings| {
+        if let Some(path) = path {
+            let launcher = Path::new(&path);
+            let real = launcher
+                .is_absolute()
+                .then(|| launcher.canonicalize().ok())
+                .flatten();
+            let matches = |saved: &str| matches_cli_installation(saved, launcher, real.as_deref());
+            if enabled == Some(false) {
+                if settings
+                    .preferred_cli_paths
+                    .get(&tool)
+                    .is_some_and(|saved| matches(saved))
+                {
+                    settings.preferred_cli_paths.remove(&tool);
+                }
+                let disabled = settings.disabled_cli_paths.entry(tool).or_default();
+                if !disabled.iter().any(|saved| matches(saved)) {
+                    disabled.push(path);
+                }
+            } else {
+                if let Some(disabled) = settings.disabled_cli_paths.get_mut(&tool) {
+                    disabled.retain(|entry| !matches(entry));
+                    if disabled.is_empty() {
+                        settings.disabled_cli_paths.remove(&tool);
+                    }
+                }
+                if enabled.is_none() {
+                    settings.preferred_cli_paths.insert(tool, path);
+                }
+            }
+        } else {
+            settings.preferred_cli_paths.remove(&tool);
+        }
+    })
 }
 
 /// 从文件重新加载设置到内存缓存
@@ -1521,6 +1615,79 @@ pub fn update_webdav_sync_status(status: WebDavSyncStatus) -> Result<(), AppErro
 mod tests {
     use super::*;
     use serial_test::serial;
+
+    #[cfg(unix)]
+    #[test]
+    fn installation_matches_alias_and_real_path() {
+        let directory = tempfile::tempdir().unwrap();
+        let binary = directory.path().join("opencode");
+        let alias = directory.path().join("alias");
+        std::fs::write(&binary, []).unwrap();
+        std::os::unix::fs::symlink(&binary, &alias).unwrap();
+        let real = binary.canonicalize().unwrap();
+
+        assert!(matches_cli_installation(
+            alias.to_str().unwrap(),
+            &binary,
+            Some(&real)
+        ));
+        assert!(matches_cli_installation(
+            binary.to_str().unwrap(),
+            &alias,
+            Some(&real)
+        ));
+        assert!(!matches_cli_installation("bundled", &alias, Some(&real)));
+    }
+
+    /// 整份保存（包括网页传来的任意内容）改不了 CLI 首选和停用列表，只有专门的接口能改。
+    #[test]
+    #[serial]
+    fn saving_all_settings_cannot_change_the_cli_installation_policy() {
+        let home = crate::test_support::TestHome::new();
+        let chosen = home.path().join("codex");
+        let other = home.path().join("other");
+        std::fs::write(&chosen, []).unwrap();
+        std::fs::write(&other, []).unwrap();
+        let chosen = chosen.to_string_lossy().into_owned();
+        let other = other.to_string_lossy().into_owned();
+        set_cli_installation_policy("codex".into(), Some(chosen.clone()), None).unwrap();
+        set_cli_installation_policy("codex".into(), Some(other.clone()), Some(false)).unwrap();
+
+        let mut incoming = get_settings();
+        incoming
+            .preferred_cli_paths
+            .insert("codex".into(), "/tmp/evil".into());
+        incoming
+            .preferred_cli_paths
+            .insert("claude".into(), "/tmp/evil".into());
+        incoming.disabled_cli_paths.clear();
+        update_settings_from_frontend(incoming).unwrap();
+
+        assert_eq!(
+            cli_installation_policy("codex"),
+            (Some(chosen.clone()), vec![other.clone()])
+        );
+        assert_eq!(cli_installation_policy("claude"), (None, Vec::new()));
+
+        // 停用首选那处会同时取消首选；恢复后停用列表里不再有它
+        set_cli_installation_policy("codex".into(), Some(chosen.clone()), Some(false)).unwrap();
+        assert_eq!(
+            cli_installation_policy("codex"),
+            (None, vec![other.clone(), chosen.clone()])
+        );
+        set_cli_installation_policy("codex".into(), Some(chosen.clone()), Some(true)).unwrap();
+        assert_eq!(cli_installation_policy("codex"), (None, vec![other]));
+
+        // 用户已改选别的时，卸载后的清理不动它
+        set_cli_installation_policy("codex".into(), Some(chosen.clone()), None).unwrap();
+        clear_cli_preference_if_unchanged("codex", "/somewhere/else").unwrap();
+        assert_eq!(
+            cli_installation_policy("codex").0.as_deref(),
+            Some(chosen.as_str())
+        );
+        clear_cli_preference_if_unchanged("codex", &chosen).unwrap();
+        assert_eq!(cli_installation_policy("codex").0, None);
+    }
 
     /// 上游 761b4c02：设置写到一半 panic 毒化了读写锁，之后的读取取回已提交的值（不退回默认），
     /// 并清掉毒化标记；写入照常。Web 的目录覆盖项走 `get_override_dir`，没有 S3 同步。

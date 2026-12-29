@@ -70,13 +70,15 @@ pub(crate) use skill::*;
 pub(crate) use stream_check::*;
 pub(crate) use subscription::*;
 pub(crate) use sync_support::*;
+pub(crate) use tool_management::tool_discovery::{agy_installation_is_runnable, CliLookupError};
 #[cfg(not(target_os = "windows"))]
 pub(crate) use tool_management::tool_discovery::{cached_login_shell_path, merge_path_segments};
 pub(crate) use tool_management::tool_version::local_tool_version;
 pub(crate) use tool_management::{
-    decode_command_output, detected_tool_command, is_safe_tool_command_arg, locate_detected_tool,
-    run_detected_tool_command_with_timeout, run_program_with_timeout, terminate_child_tree,
-    tool_runs_in_wsl, AGY_CONFIG_DIR_ENV,
+    decode_command_output, detected_tool_command, is_safe_tool_command_arg,
+    locate_cli_for_cc_switch_typed, locate_detected_tool, run_detected_tool_command_with_timeout,
+    run_program_with_timeout, terminate_child_tree, tool_runs_in_wsl, CommandDeadline,
+    AGY_CONFIG_DIR_ENV,
 };
 pub(crate) use workbuddy_account::*;
 

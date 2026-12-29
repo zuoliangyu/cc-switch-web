@@ -521,6 +521,21 @@ struct ToolManagementRequest {
         Option<HashMap<String, crate::commands::tool_management::WslShellPreferenceInput>>,
     /// 卸载时用户在确认框里核对过的计划（只对 uninstall 生效）
     uninstall_plan: Option<crate::commands::tool_management::ToolUninstallPlan>,
+    /// 升级时用户核对过的某一处安装的计划；后端重新扫描、整份比对一致才执行
+    update_plan: Option<crate::commands::tool_management::ToolUpdatePlan>,
+    /// 升级确认码（来自安装报告的 `confirmation_token`）
+    confirmed_update: Option<String>,
+    /// 安装渠道；只传渠道名，命令由后端从内置目录里取
+    install_method: Option<crate::commands::tool_management::InstallMethod>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProbeToolInstallationsRequest {
+    tools: Option<Vec<String>>,
+    native_only: Option<bool>,
+    install_method: Option<crate::commands::tool_management::InstallMethod>,
+    include_latest: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1485,11 +1500,25 @@ async fn claude_login_switch() -> Result<Json<crate::commands::ClaudeLoginSwitch
 }
 
 /// 服务端这台机器上 Antigravity 桌面端的安装状态（上游 `get_agy_desktop_status`，只做本机检测）
-async fn get_agy_desktop_status() -> Result<Json<crate::agy_config::AgyDesktopStatus>, ApiError> {
+async fn get_agy_desktop_status() -> Result<Json<crate::desktop_app::DesktopAppStatus>, ApiError> {
     tokio::task::spawn_blocking(crate::agy_config::desktop_status)
         .await
         .map(Json)
         .map_err(|e| ApiError::internal(format!("检测 Antigravity 桌面应用失败: {e}")))
+}
+
+/// 服务端这台机器上 DeepSeek Harness 桌面端的安装状态（上游 `get_dsh_desktop_status`，只做本机检测）
+async fn get_dsh_desktop_status() -> Result<Json<crate::desktop_app::DesktopAppStatus>, ApiError> {
+    tokio::task::spawn_blocking(crate::dsh_config::desktop_status)
+        .await
+        .map(Json)
+        .map_err(|e| ApiError::internal(format!("检测 DeepSeek Harness 桌面应用失败: {e}")))
+}
+
+/// 服务端这台机器上签名核对过的 Claude 桌面版（只有 macOS 查得到，其余平台恒为 `null`）
+async fn get_official_claude_desktop_installation(
+) -> Json<Option<crate::commands::tool_management::OfficialDesktopInstallation>> {
+    Json(crate::commands::tool_management::get_official_claude_desktop_installation().await)
 }
 
 /// 服务端这台机器上开着网关、会压过 CC Switch 设置的 Antigravity 系统级配置的路径；没有则为
@@ -4003,12 +4032,107 @@ async fn get_managed_tool_versions(
 }
 
 async fn probe_tool_installations(
+    Json(payload): Json<ProbeToolInstallationsRequest>,
+) -> Result<Json<Vec<crate::commands::tool_management::ToolInstallationReport>>, ApiError> {
+    crate::commands::tool_management::probe_tool_installations(
+        payload.tools.unwrap_or_default(),
+        payload.native_only,
+        payload.install_method,
+        payload.include_latest,
+    )
+    .await
+    .map(Json)
+    .map_err(ApiError::bad_request)
+}
+
+/// 「应用」页用的安装报告（上游 `get_tool_installation_reports`）。
+async fn get_tool_installation_reports(
     Json(payload): Json<ToolManagementRequest>,
 ) -> Result<Json<Vec<crate::commands::tool_management::ToolInstallationReport>>, ApiError> {
-    crate::commands::tool_management::probe_tool_installations(payload.tools.unwrap_or_default())
+    crate::commands::tool_management::get_tool_installation_reports(
+        payload.tools.unwrap_or_default(),
+    )
+    .await
+    .map(Json)
+    .map_err(ApiError::bad_request)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ToolInstallationUpdatesRequest {
+    tool: String,
+    path: Option<std::path::PathBuf>,
+    include_latest: Option<bool>,
+}
+
+/// 逐处安装的最新版本和升级计划（上游 `get_tool_installation_updates`）。
+async fn get_tool_installation_updates(
+    Json(payload): Json<ToolInstallationUpdatesRequest>,
+) -> Result<Json<Vec<crate::commands::tool_management::ToolInstallationUpdate>>, ApiError> {
+    crate::commands::tool_management::get_tool_installation_updates(
+        payload.tool,
+        payload.path,
+        payload.include_latest,
+    )
+    .await
+    .map(Json)
+    .map_err(ApiError::bad_request)
+}
+
+#[derive(Debug, Deserialize)]
+struct InstallManagerAvailabilityRequest {
+    methods: Vec<crate::commands::tool_management::InstallMethod>,
+}
+
+/// 服务端这台机器上各包管理器可不可用（上游 `get_install_manager_availability`）。
+async fn get_install_manager_availability(
+    Json(payload): Json<InstallManagerAvailabilityRequest>,
+) -> Result<Json<HashMap<String, bool>>, ApiError> {
+    crate::commands::tool_management::get_install_manager_availability(payload.methods)
         .await
         .map(Json)
-        .map_err(ApiError::bad_request)
+        .map_err(ApiError::internal)
+}
+
+/// 服务端的系统和架构。安装命令在服务端执行，前端不能拿浏览器所在的系统来挑渠道。
+async fn get_tool_host_platform() -> Json<crate::commands::tool_management::ToolHostPlatform> {
+    Json(crate::commands::tool_management::get_tool_host_platform())
+}
+
+#[derive(Debug, Deserialize)]
+struct PreferredToolInstallationQuery {
+    tool: String,
+}
+
+/// 某个工具有多处安装时 CC Switch 用哪处（上游 `get_preferred_tool_installation`）。
+async fn get_preferred_tool_installation(
+    Query(query): Query<PreferredToolInstallationQuery>,
+) -> Result<Json<crate::commands::tool_management::PreferredToolInstallation>, ApiError> {
+    crate::commands::tool_management::get_preferred_tool_installation(query.tool)
+        .await
+        .map(Json)
+        .map_err(ApiError::internal)
+}
+
+#[derive(Debug, Deserialize)]
+struct SetPreferredToolInstallationRequest {
+    tool: String,
+    path: Option<String>,
+    enabled: Option<bool>,
+}
+
+/// 指定优先用哪处，或启用 / 停用某处。路径对不上后端扫描结果时拒绝。
+async fn set_preferred_tool_installation(
+    Json(payload): Json<SetPreferredToolInstallationRequest>,
+) -> Result<Json<crate::commands::tool_management::PreferredToolInstallation>, ApiError> {
+    crate::commands::tool_management::set_preferred_tool_installation(
+        payload.tool,
+        payload.path,
+        payload.enabled,
+    )
+    .await
+    .map(Json)
+    .map_err(ApiError::bad_request)
 }
 
 /// 「应用」页的安装概览：只定位、不跑 `--version`（上游 `list_tool_installations`）。
@@ -4048,8 +4172,13 @@ async fn run_tool_lifecycle_action(
     crate::commands::tool_management::run_tool_lifecycle_action(
         payload.tools.unwrap_or_default(),
         payload.action.unwrap_or_default(),
-        payload.wsl_shell_by_tool,
-        payload.uninstall_plan,
+        crate::commands::tool_management::ToolLifecycleOptions {
+            wsl_shell_by_tool: payload.wsl_shell_by_tool,
+            uninstall_plan: payload.uninstall_plan,
+            update_plan: payload.update_plan,
+            confirmed_update: payload.confirmed_update,
+            install_method: payload.install_method,
+        },
     )
     .await
     .map_err(ApiError::bad_request)?;
@@ -6105,6 +6234,23 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
         .route("/api/tools/action", post(run_tool_lifecycle_action))
         .route("/api/tools/uninstall-plan", post(prepare_tool_uninstall))
         .route(
+            "/api/tools/installation-reports",
+            post(get_tool_installation_reports),
+        )
+        .route(
+            "/api/tools/installation-updates",
+            post(get_tool_installation_updates),
+        )
+        .route(
+            "/api/tools/install-managers",
+            post(get_install_manager_availability),
+        )
+        .route("/api/tools/host-platform", get(get_tool_host_platform))
+        .route(
+            "/api/tools/preferred-installation",
+            get(get_preferred_tool_installation).put(set_preferred_tool_installation),
+        )
+        .route(
             "/api/settings/windows-env-paths",
             get(get_windows_env_paths),
         )
@@ -6152,6 +6298,11 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
         .route("/api/auth/claude/default-plan", get(claude_default_plan))
         .route("/api/auth/claude/login-switch", get(claude_login_switch))
         .route("/api/agy/desktop-status", get(get_agy_desktop_status))
+        .route("/api/dsh/desktop-status", get(get_dsh_desktop_status))
+        .route(
+            "/api/claude-desktop/official-installation",
+            get(get_official_claude_desktop_installation),
+        )
         .route(
             "/api/agy/admin-gateway-path",
             get(get_agy_admin_gateway_path),
@@ -6870,6 +7021,10 @@ mod resource_tests;
 #[cfg(test)]
 #[path = "web_events_tests.rs"]
 mod events_tests;
+
+#[cfg(test)]
+#[path = "web_tools_tests.rs"]
+mod tools_tests;
 
 #[cfg(all(test, unix))]
 mod open_file_limit_tests {

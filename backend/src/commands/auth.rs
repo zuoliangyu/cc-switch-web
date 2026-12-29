@@ -363,6 +363,7 @@ pub(crate) async fn auth_start_login_internal(
                         login_surface: Some(LOGIN_SURFACE_DESKTOP.into()),
                     })
                 }
+                LoginSurface::Unavailable(error) => Err(error),
                 LoginSurface::Missing => Err(crate::error::AppError::localized(
                     "agy.account.login_surface_missing",
                     "服务端没有找到 Antigravity CLI（agy），也没有检测到 Antigravity 桌面端。请先在运行 CC Switch 的这台机器上安装其中一个，再点「添加账号」（Docker 镜像里不带 agy）。",

@@ -37,6 +37,8 @@ pub(crate) enum LoginSurface {
     Desktop(Option<PathBuf>),
     /// 既没有 agy 也没有桌面端
     Missing,
+    /// 装了 agy 但不能用（在应用页被停用、跑不起来等），也没有桌面端；带着原因
+    Unavailable(String),
 }
 
 /// 探测「添加账号」的登录入口（文件系统探测，放阻塞线程里跑）。
@@ -45,7 +47,11 @@ pub(crate) enum LoginSurface {
 pub(crate) async fn resolve_login_surface() -> LoginSurface {
     tokio::task::spawn_blocking(|| {
         resolve_login_surface_with(
-            crate::agy_config::real_agy_bin_reprobe_miss,
+            || {
+                crate::agy_config::agy_bin_for_cc_switch_with(
+                    crate::agy_config::real_agy_bin_reprobe_miss,
+                )
+            },
             || crate::agy_config::desktop_status().installed,
             crate::agy_config::desktop_launch_target,
         )
@@ -60,15 +66,19 @@ fn resolve_login_surface_with<F, D, L>(
     desktop_target: L,
 ) -> LoginSurface
 where
-    F: FnOnce() -> Option<PathBuf>,
+    F: FnOnce() -> Result<Option<PathBuf>, String>,
     D: FnOnce() -> bool,
     L: FnOnce() -> Option<PathBuf>,
 {
-    if let Some(bin) = find_bin() {
-        return LoginSurface::Terminal(bin);
-    }
+    let cli_error = match find_bin() {
+        Ok(Some(bin)) => return LoginSurface::Terminal(bin),
+        Ok(None) => None,
+        Err(error) => Some(error),
+    };
     if !desktop_installed() {
-        return LoginSurface::Missing;
+        return cli_error
+            .map(LoginSurface::Unavailable)
+            .unwrap_or(LoginSurface::Missing);
     }
     LoginSurface::Desktop(desktop_target())
 }
@@ -487,9 +497,12 @@ fn agy_not_installed() -> String {
 /// 在服务端这台机器上打开首选终端运行 `agy`，让用户在 agy 自己的界面里登录要添加的账号。
 /// 「重新打开终端」也走这里：现场重新定位 agy（等待期间用户可能刚装好）。
 pub(crate) async fn open_agy_login_terminal(exit_file: Option<PathBuf>) -> Result<(), String> {
-    let bin = tokio::task::spawn_blocking(crate::agy_config::real_agy_bin_fresh)
-        .await
-        .map_err(|e| format!("launch task join error: {e}"))?;
+    let bin = tokio::task::spawn_blocking(|| {
+        crate::agy_config::agy_bin_for_cc_switch_with(crate::agy_config::real_agy_bin_fresh)
+    })
+    .await
+    .map_err(|e| format!("launch task join error: {e}"))??;
+    // 没找到时由 `open_terminal_with_bin` 报「服务端没有找到 agy」；装了但被停用的上面已报错。
     open_terminal_with_bin(bin, exit_file).await
 }
 
@@ -1312,6 +1325,19 @@ mod tests {
     }
 
     #[test]
+    fn disabled_cli_preserves_desktop_login_fallback() {
+        let error = "CLI disabled".to_string();
+        assert_eq!(
+            resolve_login_surface_with(|| Err(error.clone()), || false, || None),
+            LoginSurface::Unavailable(error.clone())
+        );
+        assert_eq!(
+            resolve_login_surface_with(|| Err(error), || true, || None),
+            LoginSurface::Desktop(None)
+        );
+    }
+
+    #[test]
     fn resolve_login_surface_bypasses_cached_miss_while_reusing_valid_hit() {
         use std::sync::Mutex as StdMutex;
 
@@ -1339,7 +1365,7 @@ mod tests {
 
         let desktop_fallback = resolve_login_surface_with(
             || {
-                crate::agy_config::cached_login_shell_agy_with(
+                Ok(crate::agy_config::cached_login_shell_agy_with(
                     &cache,
                     "/bin/zsh",
                     t0 + Duration::from_secs(5),
@@ -1348,7 +1374,7 @@ mod tests {
                         probes.fetch_add(1, Ordering::SeqCst);
                         None
                     },
-                )
+                ))
             },
             || true,
             || Some(desktop.clone()),
@@ -1358,7 +1384,7 @@ mod tests {
 
         let missing_fallback = resolve_login_surface_with(
             || {
-                crate::agy_config::cached_login_shell_agy_with(
+                Ok(crate::agy_config::cached_login_shell_agy_with(
                     &cache,
                     "/bin/zsh",
                     t0 + Duration::from_secs(6),
@@ -1367,7 +1393,7 @@ mod tests {
                         probes.fetch_add(1, Ordering::SeqCst);
                         None
                     },
-                )
+                ))
             },
             || false,
             || None,
@@ -1378,7 +1404,7 @@ mod tests {
         // 2. 用户随后安装好 agy 并点击「添加账号」：即使仍在 60s miss TTL 内，仍绕过 miss 缓存重探并命中
         let added = resolve_login_surface_with(
             || {
-                crate::agy_config::cached_login_shell_agy_with(
+                Ok(crate::agy_config::cached_login_shell_agy_with(
                     &cache,
                     "/bin/zsh",
                     t0 + Duration::from_secs(10),
@@ -1387,7 +1413,7 @@ mod tests {
                         probes.fetch_add(1, Ordering::SeqCst);
                         Some(agy.clone())
                     },
-                )
+                ))
             },
             || panic!("desktop status should not be checked once agy is found"),
             || panic!("desktop target should not be checked once agy is found"),
@@ -1398,7 +1424,7 @@ mod tests {
         // 3. 已缓存有效路径时，再次点击「添加账号」直接零成本复用，不再触发 shell 探测
         let reused = resolve_login_surface_with(
             || {
-                crate::agy_config::cached_login_shell_agy_with(
+                Ok(crate::agy_config::cached_login_shell_agy_with(
                     &cache,
                     "/bin/zsh",
                     t0 + Duration::from_secs(15),
@@ -1407,7 +1433,7 @@ mod tests {
                         probes.fetch_add(1, Ordering::SeqCst);
                         None
                     },
-                )
+                ))
             },
             || false,
             || None,

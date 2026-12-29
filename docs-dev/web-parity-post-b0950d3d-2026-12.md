@@ -1,6 +1,6 @@
 # Web 跟进 cc-switch v4.0.51–v4.0.64 差异清单
 
-> 状态：进行中（2026-12-27 建立台账；443 项：已迁移 169、待迁移 181、已有 6、不适用 87。建账时：待迁移 350、已有 6、不适用 87）。
+> 状态：进行中（2026-12-27 建立台账；443 项：已迁移 178、待迁移 172、已有 6、不适用 87。建账时：待迁移 350、已有 6、不适用 87）。
 > 上游：`upstream` = `git@github.com:farion1231/cc-switch.git`，只读（push URL 为 `DISABLED_READ_ONLY`）。
 > 起点：`b0950d3d`（上一轮冻结目标）；目标：`a26b7be87`（v4.0.64 发行说明，2026-12-27）。
 > 范围：443 个提交（无合并提交），1134 个文件变化（+156993/−29586）。Web 起点为 `e7634ccc2`（3.7.0）。
@@ -66,7 +66,7 @@
 | C2 | 供应商表单、聚合档位、通用供应商 | 24 | `491dafd30` `fe15958fa` `4096ec373` `7b88b07cc` `85febea07` `344071905` `019dfc0e9` `6edfdddcd` `209cfa552` `98567666f` `40ada7228` `cf4696209` `c91b52a74` `c30eb4080` `ceca75fd4` `0cefa5d9d` `12c76c183` `bfaf7bf7f` `16169a18e` `1b6355fa8` `53b32e783` `cb338c4b2` `788c88aff` `4dc4bdc63` | 3 | 已合入：24 项全部已迁移 |
 | U | 官方账号独立成卡 | 5 | `e34b91cfc` `1375752bf` `a04a8e2a9` `dbc626dd2` `bada57295` | 4 | 待执行 |
 | A3 | Codex 的 Gemini Native 上游、压缩改道、中途改强度 | 14 | `2f4b9abbe` `1822a96fe` `19359f4c8` `199f85afe` `a91ff07b9` `6da6f679f` `7d5eaa6df` `b87db925a` `599ba7fbc` `a70e03dc9` `5b22d96b9` `88aab0f61` `faaabf99e` `866a655f7` | 3 | 已合入：14 项全部已迁移（记录用量强度的部分留给 B2，见第 6 节） |
-| G2 | 应用页安装渠道 | 9 | `3db0531db` `4da6f08a5` `397b719c0` `2e51075bd` `94ce2d697` `90266a60a` `901a45bc8` `5f62d5ee4` `b19e77be5` | 4 | 待执行 |
+| G2 | 应用页安装渠道 | 9 | `3db0531db` `4da6f08a5` `397b719c0` `2e51075bd` `94ce2d697` `90266a60a` `901a45bc8` `5f62d5ee4` `b19e77be5` | 4 | 已合入：9 项全部已迁移（WorkBuddy 按版本检测留给 W） |
 | W | WorkBuddy 国际版 | 4 | `06984b527` `6b857c090` `8e137c6bc` `f6e583cc9` | 5 | 待执行（`8e137c6bc` 已随第一波提前迁入） |
 | B1 | 价格与计费档位 | 19 | `997108791` `fe60b3a3e` `a27869569` `2a95eae4e` `5c494729b` `2926565cf` `70b2b0b65` `8ffd326c0` `cef2d73a7` `60eb38811` `0b7e5cba5` `310b1c6ce` `db7e77036` `8a859cdef` `c38262344` `19b4ae51f` `212616944` `11ea746c7` `f49d5a221` | 4（原第 5 波，提前） | 已合入：19 项全部已迁移 |
 | C3 | Codex / Grok / Claude 配置写入（前半） | 17 | `ff0d1c434` `f503a6e3d` `688d208d8` `0f72ad485` `5f077d8f8` `3a6a0ab6d` `4b5fb3e15` `c73c633b1` `18d908925` `80ea5b1ee` `33b4f35d3` `8a7606421` `e313900de` `eaecd437f` `1c79a9ec8` `05d978b50` `bc3d5340e` | 5 | 待执行 |
@@ -184,7 +184,7 @@
 | `a0df1eabe` | v4.0.53 | fix(proxy): retry Claude adaptive-thinking rejections (#10460) | A | 认出「必须用自适应思考、可省略 thinking」的报错，去掉 `thinking: disabled` 后重试一次。Web `proxy/thinking_budget_rectifier.rs:131` 的匹配没有这种措辞。与 `3a2559217` 改同一函数，一起迁。规模小 | 已迁移 |
 | `782f2b87f` | v4.0.53 | fix(a11y): improve keyboard navigation and screen-reader names for controls (#10469) | G | 各页图标按钮、下拉框补可读名称，新增 `IconButton`，`SelectTrigger` 类型要求必须有名称。Web `BackupListSection.tsx`、`openclaw` 面板等没有 `aria-label`；类型收紧后 Web 专有页面的 `SelectTrigger` 也要一并补。涉及约 20 个组件与三语文案，规模中 | 已迁移 |
 | `3a2559217` | v4.0.53 | fix(proxy): rectify thinking:disabled rejection for OpenRouter providers (#10446) | A | OpenRouter 拒绝 `thinking: disabled`（`Reasoning is mandatory…`）时也去掉后重试，签名整流范围不变。Web `forwarder.rs:2447` 的 `uses_anthropic_rectifiers` 不含 OpenRouter，匹配规则也没有这句。与 `a0df1eabe` 一起迁。规模小 | 已迁移 |
-| `3db0531db` | v4.0.53 | fix(windows): upgrade Scoop-installed CLIs with scoop update (#10452) | G | Scoop 装的命令行工具改用 `scoop update <应用>` 升级，认不出时保持「非托管」，不再另装一份 npm 版。Web `tool_lifecycle_command.rs` 只在探测里认 Scoop，升级没有这一支；同源可套补丁。全局安装的 `-g` 在范围后段 `a8b346e2d`。只在 Windows 服务端生效。规模中 | 待迁移 |
+| `3db0531db` | v4.0.53 | fix(windows): upgrade Scoop-installed CLIs with scoop update (#10452) | G | Scoop 装的命令行工具改用 `scoop update <应用>` 升级，认不出时保持「非托管」，不再另装一份 npm 版。Web `tool_lifecycle_command.rs` 只在探测里认 Scoop，升级没有这一支；同源可套补丁。全局安装的 `-g` 在范围后段 `a8b346e2d`。只在 Windows 服务端生效。规模中 | 已迁移 |
 | `0aba09f44` | v4.0.53 | feat(claude): show the plan name Claude Code caches for the default login (#10450) | H | 没绑账号的 Claude 官方卡优先显示 `.claude.json` 缓存的套餐名，并核对与凭据是同一个登录。改 `services/claude_account/{identity,mod,snapshot}`、`services/subscription.rs`、`src/lib/claudePlan.ts`、`ProviderCard.tsx`；Web 没有读这个字段。接在 `be22dca0b` 之后。规模中 | 待迁移 |
 | `452b3bdc3` | v4.0.53 | fix(linux): align X11 tray resizing and startup geometry (#10311) | — | 只改 Linux 桌面窗口与托盘面板的尺寸处理；Web 没有这两样 | 不适用 |
 | `0f72ad485` | v4.0.53 | fix(grok): keep user config.toml on official switch and add the official config editor (#7817) | C | Grok 官方卡编辑页加 config.toml 编辑器，走现有的编辑器保存流程，官方内容只校验语法；后端只加防回归用例。Web `GrokBuildProviderForm.tsx:508` 对官方卡隐藏编辑区，`grok_editor.rs` 已有；上游 `mode_tests.rs`、集成用例改写到 `controller_tests.rs` 等处。`e34b91cfc` 也改这个表单。规模中 | 待迁移 |
@@ -263,7 +263,7 @@
 | `da9dc3a5e` | v4.0.55 | chore(release): v4.0.55 | — | 上游版本号与 CHANGELOG | 不适用 |
 | `82082b4c3` | v4.0.56 | docs(release): add v4.0.55 release notes | — | 上游发行说明与 whats-new | 不适用 |
 | `f9cd0c736` | v4.0.56 | feat(auth): allow hiding and reordering Auth Center service sections (#10543) | H | 授权中心各服务分区可隐藏、拖动排序，设置加 `hiddenAuthSections` / `authSectionOrder`。Web 改 `backend/src/settings.rs`、`src/components/settings/AuthCenterPanel.tsx`、`src/types.ts`，新增 `AuthSectionsControl.tsx`、`authSectionOrder.ts`。Web 侧栏没有重新登录提醒点，`useSidebarStatus` 部分不适用；后续 `61868129c`、`26cc203eb` 再改分区清单。中 | 待迁移 |
-| `4da6f08a5` | v4.0.56 | feat(apps): choose installers and manage CLI copies by channel (#9781) | G | 应用页大改：按渠道列安装命令（`appInstallers.json`、`InstallCommandsDialog`）、识别各处 CLI 副本并可指定首选、按副本升级 / 卸载、Qoder 与 WorkBuddy 按版本检测，新增 7 个命令（Web 要各加 HTTP 路由）与 `preferredCliPaths` / `disabledCliPaths` 设置。Web `tool_*.rs` 与上游改前接近，但前端应用页是自己的布局，且命令在服务端执行。约 1.7 万行；WorkBuddy 部分依赖 `06984b527`。以 `2e51075bd`、`94ce2d697`、`901a45bc8` 之后的终态为准。特大，建议单独成批，范围请用户定 | 待迁移 |
+| `4da6f08a5` | v4.0.56 | feat(apps): choose installers and manage CLI copies by channel (#9781) | G | 应用页大改：按渠道列安装命令（`appInstallers.json`、`InstallCommandsDialog`）、识别各处 CLI 副本并可指定首选、按副本升级 / 卸载、Qoder 与 WorkBuddy 按版本检测，新增 7 个命令（Web 要各加 HTTP 路由）与 `preferredCliPaths` / `disabledCliPaths` 设置。Web `tool_*.rs` 与上游改前接近，但前端应用页是自己的布局，且命令在服务端执行。约 1.7 万行；WorkBuddy 部分依赖 `06984b527`。以 `2e51075bd`、`94ce2d697`、`901a45bc8` 之后的终态为准。特大，建议单独成批，范围请用户定 | 已迁移 |
 | `fe15958fa` | v4.0.56 | fix(providers): align provider forms on fees, model fetch and save checks | C | agy 与 Claude Desktop 表单补费用倍率（Web 两处都没有）；OpenCode / MiniMax Code / DeepSeek Harness 按所选协议用 x-api-key 或 x-goog-api-key 拉模型；Claude Desktop 拉到空列表改普通提示并带完整 URL 开关；Gemini / agy 的 settings.json 不合法时拦下保存；Pi 系「启用」图标。改 `ProviderForm.tsx`、`AgyGatewayFields.tsx`、`ClaudeDesktopProviderForm.tsx`、`OpenCodeFormFields.tsx`、`presentation.ts`。中 | 已迁移 |
 | `e8fe1baf2` | v4.0.56 | chore(i18n): drop the unused provider.enable string | R | 删掉没人用的 `provider.enable` 文案；Web 的 zh / en / ja 里 `provider` 下已没有这个键（按钮用的是 `providerCard.action.enable`） | 已有 |
 | `4096ec373` | v4.0.56 | fix(providers): unify context window and max output inputs across apps | C | 新增共用的 `TokenLimitInput`（只收正整数，认 128k / 1.5M），12 个表单换用并合并文案。Web 没有这个组件，各表单各写各的；改 Agy、Codex、Copilot、Grok、Hermes、Kimi、OpenClaw、OpenCode、Pi、Qoder、ZCode 表单与三语文案。表单系列（到 `6edfdddcd`）的第一项，后续按终态一起迁更省。中到大 | 已迁移 |
@@ -274,11 +274,11 @@
 | `6edfdddcd` | v4.0.56 | fix(providers): keep an unusable model ID on screen instead of reverting it | C | 模型 ID 改成空或重复时保留输入、标红并拦保存，不再悄悄还原；回车只提交改名；翻译 Codex / Gemini 的 JSON 报错。Web 的 `ModelIdInput` 还在 `OpenCodeFormFields.tsx:63` 与 `ZCodeFormFields.tsx:36` 各写一份。表单系列的最后一项，接 `019dfc0e9`，连同 `4096ec373` 起整组按本提交终态迁。中 | 已迁移 |
 | `cef52bfce` | v4.0.56 | fix(zcode): keep the card name when importing providers at startup | C | 导入 ZCode 供应商时，只有用户在 ZCode 里改过显示名才更新卡片名，否则保留 CC Switch 里的名字。Web `backend/src/services/provider/live.rs:1725` 的 `import_zcode_providers_from_live` 仍会用显示名或标识盖掉卡片名，可直接套用。小 | 待迁移 |
 | `1c79a9ec8` | v4.0.56 | fix(codex): keep Persistent Mode when a model row sets reasoning levels | C | 模型行自选思考档位会把官方目录里的 `persistent` 一档一起盖掉，Codex 的持续模式就没了；命中官方条目且是原生 Responses 时补回，反向还原时跳过。Web `codex_config.rs` 没有 persistent 处理，同源可手工合。小 | 待迁移 |
-| `397b719c0` | v4.0.56 | fix(i18n): localize installation channel labels and clarify link destinations (#10595) | G | 安装命令弹窗的渠道名本地化，并区分下载页、发布页、文档链接。Web 还没有 `InstallCommandsDialog.tsx` / `installCommands.ts`，随 `4da6f08a5` 按终态一起迁，只要 zh / en / ja。小 | 待迁移 |
+| `397b719c0` | v4.0.56 | fix(i18n): localize installation channel labels and clarify link destinations (#10595) | G | 安装命令弹窗的渠道名本地化，并区分下载页、发布页、文档链接。Web 还没有 `InstallCommandsDialog.tsx` / `installCommands.ts`，随 `4da6f08a5` 按终态一起迁，只要 zh / en / ja。小 | 已迁移 |
 | `57eda6c55` | v4.0.56 | fix(sessions): make the session source locations dialog scrollable (#10601) | F | 「会话记录在哪里」弹窗来源多了以后超出高度，关闭按钮跑到卡片外；改为标题与按钮固定、列表滚动，名称列加宽。Web `src/components/sessions/SessionDialogs.tsx:195` 起是同样的不滚动列表。小 | 已迁移 |
 | `2f4ed00fa` | v4.0.56 | feat(sessions): make Markdown copy and export follow the current view | F | 复制 / 导出 Markdown 跟随当前视图（全部、对话、改动），视图为空时禁用。Web `SessionReader.tsx` 已有同样的筛选（`filter === "changes"`），`exportMarkdown.ts` 仍总是写全部步骤，三个文件同源可基本套用，手册部分不适用。小 | 已迁移 |
 | `19d8b21d2` | v4.0.56 | chore(presets): remove RightCode sponsorship, keep its presets | — | 只去掉 README 赞助行、赞助标记与推广文案，预设保留；Web 本来就不带这些标记 | 不适用 |
-| `2e51075bd` | v4.0.56 | fix(apps): upgrade and uninstall the selected CLI copy with its own package manager (#10591) | G | 接 `4da6f08a5`：主行的版本、更新提示、Node 要求与升级按钮跟着选中的副本；pnpm / Bun / Yarn / Vite+ 装的用各自的包管理器升级和卸载，认 pnpm 9–12 目录；Windows 静默安装改进、卸载报错本地化、弹窗滚动修正（`ui/dialog.tsx`、`errorUtils.ts`）。Web 改 `tool_*.rs`、`tool_management.rs` 与应用页。依赖 `4da6f08a5`。大 | 待迁移 |
+| `2e51075bd` | v4.0.56 | fix(apps): upgrade and uninstall the selected CLI copy with its own package manager (#10591) | G | 接 `4da6f08a5`：主行的版本、更新提示、Node 要求与升级按钮跟着选中的副本；pnpm / Bun / Yarn / Vite+ 装的用各自的包管理器升级和卸载，认 pnpm 9–12 目录；Windows 静默安装改进、卸载报错本地化、弹窗滚动修正（`ui/dialog.tsx`、`errorUtils.ts`）。Web 改 `tool_*.rs`、`tool_management.rs` 与应用页。依赖 `4da6f08a5`。大 | 已迁移 |
 | `9187b1522` | v4.0.56 | fix(proxy): report 2xx failure envelopes as upstream errors, not transform errors (#7787) | A | 上游在 HTTP 200 里报失败时，改回 502 并带上原始错误类型与文案，不再报 422 格式转换错误；密文被拒仍先按 400 整流重试。Web `backend/src/proxy/forwarder/response_check.rs:45–102` 仍返回 `TransformError`，同源可套用，用例在 `forwarder/tests.rs`。后续 `334d06ff2`、`4a56cace0` 改同一文件。小到中 | 已迁移 |
 | `ceca75fd4` | v4.0.56 | feat(provider): allow Pi and OMP provider key renaming after removal from live config (#7172) | C | Pi / Oh My Pi 的卡从客户端配置移除后允许改标识，一个事务里换掉供应商行、端点与健康记录，不碰 live。Web `services/provider/pi.rs:115` 直接拒绝改名，没有 `pi_family.rs`；要加 DAO 方法、改 `pi.rs` / `omp.rs`、`EditProviderDialog.tsx`、`PiProviderForm.tsx`。不改 schema。中 | 已迁移 |
 | `34cfb606e` | v4.0.56 | fix(proxy): make empty Codex model catalog outcomes observable (#7811) | A | 模型目录为空时记日志说明原因（文件不存在、不是合法 JSON、没配置），响应不变。Web `backend/src/proxy/handlers.rs:2746–2764` 仍静默返回空表或只记 debug，照改即可。小 | 已迁移 |
@@ -291,7 +291,7 @@
 | `bc3d5340e` | v4.0.56 | fix(codex): refresh the model catalog after Codex is upgraded | C | 启动后与在应用页升级 Codex 后重读 Codex 自带的官方模型列表，有变化就重写目录；直连只写目录文件、不动用户选的模型。Web `codex_config.rs:2839` 读到一次就一直缓存；要改 `codex_official_models.rs`、`codex_direct.rs`、`mode/controller.rs`，升级钩子接到 `commands/tool_management.rs`。Web 的控制器函数名与上游不同，手工迁。中 | 待迁移 |
 | `2123c4388` | v4.0.56 | chore(release): v4.0.56 | — | 上游版本号与 CHANGELOG | 不适用 |
 | `9b6e62e8c` | v4.0.57 | docs(release): add v4.0.56 release notes | — | 上游发行说明、手册与 whats-new | 不适用 |
-| `b19e77be5` | v4.0.57 | test(apps): make the install command tests independent of machine speed | R | 只改 `AppsPage.manualCommands.test.tsx`：拆开三合一用例、等弹窗关闭后再重开。Web 现在没有这份用例，随 `4da6f08a5` 迁安装命令弹窗时直接用终态。小 | 待迁移 |
+| `b19e77be5` | v4.0.57 | test(apps): make the install command tests independent of machine speed | R | 只改 `AppsPage.manualCommands.test.tsx`：拆开三合一用例、等弹窗关闭后再重开。Web 现在没有这份用例，随 `4da6f08a5` 迁安装命令弹窗时直接用终态。小 | 已迁移 |
 | `2926565cf` | v4.0.57 | fix(pricing): correct Qwen and StepFun prices and seed four models | B | 补 mistral-large-4、deepseek-v4.1-flash-1214、minimax-m4-highspeed、step-5 四行价格，改正几款 Qwen 与 StepFun 的价格；修正只动仍等于旧内置价的行。Web `database/schema.rs:2976`、`:2999`、`:2542` 仍是旧价，照上游改种子与修正表。不升 schema 版本。中 | 已迁移 |
 | `70b2b0b65` | v4.0.57 | fix(pricing): keep industry editions out of the models.dev auto-sync quota | B | 自动同步每个系列取最新 6 个模型，`-healthcare` / `-legal` 行业版占掉名额，挑选时跳过，手动勾选仍可同步。Web `src/lib/modelsDevPricing.ts` 没有这条过滤，可直接套用；先于 `8ffd326c0` 迁。小 | 已迁移 |
 | `209cfa552` | v4.0.57 | refactor(claude): remove the Tool Search toggle from the provider form | C | Claude Code 2.1.304 起第三方地址也默认开工具搜索，删掉表单开关，已有的值保留，仍可在 JSON 里写 `false`。Web `CommonConfigEditor.tsx:100`、`:182` 仍有开关，另改 `live/floor.rs` 与 Claude 预设注释、三语文案；手册不适用。与 `98567666f` 一起迁。小 | 已迁移 |
@@ -305,20 +305,20 @@
 | `334d06ff2` | v4.0.57 | fix(proxy): bound the wait for upstream error bodies (#10641) | A | 读上游错误响应体最多等 10 秒，超时按状态码报错、不带正文，免得故障转移被卡住。Web `response_check.rs:564` 在没有截止时间时会一直等，可直接套用。与 `9187b1522` 改同一文件。小 | 已迁移 |
 | `792a5afbe` | v4.0.57 | fix(settings): show sync warnings after database restore (#10643) | E | 恢复数据库备份后，同步到客户端配置的警告要显示出来。Web `commands/import_export.rs:46` 的 `restore_db_backup_internal` 只返回文件名，而且恢复后没有跑 `run_post_import_sync`（导入 SQL 有），要先补上这一步，再改 `web_server.rs:4355` 的返回值、`settings.ts:457`、`BackupListSection.tsx`、MSW。提示换行依赖 `ea7bd2f57`。小到中 | 已迁移 |
 | `8ffd326c0` | v4.0.57 | feat(usage): 支持 modelinfo.dev 模型目录与定价数据源切换 (#10623) | B | 价格与模型参数可在 models.dev / modelinfo.dev 之间切换：后端新增拉取命令，同步结果改成只在来源没变时写入；前端改同步面板、选择弹窗、价格编辑、表单填充。Web 改 `services/model_pricing.rs`、`commands/usage.rs`、`web_server.rs`（新路由，去掉批量写价接口）、`src/lib/modelMetadata.ts`、`modelsDevAutoSync.ts`、`modelsDevPricing.ts` 等。配置存本地价格文件，不改 schema。连同 `cef2d73a7` 按终态迁。大 | 已迁移 |
-| `94ce2d697` | v4.0.57 | fix(apps): 完善全应用安装来源识别分类与自定义 prefix 锚定升级 (#10630) | G | 细分各应用的安装来源，支持自定义 npm prefix 原位升级，认 Copilot 官方 MSI 与原生渠道，MSI 与没列出的渠道不给自动升级。改 Web `tool_discovery.rs`、`tool_lifecycle_command.rs`、`tool_uninstall.rs`、`tool_version.rs` 与应用页。依赖 `4da6f08a5`、`2e51075bd`；其中「不在目录里就不查更新」被 `901a45bc8` 改回，以后者为准。大 | 待迁移 |
+| `94ce2d697` | v4.0.57 | fix(apps): 完善全应用安装来源识别分类与自定义 prefix 锚定升级 (#10630) | G | 细分各应用的安装来源，支持自定义 npm prefix 原位升级，认 Copilot 官方 MSI 与原生渠道，MSI 与没列出的渠道不给自动升级。改 Web `tool_discovery.rs`、`tool_lifecycle_command.rs`、`tool_uninstall.rs`、`tool_version.rs` 与应用页。依赖 `4da6f08a5`、`2e51075bd`；其中「不在目录里就不查更新」被 `901a45bc8` 改回，以后者为准。大 | 已迁移 |
 | `eb04ad7d5` | v4.0.57 | fix(proxy): reject malformed JSON request bodies with 400 instead of 500 (#10661) | A | 请求体不是合法 JSON 时回 400（原来 500，客户端会反复重试）；请求体、响应体过大的日志状态与实际响应对齐，并逐个列出错误类型。Web `handlers.rs:275`、`:1235`、`:1374` 等仍用 `Internal`，`error_mapper.rs` 有兜底的 500 分支。小 | 已迁移 |
 | `15eeacc03` | v4.0.57 | docs: fix stale pre-submit checks, Node version and Codex key location (#10662) | — | 上游 CONTRIBUTING、手册与 Tauri 入口注释，Web 没有这些文件 | 不适用 |
 | `815d27005` | v4.0.57 | fix(universal): keep a duplicated provider when only its sync fails (#10664) | — | 修的是统一供应商的「复制」；Web 的 `UniversalProviderPanel.tsx` / `UniversalProviderCard.tsx` 没有复制功能。「已保存但同步失败」的分步处理与文案由 `0cefa5d9d` 那项带入 | 不适用 |
 | `b29d60af5` | v4.0.57 | fix(proxy): keep Codex time reminders out of the system prompt (#10650) | A | 持续模式下 Codex 每次都附一条只含时间提醒的 developer 消息，转 Chat / Anthropic 时被提到系统提示里，前缀每次都变、缓存失效；改为留在原位。Web `transform_codex_chat.rs` 与 `transform_codex_anthropic.rs` 都没有这类处理，依赖 `dfc189fd8`（命令会话快照），两项一起迁；与 `26ade86e8` 同改 Chat 转换。中 | 已迁移 |
-| `90266a60a` | v4.0.57 | feat(apps): detect DeepSeek Harness Desktop and protect its bundled CLI (#10598) | G | 应用页在 DeepSeek Harness 下显示桌面版的版本与位置，认出它自带的 `dsh`，不给 npm 升级 / 卸载；agy 与 dsh 共用一套桌面检测。Web `desktop_app.rs` 只有 127 行，agy 检测还在 `agy_config.rs:163`；另改 `dsh_config.rs`、`tool_discovery.rs`、应用页，加 HTTP 路由。界面部分依赖 `4da6f08a5`；后续 `c8388dd25`、`04d62a086` 同法加 OpenCode。只在服务端那台机器上有意义。中到大 | 待迁移 |
+| `90266a60a` | v4.0.57 | feat(apps): detect DeepSeek Harness Desktop and protect its bundled CLI (#10598) | G | 应用页在 DeepSeek Harness 下显示桌面版的版本与位置，认出它自带的 `dsh`，不给 npm 升级 / 卸载；agy 与 dsh 共用一套桌面检测。Web `desktop_app.rs` 只有 127 行，agy 检测还在 `agy_config.rs:163`；另改 `dsh_config.rs`、`tool_discovery.rs`、应用页，加 HTTP 路由。界面部分依赖 `4da6f08a5`；后续 `c8388dd25`、`04d62a086` 同法加 OpenCode。只在服务端那台机器上有意义。中到大 | 已迁移 |
 | `4af4b48d9` | v4.0.57 | feat(presets): add OpenKodo | C | 给 Claude、Claude Desktop、Codex、OpenCode、OpenClaw、Hermes、Pi、ZCode、CodeBuddy 加 OpenKodo 预设（Claude 各档都指到 DeepSeek V4.1 Flash）与图标。Web 没有这一家；按 A–Z 排，链接用官网。小到中 | 待迁移 |
 | `a40a62c92` | v4.0.57 | feat(usage): show OpenKodo plan usage | B | 用供应商自己的 Key 查 OpenKodo 的 5 小时、7 天、每月用量百分比，只有余额没有套餐时给出说明。改 Web `services/coding_plan.rs`（`detect_provider` 等）、`src/config/codingPlanProviders.ts`、`frontend_parity_tests.rs` 与 `tests/config/backendConstants.json`。随 `4af4b48d9` 迁。小到中 | 待迁移 |
 | `cef2d73a7` | v4.0.57 | fix(pricing): keep exclusions and cache prices across catalog sources | B | 接 `8ffd326c0`：排除自动同步的模型按归一化 ID 比对，切换来源不会又盖掉手改的价格；modelinfo.dev 的空缓存价当作未公布而不是免费；同步配置不过期；帮助里注明数据来源（CC BY 4.0，文案要保留）。依赖 `8ffd326c0`，两项合并迁。中 | 已迁移 |
 | `0cefa5d9d` | v4.0.57 | fix(universal): keep saved edits visible when only the sync fails | C | 统一供应商「保存并同步」拆成两步：保存失败才报错，只是同步失败时给警告并照常刷新列表，避免再次编辑时拿旧值盖回去。Web `src/components/universal/UniversalProviderPanel.tsx:56`、`:90` 两处仍是一个 try 包住，新建后自动同步那处一并改；三语加警告文案（上游在 `815d27005` 引入）。小 | 已迁移 |
-| `901a45bc8` | v4.0.57 | fix(apps): restore updates for installs the catalog does not list | G | 修 `94ce2d697` 带来的回退：能不能升级改看 `resolve_update_command` 有没有对应命令，不再看安装目录；Hermes、agy、OpenClaw、Grok 自带更新器的可原位升级，解析 mise shim，识别 Hermes 启动脚本与 `~/.openclaw` 里的 npm。改 Web `tool_*.rs` 与应用页。依赖 `4da6f08a5` → `2e51075bd` → `94ce2d697`，整组以本提交终态为准。中 | 待迁移 |
+| `901a45bc8` | v4.0.57 | fix(apps): restore updates for installs the catalog does not list | G | 修 `94ce2d697` 带来的回退：能不能升级改看 `resolve_update_command` 有没有对应命令，不再看安装目录；Hermes、agy、OpenClaw、Grok 自带更新器的可原位升级，解析 mise shim，识别 Hermes 启动脚本与 `~/.openclaw` 里的 npm。改 Web `tool_*.rs` 与应用页。依赖 `4da6f08a5` → `2e51075bd` → `94ce2d697`，整组以本提交终态为准。中 | 已迁移 |
 | `ea7bd2f57` | v4.0.57 | fix(ui): keep line breaks in toasts | G | 提示里用换行分开的内容（安全备份 ID、同步警告、导出路径）被挤成一行，内容容器加 `whitespace-pre-line`。Web `src/components/ui/sonner.tsx` 的 `toastOptions` 里没有这一项。一行改动，先于 `792a5afbe`。小 | 已迁移 |
 | `bd448f2ff` | v4.0.57 | chore(presets): remove DMXAPI sponsorship, keep its presets | — | 只去掉 README 赞助行、赞助标记与推广文案，预设保留；Web 本来就不带这些标记 | 不适用 |
-| `5f62d5ee4` | v4.0.57 | fix(apps): show new versions for Homebrew OpenClaw | G | OpenClaw 用日期版本号，Homebrew 查新版时会把主版本像年份的丢掉；只对 `openclaw-cli` 放行。Web `tool_version.rs` 现在没有按 Homebrew 查最新版的代码，随 `4da6f08a5` 一组带入时加上。小 | 待迁移 |
+| `5f62d5ee4` | v4.0.57 | fix(apps): show new versions for Homebrew OpenClaw | G | OpenClaw 用日期版本号，Homebrew 查新版时会把主版本像年份的丢掉；只对 `openclaw-cli` 放行。Web `tool_version.rs` 现在没有按 Homebrew 查最新版的代码，随 `4da6f08a5` 一组带入时加上。小 | 已迁移 |
 | `7761fd228` | v4.0.57 | feat(quota): add setting to toggle quota pace indicators (#10677) | H | 设置里选择额度节奏标记在哪显示（全部、仅托盘、仅主界面、关）。Web 还没有节奏标记，依赖 `83b947a24`；改 `settings.rs`（`quotaPaceDisplay`）、`GeneralSection.tsx`、`QuotaLines.tsx`、`QuotaBreakdown.tsx`、`AccountQuota.tsx`。Web 托盘是原生菜单、不画节奏，托盘面板部分不适用，选项可只留开 / 关。后续 `f1b8f3f6a`、`78df45512` 改标记样式。小到中 | 待迁移 |
 | `aa8d9da17` | v4.0.57 | fix(proxy): accept loose streaming usage fields (#10673) | A | 流式 Chat 的 usage 里 token 数是 null、字符串或小数时照样解析，不再丢掉整块；末尾没有数值的块不覆盖前面的有效用量。Web `backend/src/proxy/providers/streaming.rs:65` 的 `Usage` 仍是严格 u32，可基本直接套用。小到中 | 已迁移 |
 | `b69c327f7` | v4.0.57 | feat(presets): move Kimi presets to K3.1 Pro as K3 and K2 retire | C | Kimi 预设换到 K3.1 Pro：Codex 的 Kimi For Coding 用 k3.1-pro 替掉 k3 / k3-256k，开放平台默认 kimi-k3.1-pro；其他应用的开放平台预设去掉 K2.7 Code 与 K2.6；MiniMax Code 预设保留 K3。Web `codexProviderPresets.ts:285`、`:384` 与 hermes / openclaw / opencode / pi / mcode 预设仍是旧模型，Claude 预设已是 K3.1 Pro。后续 `db9f65cce` 改上下文。中 | 待迁移 |
@@ -692,3 +692,32 @@
 - 验证（Windows）：前端 367 个文件 4346 项通过；Rust 5269 项通过、13 项忽略；类型检查、rustfmt、prettier 通过。
 - 5 处确认过用例在去掉实现后会失败：补列、重算的金额条件、写价时核对数据源、切换数据源后丢弃旧参数、保留另一数据源的勾选。
 - 未做：没有在浏览器里看界面；没有用真实的历史用量库试过重算；没有连真实的 modelinfo.dev。
+
+### 2026-12-29 第四波 G2（应用页安装渠道，9 项）
+
+- 前后端必须一起发布：渠道目录 `src/config/appInstallers.json` 由前端显示，后端编译时也读同一份。
+- 命令只由后端生成：前端只传渠道名、计划或确认码；后端重新扫描、重新生成，整份一致才执行。
+- 新增接口：
+  - `POST /api/tools/installation-reports`、`installation-updates`、`install-managers`
+  - `GET /api/tools/host-platform`
+  - `GET` / `PUT /api/tools/preferred-installation`
+  - `GET /api/dsh/desktop-status`、`GET /api/claude-desktop/official-installation`
+- 与上游不同：
+  - 按服务端的系统显示安装命令（`host-platform`），不看浏览器所在的系统。
+  - `Info.plist` 自己解析，没有加 `plist` 依赖。
+  - 升级确认码在执行前先校验。
+  - 整份保存设置时不接受 CLI 首选 / 停用，只能走专用接口，那里会核对路径确实是扫描到的安装。
+  - Unix 下命令里的路径，凡含 shell 特殊字符的都加引号，不只是含空格的。
+- 留给后面：WorkBuddy 按版本检测和 5 条用例给 W；应用页的后续修正给 G3。
+- 已知限制（与上游一致）：npm 装的命令行跑不起来时，包版本号可能不显示。
+- 待用户决定：没设 `CC_SWITCH_WEB_ACCESS_KEY` 时，接口不校验来源，跨域也全部放行（`web_server.rs` 的 `CorsLayer::permissive()`）。用户打开的其他网页可能调用本机接口，包括安装、升级、卸载。这个问题在本批之前就有。
+- 需要真机验证：macOS 的桌面版检测与签名核对、登录 shell 的 PATH、Homebrew 归属判断，WSL 与 Unix 的升级、卸载。
+- 发布说明要写：
+  - 点「安装」先选渠道，选了才执行。
+  - 装了多处时可以逐处查看、升级、卸载、修复，并选 CC Switch 用哪一处，或停用某一处。
+  - 只能手动更新的显示「更新说明」；可以按名称排序。
+  - Scoop 装的用 `scoop update` 升级；能识别更多安装来源和自定义 npm prefix。
+  - 显示 DeepSeek Harness 桌面版；服务端是 macOS 时显示官方 Claude Desktop 的版本和位置；Homebrew 装的 OpenClaw 能显示新版本。
+  - 「检查更新」一并刷新桌面应用；WorkBuddy 只有配置、没装应用时也有安装入口。
+- 验证（Windows）：前端 374 个文件 4499 项通过；Rust 5353 项通过、13 项忽略；类型检查、rustfmt、prettier 通过。
+- 未做：没有真的安装、升级或卸载过任何工具；Linux / macOS 只做过类型检查，没有运行；没有在浏览器里看界面；`/api/dsh/desktop-status` 与 `/api/claude-desktop/official-installation` 没有单独的访问密钥用例。

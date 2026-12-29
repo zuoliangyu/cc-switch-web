@@ -33,6 +33,19 @@ pub fn get_home_dir() -> PathBuf {
     })
 }
 
+/// 应用包的签名完整，且来自指定的 Apple 开发者（bundle id + 团队 ID）。
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_has_developer_signature(bundle: &Path, identifier: &str, team: &str) -> bool {
+    let requirement = format!(
+        r#"=anchor apple generic and identifier "{identifier}" and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "{team}""#
+    );
+    std::process::Command::new("/usr/bin/codesign")
+        .args(["--verify", "--strict", "-R", &requirement])
+        .arg(bundle)
+        .output()
+        .is_ok_and(|output| output.status.success())
+}
+
 /// 路径是否位于 WSL 网络共享（`\\wsl$\...` 或 `\\wsl.localhost\...`）；9P 共享不支持部分系统调用。
 #[cfg(windows)]
 pub(crate) fn is_wsl_path(path: &Path) -> bool {

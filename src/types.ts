@@ -482,6 +482,11 @@ export interface Settings {
   visibleApps?: VisibleApps;
   // 应用页和侧栏的应用顺序（应用 ID，拖动排序后写入；缺的应用按默认顺序插回）
   appOrder?: string[];
+  // 只读：每个命令行工具选定的安装（服务端上的绝对路径，或 "bundled"），缺省为自动选择。
+  // 只能经 set_preferred_tool_installation 修改，保存设置时后端忽略这两项
+  preferredCliPaths?: Record<string, string>;
+  // 只读：每个命令行工具停用的安装路径
+  disabledCliPaths?: Record<string, string[]>;
 
   // ===== 设备级目录覆盖 =====
   // 覆盖 Claude Code 配置目录（可选）

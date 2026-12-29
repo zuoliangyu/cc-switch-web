@@ -82,7 +82,7 @@ impl ToolLifecycleProgress {
     }
 
     /// 测试用：不上报任何事件。
-    #[cfg(all(test, target_os = "windows"))]
+    #[cfg(test)]
     pub fn noop() -> Self {
         Self::with_sink(&[], Arc::new(|_| {}))
     }
@@ -219,7 +219,9 @@ fn clean_segment(raw: &str) -> Option<String> {
         .filter(|c| !c.is_control())
         .collect();
     let line = visible.trim();
-    if !line.chars().any(char::is_alphanumeric) {
+    // `#< CLIXML` 和 `<Objs …>` 是 PowerShell 的序列化输出，不是给人看的进度。
+    if line == "#< CLIXML" || line.starts_with("<Objs ") || !line.chars().any(char::is_alphanumeric)
+    {
         return None;
     }
     if line.chars().count() <= MAX_LINE_CHARS {
@@ -339,6 +341,13 @@ mod tests {
             Some("◓  Upgrading".to_string())
         );
         assert_eq!(clean_progress_line("│"), None, "纯框线不算输出");
+        assert_eq!(clean_progress_line("#< CLIXML"), None);
+        assert_eq!(
+            clean_progress_line(
+                r#"<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04"><Obj S="progress" /></Objs>"#
+            ),
+            None
+        );
         assert_eq!(clean_progress_line("└  Done"), Some("└  Done".to_string()));
         let long = "下".repeat(MAX_LINE_CHARS + 10);
         let cleaned = clean_progress_line(&long).unwrap();

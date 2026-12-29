@@ -15,6 +15,8 @@ vi.mock("@/lib/api", () => ({
     ...mocks,
     isDesktopAppInstalled: async () => false,
     getAgyDesktopStatus: async () => ({ supported: false, installed: false }),
+    getDshDesktopStatus: async () => ({ supported: false, installed: false }),
+    getOfficialClaudeDesktopInstallation: async () => null,
   },
 }));
 vi.mock("@/lib/api/providers", () => ({

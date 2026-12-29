@@ -49,13 +49,32 @@ export interface LatestReleaseInfo {
   hasUpdate: boolean;
 }
 
-/** 服务端这台机器上 Antigravity 桌面端的安装状态（只做本机检测）。 */
-export interface AgyDesktopStatus {
+/** 安装渠道，与后端 `InstallMethod` 一致；其他值会被后端拒绝。 */
+export type InstallMethod =
+  | "curl"
+  | "homebrew"
+  | "powershell"
+  | "cmd"
+  | "npm"
+  | "npm-legacy"
+  | "npm-modern"
+  | "pnpm"
+  | "pnpm-build"
+  | "yarn"
+  | "bun";
+
+/** 服务端这台机器的系统与架构（`std::env::consts`）。 */
+export interface ToolHostPlatform {
+  os: string;
+  arch: string;
+}
+
+/** 服务端这台机器上 Antigravity / DeepSeek Harness 桌面端的安装状态（只做本机检测）。 */
+export interface DesktopAppStatus {
   supported: boolean;
   installed: boolean;
   version: string | null;
   installPath: string | null;
-  dataDirExists: boolean;
 }
 
 export const settingsApi = {
@@ -116,8 +135,25 @@ export const settingsApi = {
     });
   },
 
-  async getAgyDesktopStatus(): Promise<AgyDesktopStatus> {
+  async getAgyDesktopStatus(): Promise<DesktopAppStatus> {
     return await invoke("get_agy_desktop_status");
+  },
+
+  async getDshDesktopStatus(): Promise<DesktopAppStatus> {
+    return await invoke("get_dsh_desktop_status");
+  },
+
+  /** 服务端是 macOS 且签名核对通过时才有值 */
+  async getOfficialClaudeDesktopInstallation(): Promise<{
+    path: string;
+    version: string | null;
+  } | null> {
+    return await invoke("get_official_claude_desktop_installation");
+  },
+
+  /** 服务端的系统与架构：安装命令按它显示，浏览器可能在另一台电脑上 */
+  async getToolHostPlatform(): Promise<ToolHostPlatform> {
+    return await invoke("get_tool_host_platform");
   },
 
   /**
@@ -268,13 +304,26 @@ export const settingsApi = {
       { wslShell?: string | null; wslShellFlag?: string | null }
     >,
     uninstallPlan?: ToolUninstallPlan,
+    confirmedUpdate?: string,
+    installMethod?: InstallMethod,
+    updatePlan?: ToolUpdatePlan,
   ): Promise<void> {
     await invoke("run_tool_lifecycle_action", {
       tools,
       action,
       wslShellByTool,
       uninstallPlan,
+      confirmedUpdate,
+      ...(installMethod && { installMethod }),
+      ...(updatePlan && { updatePlan }),
     });
+  },
+
+  /** 各安装渠道在服务端上是否可用（展示用的快照，真正安装时后端会再查一遍） */
+  async getInstallManagerAvailability(
+    methods: InstallMethod[],
+  ): Promise<Record<string, boolean>> {
+    return await invoke("get_install_manager_availability", { methods });
   },
 
   /** List every installation with its read-only uninstall preview; execution checks the chosen one is still current. */
@@ -292,8 +341,36 @@ export const settingsApi = {
    *  诊断按钮、升级前确认、升级后补诊共用此命令，各取所需字段。 */
   async probeToolInstallations(
     tools: string[],
+    nativeOnly?: boolean,
+    installMethod?: InstallMethod,
+    includeLatest?: boolean,
   ): Promise<ToolInstallationReport[]> {
-    return await invoke("probe_tool_installations", { tools });
+    return await invoke("probe_tool_installations", {
+      tools,
+      ...(nativeOnly && { nativeOnly }),
+      ...(installMethod && { installMethod }),
+      ...(includeLatest && { includeLatest }),
+    });
+  },
+
+  /** 逐处列出一个工具的安装，各带自己的升级计划；计划要原样回传给 runToolLifecycleAction。 */
+  async getToolInstallationUpdates(
+    tool: string,
+    path?: string,
+    includeLatest?: boolean,
+  ): Promise<ToolInstallationUpdate[]> {
+    return await invoke("get_tool_installation_updates", {
+      tool,
+      path,
+      includeLatest,
+    });
+  },
+
+  /** 「应用」页展示用：先刷新各包管理器的全局目录再扫描，不联网。 */
+  async getToolInstallationReports(
+    tools: string[],
+  ): Promise<ToolInstallationReport[]> {
+    return await invoke("get_tool_installation_reports", { tools });
   },
 
   /** 「应用」页展示路径、来源和多处安装的本地概览：不执行命令、不做诊断，
@@ -302,6 +379,25 @@ export const settingsApi = {
     tools: string[],
   ): Promise<ToolInstallationOverview[]> {
     return await invoke("list_tool_installations", { tools });
+  },
+
+  async getPreferredToolInstallation(
+    tool: string,
+  ): Promise<CliInstallationPolicy> {
+    return await invoke("get_preferred_tool_installation", { tool });
+  },
+
+  /** `path: null` 恢复自动选择；带 `enabled` 时改为停用 / 恢复这一处。 */
+  async setPreferredToolInstallation(
+    tool: string,
+    path: string | null,
+    enabled?: boolean,
+  ): Promise<CliInstallationPolicy> {
+    return await invoke("set_preferred_tool_installation", {
+      tool,
+      path,
+      enabled,
+    });
   },
 
   async getManagedToolVersions(
@@ -347,6 +443,46 @@ export const settingsApi = {
   },
 };
 
+/** 某一处安装的升级计划：后端会重新生成并逐字段比较，回传时不要改动。 */
+export interface ToolUpdatePlan {
+  target_version?: string | null;
+  tool: string;
+  path: string;
+  real_path: string;
+  version: string | null;
+  source: string;
+  command: string;
+}
+
+/** CC Switch 调用命令行工具时用哪一处安装。对应后端 CliInstallationPolicy。 */
+export interface CliInstallationPolicy {
+  supported: boolean;
+  bundled_available: boolean;
+  /** 用户选定的路径，或 "bundled"（桌面版自带的） */
+  path: string | null;
+  disabled_paths: string[];
+  disabled_real_paths: string[];
+  selected_path: string | null;
+  selected_real_path: string | null;
+  selection:
+    | "automatic"
+    | "explicit"
+    | "bundled"
+    | "unavailable"
+    | "disabled"
+    | "ambiguous"
+    | "unknown";
+}
+
+export interface ToolInstallationUpdate {
+  installation: ToolInstallation;
+  real_path?: string;
+  package_version: string | null;
+  latest_version: string | null;
+  update_blocked_by_node?: NodeRequirementGap | null;
+  plan: ToolUpdatePlan | null;
+}
+
 export interface ToolUninstallPlan {
   tool: string;
   path: string;
@@ -356,9 +492,17 @@ export interface ToolUninstallPlan {
   wsl_distro: string | null;
 }
 
+/** 桌面版应用（目前只有 macOS 上的 Codex）及其自带的命令行版本。 */
+export interface DesktopToolInstallation {
+  path: string;
+  version: string | null;
+  bundled_cli_version: string | null;
+}
+
 /** 单处工具安装的诊断信息（多处安装冲突检测）。字段对应后端 ToolInstallation。 */
 export interface ToolInstallation {
   path: string;
+  real_path?: string;
   version: string | null;
   runnable: boolean;
   error: string | null;
@@ -379,6 +523,8 @@ export interface ToolInstallationOverview {
   tool: string;
   installs: ToolInstallationPath[];
   is_wsl?: boolean;
+  /** 只在服务端是 macOS 时出现 */
+  desktop_installed?: boolean;
 }
 
 /** 卸载对话框里的一处安装：能自动卸载就带 plan，否则给出原因。对应后端 ToolUninstallCandidate。 */
@@ -401,10 +547,13 @@ export interface ToolInstallationReport {
   installs: ToolInstallation[];
   is_conflict: boolean;
   needs_confirmation: boolean;
+  confirmation_token?: string | null;
   command: string;
   anchored: boolean;
   /** 默认那处是认不出安装渠道的原生可执行文件：不执行升级，command 为空。 */
   unmanaged: boolean;
+  package_version?: string;
+  update_plan?: ToolUpdatePlan;
 }
 
 export interface RectifierConfig {

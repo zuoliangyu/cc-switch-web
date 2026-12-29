@@ -1,46 +1,92 @@
 import { useTranslation } from "react-i18next";
-import type {
-  ToolInstallation,
-  ToolInstallationPath,
-} from "@/lib/api/settings";
+import type { ToolInstallation } from "@/lib/api/settings";
+
+const INSTALL_SOURCE_LABELS: Record<string, string> = {
+  official: "Official",
+  homebrew: "Homebrew",
+  npm: "npm",
+  curl: "curl",
+  powershell: "PowerShell",
+  nix: "Nix",
+  nvm: "nvm",
+  volta: "Volta",
+  fnm: "fnm",
+  mise: "mise",
+  bun: "Bun",
+  pnpm: "pnpm",
+  yarn: "Yarn",
+  vite: "Vite+",
+  scoop: "Scoop",
+  winget: "WinGet",
+  choco: "Chocolatey",
+  macports: "MacPorts",
+  msi: "MSI",
+  pip: "pip",
+  wsl: "WSL",
+};
+
+/** 安装来源的显示名；认不出的来源返回 undefined，由调用方写「来源未知」。 */
+export function getToolInstallSourceLabel(source: string): string | undefined {
+  return Object.prototype.hasOwnProperty.call(INSTALL_SOURCE_LABELS, source)
+    ? INSTALL_SOURCE_LABELS[source]
+    : undefined;
+}
 
 /**
- * 单处工具安装的信息行：来源徽章 + 路径 + 版本（或「无法运行」）+「默认」标记。
- * 冲突诊断列表与升级确认对话框共用，确保两处的视觉与「默认」判定始终一致。
- * 也渲染安装概览（list_tool_installations）里未探测的条目：没有 runnable / version
- * 时只标来源与路径，不臆造「无法运行」——是否可运行以诊断探测为准。
+ * 单处工具安装的信息行：来源徽章、可选路径与版本。
+ * 冲突诊断列表与升级确认对话框共用，升级确认标注实际目标。
  */
 export function ToolInstallRow({
   inst,
+  packageVersion,
+  updateTarget,
+  hidePath,
 }: {
-  inst: ToolInstallation | ToolInstallationPath;
+  inst: ToolInstallation;
+  packageVersion?: string | null;
+  updateTarget?: boolean;
+  hidePath?: boolean;
 }) {
   const { t } = useTranslation();
-  // `"runnable" in inst` 兼作判别器：诊断结果带它，概览条目没有。
-  const notRunnable = "runnable" in inst && !inst.runnable;
   return (
-    <div className="flex items-center gap-1.5 text-xs">
+    <div className="flex flex-wrap items-center gap-1.5 text-xs">
       <span className="shrink-0 rounded bg-card px-1 py-0.5 font-mono text-muted-foreground">
-        {inst.source}
+        {inst.source === "desktop"
+          ? t("appsPage.desktopInstallation")
+          : (getToolInstallSourceLabel(inst.source) ??
+            t("appsPage.installSourceUnknown"))}
       </span>
+      {!hidePath && (
+        <span
+          className="min-w-0 flex-1 truncate font-mono text-muted-foreground"
+          title={inst.path}
+        >
+          {inst.path}
+        </span>
+      )}
       <span
-        className="min-w-0 flex-1 truncate font-mono text-muted-foreground"
-        title={inst.path}
+        className={
+          inst.runnable
+            ? "shrink-0 font-mono text-foreground"
+            : "shrink-0 text-amber-600"
+        }
       >
-        {inst.path}
+        {inst.runnable ? (
+          inst.version
+        ) : (
+          <>
+            {packageVersion && (
+              <span className="me-1 font-mono text-foreground">
+                {packageVersion}
+              </span>
+            )}
+            {t("settings.toolConflictNotRunnable")}
+          </>
+        )}
       </span>
-      {notRunnable ? (
-        <span className="shrink-0 text-amber-600">
-          {t("settings.toolConflictNotRunnable")}
-        </span>
-      ) : "runnable" in inst ? (
-        <span className="shrink-0 font-mono text-foreground">
-          {inst.version}
-        </span>
-      ) : null}
-      {inst.is_path_default && (
-        <span className="shrink-0 rounded-full border border-primary/30 bg-primary/10 px-1 py-0.5 text-xs text-primary">
-          {t("settings.toolConflictDefault")}
+      {updateTarget && (
+        <span className="shrink-0 rounded bg-card px-1 py-0.5 text-amber-600">
+          {t("appsPage.updateTarget")}
         </span>
       )}
     </div>

@@ -11,6 +11,9 @@ import type { AppId } from "@/lib/api/types";
 import type { QoderEdition } from "@/config/qoder";
 import {
   manageWebTools,
+  getWebToolHostPlatform,
+  getWebPreferredToolInstallation,
+  setWebPreferredToolInstallation,
   invokeWebPlugins,
   getWebAppMode,
   setWebAppMode,
@@ -418,6 +421,18 @@ export async function invoke<T>(
       return manageWebTools<T>("action", args ?? {});
     case "prepare_tool_uninstall":
       return manageWebTools<T>("uninstall-plan", args ?? {});
+    case "get_tool_installation_reports":
+      return manageWebTools<T>("installation-reports", args ?? {});
+    case "get_tool_installation_updates":
+      return manageWebTools<T>("installation-updates", args ?? {});
+    case "get_install_manager_availability":
+      return manageWebTools<T>("install-managers", args ?? {});
+    case "get_tool_host_platform":
+      return getWebToolHostPlatform<T>();
+    case "get_preferred_tool_installation":
+      return getWebPreferredToolInstallation<T>(args?.tool as string);
+    case "set_preferred_tool_installation":
+      return setWebPreferredToolInstallation<T>(args ?? {});
     case "list_installed_plugins":
     case "list_plugin_catalog":
     case "list_plugin_marketplaces":
@@ -670,6 +685,10 @@ export async function invoke<T>(
       return claudeAccountWeb.loginSwitch<T>();
     case "get_agy_desktop_status":
       return agyWeb.desktopStatus<T>();
+    case "get_dsh_desktop_status":
+      return agyWeb.dshDesktopStatus<T>();
+    case "get_official_claude_desktop_installation":
+      return agyWeb.officialClaudeDesktop<T>();
     case "get_agy_admin_gateway_path":
       return agyWeb.adminGatewayPath<T>();
     case "is_desktop_app_installed":

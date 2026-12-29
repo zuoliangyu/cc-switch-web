@@ -52,6 +52,11 @@ import { CLAUDE_DESKTOP_STATUS_QUERY_KEY } from "@/lib/query/queries";
 import type { ToolInstallationOverview } from "@/lib/api/settings";
 import type { VisibleApps } from "@/types";
 import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
+import {
+  getDesktopAppStatus,
+  isToolPresent,
+  useAppDisplayOrder,
+} from "@/hooks/useAppDisplayOrder";
 import { useSettings } from "@/hooks/useSettings";
 import { qoderEdition, qoderToolId, type QoderEdition } from "@/config/qoder";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -105,20 +110,6 @@ import {
   type ToolLifecycleAction,
   type ToolName,
 } from "./useToolManagement";
-
-/**
- * WorkBuddy、ZCode 没有命令可探。「接入」看服务端上的配置文件在不在；「装没装」认应用本体或
- * 配置文件：装了没打开过时还没有配置文件，装在别处（或 Linux / Docker 服务端）时查不到应用本体。
- */
-async function getDesktopAppStatus(app: "workbuddy" | "zcode") {
-  const [config, appFound] = await Promise.all([
-    app === "workbuddy"
-      ? providersApi.getWorkBuddyConfigStatus()
-      : providersApi.getZCodeConfigStatus(),
-    settingsApi.isDesktopAppInstalled(app),
-  ]);
-  return { connected: config.exists, installed: config.exists || appFound };
-}
 
 /** 安装来源的显示名：只标认得出的，认不出（system）就不标，免得标错。 */
 const SOURCE_LABEL: Record<string, string> = {
@@ -187,22 +178,11 @@ type DragHandle = {
 /** 可拖动的行把拖动把手交给里面的 `AppRow`（ToolRow 自己渲染 AppRow，不必逐层传参）。 */
 const DragHandleContext = createContext<DragHandle | null>(null);
 
-/** 本机有这个命令行应用：探到了版本、装了但跑不起来，或安装清单里有安装位置（和「卸载」出现的条件一致）。 */
-function isToolPresent(
-  info: { version?: string | null; installed_but_broken?: boolean } | undefined,
-  report: ToolInstallationOverview | undefined,
-): boolean {
-  return Boolean(
-    info?.version ||
-    info?.installed_but_broken ||
-    (report?.installs?.length ?? 0) > 0,
-  );
-}
-
 // 表头和应用行（md 及以上）共用列宽；操作列宽取各行按钮和表头量宽按钮的最大值，
 // 最后一列是行尾的「⋯」菜单。窄屏下应用行改成两行排布，不用这份列宽。
+// 版本列按内容取宽、最多 168px：它靠右对齐、右边各列等宽，各行仍然对得齐，省下的宽度留给应用名称。
 const APP_ROW_GRID =
-  "md:grid-cols-[minmax(0,1fr)_168px_var(--apps-actions-width,0px)_56px_28px] md:gap-x-4";
+  "md:grid-cols-[minmax(0,1fr)_fit-content(168px)_var(--apps-actions-width,0px)_56px_28px] md:gap-x-4";
 
 function formatCheckedAt(timestamp: number, locale: string): string {
   const date = new Date(timestamp);
@@ -290,18 +270,17 @@ export function AppsPage({ onOpenAppConfig }: AppsPageProps = {}) {
     </div>
   );
   const tableRef = useRef<HTMLDivElement>(null);
-  const { data: desktopStatus, isPending: isDesktopStatusPending } = useQuery({
+  const { data: desktopStatus } = useQuery({
     queryKey: CLAUDE_DESKTOP_STATUS_QUERY_KEY,
     queryFn: () => claudeDesktopApi.getStatus(),
     staleTime: 30_000,
   });
-  const { data: workbuddyStatus, isPending: isWorkbuddyStatusPending } =
-    useQuery({
-      queryKey: ["config-status", "workbuddy"],
-      queryFn: () => getDesktopAppStatus("workbuddy"),
-      staleTime: 30_000,
-    });
-  const { data: zcodeStatus, isPending: isZcodeStatusPending } = useQuery({
+  const { data: workbuddyStatus } = useQuery({
+    queryKey: ["config-status", "workbuddy"],
+    queryFn: () => getDesktopAppStatus("workbuddy"),
+    staleTime: 30_000,
+  });
+  const { data: zcodeStatus } = useQuery({
     queryKey: ["config-status", "zcode"],
     queryFn: () => getDesktopAppStatus("zcode"),
     staleTime: 30_000,
@@ -322,76 +301,37 @@ export function AppsPage({ onOpenAppConfig }: AppsPageProps = {}) {
     staleTime: 30_000,
   });
 
-  // 按「已安装 / 未安装」分两组。Claude Desktop 探不到是否安装，按有没有接入 CC Switch 分。
-  // 首次探测还没出结果时不分组，免得各行探完一个跳一个；之后重新检查时沿用上次结果，位置不动。
-  const rowInstalled = (row: Row): boolean | null => {
-    if (row.kind === "desktop") {
-      return isDesktopStatusPending ? null : Boolean(desktopStatus?.configured);
-    }
-    if (row.kind === "workbuddy") {
-      return isWorkbuddyStatusPending
-        ? null
-        : Boolean(workbuddyStatus?.installed);
-    }
-    if (row.kind === "zcode") {
-      return isZcodeStatusPending ? null : Boolean(zcodeStatus?.installed);
-    }
-    const info = tools.toolVersionByName.get(row.tool);
-    const report = tools.installReports?.[row.tool];
-    // 安装清单（本机定位、不跑命令，比版本探测快得多）先定分组：有安装 → 已安装；
-    // 清单为空 → 未安装（清单含登录 shell 解析到的默认入口，和版本探测看到的是同一处），
-    // 版本探到「装了但跑不起来」时再归回已安装。跑在 WSL 里的工具本机清单说明不了什么，
-    // 照旧等版本探测。
-    let cliInstalled: boolean | null;
-    if (report && !report.is_wsl) {
-      cliInstalled = report.installs.length > 0 || isToolPresent(info, report);
-    } else if (!info && tools.isLoadingTools) {
-      // 清单未回（或 WSL）：首次探测还没出结果时先不分组
-      cliInstalled = null;
-    } else {
-      cliInstalled = isToolPresent(info, report);
-    }
-    // Antigravity Desktop 挂在 Antigravity CLI 下方共用一行：只要任一端已安装就归入「已安装」
-    if (row.tool === "agy") {
-      if (cliInstalled === true) return true;
-      if (isAgyDesktopStatusPending || cliInstalled === null) return null;
-      return Boolean(agyDesktopStatus?.installed);
-    }
-    return cliInstalled;
-  };
-  // 两组共用一份顺序（拖动后写进设置，侧栏也按它排），每组只是按装没装过滤
+  // 与侧栏、应用配置共用探测结果及冷启动缓存，避免查询尚未完成时顺序不同。
+  const { orderedApps, installedApps, notInstalledApps, hasInstalledGrouping } =
+    useAppDisplayOrder(settings, i18n.language);
+  // 拖动仍更新完整的基准顺序，分组只影响展示。
   const appOrder = orderAppIds(settings?.appOrder);
-  const orderedRows = appOrder.map(
-    (app): Row =>
-      app === "qoder" ? { kind: "tool", tool: qoderTool } : ROW_BY_APP[app],
-  );
-  const rowStates = orderedRows.map((row) => ({
-    row,
-    installed: rowInstalled(row),
-  }));
-  const sections: RowSection[] = rowStates.some((s) => s.installed === null)
-    ? [{ key: "all", title: t("appsPage.columnApp"), rows: orderedRows }]
+  const toRow = (app: AppId): Row =>
+    app === "qoder" ? { kind: "tool", tool: qoderTool } : ROW_BY_APP[app];
+  const sections: RowSection[] = !hasInstalledGrouping
+    ? [
+        {
+          key: "all",
+          title: t("appsPage.columnApp"),
+          rows: orderedApps.map(toRow),
+        },
+      ]
     : (
         [
-          { key: "installed", installed: true },
-          { key: "notInstalled", installed: false },
+          { key: "installed", apps: installedApps },
+          { key: "notInstalled", apps: notInstalledApps },
         ] as const
       )
-        .map(({ key, installed }) => {
-          const rows = rowStates
-            .filter((s) => s.installed === installed)
-            .map((s) => s.row);
-          return {
-            key,
-            title: t(
-              installed
-                ? "appsPage.sectionInstalled"
-                : "appsPage.sectionNotInstalled",
-              { count: rows.length },
-            ),
-            rows,
-          };
-        })
+        .map(({ key, apps }) => ({
+          key,
+          title: t(
+            key === "installed"
+              ? "appsPage.sectionInstalled"
+              : "appsPage.sectionNotInstalled",
+            { count: apps.length },
+          ),
+          rows: apps.map(toRow),
+        }))
         .filter((section) => section.rows.length > 0);
   // 行换组会重新挂载，操作列的量宽要跟着重新观察新节点
   const sectionLayoutKey = sections
@@ -544,7 +484,7 @@ export function AppsPage({ onOpenAppConfig }: AppsPageProps = {}) {
               t("appsPage.desktopConnected")
             )
           ) : (
-            t("common.notInstalled")
+            t("appsPage.notDetected")
           )}
           <HelpTip title="Antigravity Desktop" align="end">
             {t("appsPage.agyDesktopHelp")}
@@ -557,6 +497,14 @@ export function AppsPage({ onOpenAppConfig }: AppsPageProps = {}) {
     </div>
   );
 
+  // 没接入时：应用在本机写「未接入」，应用和配置文件都没找到写「未检测到」，免得被当成检测到了
+  const notConnectedLabel = (section: RowSection["key"]) =>
+    t(
+      section === "notInstalled"
+        ? "appsPage.notDetected"
+        : "appsPage.desktopNotConnected",
+    );
+
   const renderRow = (row: Row, section: RowSection["key"]) =>
     row.kind === "workbuddy" ? (
       <AppRow
@@ -567,7 +515,7 @@ export function AppsPage({ onOpenAppConfig }: AppsPageProps = {}) {
           <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
             {workbuddyStatus?.connected
               ? t("appsPage.desktopConnected")
-              : t("appsPage.desktopNotConnected")}
+              : notConnectedLabel(section)}
             <HelpTip title={APP_DISPLAY_NAME.workbuddy} align="end">
               {t("appsPage.workbuddyHelp")}
             </HelpTip>
@@ -584,7 +532,7 @@ export function AppsPage({ onOpenAppConfig }: AppsPageProps = {}) {
           <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
             {zcodeStatus?.connected
               ? t("appsPage.desktopConnected")
-              : t("appsPage.desktopNotConnected")}
+              : notConnectedLabel(section)}
             <HelpTip title={APP_DISPLAY_NAME.zcode} align="end">
               {t("appsPage.zcodeHelp")}
             </HelpTip>
@@ -605,7 +553,7 @@ export function AppsPage({ onOpenAppConfig }: AppsPageProps = {}) {
               ? t("appsPage.desktopUnsupported")
               : desktopStatus?.configured
                 ? t("appsPage.desktopConnected")
-                : t("appsPage.desktopNotConnected")}
+                : notConnectedLabel(section)}
             <HelpTip title={APP_DISPLAY_NAME["claude-desktop"]} align="end">
               {t("appsPage.desktopHelp")}
             </HelpTip>
@@ -1194,7 +1142,10 @@ function ToolRow({
           }
           disabled={isVersionLoading || isBusy}
         >
-          <SelectTrigger className="h-7 w-[82px] text-xs">
+          <SelectTrigger
+            className="h-7 w-[82px] text-xs"
+            aria-label={t("settings.wslShell")}
+          >
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -1214,7 +1165,10 @@ function ToolRow({
           }
           disabled={isVersionLoading || isBusy}
         >
-          <SelectTrigger className="h-7 w-[82px] text-xs">
+          <SelectTrigger
+            className="h-7 w-[82px] text-xs"
+            aria-label={t("appsPage.wslFlag")}
+          >
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -1303,15 +1257,18 @@ function ToolRow({
       action={
         <>
           {!info?.version && !isBusy && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => void tools.retryToolDetection(tool)}
-              disabled={isVersionLoading}
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-              {t("common.retry")}
-            </Button>
+            // 只放图标：整列都要给它留宽，带文字时窄窗口里应用名称只剩一个字母
+            <HoverTip content={t("common.retry")}>
+              <Button
+                variant="outline"
+                size="icon-compact"
+                onClick={() => void tools.retryToolDetection(tool)}
+                disabled={isVersionLoading}
+                aria-label={t("common.retry")}
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+              </Button>
+            </HoverTip>
           )}
           {actionButton}
         </>

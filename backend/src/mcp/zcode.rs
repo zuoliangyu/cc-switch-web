@@ -88,6 +88,15 @@ pub fn remove_server_from_zcode(id: &str) -> Result<(), AppError> {
     zcode_config::remove_mcp_server(id)
 }
 
+/// 只读列出导入会收的名字，不改原生文件和数据库。
+pub(crate) fn discover_ids() -> Result<Vec<String>, AppError> {
+    Ok(zcode_config::get_mcp_servers()?
+        .into_iter()
+        .filter(|(_, spec)| validate_server_spec(&spec_from_zcode(spec.clone()).0).is_ok())
+        .map(|(id, _)| id)
+        .collect())
+}
+
 /// Import MCP servers from ZCode config into the database, returning how many
 /// servers were newly added.
 ///
@@ -99,7 +108,10 @@ pub fn remove_server_from_zcode(id: &str) -> Result<(), AppError> {
 /// Web 适配：上游在 `MultiAppConfig` 上合并；Web 的 MCP 导入直接读写数据库
 /// （同 [`super::codebuddy::import`]），因为 Web 的通用暂存合并只会把应用开关置为开，
 /// 表达不了 ZCode 里 `enabled: false` 的条目。
-pub(crate) fn import(state: &AppState) -> Result<usize, AppError> {
+pub(crate) fn import(
+    state: &AppState,
+    selection: super::ImportSelection<'_>,
+) -> Result<usize, AppError> {
     let mcp_map = zcode_config::get_mcp_servers()?;
     if mcp_map.is_empty() {
         return Ok(0);
@@ -114,6 +126,9 @@ pub(crate) fn import(state: &AppState) -> Result<usize, AppError> {
     let mut errors = Vec::new();
 
     for (id, spec) in mcp_map {
+        if super::outside_selection(selection, &id) {
+            continue;
+        }
         if unreadable.contains(&id) {
             log::warn!("Skip ZCode MCP server '{id}': stored server is unreadable");
             errors.push(format!("{id}: stored server is unreadable"));
@@ -242,7 +257,7 @@ mod tests {
         ));
 
         // With no ~/.zcode/cli/config.json present, import is a clean no-op.
-        assert_eq!(import(&state).expect("empty import ok"), 0);
+        assert_eq!(import(&state, None).expect("empty import ok"), 0);
 
         // Web 补充：新条目只开 ZCode，`enabled: false` 记成关，已有条目只改 ZCode 开关
         let path = zcode_config::get_zcode_cli_config_path();
@@ -269,7 +284,7 @@ mod tests {
             })
             .unwrap();
 
-        assert_eq!(import(&state).unwrap(), 2);
+        assert_eq!(import(&state, None).unwrap(), 2);
         let servers = state.db.get_all_mcp_servers().unwrap();
         assert!(servers["fresh"].apps.zcode);
         assert!(!servers["fresh"].apps.claude);

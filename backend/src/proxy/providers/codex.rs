@@ -301,13 +301,30 @@ pub fn should_convert_codex_responses_to_anthropic(provider: &Provider, endpoint
     ) && codex_provider_uses_anthropic(provider)
 }
 
-/// 原生 Responses 上游是否需要展开 Codex 私有 namespace 工具并执行 xAI schema 清洗。
+/// 原生 Responses 上游是否需要展开 Codex 私有 namespace 工具：xAI（见
+/// [`provider_needs_xai_responses_sanitize`]），以及经 OpenCode（Zen）的 Muse 模型。
+///
+/// Zen 收得下 namespace 工具声明，但它的 Muse 后端返回的函数调用用点号展开
+/// （`mcp__x.y`）、不带 `namespace` 字段，Codex 会当成不支持的调用。展开成
+/// `<namespace>__<child>` 后 Zen 原样带回，响应里再还原。同一路由的其他模型（如 DeepSeek）
+/// 原生保留 namespace，继续原样透传（上游 cc-switch#10431）。
+pub fn provider_needs_responses_namespace_flatten(
+    provider: &Provider,
+    outbound_model: Option<&str>,
+) -> bool {
+    provider_needs_xai_responses_sanitize(provider, outbound_model)
+        || provider_is_opencode_muse_native_responses(provider, outbound_model)
+}
+
+/// 原生 Responses 上游是否需要 xAI 专用的请求 / 响应清洗（去掉严格 schema 字段、改写未知模型、
+/// 整数值浮点参数）。与 namespace 展开分开判断：经 OpenCode 的 Muse 只需要展开，套用 xAI 的
+/// 模型改写和 schema 清洗会改坏请求。
 ///
 /// 覆盖托管 xAI OAuth，以及 live 上游为 `api.x.ai` 且 `wire_api = "responses"` 的
 /// API Key Grok Provider（上游 cc-switch#6815）。
 /// 另含托管 Copilot 承载的 Grok 模型：只在原生 Responses 路径上、按实际发出的模型调用，
 /// 同一张 Copilot 卡既可能发 Grok 也可能发非 Grok 模型。
-pub fn provider_needs_responses_namespace_flatten(
+pub fn provider_needs_xai_responses_sanitize(
     provider: &Provider,
     outbound_model: Option<&str>,
 ) -> bool {
@@ -329,9 +346,28 @@ pub fn provider_needs_responses_late_arguments_repair(provider: &Provider) -> bo
     !is_codex_official_provider(provider)
 }
 
+/// Codex Provider 是否以原生 Responses 直连 OpenCode（`opencode.ai`），且实际发出的是 Muse
+/// 模型（上游 cc-switch#10431）。
+fn provider_is_opencode_muse_native_responses(
+    provider: &Provider,
+    outbound_model: Option<&str>,
+) -> bool {
+    outbound_model.is_some_and(|model| {
+        model
+            .trim()
+            .as_bytes()
+            .get(..5)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"muse-"))
+    }) && provider_is_native_responses_to_hosts(provider, &["opencode.ai"])
+}
+
 /// Codex Provider 是否以原生 Responses 直连 xAI（`api.x.ai`），包含非 `xai_oauth` 的
 /// API Key Grok Provider。
 fn provider_is_xai_native_responses(provider: &Provider) -> bool {
+    provider_is_native_responses_to_hosts(provider, &["api.x.ai"])
+}
+
+fn provider_is_native_responses_to_hosts(provider: &Provider, hosts: &[&str]) -> bool {
     let config_text = provider
         .settings_config
         .get("config")
@@ -346,7 +382,7 @@ fn provider_is_xai_native_responses(provider: &Provider) -> bool {
     }
 
     extract_codex_base_url(config_text)
-        .is_some_and(|url| crate::codex_config::codex_url_host_matches_any(&url, &["api.x.ai"]))
+        .is_some_and(|url| crate::codex_config::codex_url_host_matches_any(&url, hosts))
 }
 
 /// Vendors whose OFFICIAL Codex integration is a native `/responses` gateway that

@@ -23,6 +23,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { getVersion } from "@/lib/runtime/client/app";
 import { settingsApi } from "@/lib/api";
+import { copyText } from "@/lib/clipboard";
 import { Badge } from "@/components/ui/badge";
 import { motion } from "framer-motion";
 import ccswitchLogo from "@/assets/icons/logo.svg";
@@ -305,7 +306,7 @@ export function AboutSection() {
 
   const handleCopyInstallCommands = useCallback(async () => {
     try {
-      await navigator.clipboard.writeText(ONE_CLICK_INSTALL_COMMANDS);
+      await copyText(ONE_CLICK_INSTALL_COMMANDS);
       toast.success(t("settings.installCommandsCopied"), { closeButton: true });
     } catch (error) {
       console.error("[AboutSection] Failed to copy install commands", error);
@@ -560,7 +561,10 @@ export function AboutSection() {
                           }
                           disabled={isLoadingTools || loadingTools[toolName]}
                         >
-                          <SelectTrigger className="h-6 w-[70px] text-xs">
+                          <SelectTrigger
+                            aria-label={t("settings.wslShell")}
+                            className="h-6 w-[70px] text-xs"
+                          >
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
@@ -586,7 +590,10 @@ export function AboutSection() {
                           }
                           disabled={isLoadingTools || loadingTools[toolName]}
                         >
-                          <SelectTrigger className="h-6 w-[70px] text-xs">
+                          <SelectTrigger
+                            aria-label={t("settings.wslShellFlag")}
+                            className="h-6 w-[70px] text-xs"
+                          >
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>

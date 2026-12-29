@@ -322,6 +322,15 @@ function App() {
     setCurrentView(nextView);
   };
 
+  // 会话页的初始应用筛选：侧栏进来、重启恢复到会话页时都是「全部应用」，
+  // 只有应用页上的「会话」入口带当前应用
+  const [sessionsAppFilter, setSessionsAppFilter] = useState<string>("all");
+  const openAppSessions = () => {
+    // Claude Desktop 没有单独的会话记录，看 Claude Code 的
+    setSessionsAppFilter(activeApp === "claude-desktop" ? "claude" : activeApp);
+    handleViewChange("sessions");
+  };
+
   // 编辑页里有未保存的修改：先确认，确认放弃后再执行这次导航
   const [pendingLeave, setPendingLeave] = useState<(() => void) | null>(null);
   const confirmLeaveRef = useRef<(proceed: () => void) => boolean>(() => false);
@@ -1035,7 +1044,9 @@ function App() {
           );
 
         case "sessions":
-          return <SessionManagerPage key={activeApp} appId={activeApp} />;
+          return (
+            <SessionManagerPage appId={sessionsAppFilter} fromApp={activeApp} />
+          );
         case "workspace":
           return <WorkspaceFilesPanel />;
         case "openclawEnv":
@@ -1408,9 +1419,7 @@ function App() {
                               <FolderOpen className="h-4 w-4" />
                               {t("workspace.manage")}
                             </DropdownMenuItem>
-                            <DropdownMenuItem
-                              onSelect={() => handleViewChange("sessions")}
-                            >
+                            <DropdownMenuItem onSelect={openAppSessions}>
                               <History className="h-4 w-4" />
                               {t("sessionManager.title")}
                             </DropdownMenuItem>
@@ -1479,9 +1488,7 @@ function App() {
                               {t("prompts.manage")}
                             </DropdownMenuItem>
                             {hasSessionSupport && (
-                              <DropdownMenuItem
-                                onSelect={() => handleViewChange("sessions")}
-                              >
+                              <DropdownMenuItem onSelect={openAppSessions}>
                                 <History className="h-4 w-4" />
                                 {t("sessionManager.title")}
                               </DropdownMenuItem>
@@ -1534,7 +1541,7 @@ function App() {
                               <Button
                                 variant="ghost"
                                 size="sm"
-                                onClick={() => handleViewChange("sessions")}
+                                onClick={openAppSessions}
                                 className="text-muted-foreground hover:text-foreground hover:bg-black/5 dark:hover:bg-white/5 w-8 px-2"
                                 title={t("sessionManager.title")}
                               >
@@ -1640,7 +1647,7 @@ function App() {
                               <Button
                                 variant="ghost"
                                 size="sm"
-                                onClick={() => handleViewChange("sessions")}
+                                onClick={openAppSessions}
                                 className={cn(
                                   "text-muted-foreground hover:text-foreground hover:bg-black/5 dark:hover:bg-white/5",
                                   "transition-all duration-200 ease-in-out overflow-hidden",
@@ -1689,7 +1696,6 @@ function App() {
         activeApp={activeApp}
         currentView={currentView}
         visibleApps={visibleApps}
-        appOrder={settingsData?.appOrder}
         settingsHasUpdate={hasUpdate}
         onApp={(app) => {
           setActiveApp(app);
@@ -1701,6 +1707,7 @@ function App() {
             openSettings(hasUpdate ? "about" : settingsSection);
             return;
           }
+          if (view === "sessions") setSessionsAppFilter("all");
           handleViewChange(view);
         }}
       />

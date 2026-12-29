@@ -106,7 +106,13 @@ async fn run_background_sync_round(db: std::sync::Arc<Database>) {
     if !session_auto_sync_enabled() {
         return;
     }
-    match tokio::task::spawn_blocking(move || sync_all_unlocked(&db)).await {
+    let task = tokio::task::spawn_blocking(move || {
+        let result = sync_all_unlocked(&db);
+        // 只在低频的后台扫描后回收 SQLite 页缓存，不影响用量页高频刷新的热缓存。
+        db.shrink_memory();
+        result
+    });
+    match task.await {
         Ok(result) => {
             for error in &result.errors {
                 log::debug!("[SESSION-SYNC] 后台扫描: {error}");
@@ -242,7 +248,7 @@ pub fn sync_all_unlocked(db: &Database) -> SessionSyncResult {
                 crate::services::session_usage_workbuddy::sync_workbuddy_usage,
             ),
             (
-                "CodeBuddy",
+                "CodeBuddy CLI",
                 crate::services::session_usage_codebuddy::sync_codebuddy_usage,
             ),
             (

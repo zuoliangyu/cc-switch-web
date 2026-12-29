@@ -514,6 +514,7 @@
           "kitty": "Kitty",
           "ghostty": "Ghostty",
           "otty": "Otty",
+          "oxideterm": "OxideTerm",
           "wezterm": "WezTerm",
           "kaku": "Kaku"
         },
@@ -1070,7 +1071,7 @@
     "toolUpgradeDesktopManagedDetail": "这个 OpenCode CLI 由 OpenCode Desktop 捆绑提供，并随 Desktop 应用更新。",
     "codexQuotaProtection": {
       "title": "官方额度保护",
-      "help": "达到任一使用率阈值时暂停新的官方请求，第三方模型仍可使用。仅保护经过 CC Switch 本地路由的 Codex 官方请求。使用率直接读取官方响应里自带的额度信息，正常使用时不会多发请求；只有刚开始使用或空闲约 5 分钟后，才会先单独查询一次。查不到额度（网络问题、登录过期等）时照常放行，不会误挡。已放行的请求和其他应用仍可能把额度用过阈值；暂停期间不会因正常额度耗尽而进入 Luna Reserve。",
+      "help": "达到任一使用率阈值时暂停新的官方请求，第三方模型仍可使用。仅保护经过 CC Switch 本地路由的 Codex 官方请求。使用率直接读取官方响应里自带的额度信息，正常使用时不会多发请求；只有刚开始使用或空闲约 5 分钟后，才会先单独查询一次。查询失败（如网络问题）时，如果上次读到的使用率已达阈值，会继续暂停到窗口重置或重新查到额度；没有读数或登录过期时照常放行。已放行的请求和其他应用仍可能把额度用过阈值；暂停期间不会因正常额度耗尽而进入 Luna Reserve。",
       "thresholds": "暂停官方请求的使用率",
       "fiveHour": "五小时使用率（%）",
       "weekly": "周使用率（%）",
@@ -1115,7 +1116,11 @@
       "about": "关于"
     },
     "appConfig": {
-      "configDir": "配置目录"
+      "configDir": "配置目录",
+      "quickJump": "快速跳转",
+      "unsavedChanges": "有未保存的修改",
+      "scrollUp": "向上滚动应用列表",
+      "scrollDown": "向下滚动应用列表"
     },
     "data": {
       "location": "存储位置"
@@ -1536,6 +1541,7 @@
       "outlineAborted": "已中断",
       "outlineNoReply": "没有回复",
       "chapter": "章节",
+      "outlineChaptersOnly": "只看章节",
       "viewOptions": "显示选项",
       "noChanges": "这个会话没有文件改动",
       "rawMatch": "原文中的匹配",
@@ -1814,6 +1820,7 @@
     "terminalNeedsAdd": "先把这一家添加到 Copilot，终端才能选到它的模型。"
   },
   "endpointTest": {
+    "removeEndpoint": "移除端点 {{url}}",
     "title": "请求地址管理",
     "endpoints": "个端点",
     "autoSelect": "自动选择",
@@ -3212,7 +3219,6 @@
       "skillCount": "识别到 {{count}} 个技能"
     },
     "skillssh": {
-      "loadMore": "加载更多",
       "loading": "正在搜索 skills.sh...",
       "error": "搜索 skills.sh 失败",
       "poweredBy": "由 skills.sh 提供",
@@ -4407,6 +4413,23 @@
     }
   },
   "mcpPage": {
+    "discovery": {
+      "available": "本机有 {{count}} 个 MCP 尚未纳入 CC Switch 管理。",
+      "review": "查看并导入",
+      "ignore": "忽略",
+      "readOnly": "发现过程只读取应用的用户级配置，点击导入后才会加入管理。",
+      "partial": "无法读取这些应用的 MCP 配置：{{apps}}。其他来源已检查。",
+      "failed": "检查本机 MCP 配置失败。",
+      "retry": "重新检查",
+      "dialogTitle": "导入本机 MCP",
+      "dialogLead": "勾选要导入的 MCP。导入后在发现它的应用里启用，原来的配置文件不改。",
+      "searchPlaceholder": "搜索名称或应用",
+      "searchAria": "搜索要导入的 MCP",
+      "selectAll": "全选",
+      "selectNone": "全不选",
+      "foundIn": "发现于：{{apps}}",
+      "submit": "导入 {{count}} 个"
+    },
     "noun": "MCP",
     "listSeparator": "、",
     "helpTitle": "MCP 怎么同步",
@@ -4605,7 +4628,7 @@
     "visibleHelp": "关掉后，这个应用不再出现在侧栏、MCP / Skills 的应用列，以及提示词和会话的应用下拉里。只是不显示：它的供应商、MCP 等配置都还在，它自己的配置文件也不会被改动。",
     "desktopHelp": "Claude Desktop 是桌面应用，不能在这里安装或升级；CC Switch 通过它的配置文件接入。",
     "workbuddyHelp": "WorkBuddy 是桌面应用，不能在这里安装或升级，它会自己更新；CC Switch 通过它的配置文件（~/.workbuddy/models.json）接入。",
-    "agyDesktopHelp": "运行 CC Switch 的机器上的 Antigravity 桌面应用会自行更新，不能在这里安装或卸载；它与 Antigravity CLI 共用 ~/.gemini/config 下的 MCP、Skills 和提示词配置，并在侧栏共用同一个 Antigravity 入口。",
+    "agyDesktopHelp": "运行 CC Switch 的机器上的 Antigravity 桌面应用会自行更新，不能在这里安装或卸载；它与 Antigravity CLI 共用 ~/.gemini/config 下的 MCP、Skills 和提示词配置，并在侧栏共用同一个 Antigravity 入口，是否显示由上方 Antigravity CLI 一行的开关控制。没有通过安装程序安装的版本（例如解压后直接运行）可能显示「未检测到」，不影响配置。",
     "zcodeHelp": "ZCode 是桌面应用，不能在这里安装或升级，由它自己更新。CC Switch 通过配置文件（~/.zcode/v2/provider_config.json）与它对接。",
     "codebuddyHelp": "CC Switch 通过 CodeBuddy 的配置文件（~/.codebuddy/models.json、settings.json）接入；这里看的是运行 CC Switch 的服务端这台机器上有没有这些文件。",
     "qoderHelp": "Qoder CLI 的国际版（~/.qoder）和国内版（~/.qoder-cn）是同一个应用，上面的开关选 CC Switch 管理哪一个；这里看的是运行 CC Switch 的服务端这台机器上，所选版本的 settings.json 在不在。",
@@ -5092,6 +5115,7 @@
       "installedMany": "已安装 {{count}} 个 Skill，并在 {{apps}} 启用",
       "enableFailed": "没能在 {{apps}} 启用，已在列表里标出",
       "uninstalledMany": "已卸载 {{count}} 个 Skill",
+      "missingRemoved": "已移除 {{count}} 条 Skill 记录",
       "backupAt": "备份在 {{path}}",
       "copiedName": "已复制 {{name}}",
       "noUpdatesInSelection": "选中的 Skill 没有可用的更新",
@@ -5160,6 +5184,18 @@
     },
     "restore": {
       "lead": "选一个备份，把文件恢复到本地并重新加入列表，并在 {{apps}} 启用（「发现」里的「安装到」决定）。"
+    },
+    "missing": {
+      "title": "{{count}} 个 Skill 的文件已不在",
+      "body": "文件可能在 CC Switch 之外被删掉了，列表里只剩记录。",
+      "review": "查看并移除",
+      "badge": "文件缺失",
+      "confirmTitle": "移除 {{count}} 条 Skill 记录？",
+      "confirmTitleOne": "移除 {{name}} 的记录？",
+      "confirmBody": "只移除 CC Switch 里的记录，并清理各应用中指向它们的失效链接。应用目录里的实际文件会保留，移除时不生成备份。之后可以重新导入保留下来的文件，或者重新安装。如果只是存放 Skill 的磁盘没有连接，请先取消。",
+      "uninstallNote": "其中 {{count}} 个的文件已不在，只移除记录，应用目录里的实际文件会保留。",
+      "confirmButton": "移除记录",
+      "listAria": "将要移除的记录"
     },
     "repoFail": {
       "title": "{{count}} 个仓库没有读到：{{repos}}",
@@ -5346,7 +5382,7 @@
       "unavailableOption": "{{model}}（已不在聚合里）",
       "unavailable": "所选模型已不在聚合名单里（成员被移除或模型不再发布），子代理暂时跟随主模型；加回来后自动恢复。",
       "noModels": "聚合名单里还没有发布的模型，先把供应商加入聚合。",
-      "classicOff": "子代理和主代理不在同一家，Codex 新版的子 agent 工具会把任务加密，只有主代理那家解得开，子代理会收不到任务。必须打开下面的「聚合模式下子 agent 用经典工具」。",
+      "classicOff": "当子代理和主代理不在同一家时，Codex 新版的子 agent 工具会把任务加密，只有主代理那家解得开，子代理会收不到任务。必须打开下面的「聚合模式下子 agent 用经典工具」。",
       "autoReviewModel": "自动审批模型",
       "autoReviewDescription": "Codex 开了自动审批（Approve for me）时，判断操作能不能放行用的模型，可以选聚合里别家的模型。改完需要重启 Codex。",
       "autoReviewDefaultOfficial": "官方 Auto Review（默认）",
@@ -5471,6 +5507,7 @@
       "upToDate": "{{name}} 已是最新版本",
       "updateFailed": "更新 {{name}} 失败",
       "updateNeedsReinstall": "这个插件装在旧版 Antigravity 用的目录里，CC Switch 无法替它更新。卸载后在「发现」里重新安装，就能装上最新版本。",
+      "updateUnsupportedSource": "这个插件不是从 Antigravity 市场安装的（例如从 GitHub 地址、本地目录安装或从其他工具导入），CC Switch 查不到它的新版本，也无法替它更新。请从原来的安装来源更新，例如在终端重新执行 agy plugin install <原安装地址>。",
       "refreshed": "插件市场已刷新",
       "refreshFailed": "刷新插件市场失败",
       "marketAdded": "已添加市场 {{source}}",

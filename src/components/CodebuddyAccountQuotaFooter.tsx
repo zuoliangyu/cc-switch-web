@@ -35,8 +35,8 @@ const CodebuddyAccountQuotaFooter: React.FC<
   const now = useNow(
     Boolean(
       quota?.success &&
-        !quota.unlimited &&
-        hasPendingCreditExpiry(quota.expiries),
+      !quota.unlimited &&
+      hasPendingCreditExpiry(quota.expiries),
     ),
   );
   // 只手动查询、还没查过：写一句「点刷新查询额度」，首次手动加载期间也留着让 ↻ 转圈

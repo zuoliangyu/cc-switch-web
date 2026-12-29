@@ -536,7 +536,7 @@ export function PiProviderForm({
               setStructuredConfig({ api: value });
             }}
           >
-            <SelectTrigger>
+            <SelectTrigger aria-label={t("pi.provider.api")}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

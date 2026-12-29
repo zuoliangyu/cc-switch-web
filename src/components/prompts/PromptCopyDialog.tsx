@@ -88,13 +88,18 @@ export function PromptCopyDialog({
       }}
     >
       <DialogContent className="max-w-md p-6">
-        <DialogTitle>
+        <DialogTitle className="shrink-0 [overflow-wrap:anywhere]">
           {t("prompts.webCopy.title", { name: prompt.name })}
         </DialogTitle>
-        <DialogDescription>
+        <DialogDescription className="shrink-0">
           {t("prompts.webCopy.description")}
         </DialogDescription>
-        <div className="space-y-2">
+        {/* 窗口矮时只滚列表，标题和按钮一直看得到 */}
+        <div
+          role="group"
+          aria-label={t("prompts.webCopy.description")}
+          className="min-h-0 flex-auto space-y-2 overflow-y-auto overscroll-contain"
+        >
           {TARGETS.filter((app) => app !== source).map((app) => (
             <label key={app} className="flex items-center gap-3 text-sm">
               <input
@@ -116,12 +121,12 @@ export function PromptCopyDialog({
         {error && (
           <p
             role="alert"
-            className="whitespace-pre-wrap break-words text-sm text-destructive"
+            className="max-h-32 shrink-0 overflow-y-auto whitespace-pre-wrap break-words text-sm text-destructive"
           >
             {error}
           </p>
         )}
-        <div className="flex justify-end gap-2">
+        <div className="flex shrink-0 justify-end gap-2">
           <Button variant="outline" disabled={pending} onClick={onClose}>
             {t("common.cancel")}
           </Button>

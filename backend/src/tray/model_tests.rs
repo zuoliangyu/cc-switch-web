@@ -136,7 +136,7 @@ fn app_names_match_the_sidebar() {
             "Oh My Pi",
             "Copilot CLI",
             "WorkBuddy",
-            "CodeBuddy",
+            "CodeBuddy CLI",
             "ZCode",
             "Qoder CLI",
         ]

@@ -11,6 +11,157 @@ use serde_json::json;
 use std::collections::HashMap;
 use tempfile::NamedTempFile;
 
+// Startup must reject a database created by a newer app before create_tables
+// changes even one schema object. Test only uses a synthetic SQLite file.
+#[test]
+#[serial_test::serial]
+fn database_init_rejects_future_version_before_any_schema_write() -> Result<(), AppError> {
+    struct RestoreTestHome(Option<std::ffi::OsString>);
+    impl Drop for RestoreTestHome {
+        fn drop(&mut self) {
+            match &self.0 {
+                Some(value) => std::env::set_var("CC_SWITCH_TEST_HOME", value),
+                None => std::env::remove_var("CC_SWITCH_TEST_HOME"),
+            }
+        }
+    }
+
+    let temp = tempfile::tempdir().expect("synthetic future-version home");
+    let _restore = RestoreTestHome(std::env::var_os("CC_SWITCH_TEST_HOME"));
+    std::env::set_var("CC_SWITCH_TEST_HOME", temp.path());
+    let config_dir = crate::config::get_app_config_dir();
+    assert!(config_dir.starts_with(temp.path()));
+    std::fs::create_dir_all(&config_dir).expect("create synthetic config");
+    let db_path = config_dir.join("cc-switch.db");
+    let conn = Connection::open(&db_path)?;
+    conn.execute_batch(
+        "CREATE TABLE future_only_sentinel (marker TEXT NOT NULL);\
+         INSERT INTO future_only_sentinel VALUES ('preserve-newer-data');",
+    )?;
+    Database::set_user_version(&conn, SCHEMA_VERSION + 1)?;
+    drop(conn);
+    let original = std::fs::read(&db_path).expect("read original database");
+
+    // 「不备份继续」只管备份失败，不能让过新的库通过。
+    let _env = crate::test_support::EnvVars::new().set(UPGRADE_WITHOUT_BACKUP_ENV, "1");
+    let rejected = Database::init();
+    assert!(
+        rejected.is_err(),
+        "unsupported future schema must be rejected"
+    );
+    assert_eq!(std::fs::read(&db_path).expect("reread database"), original);
+    assert!(!config_dir.join("backups").exists());
+    let conn = Connection::open(&db_path)?;
+    assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION + 1);
+    assert!(
+        !Database::table_exists(&conn, "providers")?,
+        "future-version startup must not create even normal app tables"
+    );
+    let marker: String = conn.query_row("SELECT marker FROM future_only_sentinel", [], |row| {
+        row.get(0)
+    })?;
+    assert_eq!(marker, "preserve-newer-data");
+    Ok(())
+}
+
+// An upgrade safety backup must capture committed rows still living in the
+// source database's WAL, not merely the checkpointed main .db image.
+#[test]
+#[serial_test::serial]
+fn pre_migration_backup_wal_rows_remain_recoverable() -> Result<(), AppError> {
+    struct RestoreTestHome(Option<std::ffi::OsString>);
+    impl Drop for RestoreTestHome {
+        fn drop(&mut self) {
+            match &self.0 {
+                Some(value) => std::env::set_var("CC_SWITCH_TEST_HOME", value),
+                None => std::env::remove_var("CC_SWITCH_TEST_HOME"),
+            }
+        }
+    }
+
+    let temp = tempfile::tempdir().expect("synthetic WAL database home");
+    let _restore = RestoreTestHome(std::env::var_os("CC_SWITCH_TEST_HOME"));
+    std::env::set_var("CC_SWITCH_TEST_HOME", temp.path());
+    let config_dir = crate::config::get_app_config_dir();
+    assert!(config_dir.starts_with(temp.path()));
+    std::fs::create_dir_all(&config_dir).expect("create synthetic config");
+    let db_path = config_dir.join("cc-switch.db");
+
+    // Keep this writer connection open: its committed sentinel must still be
+    // available in the WAL when Database::init takes the safety snapshot.
+    let conn = Connection::open(&db_path)?;
+    let journal_mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
+    assert_eq!(journal_mode.to_ascii_lowercase(), "wal");
+    Database::create_tables_on_conn(&conn)?;
+    conn.execute_batch("ALTER TABLE mcp_servers DROP COLUMN enabled_omp; ALTER TABLE mcp_servers DROP COLUMN enabled_dsh; ALTER TABLE skills DROP COLUMN enabled_dsh;")?;
+    conn.execute(
+        "INSERT INTO mcp_servers (id, name, server_config) VALUES (?1, ?2, ?3)",
+        params!["wal-safety-sentinel", "committed-in-wal", "{}"],
+    )?;
+    // Web v19（上游 v22）：还没有 omp、dsh 列。
+    Database::set_user_version(&conn, 19)?;
+    assert!(
+        db_path.with_file_name("cc-switch.db-wal").exists(),
+        "fixture should retain WAL while writer connection is open"
+    );
+
+    // Block backup creation without touching a real profile or live DB.
+    let backup_dir = config_dir.join("backups");
+    std::fs::write(&backup_dir, b"synthetic blocked backups directory").expect("block backup");
+    let refused = Database::init();
+    assert!(
+        refused.is_err(),
+        "migration must refuse an existing WAL database when backup fails"
+    );
+    assert_eq!(Database::get_user_version(&conn)?, 19);
+    assert!(!Database::has_column(&conn, "mcp_servers", "enabled_omp")?);
+    assert!(!Database::has_column(&conn, "mcp_servers", "enabled_dsh")?);
+    let before: String = conn.query_row(
+        "SELECT name FROM mcp_servers WHERE id = 'wal-safety-sentinel'",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(before, "committed-in-wal");
+
+    std::fs::remove_file(&backup_dir).expect("clear synthetic obstruction");
+    let upgraded = Database::init()?;
+    drop(upgraded);
+    let after = Connection::open(&db_path)?;
+    assert_eq!(Database::get_user_version(&after)?, SCHEMA_VERSION);
+    let marker: String = after.query_row(
+        "SELECT name FROM mcp_servers WHERE id = 'wal-safety-sentinel'",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(marker, "committed-in-wal");
+
+    let mut found_recoverable_snapshot = false;
+    for entry in std::fs::read_dir(&backup_dir).expect("list synthetic backups") {
+        let path = entry.expect("backup entry").path();
+        if path.extension().is_none_or(|ext| ext != "db") {
+            continue;
+        }
+        let saved = Connection::open(&path)?;
+        if Database::get_user_version(&saved)? != 19 {
+            continue;
+        }
+        let preserved: String = saved.query_row(
+            "SELECT name FROM mcp_servers WHERE id = 'wal-safety-sentinel'",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(preserved, "committed-in-wal");
+        assert!(!Database::has_column(&saved, "mcp_servers", "enabled_omp")?);
+        assert!(!Database::has_column(&saved, "mcp_servers", "enabled_dsh")?);
+        found_recoverable_snapshot = true;
+    }
+    assert!(
+        found_recoverable_snapshot,
+        "pre-migration v19 safety backup must include committed WAL rows"
+    );
+    Ok(())
+}
+
 const LEGACY_SCHEMA_SQL: &str = r#"
     CREATE TABLE providers (
         id TEXT NOT NULL,
@@ -1899,31 +2050,355 @@ fn schema_v15_adds_byte_cursor_columns_to_existing_sync_table() {
     assert_eq!(fingerprint, None, "存量行的尾部指纹必须为 NULL");
 }
 
-#[test]
-fn incremental_vacuum_reclaims_entire_freelist() {
+fn vacuum_fixture() -> (NamedTempFile, Mutex<Connection>) {
     let temp = NamedTempFile::new().expect("create temp db file");
     let conn = Connection::open(temp.path()).expect("open temp db");
-    conn.execute("PRAGMA auto_vacuum = INCREMENTAL;", [])
-        .expect("set incremental auto_vacuum");
+    conn.execute_batch("PRAGMA page_size = 4096; PRAGMA auto_vacuum = INCREMENTAL;")
+        .expect("set page size and incremental auto_vacuum");
+    Database::configure_connection(&conn).expect("enable WAL");
     conn.execute_batch(
         "CREATE TABLE bulk (payload BLOB);
-         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200)
+         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2400)
          INSERT INTO bulk SELECT zeroblob(4096) FROM n;
-         DELETE FROM bulk;",
+         DELETE FROM bulk WHERE rowid > 1000;",
     )
-    .expect("fill and clear table");
+    .expect("leave both free pages and live rows");
+    assert!(freelist_count(&conn) > 2 * VACUUM_BATCH_PAGES);
+    (temp, Mutex::new(conn))
+}
 
-    let freelist = |conn: &Connection| -> i64 {
-        conn.query_row("PRAGMA freelist_count;", [], |row| row.get(0))
-            .expect("read freelist_count")
-    };
+fn freelist_count(conn: &Connection) -> u32 {
+    conn.query_row("PRAGMA freelist_count", [], |row| row.get(0))
+        .unwrap()
+}
+
+#[test]
+fn incremental_vacuum_reclaims_entire_freelist() {
+    let (temp, shared) = vacuum_fixture();
+    let observer = Connection::open(temp.path()).unwrap();
+    let initial = freelist_count(&observer);
+    let mut previous = initial;
+
+    Database::incremental_vacuum_in_batches(&shared, || {
+        let conn = shared
+            .try_lock()
+            .expect("yield the connection between batches");
+        let remaining = freelist_count(&conn);
+        assert_eq!(previous - remaining, VACUUM_BATCH_PAGES);
+        assert_eq!(
+            freelist_count(&observer),
+            remaining,
+            "batch must be committed"
+        );
+        previous = remaining;
+    })
+    .unwrap();
+
+    assert!(previous < initial, "expected at least one handoff");
+    assert_eq!(freelist_count(&observer), 0);
+    let kept: u32 = observer
+        .query_row("SELECT count(*) FROM bulk", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(kept, 1000);
+}
+
+// The companion case is genuinely new installation: no existing DB means
+// there is no user data to protect, even when backups/ is obstructed.
+#[test]
+#[serial_test::serial]
+fn pre_migration_backup_gate_allows_brand_new_database() -> Result<(), AppError> {
+    struct RestoreTestHome(Option<std::ffi::OsString>);
+    impl Drop for RestoreTestHome {
+        fn drop(&mut self) {
+            match &self.0 {
+                Some(value) => std::env::set_var("CC_SWITCH_TEST_HOME", value),
+                None => std::env::remove_var("CC_SWITCH_TEST_HOME"),
+            }
+        }
+    }
+    let temp = tempfile::tempdir().expect("synthetic new-install home");
+    let _restore = RestoreTestHome(std::env::var_os("CC_SWITCH_TEST_HOME"));
+    std::env::set_var("CC_SWITCH_TEST_HOME", temp.path());
+    let config_dir = crate::config::get_app_config_dir();
+    assert!(config_dir.starts_with(temp.path()));
+    std::fs::create_dir_all(&config_dir).expect("make synthetic config");
+    let backup_dir = config_dir.join("backups");
+    std::fs::write(&backup_dir, b"synthetic directory obstruction").expect("block backups");
+    let db_path = config_dir.join("cc-switch.db");
     assert!(
-        freelist(&conn) > 100,
-        "deleting rows should leave free pages"
+        !db_path.exists(),
+        "fixture must represent a new installation"
+    );
+    let db = Database::init()?;
+    drop(db);
+    let conn = Connection::open(&db_path)?;
+    assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
+    assert_eq!(
+        std::fs::read(&backup_dir).expect("unchanged obstruction"),
+        b"synthetic directory obstruction"
+    );
+    Ok(())
+}
+
+// An existing unversioned SQLite file can contain real legacy records.
+// Treat it differently from a genuinely new install when deciding whether
+// a failed pre-migration backup may block startup.
+#[test]
+#[serial_test::serial]
+fn pre_migration_backup_failure_guards_existing_unversioned_database() -> Result<(), AppError> {
+    struct RestoreTestHome(Option<std::ffi::OsString>);
+    impl Drop for RestoreTestHome {
+        fn drop(&mut self) {
+            match &self.0 {
+                Some(value) => std::env::set_var("CC_SWITCH_TEST_HOME", value),
+                None => std::env::remove_var("CC_SWITCH_TEST_HOME"),
+            }
+        }
+    }
+    let temp = tempfile::tempdir().expect("synthetic pre-migration home");
+    let _restore = RestoreTestHome(std::env::var_os("CC_SWITCH_TEST_HOME"));
+    std::env::set_var("CC_SWITCH_TEST_HOME", temp.path());
+    let config_dir = crate::config::get_app_config_dir();
+    assert!(config_dir.starts_with(temp.path()));
+    std::fs::create_dir_all(&config_dir).expect("make synthetic config");
+    let db_path = config_dir.join("cc-switch.db");
+    let conn = Connection::open(&db_path)?;
+    Database::create_tables_on_conn(&conn)?;
+    conn.execute(
+        "INSERT INTO mcp_servers (id, name, server_config) VALUES (?1, ?2, ?3)",
+        params!["legacy-v0-sentinel", "unversioned", "{}"],
+    )?;
+    // SQLite defaults user_version to 0: no explicit PRAGMA write.
+    assert_eq!(Database::get_user_version(&conn)?, 0);
+    drop(conn);
+
+    let backup_dir = config_dir.join("backups");
+    std::fs::write(&backup_dir, b"synthetic directory obstruction").expect("block backup");
+    let attempted = Database::init();
+    assert!(
+        attempted.is_err(),
+        "existing unversioned DB must not upgrade without a backup"
+    );
+    let conn = Connection::open(&db_path)?;
+    assert_eq!(Database::get_user_version(&conn)?, 0);
+    let unchanged: String = conn.query_row(
+        "SELECT name FROM mcp_servers WHERE id = 'legacy-v0-sentinel'",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(unchanged, "unversioned");
+    drop(conn);
+
+    std::fs::remove_file(&backup_dir).expect("clear synthetic obstruction");
+    let upgraded = Database::init()?;
+    drop(upgraded);
+    let conn = Connection::open(&db_path)?;
+    assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
+    let preserved: String = conn.query_row(
+        "SELECT name FROM mcp_servers WHERE id = 'legacy-v0-sentinel'",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(preserved, "unversioned");
+    drop(conn);
+    let mut saw_v0_snapshot = false;
+    for entry in std::fs::read_dir(&backup_dir).expect("backups after successful upgrade") {
+        let path = entry.expect("backup entry").path();
+        if path.extension().is_some_and(|ext| ext == "db") {
+            let backup = Connection::open(path)?;
+            if Database::get_user_version(&backup)? == 0 {
+                saw_v0_snapshot = true;
+            }
+        }
+    }
+    assert!(
+        saw_v0_snapshot,
+        "recoverable v0 snapshot must exist before migration"
+    );
+    Ok(())
+}
+
+// An installed Web v20 database (upstream v23) must not be upgraded unless a readable
+// pre-migration backup is secured. Both phases use only synthetic data.
+#[test]
+#[serial_test::serial]
+fn pre_migration_backup_failure_preserves_database_until_safe_retry() -> Result<(), AppError> {
+    struct RestoreTestHome(Option<std::ffi::OsString>);
+    impl Drop for RestoreTestHome {
+        fn drop(&mut self) {
+            match &self.0 {
+                Some(value) => std::env::set_var("CC_SWITCH_TEST_HOME", value),
+                None => std::env::remove_var("CC_SWITCH_TEST_HOME"),
+            }
+        }
+    }
+
+    let temp = tempfile::tempdir().expect("isolated test home");
+    let _restore = RestoreTestHome(std::env::var_os("CC_SWITCH_TEST_HOME"));
+    std::env::set_var("CC_SWITCH_TEST_HOME", temp.path());
+    let config_dir = crate::config::get_app_config_dir();
+    assert!(
+        config_dir.starts_with(temp.path()),
+        "must never use real user home"
+    );
+    std::fs::create_dir_all(&config_dir).expect("create synthetic config dir");
+    let db_path = config_dir.join("cc-switch.db");
+
+    // Published v20 fixture: the v21 DSH columns have not been created.
+    let conn = Connection::open(&db_path)?;
+    Database::create_tables_on_conn(&conn)?;
+    conn.execute_batch("ALTER TABLE mcp_servers DROP COLUMN enabled_dsh; ALTER TABLE skills DROP COLUMN enabled_dsh;")?;
+    conn.execute(
+        "INSERT INTO mcp_servers (id, name, server_config) VALUES (?1, ?2, ?3)",
+        params!["synthetic-provider", "synthetic", "{}"],
+    )?;
+    Database::set_user_version(&conn, 20)?;
+    drop(conn);
+    let original = std::fs::read(&db_path).expect("read original database");
+
+    // A regular file at the backup path deterministically makes mkdir fail.
+    let backup_dir = config_dir.join("backups");
+    std::fs::write(&backup_dir, b"synthetic directory obstruction").expect("set up backup failure");
+    let attempted = Database::init();
+    assert!(
+        attempted.is_err(),
+        "upgrading without a recoverable pre-migration backup must fail closed"
+    );
+    assert_eq!(
+        std::fs::read(&db_path).expect("reread database"),
+        original,
+        "a refused upgrade must leave every byte unchanged"
     );
 
-    Database::incremental_vacuum_on_conn(&conn).expect("incremental vacuum");
-    assert_eq!(freelist(&conn), 0, "all free pages should be reclaimed");
+    let conn = Connection::open(&db_path)?;
+    assert_eq!(
+        Database::get_user_version(&conn)?,
+        20,
+        "failed backup must leave schema version unchanged"
+    );
+    assert!(Database::has_column(&conn, "mcp_servers", "enabled_omp")?);
+    assert!(!Database::has_column(&conn, "mcp_servers", "enabled_dsh")?);
+    assert!(!Database::has_column(&conn, "skills", "enabled_dsh")?);
+    let sentinel: String = conn.query_row(
+        "SELECT name FROM mcp_servers WHERE id = 'synthetic-provider'",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(sentinel, "synthetic");
+    drop(conn);
+
+    // Remove only the synthetic obstruction. A verified backup must then
+    // allow the migration, preserving user rows and the pre-upgrade snapshot.
+    std::fs::remove_file(&backup_dir).expect("clear synthetic obstruction");
+    let upgraded = Database::init()?;
+    drop(upgraded);
+    let conn = Connection::open(&db_path)?;
+    assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
+    assert!(Database::has_column(&conn, "mcp_servers", "enabled_omp")?);
+    assert!(Database::has_column(&conn, "mcp_servers", "enabled_dsh")?);
+    assert!(Database::has_column(&conn, "skills", "enabled_dsh")?);
+    let preserved: String = conn.query_row(
+        "SELECT name FROM mcp_servers WHERE id = 'synthetic-provider'",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(preserved, "synthetic");
+
+    // The startup auto-vacuum path may create a later post-upgrade backup
+    // too. Require at least one original v20 snapshot, not that an arbitrary
+    // directory iteration entry is necessarily the pre-migration snapshot.
+    let mut found_pre_migration = false;
+    for entry in std::fs::read_dir(&backup_dir).expect("verified backup directory") {
+        let path = entry.expect("backup directory entry").path();
+        if path.extension().is_none_or(|ext| ext != "db") {
+            continue;
+        }
+        let saved = Connection::open(&path)?;
+        if Database::get_user_version(&saved)? == 20 {
+            assert!(Database::has_column(&saved, "mcp_servers", "enabled_omp")?);
+            assert!(!Database::has_column(&saved, "mcp_servers", "enabled_dsh")?);
+            assert!(!Database::has_column(&saved, "skills", "enabled_dsh")?);
+            found_pre_migration = true;
+        }
+    }
+    assert!(
+        found_pre_migration,
+        "at least one readable pre-upgrade v20 database backup must remain"
+    );
+    Ok(())
+}
+
+// Retrying cannot repair a damaged database, so the user must be able to
+// upgrade without the backup.
+#[test]
+#[serial_test::serial]
+fn pre_migration_backup_failure_can_be_skipped_for_a_damaged_database() -> Result<(), AppError> {
+    let _home = crate::test_support::TempUserHome::new();
+    let config_dir = crate::config::get_app_config_dir();
+    std::fs::create_dir_all(&config_dir).expect("create config dir");
+    let db_path = config_dir.join("cc-switch.db");
+    {
+        let conn = Connection::open(&db_path)?;
+        Database::create_tables_on_conn(&conn)?;
+        conn.execute(
+            "INSERT INTO mcp_servers (id, name, server_config) VALUES ('kept', 'kept', '{}')",
+            [],
+        )?;
+        // A NULL in a NOT NULL column makes `PRAGMA quick_check` fail.
+        conn.execute_batch(
+            "CREATE TABLE damaged (value TEXT);
+             INSERT INTO damaged VALUES (NULL);
+             PRAGMA writable_schema = ON;
+             UPDATE sqlite_master SET sql = 'CREATE TABLE damaged (value TEXT NOT NULL)'
+             WHERE name = 'damaged';",
+        )?;
+        Database::set_user_version(&conn, SCHEMA_VERSION - 1)?;
+    }
+
+    let original = std::fs::read(&db_path).expect("read original database");
+    // 没设环境变量、设成空或 0 都不放行，原库一个字节都不变。
+    for value in [None, Some(""), Some("0")] {
+        let _env = match value {
+            Some(value) => {
+                crate::test_support::EnvVars::new().set(UPGRADE_WITHOUT_BACKUP_ENV, value)
+            }
+            None => crate::test_support::EnvVars::new().remove(UPGRADE_WITHOUT_BACKUP_ENV),
+        };
+        assert!(matches!(
+            Database::init(),
+            Err(AppError::PreMigrationBackup(_))
+        ));
+        assert_eq!(std::fs::read(&db_path).expect("reread database"), original);
+    }
+
+    let _env = crate::test_support::EnvVars::new().set(UPGRADE_WITHOUT_BACKUP_ENV, "1");
+    drop(Database::init()?);
+    let conn = Connection::open(&db_path)?;
+    assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
+    let kept: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM mcp_servers WHERE id = 'kept'",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(kept, 1);
+    Ok(())
+}
+
+#[test]
+fn incremental_vacuum_limits_each_pass_and_resumes_after_reopen() {
+    let (temp, shared) = vacuum_fixture();
+    Database::incremental_vacuum_in_batches(&shared, || {
+        let conn = shared.try_lock().expect("allow writes between batches");
+        conn.execute("DELETE FROM bulk", []).unwrap();
+    })
+    .unwrap();
+    drop(shared);
+
+    let reopened = Connection::open(temp.path()).unwrap();
+    assert!(freelist_count(&reopened) > 0, "do not chase new deletions");
+    let shared = Mutex::new(reopened);
+    Database::incremental_vacuum_in_batches(&shared, || {}).unwrap();
+    assert_eq!(freelist_count(&shared.lock().unwrap()), 0);
 }
 
 /// Web v19 -> v20（上游 v22 -> v23）：补上 `mcp_servers.enabled_omp`，否则读 MCP 列表报

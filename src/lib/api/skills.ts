@@ -115,7 +115,6 @@ export interface SkillsShDiscoverableSkill {
 
 export interface SkillsShSearchResult {
   skills: SkillsShDiscoverableSkill[];
-  totalCount: number;
   query: string;
 }
 
@@ -212,9 +211,6 @@ export const skillsApi = {
   ): Promise<SkillDiscoveryResult> {
     return await invoke("discover_repo_skills", { owner, name });
   },
-  async checkUpdatesReport(): Promise<SkillUpdateCheckResult> {
-    return await invoke("check_skill_updates");
-  },
   async resync(): Promise<SkillAppSyncOutcome[]> {
     return await invoke("resync_skills");
   },
@@ -254,6 +250,16 @@ export const skillsApi = {
     return await invoke("uninstall_skill_unified", { id });
   },
 
+  /** 主副本已经不在、只剩记录的 Skill，返回 ID */
+  async getMissing(): Promise<string[]> {
+    return await invoke("get_missing_skills");
+  },
+
+  /** 只移除主副本已经不在的 Skill 记录，返回实际移除的 ID */
+  async removeMissing(ids: string[]): Promise<string[]> {
+    return await invoke("remove_missing_skills", { ids });
+  },
+
   /** 从备份恢复 Skill */
   async restoreBackup(
     backupId: string,
@@ -284,9 +290,9 @@ export const skillsApi = {
     return (await skillsApi.discoverReport()).skills;
   },
 
-  /** 检查 Skills 更新 */
-  async checkUpdates(): Promise<SkillUpdateInfo[]> {
-    return (await skillsApi.checkUpdatesReport()).updates;
+  /** 检查 Skills 更新，附带没读到的仓库；传了 `ids` 只检查这些 */
+  async checkUpdates(ids?: string[]): Promise<SkillUpdateCheckResult> {
+    return await invoke("check_skill_updates", { ids });
   },
 
   /** 更新单个 Skill */
@@ -303,9 +309,8 @@ export const skillsApi = {
   async searchSkillsSh(
     query: string,
     limit: number,
-    offset: number,
   ): Promise<SkillsShSearchResult> {
-    return await invoke("search_skills_sh", { query, limit, offset });
+    return await invoke("search_skills_sh", { query, limit });
   },
 
   // ========== 仓库管理 ==========

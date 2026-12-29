@@ -33,6 +33,8 @@ mod terminal_program;
 pub(crate) mod tool_management;
 
 mod usage;
+#[cfg(any(not(target_os = "windows"), test))]
+mod user_shell;
 mod webdav_sync;
 mod workbuddy_account;
 mod workspace;

@@ -15,12 +15,12 @@ import {
 } from "lucide-react";
 import type { AppId } from "@/lib/api";
 import type { VisibleApps } from "@/types";
-import { orderAppIds } from "@/config/appConfig";
 import { APP_DISPLAY_NAME, AppGlyph } from "./AppGlyph";
 import { cn } from "@/lib/utils";
 import type { TourAnchor } from "@/components/OnboardingTour";
 import { useSettingsQuery } from "@/lib/query";
 import { useMoneyFormat } from "@/hooks/useMoneyFormat";
+import { useAppDisplayOrder } from "@/hooks/useAppDisplayOrder";
 import { useSidebarStatus } from "@/hooks/useSidebarStatus";
 import {
   fmtInt,
@@ -63,7 +63,6 @@ export const WebSidebar = memo(function WebSidebar({
   activeApp,
   currentView,
   visibleApps,
-  appOrder,
   settingsHasUpdate = false,
   onApp,
   onView,
@@ -71,8 +70,6 @@ export const WebSidebar = memo(function WebSidebar({
   activeApp: AppId;
   currentView: string;
   visibleApps: VisibleApps;
-  /** 应用页拖出来的顺序（`settings.appOrder`） */
-  appOrder?: readonly string[];
   /** CC Switch Web 有新版本：「设置」上挂绿点，点进去直达「关于」 */
   settingsHasUpdate?: boolean;
   onApp: (app: AppId) => void;
@@ -80,6 +77,8 @@ export const WebSidebar = memo(function WebSidebar({
 }) {
   const { t, i18n } = useTranslation();
   const { data: settings } = useSettingsQuery();
+  // 与「应用」页、设置「应用配置」同一个顺序：已安装的排前，各自内部按拖出来的顺序
+  const { orderedApps } = useAppDisplayOrder(settings, i18n?.language);
   const { moneyShort } = useMoneyFormat();
   const { todayCost, todayTokens, todayRequests, todayHitRate } =
     useSidebarStatus();
@@ -291,7 +290,7 @@ export const WebSidebar = memo(function WebSidebar({
           )}
           <div className="my-2 border-t border-border" />
           <div data-tour="apps" className="space-y-1">
-            {orderAppIds(appOrder)
+            {orderedApps
               .filter((app) => visibleApps[app])
               .map((app) => (
                 <button

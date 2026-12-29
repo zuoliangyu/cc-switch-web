@@ -864,7 +864,7 @@ export function ClaudeFormFields({
             value={apiKeyField}
             onValueChange={(v) => onApiKeyFieldChange(v as ClaudeApiKeyField)}
           >
-            <SelectTrigger>
+            <SelectTrigger aria-label={authFieldLabel}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

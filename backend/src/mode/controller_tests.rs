@@ -1552,6 +1552,128 @@ async fn codex_stack_settings_drive_subagents_classic_tools_and_auto_review() {
     assert_eq!(agents_of(&codex_doc()), routed);
 }
 
+/// 官方默认供应商的原生模型可以当子代理（上游 #8776）；默认换成第三方后，同名的第三方模型
+/// 不能顶替，选择本身留着，换回官方后重新生效。
+#[tokio::test]
+#[serial]
+async fn codex_stack_subagents_can_use_the_official_default_provider() {
+    use crate::services::provider::codex_official_models as models;
+    use crate::services::subscription::CodexKeychainLogin;
+    struct ResetModels;
+    impl Drop for ResetModels {
+        fn drop(&mut self) {
+            models::reset_test_env();
+        }
+    }
+    let _reset = ResetModels;
+    models::set_test_env(models::Env {
+        codex_version: Box::new(|| Some("0.174.0".into())),
+        fetch: Box::new(|_, _, _| models::Fetch::Models {
+            models: vec![json!({
+                "slug": "gpt-6-sol",
+                "display_name": "GPT-6 Sol",
+                "priority": 1,
+                "visibility": "list",
+                "model_messages": { "instructions_template": "T" },
+                "supports_reasoning_summaries": true,
+                "supports_parallel_tool_calls": true,
+                "supported_reasoning_levels": [{ "effort": "high" }],
+            })],
+            etag: None,
+        }),
+        bundled: Box::new(|| Err(models::BundledSkip::NoCli)),
+        keychain: Box::new(|| CodexKeychainLogin::Missing),
+        now: Box::new(|| 1_800_000_000),
+    });
+
+    let mut relay = codex_native_row("relay", "", "");
+    relay.settings_config["modelCatalog"] = json!({ "models": [{ "model": "gpt-6-sol" }] });
+    let f = codex_stack_fixture(relay).await;
+    let state = &f.state;
+    let mut login = chatgpt_login("ws");
+    login["last_refresh"] = json!(chrono::Utc::now().to_rfc3339());
+    std::fs::write(
+        crate::codex_config::get_codex_auth_path(),
+        login.to_string(),
+    )
+    .unwrap();
+    let mut official = Provider::with_id(
+        "official".into(),
+        "OpenAI".into(),
+        json!({"auth":{},"config":""}),
+        None,
+    );
+    official.category = Some("official".into());
+    state.db.save_provider(&AppType::Codex, &official).unwrap();
+    crate::services::provider::ProviderService::switch(state, AppType::Codex, "official").unwrap();
+
+    enter_mode(state, &AppType::Codex, Some("official"), true)
+        .await
+        .unwrap();
+    set_stack_member(state, &AppType::Codex, "b", true)
+        .await
+        .unwrap();
+    let choices = stack_view(state, &AppType::Codex)
+        .await
+        .unwrap()
+        .subagent_models;
+    let choice = choices
+        .iter()
+        .find(|model| model.id == "gpt-6-sol")
+        .expect("official native model offered");
+    assert_eq!(choice.provider_id, "official");
+    assert_eq!(choice.efforts, ["high"]);
+
+    let select = |model: &str| {
+        let before = get_settings();
+        let mut settings = before.clone();
+        settings.codex_stack_subagent_model = Some(model.into());
+        settings.codex_stack_subagent_reasoning_effort = Some("high".into());
+        update_settings(settings).unwrap();
+        before
+    };
+    let written = (Some("gpt-6-sol".to_string()), Some("high".to_string()));
+    let subagent = || {
+        let (model, effort, _) = agents_of(&codex_doc());
+        (model, effort)
+    };
+    let before = select("gpt-6-sol");
+    crate::commands::resync_codex_stack_settings(state, &before)
+        .await
+        .unwrap();
+    assert_eq!(subagent(), written);
+    let before = select("missing-official-model");
+    crate::commands::resync_codex_stack_settings(state, &before)
+        .await
+        .unwrap();
+    assert_eq!(subagent(), (None, None));
+
+    let before = select("gpt-6-sol");
+    crate::commands::resync_codex_stack_settings(state, &before)
+        .await
+        .unwrap();
+    enter_mode(state, &AppType::Codex, Some("relay"), true)
+        .await
+        .unwrap();
+    assert!(codex_catalog_rows()
+        .iter()
+        .any(|row| row["slug"] == "gpt-6-sol"));
+    assert!(stack_view(state, &AppType::Codex)
+        .await
+        .unwrap()
+        .subagent_models
+        .iter()
+        .all(|model| model.id.starts_with("ccs-")));
+    assert_eq!(subagent(), (None, None));
+    assert_eq!(crate::settings::codex_stack_subagent(), written);
+
+    enter_mode(state, &AppType::Codex, Some("official"), true)
+        .await
+        .unwrap();
+    assert_eq!(subagent(), written);
+    exit(state, &AppType::Codex).await.unwrap();
+}
+
 /// 提示上的「改用 CC Switch 的模型目录」：去掉路由那家行里指向别的文件的指针，换上合并目录，
 /// 不再提示；行里其余内容原样。手写进 live 的指针是关键字段，进代理时就清掉。
 #[tokio::test]

@@ -581,8 +581,9 @@ export function SwitchModePanel({
     </HoverTip>
   );
 
+  // 默认那家不发布 `ccs-*` 模型；官方做默认那家时用它已发布的原生模型
   const subagentModels = (modeView?.aggregation.subagentModels ?? []).filter(
-    (model) => model.providerId !== routeId,
+    (model) => model.providerId !== routeId || !model.id.startsWith("ccs-"),
   );
 
   return (

@@ -19,6 +19,7 @@ import {
   type DailyMemoryFileInfo,
   type DailyMemorySearchResult,
 } from "@/lib/api/workspace";
+import { copyText } from "@/lib/clipboard";
 
 interface DailyMemoryPanelProps {
   isOpen: boolean;
@@ -313,7 +314,7 @@ const DailyMemoryPanel: React.FC<DailyMemoryPanelProps> = ({
     async (subdir: "workspace" | "memory") => {
       try {
         const path = await workspaceApi.getDirectoryPath(subdir);
-        await navigator.clipboard.writeText(path);
+        await copyText(path);
         toast.success(t("workspace.pathCopied"), {
           description: path,
           closeButton: true,

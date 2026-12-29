@@ -50,7 +50,7 @@ export function sameStackSubagent(
 }
 
 interface StackSubagentFieldsProps {
-  /** 能选的模型：已去掉默认那家（它不发布 `ccs-*` 模型） */
+  /** 能选的模型：默认那家的 `ccs-*` 模型已去掉，官方做默认那家时含它的原生模型 */
   models: AppModeSubagentModel[];
   value: StackSubagentValue;
   onChange: (next: StackSubagentValue) => void;

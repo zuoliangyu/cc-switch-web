@@ -146,7 +146,7 @@ const DropdownMenuContent = React.forwardRef<
           ref={forwardedRef}
           sideOffset={sideOffset}
           className={cn(
-            "z-[100] min-w-[8rem] overflow-hidden rounded-md border border-border-default bg-popover p-1 text-popover-foreground shadow-md",
+            "z-[100] max-h-[var(--radix-dropdown-menu-content-available-height)] min-w-[8rem] overflow-y-auto overflow-x-hidden rounded-md border border-border-default bg-popover p-1 text-popover-foreground shadow-md",
             className,
           )}
           onPointerDownOutside={(event) => {

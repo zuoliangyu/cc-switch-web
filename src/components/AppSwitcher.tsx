@@ -81,7 +81,7 @@ export function AppSwitcher({
     omp: "Oh My Pi",
     copilot: "Copilot CLI",
     workbuddy: "WorkBuddy",
-    codebuddy: "CodeBuddy",
+    codebuddy: "CodeBuddy CLI",
     zcode: "ZCode",
     qoder: "Qoder CLI",
   };

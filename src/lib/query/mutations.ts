@@ -6,6 +6,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { providersApi, sessionsApi, settingsApi, type AppId } from "@/lib/api";
+import { copyText } from "@/lib/clipboard";
 import type { DeleteSessionOptions } from "@/lib/api/sessions";
 import type { SwitchResult } from "@/lib/api/providers";
 import type { Provider, SessionMeta, Settings } from "@/types";
@@ -490,7 +491,7 @@ export const useSwitchProviderMutation = (appId: AppId) => {
           action: {
             label: t("common.copy", { defaultValue: "复制" }),
             onClick: () => {
-              navigator.clipboard?.writeText(detail).catch(() => undefined);
+              void copyText(detail).catch(() => undefined);
             },
           },
         },

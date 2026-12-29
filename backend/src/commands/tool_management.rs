@@ -206,7 +206,8 @@ static TOOLS: [ToolSpec; 17] = [
     // 那份上，pnpm/bun 各用自己的命令，原生版走官方 installer），装完核对版本；失败或认不出
     // 安装方式（会提示手动 `npm install -g`）时 exit 1，由 `|| <npm fallback>` 兜底。
     // 依赖没有 install 脚本，npm 12 不需要 `--allow-scripts`。
-    ToolSpec::npm("codebuddy", "CodeBuddy", "@tencent-ai/codebuddy-code").official_update("update"),
+    ToolSpec::npm("codebuddy", "CodeBuddy CLI", "@tencent-ai/codebuddy-code")
+        .official_update("update"),
     // Qoder CLI 国际版 / 国内版是两个不同的 CLI（`qodercli` / `qoderclicn`），同一个应用按
     // `qoderEdition` 只管其中一个。新装走官方原生 installer；旧的 npm 安装照常锚定升级。
     ToolSpec::npm("qoder", "Qoder CLI", "@qoder-ai/qodercli").official_update("update"),
@@ -1514,7 +1515,7 @@ fn wsl_tool_invocation(tool: &str, args: &[&str], agy_config_dir: bool) -> Strin
         .to_string()
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", test))]
 fn build_wsl_tool_command(
     tool: &str,
     args: &[&str],
@@ -1535,6 +1536,28 @@ fn build_wsl_tool_command(
         "command -v timeout >/dev/null 2>&1 || {{ echo 'timeout is required for bounded CLI execution' >&2; exit 127; }}; exec timeout --signal=TERM --kill-after=1s {timeout_arg} sh -c {}",
         shell_single_quote(&command)
     ))
+}
+
+/// `wsl.exe` 的参数。必须用 `--exec`：`--` 会把后面整行先交给发行版默认 shell 的
+/// `$SHELL -c` 解析一遍，`command` 里只在内层定义的 `$flag` 被提前展开成空串，恒定退出 127（#10371）。
+/// 默认 shell 本来就不是以登录方式跑的，`$SHELL` 由 WSL 设好，rc 文件由 `command` 里的 `-lic` 读，
+/// 去掉这一层不影响找工具。
+#[cfg(any(target_os = "windows", test))]
+fn wsl_tool_args(
+    distro: &str,
+    linux_working_dir: &str,
+    env_argv: &[String],
+    command: &str,
+) -> Vec<String> {
+    let mut args: Vec<String> = ["-d", distro, "--cd", linux_working_dir, "--exec"]
+        .map(String::from)
+        .into();
+    if !env_argv.is_empty() {
+        args.push("env".to_string());
+        args.extend_from_slice(env_argv);
+    }
+    args.extend(["sh", "-c", command].map(String::from));
+    args
 }
 
 #[cfg(target_os = "windows")]
@@ -1560,22 +1583,16 @@ fn run_wsl_tool_command(
     let env_argv = build_wsl_env_argv(extra_env).map_err(|e| format!("[WSL:{distro}] {e}"))?;
 
     let mut cmd = Command::new("wsl.exe");
-    cmd.arg("-d")
-        .arg(distro)
-        .arg("--cd")
-        .arg(linux_working_dir)
-        .arg("--");
-    if !env_argv.is_empty() {
-        cmd.arg("env");
-        for item in &env_argv {
-            cmd.arg(item);
-        }
-    }
-    cmd.args(["sh", "-c", &command])
-        .creation_flags(CREATE_NO_WINDOW)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    cmd.args(wsl_tool_args(
+        distro,
+        &linux_working_dir,
+        &env_argv,
+        &command,
+    ))
+    .creation_flags(CREATE_NO_WINDOW)
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
     let child = cmd
         .spawn()
         .map_err(|e| format!("[WSL:{distro}] failed to run {tool}: {e}"))?;
@@ -1616,6 +1633,7 @@ fn build_wsl_env_argv(extra_env: &[(&str, String)]) -> Result<Vec<String>, Strin
                 | "CODEX_HOME"
                 | "CLAUDE_CONFIG_DIR"
                 | "GROK_HOME"
+                | "MINIMAX_DATA_DIR"
                 | AGY_CONFIG_DIR_ENV
                 | "OPENCLAW_STATE_DIR"
                 | "OPENCLAW_CONFIG_PATH"
@@ -2090,6 +2108,76 @@ mod tests {
         );
     }
 
+    /// 上游 a62f95d31：发行版默认 shell 不能先解析这条命令，`--exec` 后面直接是要跑的程序。
+    #[test]
+    fn wsl_tool_args_skip_the_default_shell() {
+        let command = build_wsl_tool_command("codex", &["plugin", "list"], None, false).unwrap();
+        let env = ["CODEX_HOME=/home/Jane Doe/$x/.codex".to_string()];
+        let args = wsl_tool_args("Ubuntu", "/home/jane", &env, &command);
+        assert_eq!(
+            args,
+            [
+                "-d",
+                "Ubuntu",
+                "--cd",
+                "/home/jane",
+                "--exec",
+                "env",
+                "CODEX_HOME=/home/Jane Doe/$x/.codex",
+                "sh",
+                "-c",
+                &command,
+            ]
+        );
+        let plain = wsl_tool_args("Ubuntu", "/home/jane", &[], &command);
+        assert_eq!(plain[4..], ["--exec", "sh", "-c", &command]);
+    }
+
+    /// `wsl.exe --exec` 直接 exec 后面的参数：这里照样跑一遍，登录 shell 和 `timeout` 用假的，
+    /// 覆盖插件页的真实形态（带环境变量、带超时）。
+    #[cfg(unix)]
+    #[test]
+    fn wsl_tool_args_run_the_tool_without_the_default_shell() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = tempfile::tempdir().unwrap();
+        for (name, script) in [
+            // 不认 -lic 的登录 shell，顺带覆盖换 flag 重试
+            (
+                "login-shell",
+                "#!/bin/sh\n[ \"$1\" = -lc ] || exit 2\nexec /bin/sh -c \"$2\"\n",
+            ),
+            ("timeout", "#!/bin/sh\nshift 3\nexec \"$@\"\n"),
+            (
+                "codex",
+                "#!/bin/sh\nprintf '%s\\n' \"$CODEX_HOME\" \"$@\"\n",
+            ),
+        ] {
+            let path = root.path().join(name);
+            std::fs::write(&path, script).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+
+        let deadline = CommandDeadline::from_timeout(Some(std::time::Duration::from_secs(30)));
+        let command =
+            build_wsl_tool_command("codex", &["plugin", "list", "--json"], deadline, false)
+                .unwrap();
+        let env = ["CODEX_HOME=/home/Jane Doe/$x/.codex".to_string()];
+        let args = wsl_tool_args("Ubuntu", "/home/jane", &env, &command);
+
+        let output = std::process::Command::new(&args[5])
+            .args(&args[6..])
+            .env("SHELL", root.path().join("login-shell"))
+            .env("PATH", format!("{}:/usr/bin:/bin", root.path().display()))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            "/home/Jane Doe/$x/.codex\nplugin\nlist\n--json\n"
+        );
+    }
+
     #[cfg(target_os = "windows")]
     #[test]
     fn wsl_env_translates_unc_config_paths_and_skips_host_paths() {
@@ -2104,6 +2192,10 @@ mod tests {
                 r"\\wsl.localhost\Ubuntu\home\jane\claude-alt".to_string(),
             ),
             ("GROK_HOME", r"\\wsl$\Ubuntu\home\jane\.grok".to_string()),
+            (
+                "MINIMAX_DATA_DIR",
+                r"\\wsl$\Ubuntu\home\jane\.minimax".to_string(),
+            ),
             (
                 AGY_CONFIG_DIR_ENV,
                 r"\\wsl$\Ubuntu\home\Jane Doe\custom 'gemini'".to_string(),
@@ -2125,6 +2217,7 @@ mod tests {
                 "CODEX_HOME=/home/jane/.codex".to_string(),
                 "CLAUDE_CONFIG_DIR=/home/jane/claude-alt".to_string(),
                 "GROK_HOME=/home/jane/.grok".to_string(),
+                "MINIMAX_DATA_DIR=/home/jane/.minimax".to_string(),
                 "CC_SWITCH_AGY_CONFIG_DIR=/home/Jane Doe/custom 'gemini'".to_string(),
                 "OPENCLAW_STATE_DIR=/home/jane/.openclaw".to_string(),
                 "OPENCLAW_CONFIG_PATH=/home/jane/.openclaw/openclaw.json".to_string(),

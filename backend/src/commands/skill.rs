@@ -146,9 +146,10 @@ pub(crate) async fn discover_repo_skills_internal(
 
 pub(crate) async fn check_skill_updates_internal(
     app_state: &AppState,
+    ids: Option<&[String]>,
 ) -> Result<SkillUpdateCheckResult, String> {
     SkillService::new()
-        .check_updates_report(&app_state.db)
+        .check_updates_report(&app_state.db, ids)
         .await
         .map_err(|e| e.to_string())
 }
@@ -173,9 +174,8 @@ pub(crate) fn migrate_skill_storage_internal(
 pub(crate) async fn search_skills_sh_internal(
     query: String,
     limit: usize,
-    offset: usize,
 ) -> Result<SkillsShSearchResult, String> {
-    SkillService::search_skills_sh(&query, limit, offset)
+    SkillService::search_skills_sh(&query, limit)
         .await
         .map_err(|e| e.to_string())
 }

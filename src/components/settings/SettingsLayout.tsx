@@ -144,9 +144,20 @@ export function SettingsSwitchRow({
 }
 
 /** 设置页正文：最大宽度 760，左右 24 的内边距（窄屏 16），分节间距 28。 */
-export function SettingsBody({ children }: { children: ReactNode }) {
+export function SettingsBody({
+  children,
+  className,
+}: {
+  children: ReactNode;
+  className?: string;
+}) {
   return (
-    <div className="mx-auto w-full max-w-[760px] space-y-7 px-4 pb-10 pt-6 sm:px-6">
+    <div
+      className={cn(
+        "mx-auto w-full max-w-[760px] space-y-7 px-4 pb-10 pt-6 sm:px-6",
+        className,
+      )}
+    >
       {children}
     </div>
   );

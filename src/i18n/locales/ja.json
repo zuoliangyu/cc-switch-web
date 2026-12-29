@@ -514,6 +514,7 @@
           "kitty": "Kitty",
           "ghostty": "Ghostty",
           "otty": "Otty",
+          "oxideterm": "OxideTerm",
           "wezterm": "WezTerm",
           "kaku": "Kaku"
         },
@@ -1070,7 +1071,7 @@
     "toolUpgradeDesktopManagedDetail": "この OpenCode CLI は OpenCode Desktop に同梱されており、Desktop アプリと一緒に更新されます。",
     "codexQuotaProtection": {
       "title": "公式クォータ保護",
-      "help": "いずれかの使用率しきい値に達すると新しい公式リクエストを停止します。他社モデルは引き続き利用できます。対象は CC Switch のローカルルーティングを経由する Codex 公式リクエストのみです。使用率は公式レスポンスに含まれるクォータ情報から読み取るため、通常の利用で追加のリクエストは発生しません。使い始めや約 5 分以上アイドルだった後にのみ、別途クォータを照会します。クォータを確認できない場合（ネットワークの問題、ログイン期限切れなど）は停止せず通常どおり通します。許可済みのリクエストや他のアプリにより使用率がしきい値を超えることはありますが、停止中は通常クォータの枯渇で Luna Reserve が有効になることはありません。",
+      "help": "いずれかの使用率しきい値に達すると新しい公式リクエストを停止します。他社モデルは引き続き利用できます。対象は CC Switch のローカルルーティングを経由する Codex 公式リクエストのみです。使用率は公式レスポンスに含まれるクォータ情報から読み取るため、通常の利用で追加のリクエストは発生しません。使い始めや約 5 分以上アイドルだった後にのみ、別途クォータを照会します。照会に失敗した場合（ネットワークの問題など）、最後に確認した使用率がしきい値に達していれば、ウィンドウがリセットされるか再び照会できるまで停止を続けます。使用率が未確認の場合やログイン期限切れの場合は通常どおり通します。許可済みのリクエストや他のアプリにより使用率がしきい値を超えることはありますが、停止中は通常クォータの枯渇で Luna Reserve が有効になることはありません。",
       "thresholds": "公式リクエストを停止する使用率",
       "fiveHour": "5時間の使用率（%）",
       "weekly": "週間使用率（%）",
@@ -1115,7 +1116,11 @@
       "about": "情報"
     },
     "appConfig": {
-      "configDir": "設定ディレクトリ"
+      "configDir": "設定ディレクトリ",
+      "quickJump": "クイックジャンプ",
+      "unsavedChanges": "未保存の変更があります",
+      "scrollUp": "アプリ一覧を上へスクロール",
+      "scrollDown": "アプリ一覧を下へスクロール"
     },
     "data": {
       "location": "保存場所"
@@ -1536,6 +1541,7 @@
       "outlineAborted": "中断",
       "outlineNoReply": "返信なし",
       "chapter": "チャプター",
+      "outlineChaptersOnly": "チャプターのみ",
       "viewOptions": "表示オプション",
       "noChanges": "このセッションにはファイルの変更がありません",
       "rawMatch": "原文での一致",
@@ -1814,6 +1820,7 @@
     "terminalNeedsAdd": "ターミナルでモデルを選べるよう、先にこのプロバイダーを Copilot に追加してください。"
   },
   "endpointTest": {
+    "removeEndpoint": "エンドポイント {{url}} を削除",
     "title": "API エンドポイント管理",
     "endpoints": "エンドポイント",
     "autoSelect": "自動選択",
@@ -3212,7 +3219,6 @@
       "skillCount": "{{count}} 件のスキルを検出"
     },
     "skillssh": {
-      "loadMore": "さらに読み込む",
       "loading": "skills.sh を検索中...",
       "error": "skills.sh の検索に失敗しました",
       "poweredBy": "Powered by skills.sh",
@@ -4407,6 +4413,23 @@
     }
   },
   "mcpPage": {
+    "discovery": {
+      "available": "この端末に CC Switch で管理されていない MCP が {{count}} 件あります。",
+      "review": "確認して取り込む",
+      "ignore": "無視",
+      "readOnly": "検出はアプリのユーザー設定を読み取るだけです。インポートを選ぶまで管理対象には追加しません。",
+      "partial": "次のアプリの MCP 設定を読み取れませんでした：{{apps}}。ほかの設定は確認済みです。",
+      "failed": "ローカル MCP 設定を確認できませんでした。",
+      "retry": "再確認",
+      "dialogTitle": "ローカル MCP を取り込む",
+      "dialogLead": "取り込む MCP を選んでください。見つかったアプリで有効になり、元の設定ファイルは変更しません。",
+      "searchPlaceholder": "名前かアプリを検索",
+      "searchAria": "取り込む MCP を検索",
+      "selectAll": "すべて選択",
+      "selectNone": "選択を解除",
+      "foundIn": "見つかった場所：{{apps}}",
+      "submit": "{{count}} 件を取り込む"
+    },
     "noun": "MCP",
     "listSeparator": "、",
     "helpTitle": "MCP の同期のしくみ",
@@ -4605,7 +4628,7 @@
     "visibleHelp": "オフにすると、このアプリはサイドバー、MCP / Skills のアプリ列、プロンプトとセッションのアプリ選択に表示されなくなります。表示しないだけで、プロバイダーや MCP などの設定はそのまま残り、アプリ自身の設定ファイルも変更されません。",
     "desktopHelp": "Claude Desktop はデスクトップアプリのため、ここではインストールやアップグレードはできません。CC Switch は設定ファイル経由で接続します。",
     "workbuddyHelp": "WorkBuddy はデスクトップアプリのため、ここではインストールやアップグレードはできません（自動で更新されます）。CC Switch は設定ファイル（~/.workbuddy/models.json）を通じて連携します。",
-    "agyDesktopHelp": "CC Switch を実行しているマシンの Antigravity デスクトップアプリは自動で更新されるため、ここではインストールやアンインストールはできません。~/.gemini/config 以下の MCP・Skills・プロンプト設定を Antigravity CLI と共有し、サイドバーの Antigravity 項目も共通です。",
+    "agyDesktopHelp": "CC Switch を実行しているマシンの Antigravity デスクトップアプリは自動で更新されるため、ここではインストールやアンインストールはできません。~/.gemini/config 以下の MCP・Skills・プロンプト設定を Antigravity CLI と共有し、サイドバーの Antigravity 項目も共通です。この項目の表示は、上の Antigravity CLI の行のスイッチで切り替えます。インストーラーを使わずに導入した場合（展開したフォルダーから直接起動するなど）は「検出されませんでした」と表示されることがありますが、設定には影響しません。",
     "zcodeHelp": "ZCode はデスクトップアプリのため、ここからインストールやアップグレードはできません。ZCode 自身が更新します。CC Switch は設定ファイル（~/.zcode/v2/provider_config.json）経由で接続します。",
     "codebuddyHelp": "CC Switch は CodeBuddy の設定ファイル（~/.codebuddy/models.json、settings.json）を通じて連携します。ここでは CC Switch を実行しているサーバー側のマシンにこれらのファイルがあるかを表示します。",
     "qoderHelp": "Qoder CLI の国際版（~/.qoder）と中国版（~/.qoder-cn）は同じアプリで、上のスイッチで CC Switch が管理する方を選びます。ここでは CC Switch を実行しているサーバー側のマシンに、選んだエディションの settings.json があるかを表示します。",
@@ -5092,6 +5115,7 @@
       "installedMany": "{{count}} 件の Skill をインストールし、{{apps}} で有効にしました",
       "enableFailed": "{{apps}} で有効にできませんでした。リストに印を付けました",
       "uninstalledMany": "{{count}} 件の Skill をアンインストールしました",
+      "missingRemoved": "{{count}} 件の Skill の記録を削除しました",
       "backupAt": "バックアップ先：{{path}}",
       "copiedName": "{{name}} をコピーしました",
       "noUpdatesInSelection": "選択した Skill に更新はありません",
@@ -5160,6 +5184,18 @@
     },
     "restore": {
       "lead": "バックアップを選ぶとファイルを復元してリストに戻し、{{apps}} で有効にします（「見つける」の「インストール先」で決まります）。"
+    },
+    "missing": {
+      "title": "{{count}} 個の Skill のファイルが見つかりません",
+      "body": "CC Switch の外で削除された可能性があります。一覧には記録だけが残っています。",
+      "review": "確認して削除",
+      "badge": "ファイルなし",
+      "confirmTitle": "{{count}} 件の Skill の記録を削除しますか？",
+      "confirmTitleOne": "{{name}} の記録を削除しますか？",
+      "confirmBody": "CC Switch 内の記録だけを削除し、各アプリに残った無効なリンクを片付けます。アプリのフォルダーにある実際のファイルは残り、バックアップは作成されません。残ったファイルは後でインポートするか、再インストールできます。Skill を保存しているディスクが接続されていないだけの場合は、キャンセルしてください。",
+      "uninstallNote": "このうち {{count}} 個はファイルがすでにないため、記録だけを削除し、アプリのフォルダーにある実際のファイルは残します。",
+      "confirmButton": "記録を削除",
+      "listAria": "削除する記録"
     },
     "repoFail": {
       "title": "{{count}} 個のリポジトリを読み込めませんでした：{{repos}}",
@@ -5346,7 +5382,7 @@
       "unavailableOption": "{{model}}（集約から外れています）",
       "unavailable": "選択したモデルは集約に含まれなくなったため（プロバイダーの削除またはモデルの公開停止）、サブエージェントは一時的にメインモデルに従います。再び追加すると自動で戻ります。",
       "noModels": "集約で公開されているモデルがまだありません。先にプロバイダーを集約に追加してください。",
-      "classicOff": "サブエージェントがメインと別のプロバイダーで動くため、Codex の新しいサブエージェントツールはタスクを暗号化し、メイン側のプロバイダーしか読めず、サブエージェントにタスクが届きません。下の「集約モードでサブエージェントにクラシックツールを使う」を必ずオンにしてください。",
+      "classicOff": "サブエージェントがメインと別のプロバイダーで動く場合、Codex の新しいサブエージェントツールはタスクを暗号化し、メイン側のプロバイダーしか読めず、サブエージェントにタスクが届きません。下の「集約モードでサブエージェントにクラシックツールを使う」を必ずオンにしてください。",
       "autoReviewModel": "自動承認モデル",
       "autoReviewDescription": "Codex の自動承認（Approve for me）が有効なとき、操作を許可するかどうかの判断に使うモデルです。集約内の他のプロバイダーのモデルも選べます。変更後は Codex を再起動してください。",
       "autoReviewDefaultOfficial": "公式 Auto Review（既定）",
@@ -5471,6 +5507,7 @@
       "upToDate": "{{name}} は最新です",
       "updateFailed": "{{name}} を更新できませんでした",
       "updateNeedsReinstall": "このプラグインは旧バージョンの Antigravity が使うフォルダーにあるため、CC Switch では更新できません。アンインストールしてから「見つける」で再インストールすると、最新バージョンになります。",
+      "updateUnsupportedSource": "このプラグインは Antigravity のマーケットプレイスからインストールされていない（GitHub の URL やローカルフォルダーからのインストール、他のツールからのインポートなど）ため、CC Switch では新しいバージョンを確認できず、更新もできません。元のインストール元から更新してください。たとえばターミナルで agy plugin install <元のアドレス> をもう一度実行します。",
       "refreshed": "マーケットプレイスを更新しました",
       "refreshFailed": "マーケットプレイスを更新できませんでした",
       "marketAdded": "マーケットプレイス {{source}} を追加しました",

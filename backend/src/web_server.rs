@@ -249,6 +249,18 @@ struct SkillIdRequest {
 }
 
 #[derive(Debug, Deserialize)]
+struct SkillIdsRequest {
+    ids: Vec<String>,
+}
+
+/// 不传 `ids` 检查全部
+#[derive(Debug, Deserialize)]
+struct CheckSkillUpdatesRequest {
+    #[serde(default)]
+    ids: Option<Vec<String>>,
+}
+
+#[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct MigrateSkillStorageRequest {
     target: SkillStorageLocation,
@@ -347,7 +359,6 @@ struct CurrentAppRequest {
 struct SearchSkillsShQuery {
     query: String,
     limit: Option<usize>,
-    offset: Option<usize>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1031,10 +1042,36 @@ async fn toggle_mcp_app(
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn import_mcp_from_apps(State(state): State<WebApiState>) -> Result<Json<usize>, ApiError> {
-    let total = crate::commands::import_mcp_from_apps_internal(state.app_state.as_ref())
+/// 列出各应用里还没纳入管理的 MCP：只有名字和所在应用，不含连接定义和凭据。
+async fn scan_unmanaged_mcp_servers(
+    State(state): State<WebApiState>,
+) -> Result<Json<crate::services::mcp::McpDiscoveryResult>, ApiError> {
+    crate::commands::scan_unmanaged_mcp_servers_internal(state.app_state.as_ref().clone())
         .await
-        .map_err(|e| ApiError::internal(format!("failed to import mcp servers: {e}")))?;
+        .map(Json)
+        .map_err(|e| ApiError::internal(format!("failed to scan mcp servers: {e}")))
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct ImportMcpRequest {
+    ids: Option<Vec<String>>,
+}
+
+/// 请求体可省略（导入全部）；写了就必须合法，免得勾选范围解析失败时变成导入全部。
+async fn import_mcp_from_apps(
+    State(state): State<WebApiState>,
+    body: axum::body::Bytes,
+) -> Result<Json<usize>, ApiError> {
+    let payload: ImportMcpRequest = if body.is_empty() {
+        ImportMcpRequest::default()
+    } else {
+        serde_json::from_slice(&body)
+            .map_err(|e| ApiError::bad_request(format!("invalid import request: {e}")))?
+    };
+    let total =
+        crate::commands::import_mcp_from_apps_internal(state.app_state.as_ref(), payload.ids)
+            .await
+            .map_err(|e| ApiError::internal(format!("failed to import mcp servers: {e}")))?;
     Ok(Json(total))
 }
 
@@ -2435,11 +2472,36 @@ async fn discover_repo_skills(
 
 async fn check_skill_updates(
     State(state): State<WebApiState>,
+    Json(payload): Json<CheckSkillUpdatesRequest>,
 ) -> Result<Json<crate::services::skill::SkillUpdateCheckResult>, ApiError> {
-    let updates = crate::commands::check_skill_updates_internal(state.app_state.as_ref())
-        .await
-        .map_err(|e| ApiError::internal(format!("failed to check skill updates: {e}")))?;
+    let updates = crate::commands::check_skill_updates_internal(
+        state.app_state.as_ref(),
+        payload.ids.as_deref(),
+    )
+    .await
+    .map_err(|e| ApiError::internal(format!("failed to check skill updates: {e}")))?;
     Ok(Json(updates))
+}
+
+/// 主副本已经不在、只剩记录的 Skill（ID）
+async fn missing_skills(State(state): State<WebApiState>) -> Result<Json<Vec<String>>, ApiError> {
+    blocking_json(move || {
+        crate::services::skill::SkillService::list_missing(&state.app_state.db)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+/// 只移除主副本已经不在的 Skill 记录，返回实际移除的 ID
+async fn remove_missing_skills(
+    State(state): State<WebApiState>,
+    Json(payload): Json<SkillIdsRequest>,
+) -> Result<Json<Vec<String>>, ApiError> {
+    blocking_json(move || {
+        crate::services::skill::SkillService::remove_missing(&state.app_state.db, &payload.ids)
+            .map_err(|e| e.to_string())
+    })
+    .await
 }
 
 async fn install_skill_unified(
@@ -2479,13 +2541,9 @@ async fn migrate_skill_storage(
 async fn search_skills_sh(
     Query(query): Query<SearchSkillsShQuery>,
 ) -> Result<Json<SkillsShSearchResult>, ApiError> {
-    let result = crate::commands::search_skills_sh_internal(
-        query.query,
-        query.limit.unwrap_or(20),
-        query.offset.unwrap_or(0),
-    )
-    .await
-    .map_err(|e| ApiError::internal(format!("failed to search skills.sh: {e}")))?;
+    let result = crate::commands::search_skills_sh_internal(query.query, query.limit.unwrap_or(20))
+        .await
+        .map_err(|e| ApiError::internal(format!("failed to search skills.sh: {e}")))?;
     Ok(Json(result))
 }
 
@@ -4355,8 +4413,8 @@ async fn delete_backup_location(Path(id): Path<String>) -> Result<Json<u64>, Api
 async fn restore_db_backup(
     State(state): State<WebApiState>,
     Path(filename): Path<String>,
-) -> Result<Json<String>, ApiError> {
-    crate::commands::restore_db_backup_internal(state.app_state.db.clone(), filename)
+) -> Result<Json<Value>, ApiError> {
+    crate::commands::restore_db_backup_internal(state.app_state.clone(), filename)
         .await
         .map(Json)
         .map_err(|e| ApiError::internal(format!("failed to restore database backup: {e}")))
@@ -5750,6 +5808,18 @@ fn spawn_periodic_maintenance(db: Arc<Database>) {
     });
 }
 
+/// 旧版 AGY 读不了链接进 skills 目录的技能，后台把链接修复为真实目录
+/// （用户选了「仅符号链接」时不动）。
+fn spawn_agy_skill_link_repair(db: Arc<Database>) {
+    tokio::task::spawn_blocking(move || {
+        match crate::services::skill::SkillService::repair_agy_skill_links(&db) {
+            Ok(count) if count > 0 => log::info!("AGY Skill 链接修复完成，共 {count} 个"),
+            Ok(_) => {}
+            Err(error) => log::warn!("AGY Skill 链接修复失败: {error}"),
+        }
+    });
+}
+
 /// 启动时按数据库里保存的全局出站代理初始化 HTTP 客户端（与上游 `lib.rs` 启动流程一致）。
 /// 保存的配置无效时清掉并改用直连，免得每次启动都失败。
 fn init_global_outbound_proxy(db: &Database) {
@@ -5770,11 +5840,39 @@ fn init_global_outbound_proxy(db: &Database) {
     }
 }
 
+/// 打开并升级数据库。升级前备份失败时停止启动，写明原因、怎么排查和怎么跳过备份
+/// （上游用弹窗让用户选重试 / 不备份继续 / 退出，这里重试就是重新启动）。
+fn open_database() -> Result<Database, String> {
+    Database::init().map_err(|error| match error {
+        crate::error::AppError::PreMigrationBackup(reason) => {
+            let env = crate::database::UPGRADE_WITHOUT_BACKUP_ENV;
+            let data_dir = crate::config::get_app_config_dir();
+            let db_path = data_dir.join("cc-switch.db");
+            let backup_dir = data_dir.join("backups");
+            let (db_path, backup_dir) = (db_path.display(), backup_dir.display());
+            format!(
+                "升级前备份数据库失败，已停止启动，数据库没有改动。\n\
+                 原因：{reason}\n\
+                 数据库文件：{db_path}\n\
+                 备份目录：{backup_dir}\n\
+                 请检查磁盘剩余空间是否放得下一份数据库副本、备份目录是否可以写入，然后重新启动。\n\
+                 如果提示完整性检查失败，数据库可能已损坏，重试也不会成功。确定不要备份时，\
+                 设置环境变量 {env}=1 再启动一次；升级后旧版本打不开这个数据库，也没有升级前的备份可以恢复。\n\
+                 The backup before the database upgrade failed, so the server did not start. The database \
+                 has not been changed. Check free disk space and that the backup folder is writable, then \
+                 start again. To upgrade without a backup, set {env}=1 for one start; older versions cannot \
+                 open the upgraded database."
+            )
+        }
+        error => format!("database init failed: {error}"),
+    })
+}
+
 pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<(), String> {
     #[cfg(unix)]
     raise_open_file_limit();
     let access_key = WebAccessKey::from_env()?;
-    let db = Arc::new(Database::init().map_err(|e| format!("database init failed: {e}"))?);
+    let db = Arc::new(open_database()?);
     crate::mode::operation::recover_on_startup(db.as_ref());
     // 上次退出或崩溃前没来得及删的 Claude 空值墓碑（切换时给开着的会话写的）接着删
     crate::services::provider::claude_direct::resume_tombstone_sweep();
@@ -5791,6 +5889,7 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
     init_global_outbound_proxy(app_state.db.as_ref());
     crate::events::init();
     spawn_periodic_maintenance(app_state.db.clone());
+    spawn_agy_skill_link_repair(app_state.db.clone());
     if let Err(err) = crate::services::provider::ProviderService::scrub_leaked_gemini_common_config(
         app_state.as_ref(),
     )
@@ -6283,7 +6382,9 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
         .route("/api/skills/storage-paths", get(skill_storage_paths))
         .route("/api/skills/installed-dir", get(installed_skill_dir))
         .route("/api/mcp/resync", post(resync_mcp))
-        .route("/api/skills/updates", get(check_skill_updates))
+        .route("/api/skills/updates", post(check_skill_updates))
+        .route("/api/skills/missing", get(missing_skills))
+        .route("/api/skills/missing/remove", post(remove_missing_skills))
         .route("/api/skills/install", post(install_skill_unified))
         .route("/api/skills/install-archives", post(install_skill_archives))
         .route("/api/skills/skillssh/search", get(search_skills_sh))
@@ -6462,6 +6563,10 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
             get(get_mcp_servers).post(upsert_mcp_server),
         )
         .route("/api/mcp/servers/import", post(import_mcp_from_apps))
+        .route(
+            "/api/mcp/servers/unmanaged",
+            get(scan_unmanaged_mcp_servers),
+        )
         .route(
             "/api/mcp/servers/unreadable",
             get(get_unreadable_mcp_servers),

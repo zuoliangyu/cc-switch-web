@@ -23,6 +23,16 @@ pub(crate) async fn get_unreadable_mcp_servers_internal(
     McpService::list_unreadable(state).map_err(|e| e.to_string())
 }
 
+/// 只读列出各应用里还没纳入管理的 MCP，不导入，也不写任何配置。
+pub(crate) async fn scan_unmanaged_mcp_servers_internal(
+    state: AppState,
+) -> Result<crate::services::mcp::McpDiscoveryResult, String> {
+    tokio::task::spawn_blocking(move || McpService::scan_unmanaged(&state))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
 /// 添加或更新 MCP 服务器
 pub(crate) async fn upsert_mcp_server_internal(
     state: &AppState,
@@ -52,7 +62,12 @@ pub(crate) async fn toggle_mcp_app_internal(
         .map_err(|e| e.to_string())
 }
 
-/// 从所有应用导入 MCP 服务器（复用已有的导入逻辑）
-pub(crate) async fn import_mcp_from_apps_internal(state: &AppState) -> Result<usize, String> {
-    McpService::import_from_all_apps(state).map_err(|error| error.to_string())
+/// 从所有应用导入 MCP 服务器（复用已有的导入逻辑）。
+/// 传 `ids` 时只导入这些名字（MCP 页勾选导入），不传时导入全部。
+pub(crate) async fn import_mcp_from_apps_internal(
+    state: &AppState,
+    ids: Option<Vec<String>>,
+) -> Result<usize, String> {
+    let selection = ids.map(|ids| ids.into_iter().collect::<std::collections::HashSet<_>>());
+    McpService::import_selected(state, selection.as_ref()).map_err(|error| error.to_string())
 }

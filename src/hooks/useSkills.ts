@@ -1,5 +1,5 @@
 import type { SkillRepoFailure } from "@/lib/api/skills";
-import { useCallback } from "react";
+import { useCallback, useEffect } from "react";
 import {
   useIsFetching,
   useIsMutating,
@@ -23,6 +23,7 @@ import {
 } from "@/lib/api/skills";
 import type { AppId } from "@/lib/api/types";
 import { runSequentialBulkAction } from "@/lib/utils/sequentialBulkAction";
+import { subscribeWindowFocus } from "@/lib/windowActivity";
 import { replaceRepoDiscovery } from "@/hooks/useSkills.helpers";
 
 function mergeInstalledSkills(
@@ -305,6 +306,55 @@ export function useUninstallSkill() {
         },
       );
     },
+  });
+}
+
+/**
+ * 主副本已经不在的 Skill（ID）。key 挂在 installed 下面：安装、恢复、导入等让列表失效时，
+ * 这里跟着重查。Query 自带的回焦刷新只在窗口隐藏过才触发，所以另外订阅窗口焦点：
+ * 在文件管理器里删完文件切回来就能看到。
+ */
+export function useMissingSkills() {
+  const queryClient = useQueryClient();
+  useEffect(
+    () =>
+      subscribeWindowFocus(
+        () =>
+          void queryClient.invalidateQueries({
+            queryKey: ["skills", "installed", "missing"],
+          }),
+      ),
+    [queryClient],
+  );
+  return useQuery({
+    queryKey: ["skills", "installed", "missing"],
+    queryFn: () => skillsApi.getMissing(),
+  });
+}
+
+export function useRemoveMissingSkills() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (ids: string[]) => skillsApi.removeMissing(ids),
+    onSuccess: (removed) => {
+      // 检查更新会把缺文件的也列为可更新；不清掉的话，重新安装后会显示假的更新
+      queryClient.setQueryData<SkillUpdateCheckResult>(
+        ["skills", "updates"],
+        (oldData) =>
+          oldData && {
+            ...oldData,
+            updates: oldData.updates.filter(
+              (update) => !removed.includes(update.id),
+            ),
+          },
+      );
+    },
+    // 中途失败也可能已经移除了一部分；应用目录里留下的副本会变成「未管理」
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["skills", "installed"] }),
+        queryClient.invalidateQueries({ queryKey: ["skills", "unmanaged"] }),
+      ]),
   });
 }
 
@@ -594,9 +644,43 @@ export function useCheckSkillUpdates() {
   // 可更新的 Skill 和没读到的仓库一起返回（同上游）
   return useQuery({
     queryKey: ["skills", "updates"],
-    queryFn: () => skillsApi.checkUpdatesReport(),
+    queryFn: () => skillsApi.checkUpdates(),
     enabled: false,
     staleTime: 5 * 60 * 1000,
+  });
+}
+
+export function useCheckSelectedSkillUpdates() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (ids: string[]) => skillsApi.checkUpdates(ids),
+    onSuccess: (checked, ids) => {
+      const updatesKey = ["skills", "updates"];
+      const checkedRepos = new Set(
+        queryClient
+          .getQueryData<InstalledSkill[]>(["skills", "installed"])
+          ?.filter(({ id }) => ids.includes(id))
+          .map(({ repoOwner, repoName }) => `${repoOwner}/${repoName}`),
+      );
+      queryClient.setQueryData<SkillUpdateCheckResult>(
+        updatesKey,
+        (known) => ({
+          updates: [
+            ...(known?.updates ?? []).filter(({ id }) => !ids.includes(id)),
+            ...checked.updates,
+          ],
+          failures: [
+            ...(known?.failures ?? []).filter(
+              ({ owner, name }) => !checkedRepos.has(`${owner}/${name}`),
+            ),
+            ...checked.failures,
+          ],
+        }),
+        {
+          updatedAt: queryClient.getQueryState(updatesKey)?.dataUpdatedAt ?? 0,
+        },
+      );
+    },
   });
 }
 
@@ -628,20 +712,22 @@ export function useUpdateSkill() {
           },
       );
     },
+    // 更新会重新下载文件，原来缺文件的不再缺；失败时也可能已经替换了文件。
+    onSettled: () =>
+      queryClient.invalidateQueries({
+        queryKey: ["skills", "installed", "missing"],
+      }),
   });
 }
 
 /**
  * 搜索 skills.sh 公共目录
+ * 同一查询 5 分钟内直接复用缓存，换查询时先保留上一次结果直到新结果返回
  */
-export function useSearchSkillsSh(
-  query: string,
-  limit: number,
-  offset: number,
-) {
+export function useSearchSkillsSh(query: string, limit: number) {
   return useQuery({
-    queryKey: ["skills", "skillssh", query, limit, offset],
-    queryFn: () => skillsApi.searchSkillsSh(query, limit, offset),
+    queryKey: ["skills", "skillssh", query, limit],
+    queryFn: () => skillsApi.searchSkillsSh(query, limit),
     enabled: query.length >= 2,
     staleTime: 5 * 60 * 1000,
     placeholderData: keepPreviousData,

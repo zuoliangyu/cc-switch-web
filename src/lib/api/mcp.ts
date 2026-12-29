@@ -12,6 +12,18 @@ export interface McpAppSyncOutcome {
   ok: boolean;
   error?: string;
 }
+
+/** 还没纳入 CC Switch 的本机 MCP：名字和在哪些应用里找到（连接定义和凭据不出后端） */
+export interface UnmanagedMcpServer {
+  id: string;
+  apps: string[];
+}
+
+export interface McpDiscoveryResult {
+  servers: UnmanagedMcpServer[];
+  failedApps: string[];
+}
+
 export interface McpConnectivityResult {
   serverId: string;
   /** `authRequired`: the server answered 401 and wants the client's own sign-in. */
@@ -23,6 +35,10 @@ const CONNECTIVITY_POLL_MS = 500;
 const connectivityPollers = new Map<string, ReturnType<typeof setTimeout>>();
 
 export const mcpApi = {
+  async scanUnmanaged(): Promise<McpDiscoveryResult> {
+    return await invoke("scan_unmanaged_mcp_servers");
+  },
+
   /**
    * 启动一批连通性检查。Web 没有 IPC 通道，后端暂存结果，这里轮询取回并逐个回调，
    * 批次跑完或被取消后停止轮询。
@@ -99,10 +115,8 @@ export const mcpApi = {
     return await invoke("toggle_mcp_app", { serverId, app, enabled });
   },
 
-  /**
-   * 从所有应用导入 MCP 服务器
-   */
-  async importFromApps(): Promise<number> {
-    return await invoke("import_mcp_from_apps");
+  /** 从所有应用导入 MCP 服务器：不传 `ids` 导入全部；传了只导入这些名字（MCP 页勾选导入） */
+  async importFromApps(ids?: string[]): Promise<number> {
+    return await invoke("import_mcp_from_apps", ids ? { ids } : undefined);
   },
 };

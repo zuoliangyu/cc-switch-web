@@ -161,6 +161,18 @@ describe("模式行的故障转移、路由设置与聚合设置（上游 v7）"
             ],
             subagentModels: [
               {
+                id: "a-native",
+                providerId: "a",
+                displayName: "a-native（Alpha）",
+                efforts: ["low"],
+              },
+              {
+                id: "b-native",
+                providerId: "b",
+                displayName: "b-native（Beta）",
+                efforts: ["low"],
+              },
+              {
                 id: "ccs-a/a-model",
                 providerId: "a",
                 displayName: "a-model（Alpha）",
@@ -203,9 +215,10 @@ describe("模式行的故障转移、路由设置与聚合设置（上游 v7）"
     const model = within(dialog).getByRole("combobox", {
       name: "mode.stackSettings.subagentModel",
     }) as HTMLSelectElement;
-    // 默认那家（a）不发布 `ccs-*` 模型，不列出
+    // 默认那家（a）不发布 `ccs-*` 模型，不列出；原生模型只列默认那家的
     expect(Array.from(model.options).map((option) => option.value)).toEqual([
       "",
+      "a-native",
       "ccs-b/b-pro",
     ]);
     fireEvent.change(model, { target: { value: "ccs-b/b-pro" } });

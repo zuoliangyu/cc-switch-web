@@ -20,7 +20,7 @@ const normalizeLanguage = (lang?: string | null): Language => {
   return isLanguage(normalized) ? normalized : DEFAULT_LANGUAGE;
 };
 
-function normalizeSettings(
+export function normalizeSettings(
   data: Settings,
   readPersistedLanguage: () => Language,
 ): SettingsFormState {

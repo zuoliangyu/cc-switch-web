@@ -67,10 +67,11 @@ export function SkillStorageLocationSettings({
       }
       onMigrated(target);
       void queryClient.invalidateQueries({ queryKey: ["settings"] });
-      void queryClient.invalidateQueries({ queryKey: ["skills", "installed"] });
     } catch (error) {
       toast.error(String(error));
     } finally {
+      // 换了目录（或只搬了一部分），「文件已不在」的判断要重查
+      void queryClient.invalidateQueries({ queryKey: ["skills", "installed"] });
       setIsMigrating(false);
     }
   };

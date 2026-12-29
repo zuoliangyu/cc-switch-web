@@ -18,6 +18,7 @@ import type {
   ToolUninstallPlan,
 } from "@/lib/api/settings";
 import type { AppId } from "@/lib/api/types";
+import { copyText } from "@/lib/clipboard";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { isUpdateAvailable } from "@/lib/version";
 
@@ -205,7 +206,7 @@ ${posixScriptInstallCommand("https://antigravity.google/cli/install.sh")}
 bun install -g @oh-my-pi/pi-coding-agent@latest
 # GitHub Copilot CLI
 npm i -g @github/copilot@latest
-# CodeBuddy
+# CodeBuddy CLI
 npm i -g @tencent-ai/codebuddy-code@latest`;
 
 const WINDOWS_ONE_CLICK_INSTALL_COMMANDS = `# Claude Code
@@ -236,7 +237,7 @@ ${AGY_WINDOWS_INSTALL_COMMAND}
 bun install -g @oh-my-pi/pi-coding-agent@latest
 # GitHub Copilot CLI
 npm i -g @github/copilot@latest
-# CodeBuddy
+# CodeBuddy CLI
 npm i -g @tencent-ai/codebuddy-code@latest`;
 
 /** 国际版 qoder、国内版 qodercn */
@@ -288,7 +289,7 @@ export const TOOL_DISPLAY_NAMES: Record<ToolName, string> = {
   agy: "Antigravity CLI",
   omp: "Oh My Pi",
   copilot: "GitHub Copilot CLI",
-  codebuddy: "CodeBuddy",
+  codebuddy: "CodeBuddy CLI",
   qoder: "Qoder CLI",
   qodercn: "Qoder CLI CN",
 };
@@ -670,6 +671,23 @@ async function runBackgroundToolCheck(): Promise<void> {
   }
 }
 
+/** 只读模块缓存里的安装分布与版本探测结果（不触发版本命令检查）。 */
+export function useToolInstallState() {
+  const { installReports, toolVersionsCache } = useSyncExternalStore(
+    subscribeToolManagement,
+    getToolManagementState,
+  );
+  return { installReports, toolVersionsCache };
+}
+
+/** 仅在本机定位 CLI 安装分布（不跑命令、不联网），供侧栏与应用配置页复用。 */
+export function ensureInstallReportsLoaded(): Promise<void> {
+  if (typeof settingsApi.listToolInstallations !== "function") {
+    return Promise.resolve();
+  }
+  return loadInstallReports();
+}
+
 /** 已检查过的命令行应用里有没有可升级的（不触发检查，只读缓存）。 */
 export function useToolUpdatesAvailable(): boolean {
   const { toolVersionsCache, installReports } = useSyncExternalStore(
@@ -1001,7 +1019,7 @@ export function useToolManagement(qoderTool: QoderTool = "qoder") {
 
   const handleCopyInstallCommands = useCallback(async () => {
     try {
-      await navigator.clipboard.writeText(installCommandsFor(qoderTool));
+      await copyText(installCommandsFor(qoderTool));
       toast.success(t("settings.installCommandsCopied"), { closeButton: true });
     } catch (error) {
       console.error(

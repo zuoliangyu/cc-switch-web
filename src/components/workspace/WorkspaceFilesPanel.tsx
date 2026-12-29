@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { workspaceApi } from "@/lib/api/workspace";
+import { copyText } from "@/lib/clipboard";
 import WorkspaceFileEditor from "./WorkspaceFileEditor";
 import DailyMemoryPanel from "./DailyMemoryPanel";
 
@@ -61,7 +62,7 @@ const WorkspaceFilesPanel: React.FC = () => {
   const handleOpenDirectory = async (subdir: "workspace" | "memory") => {
     try {
       const path = await workspaceApi.getDirectoryPath(subdir);
-      await navigator.clipboard.writeText(path);
+      await copyText(path);
       toast.success(t("workspace.pathCopied"), {
         description: path,
         closeButton: true,

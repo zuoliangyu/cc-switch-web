@@ -52,11 +52,27 @@ use std::sync::{Arc, Mutex, MutexGuard};
 /// 每次修改表结构时递增，并在 schema.rs 中添加相应的迁移逻辑
 pub(crate) const SCHEMA_VERSION: i32 = 29;
 
+/// 设为 1（也认 true / yes / on）时，升级前备份失败也继续升级。上游用弹窗让用户选择，
+/// 服务端没有弹窗；库已损坏时备份永远通不过完整性检查，需要这个出口。
+pub(crate) const UPGRADE_WITHOUT_BACKUP_ENV: &str = "CC_SWITCH_WEB_UPGRADE_WITHOUT_BACKUP";
+
+fn upgrade_without_backup_allowed() -> bool {
+    std::env::var(UPGRADE_WITHOUT_BACKUP_ENV).is_ok_and(|value| {
+        matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes" | "on"
+        )
+    })
+}
+
 /// Claude Desktop 官方预设供应商 ID（恢复官方配置时识别用）
 pub(crate) const CLAUDE_DESKTOP_OFFICIAL_PROVIDER_ID: &str = "claude-desktop-official";
 
 /// Codex 内置官方供应商 ID；只有这个固定条目允许复用 Codex 原生 ChatGPT 登录。
 pub(crate) const CODEX_OFFICIAL_PROVIDER_ID: &str = "codex-official";
+
+// 默认 4 KiB 页大小下，每批最多回收 2 MiB。
+const VACUUM_BATCH_PAGES: u32 = 512;
 
 /// 安全地序列化 JSON，避免 unwrap panic
 pub(crate) fn to_json_string<T: Serialize>(value: &T) -> Result<String, AppError> {
@@ -256,11 +272,53 @@ impl Database {
         Ok(())
     }
 
+    /// 释放 SQLite 页缓存里不再活跃的冷页（如全量扫描、定期维护或进入轻量模式后），
+    /// 避免 16 MiB 页缓存常驻物理内存。热路径配置读写已有 `ProxyReadCache` 兜底。
+    pub fn shrink_memory(&self) {
+        if let Ok(conn) = lock_recovering(&self.conn) {
+            if let Err(e) = conn.execute_batch("PRAGMA shrink_memory;") {
+                log::debug!("PRAGMA shrink_memory 失败: {e}");
+            }
+        }
+    }
+
+    /// 已有的库在任何写入之前：版本过新就拒绝；需要升级就先备份，备份失败返回
+    /// [`AppError::PreMigrationBackup`]。没有版本号（`user_version` 为 0）的旧库同样要备份。
+    fn guard_before_migration(
+        conn: &Connection,
+        allow_failed_backup: bool,
+    ) -> Result<(), AppError> {
+        let version = Self::get_user_version(conn)?;
+        if version > SCHEMA_VERSION {
+            return Err(AppError::Database(format!(
+                "数据库版本过新（{version}），当前应用仅支持 {SCHEMA_VERSION}，请升级应用后再尝试。"
+            )));
+        }
+        if version == SCHEMA_VERSION {
+            return Ok(());
+        }
+        log::info!("Creating pre-migration database backup (v{version} → v{SCHEMA_VERSION})");
+        match Self::backup_before_migration(conn) {
+            Err(e) if allow_failed_backup => {
+                log::warn!(
+                    "Pre-migration backup failed, continuing because {UPGRADE_WITHOUT_BACKUP_ENV} is set: {e}"
+                );
+                Ok(())
+            }
+            result => result.map_err(|e| AppError::PreMigrationBackup(e.to_string())),
+        }
+    }
+
     /// 初始化数据库连接并创建表
     ///
-    /// 数据库文件位于 `~/.cc-switch-web/cc-switch.db`
+    /// 数据库文件位于 `~/.cc-switch-web/cc-switch.db`。升级已有库前必须先备份成功，
+    /// 否则返回 [`AppError::PreMigrationBackup`]，库保持原样；用户设置了
+    /// [`UPGRADE_WITHOUT_BACKUP_ENV`] 时备份失败只记日志、继续升级。
     pub fn init() -> Result<Self, AppError> {
         cc_switch_migration::migrate_default_data_dir_if_needed()?;
+        // 放在上面的迁移之后：它靠默认数据目录还不存在来判断是不是首次启动。
+        #[cfg(unix)]
+        crate::config::restrict_default_app_config_dir();
         let db_path = get_app_config_dir().join("cc-switch.db");
         let db_exists = db_path.exists();
 
@@ -288,7 +346,10 @@ impl Database {
         // 启用外键约束
         conn.execute("PRAGMA foreign_keys = ON;", [])
             .map_err(|e| AppError::Database(e.to_string()))?;
-        if !db_exists {
+        if db_exists {
+            // 必须在切 WAL、建表和迁移之前：备份不成或版本过新时，原库一个字节都不改。
+            Self::guard_before_migration(&conn, upgrade_without_backup_allowed())?;
+        } else {
             // For a brand-new database, configure incremental auto-vacuum
             // before creating any tables so no rebuild is needed later.
             conn.execute("PRAGMA auto_vacuum = INCREMENTAL;", [])
@@ -301,22 +362,6 @@ impl Database {
 
         let db = Self::from_connection(conn, Some(failover_reader));
         db.create_tables()?;
-
-        // Pre-migration backup: only when upgrading from an existing database
-        {
-            let conn = lock_conn!(db.conn);
-            let version = Self::get_user_version(&conn)?;
-            drop(conn);
-            if version > 0 && version < SCHEMA_VERSION {
-                log::info!(
-                    "Creating pre-migration database backup (v{version} → v{SCHEMA_VERSION})"
-                );
-                if let Err(e) = db.backup_database_file() {
-                    log::warn!("Pre-migration backup failed, continuing migration: {e}");
-                }
-            }
-        }
-
         db.apply_schema_migrations()?;
         if let Err(e) = db.ensure_incremental_auto_vacuum() {
             log::warn!("Failed to ensure incremental auto-vacuum: {e}");
@@ -357,20 +402,33 @@ impl Database {
             .map_err(|e| AppError::Database(format!("读取 auto_vacuum 失败: {e}")))
     }
 
-    /// 回收全部空闲页。`PRAGMA incremental_vacuum` 每释放一页产出一行结果，
-    /// 必须把结果读完才会回收完；`execute_batch` 只 step 一次，只能回收 1 页。
-    pub(crate) fn incremental_vacuum_on_conn(conn: &Connection) -> Result<(), AppError> {
-        let mut stmt = conn
-            .prepare("PRAGMA incremental_vacuum;")
-            .map_err(|e| AppError::Database(format!("执行 incremental_vacuum 失败: {e}")))?;
-        let mut rows = stmt
-            .query([])
-            .map_err(|e| AppError::Database(format!("执行 incremental_vacuum 失败: {e}")))?;
-        while rows
-            .next()
-            .map_err(|e| AppError::Database(format!("执行 incremental_vacuum 失败: {e}")))?
-            .is_some()
-        {}
+    /// 每批独立提交并释放连接锁，前台查询不必等待整个空闲页列表清空。
+    /// 用启动本轮时的空闲页数确定批数上限，避免并发删除让维护一直跑下去。
+    /// 如果中途退出，下次启动按剩余空闲页继续。
+    fn incremental_vacuum_in_batches(
+        connection: &Mutex<Connection>,
+        mut between_batches: impl FnMut(),
+    ) -> Result<(), AppError> {
+        let pages: u32 =
+            lock_recovering(connection)?
+                .query_row("PRAGMA freelist_count", [], |row| row.get(0))?;
+        let sql = format!("PRAGMA incremental_vacuum({VACUUM_BATCH_PAGES})");
+        for batch in 0..pages.div_ceil(VACUUM_BATCH_PAGES) {
+            if batch > 0 {
+                between_batches();
+            }
+            let conn = lock_recovering(connection)?;
+            let mut stmt = conn.prepare(&sql)?;
+            let mut rows = stmt.query([])?;
+            // 每释放一页产出一行；execute_batch 只 step 一次，只能回收 1 页。
+            let mut reclaimed = 0;
+            while rows.next()?.is_some() {
+                reclaimed += 1;
+            }
+            if reclaimed < VACUUM_BATCH_PAGES {
+                break;
+            }
+        }
         Ok(())
     }
 

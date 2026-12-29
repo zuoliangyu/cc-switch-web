@@ -228,8 +228,12 @@ impl SkillService {
                 {
                     return Err(changed());
                 }
-                Self::remove_path(destination)?;
-                Self::create_symlink(source, destination)?;
+                if Self::app_requires_copy_sync(app) {
+                    Self::replace_dir_staged(source, destination)?;
+                } else {
+                    Self::remove_path(destination)?;
+                    Self::create_symlink(source, destination)?;
+                }
             }
             PiSkillDeployment::Copy { expected_hash } => {
                 if Self::is_symlink(destination)
@@ -253,6 +257,33 @@ impl SkillService {
         crate::settings::get_skill_sync_method()
     }
 
+    /// 旧版 Antigravity（AGY）读不了链接进 skills 目录的技能，所以默认以复制方式落盘：
+    /// - Windows：扫描时跳过 NTFS ReparsePoint（符号链接和目录联接），技能直接不加载
+    ///   （上游 #10422，agy 1.6.2 修复）；
+    /// - agy 1.5.29 ~ 1.6.0：读文件前先解析链接，`~/.gemini/config/skills` 里指向别处的链接
+    ///   会命中 “hardcoded system protection boundary rule”，技能列得出来但 SKILL.md 读不了。
+    ///
+    /// 用户明确选了「只用软链接」就照办（上游 #10949）。不按版本判断：桌面版和 CLI 共用
+    /// 这个目录，版本号却是两套。
+    pub(super) fn app_requires_copy_sync(app: &AppType) -> bool {
+        matches!(app, AppType::Agy) && Self::get_sync_method() != SyncMethod::Symlink
+    }
+
+    /// 应用与目标路径实际应采用的同步方式。
+    pub(super) fn effective_sync_method(app: &AppType, dest: &Path) -> SyncMethod {
+        if Self::app_requires_copy_sync(app) {
+            return SyncMethod::Copy;
+        }
+        // WSL targets reject directory symlinks outright (ERROR_ACCESS_DENIED),
+        // so Auto skips the doomed symlink attempt and goes straight to copy.
+        let sync_method = Self::get_sync_method();
+        if matches!(sync_method, SyncMethod::Auto) && crate::config::is_wsl_path(dest) {
+            SyncMethod::Copy
+        } else {
+            sync_method
+        }
+    }
+
     pub fn sync_to_app_dir(directory: &str, app: &AppType) -> Result<()> {
         let directory = Self::require_valid_directory(directory)?;
         let ssot_dir = Self::get_ssot_dir()?;
@@ -273,20 +304,12 @@ impl SkillService {
             Self::ensure_pi_skill_destination_matches(&source, &dest, &directory, app)?;
         }
 
-        // 如果已存在则先删除（无论是 symlink 还是真实目录）
-        if dest.exists() || Self::is_symlink(&dest) {
+        let sync_method = Self::effective_sync_method(app, &dest);
+        // 如果已存在则先删除（无论是 symlink 还是真实目录）。复制方式先备好新副本再替换，
+        // 复制中途失败时原来的条目还在。
+        if sync_method != SyncMethod::Copy && (dest.exists() || Self::is_symlink(&dest)) {
             Self::remove_path(&dest)?;
         }
-
-        let sync_method = Self::get_sync_method();
-        // WSL targets reject directory symlinks outright (ERROR_ACCESS_DENIED),
-        // so Auto skips the doomed symlink attempt and goes straight to copy.
-        let sync_method =
-            if matches!(sync_method, SyncMethod::Auto) && crate::config::is_wsl_path(&dest) {
-                SyncMethod::Copy
-            } else {
-                sync_method
-            };
 
         match sync_method {
             SyncMethod::Auto => {
@@ -313,7 +336,7 @@ impl SkillService {
                 log::debug!("Skill {directory} 已通过 symlink 同步到 {app:?}");
             }
             SyncMethod::Copy => {
-                Self::copy_dir_recursive(&source, &dest)?;
+                Self::replace_dir_staged(&source, &dest)?;
                 log::debug!("Skill {directory} 已通过复制同步到 {app:?}");
             }
         }
@@ -494,5 +517,73 @@ impl SkillService {
         }
 
         Ok(failed)
+    }
+
+    /// 导入时处理 Antigravity 目录里的同名链接：内容与主副本一致就改由 CC Switch 管理
+    /// （默认换成真实目录副本），外部源目录不动；不是链接的原样保留。
+    pub(super) fn adopt_agy_link(managed: &Path, directory: &str) -> Result<()> {
+        let app = AppType::Agy;
+        let native = Self::get_app_skills_dir(&app)?.join(directory);
+        if !Self::is_symlink(&native) {
+            return Ok(());
+        }
+        if Self::compute_pi_deployment_hash(&native)? != Self::compute_pi_deployment_hash(managed)?
+        {
+            return Err(anyhow!(
+                "Skill 与托管副本内容不同，拒绝替换链接: {directory}"
+            ));
+        }
+        match Self::inspect_pi_skill_destination(&native, &native, directory, &app)? {
+            Some(deployment) => {
+                Self::refresh_pi_skill_destination(managed, &native, directory, &deployment, &app)
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// 启动自愈：把 AGY skills 目录里旧版本建的符号链接 / 目录联接换成真实目录副本，
+    /// 原因见 `app_requires_copy_sync`；用户选了「只用软链接」时链接就是想要的结果，不动。
+    /// 指向外部目录的链接（用户自己建的）会被 `ensure_pi_skill_destination_matches` 拒绝，保留。
+    pub fn repair_agy_skill_links(db: &Arc<Database>) -> Result<usize> {
+        let _state_guard = skill_state_write_guard();
+        if !Self::app_requires_copy_sync(&AppType::Agy) {
+            return Ok(0);
+        }
+        let agy_dirs: Vec<String> = db
+            .get_all_installed_skills()?
+            .into_values()
+            .filter(|skill| skill.apps.agy)
+            .map(|skill| skill.directory)
+            .collect();
+        if agy_dirs.is_empty() {
+            return Ok(0);
+        }
+
+        let app_dir = Self::get_app_skills_dir(&AppType::Agy)?;
+        let mut repaired = 0usize;
+        for raw_dir in agy_dirs {
+            let directory = match Self::require_valid_directory(&raw_dir) {
+                Ok(directory) => directory,
+                Err(err) => {
+                    log::warn!("跳过非法 AGY Skill 目录名 {raw_dir}: {err}");
+                    continue;
+                }
+            };
+            let dest = app_dir.join(&directory);
+            if !Self::is_symlink(&dest) {
+                continue;
+            }
+            match Self::sync_to_app_dir(&directory, &AppType::Agy) {
+                Ok(()) => {
+                    repaired += 1;
+                    log::info!("已将 AGY Skill 链接修复为真实目录副本: {}", dest.display());
+                }
+                Err(err) => log::warn!(
+                    "修复 AGY Skill 链接失败，已跳过 {}: {err:#}",
+                    dest.display()
+                ),
+            }
+        }
+        Ok(repaired)
     }
 }

@@ -914,8 +914,8 @@ fn command_proxy_env(command: &str, proxy_url: Option<&str>) -> Vec<(&'static st
     crate::services::claude_account::login::global_proxy_env(url, go_client, |_| go_client)
 }
 
-/// macOS / Linux：环境变量写进只有本人可读的临时文件，命令里先读入再删掉（启动脚本本身是 0755，
-/// 不能直接写 Key）。
+/// macOS / Linux：经用户自己的 shell 跑（读到用户的 PATH，也能展开 alias，见 `user_shell`）。
+/// 环境变量的值写进只有本人可读的临时文件，命令里先读入再删掉，不出现在命令行里。
 #[cfg(not(target_os = "windows"))]
 fn env_launch_command(
     program: &str,
@@ -926,8 +926,9 @@ fn env_launch_command(
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
 
-    let mut command = String::new();
-    if !env.is_empty() {
+    let content = super::user_shell::launch_env_file(env);
+    let mut env_path = None;
+    if !content.is_empty() {
         let safe_id: String = provider_id
             .chars()
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
@@ -942,15 +943,6 @@ fn env_launch_command(
             chrono::Utc::now().timestamp_millis(),
             SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
-        let mut content = String::new();
-        for (key, value) in env {
-            match value {
-                Some(value) => {
-                    content.push_str(&format!("export {key}={}\n", shell_single_quote(value)))
-                }
-                None => content.push_str(&format!("unset {key}\n")),
-            }
-        }
         let mut file = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -959,15 +951,14 @@ fn env_launch_command(
             .map_err(|e| format!("写入 {program} 环境文件失败: {e}"))?;
         file.write_all(content.as_bytes())
             .map_err(|e| format!("写入 {program} 环境文件失败: {e}"))?;
-        let path = shell_single_quote(&env_file.to_string_lossy());
-        command.push_str(&format!(". {path}; rm -f {path}; "));
+        env_path = Some(env_file);
     }
-    command.push_str(program);
-    for arg in args {
-        command.push(' ');
-        command.push_str(&shell_single_quote(arg));
-    }
-    Ok(command)
+    Ok(super::user_shell::launcher_line(
+        program,
+        args,
+        env,
+        env_path.as_deref(),
+    ))
 }
 
 /// Windows：环境变量用 `set` 写进 %TEMP% 下的启动批处理（运行后自删），只作用于这个终端。
@@ -1387,6 +1378,7 @@ fn launch_macos_command_terminal(
         "kitty" => launch_macos_open_app("kitty", &script_file, false),
         "ghostty" => launch_macos_open_app("Ghostty", &script_file, true),
         "otty" => launch_macos_otty(&script_file),
+        "oxideterm" => launch_macos_oxideterm(&script_file),
         "wezterm" => launch_macos_open_app("WezTerm", &script_file, true),
         "kaku" => launch_macos_open_app("Kaku", &script_file, true),
         _ => launch_macos_terminal_app(&script_file),
@@ -1503,6 +1495,13 @@ fn launch_linux_command_terminal(
     Err(last_error)
 }
 
+/// PowerShell 里执行一个脚本文件。单引号字符串里的 `'` 要写成 `''`：用户目录带撇号
+/// （如 `C:\Users\O'Neil`）时 %TEMP% 路径也带。
+#[cfg(any(target_os = "windows", test))]
+fn powershell_call_command(script: &str) -> String {
+    format!("& '{}'", script.replace('\'', "''"))
+}
+
 #[cfg(target_os = "windows")]
 fn launch_windows_command_terminal(
     command: &str,
@@ -1533,7 +1532,7 @@ fn launch_windows_command_terminal(
     std::fs::write(&bat_file, &content).map_err(|e| format!("写入批处理文件失败: {e}"))?;
 
     let bat_path = bat_file.to_string_lossy();
-    let ps_cmd = format!("& '{}'", bat_path);
+    let ps_cmd = powershell_call_command(&bat_path);
 
     let result = match terminal {
         "powershell" => run_windows_start_command_with_env(
@@ -1572,34 +1571,12 @@ fn launch_macos_terminal(
     user_args: &[String],
     cwd: Option<&Path>,
 ) -> Result<(), String> {
-    use std::os::unix::fs::PermissionsExt;
-
     let preferred = crate::settings::get_preferred_terminal();
     let terminal = preferred.as_deref().unwrap_or("terminal");
 
     let temp_dir = std::env::temp_dir();
     let script_file = temp_dir.join(format!("cc_switch_launcher_{}.sh", std::process::id()));
-    let config_path = config_file.to_string_lossy();
-    let cd_command = build_shell_cd_command(cwd);
-
-    let script_content = format!(
-        r#"#!/bin/bash
-trap 'rm -f "{config_path}" "{script_file}"' EXIT
-{cd_command}
-echo "Using provider-specific claude config:"
-echo "{config_path}"
-claude --settings "{config_path}"{user_args}
-exec bash --norc --noprofile
-"#,
-        config_path = config_path,
-        script_file = script_file.display(),
-        cd_command = cd_command,
-        user_args = shell_user_args(user_args),
-    );
-
-    std::fs::write(&script_file, &script_content).map_err(|e| format!("写入启动脚本失败: {e}"))?;
-    std::fs::set_permissions(&script_file, std::fs::Permissions::from_mode(0o755))
-        .map_err(|e| format!("设置脚本权限失败: {e}"))?;
+    write_claude_launcher_script(&script_file, config_file, user_args, cwd)?;
 
     let result = match terminal {
         "iterm2" => launch_macos_iterm2(&script_file),
@@ -1607,6 +1584,7 @@ exec bash --norc --noprofile
         "kitty" => launch_macos_open_app("kitty", &script_file, false),
         "ghostty" => launch_macos_open_app("Ghostty", &script_file, true),
         "otty" => launch_macos_otty(&script_file),
+        "oxideterm" => launch_macos_oxideterm(&script_file),
         "wezterm" => launch_macos_open_app("WezTerm", &script_file, true),
         "kaku" => launch_macos_open_app("Kaku", &script_file, true),
         _ => launch_macos_terminal_app(&script_file),
@@ -1660,34 +1638,13 @@ fn launch_linux_terminal(
     user_args: &[String],
     cwd: Option<&Path>,
 ) -> Result<(), String> {
-    use std::os::unix::fs::PermissionsExt;
     use std::process::Command;
 
     let preferred = crate::settings::get_preferred_terminal();
 
     let temp_dir = std::env::temp_dir();
     let script_file = temp_dir.join(format!("cc_switch_launcher_{}.sh", std::process::id()));
-    let config_path = config_file.to_string_lossy();
-    let cd_command = build_shell_cd_command(cwd);
-
-    let script_content = format!(
-        r#"#!/bin/bash
-trap 'rm -f "{config_path}" "{script_file}"' EXIT
-{cd_command}
-echo "Using provider-specific claude config:"
-echo "{config_path}"
-claude --settings "{config_path}"{user_args}
-exec bash --norc --noprofile
-"#,
-        config_path = config_path,
-        script_file = script_file.display(),
-        cd_command = cd_command,
-        user_args = shell_user_args(user_args),
-    );
-
-    std::fs::write(&script_file, &script_content).map_err(|e| format!("写入启动脚本失败: {e}"))?;
-    std::fs::set_permissions(&script_file, std::fs::Permissions::from_mode(0o755))
-        .map_err(|e| format!("设置脚本权限失败: {e}"))?;
+    write_claude_launcher_script(&script_file, config_file, user_args, cwd)?;
 
     let terminals_to_try = linux_terminal_candidates(preferred.as_deref());
 
@@ -1721,15 +1678,15 @@ exec bash --norc --noprofile
     Err(last_error)
 }
 
+/// 在 PATH 里查命令，不调用外部 `which`（Arch 的 base 默认不带）
 #[cfg(target_os = "linux")]
 fn which_command(cmd: &str) -> bool {
-    use std::process::Command;
+    std::env::var_os("PATH").is_some_and(|path| command_in_path(cmd, &path))
+}
 
-    Command::new("which")
-        .arg(cmd)
-        .output()
-        .map(|output| output.status.success())
-        .unwrap_or(false)
+#[cfg(target_os = "linux")]
+fn command_in_path(cmd: &str, path: &std::ffi::OsStr) -> bool {
+    std::env::split_paths(path).any(|dir| is_executable_file(&dir.join(cmd)))
 }
 
 #[cfg(target_os = "windows")]
@@ -1770,7 +1727,7 @@ fn launch_windows_terminal(
     std::fs::write(&bat_file, &content).map_err(|e| format!("写入批处理文件失败: {e}"))?;
 
     let bat_path = bat_file.to_string_lossy();
-    let ps_cmd = format!("& '{}'", bat_path);
+    let ps_cmd = powershell_call_command(&bat_path);
 
     let result = match terminal {
         "powershell" => run_windows_start_command_with_env(
@@ -1878,6 +1835,74 @@ fn launch_macos_otty(script_file: &Path) -> Result<(), String> {
     }
 }
 
+/// macOS: OxideTerm。用它自带的命令行工具新建标签：`oxideterm terminal --cwd <目录> --
+/// <程序> [参数…]`，2.3.2 起才有 `terminal` 子命令，更早的版本以非零状态退出。应用没在运行时
+/// 由它启动；工作目录由启动脚本自己切换。
+#[cfg(target_os = "macos")]
+fn launch_macos_oxideterm(script_file: &Path) -> Result<(), String> {
+    let home = crate::config::get_home_dir();
+    let cli = oxideterm_cli_candidates(&home)
+        .into_iter()
+        .find(|path| is_executable_file(path))
+        .ok_or_else(|| {
+            "未找到 OxideTerm CLI。请将 OxideTerm 2.3.2 或更高版本安装到 /Applications 或 ~/Applications。"
+                .to_string()
+        })?;
+    run_oxideterm_cli(&cli, &build_oxideterm_args(script_file, &home))
+}
+
+/// 程序和参数原样传递，不经 shell。不给目录时它用调用方的当前目录，所以明确传主目录。
+#[cfg(any(target_os = "macos", test))]
+fn build_oxideterm_args(script_file: &Path, home: &Path) -> Vec<String> {
+    vec![
+        "terminal".to_string(),
+        "--cwd".to_string(),
+        home.to_string_lossy().into_owned(),
+        "--".to_string(),
+        "/bin/bash".to_string(),
+        script_file.to_string_lossy().into_owned(),
+    ]
+}
+
+/// 应用没在运行时，CLI 直接拉起 GUI 进程，GUI 会继承它的输出管道：用 `output()` 会一直等到
+/// 用户退出 OxideTerm，所以输出必须丢弃，只看退出码。
+#[cfg(any(target_os = "macos", all(unix, test)))]
+fn run_oxideterm_cli(cli: &Path, args: &[String]) -> Result<(), String> {
+    use std::process::Stdio;
+
+    let status = std::process::Command::new(cli)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|e| format!("启动 OxideTerm CLI 失败: {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "OxideTerm 启动失败 (exit code: {:?})，需要 2.3.2 或更高版本",
+            status.code()
+        ))
+    }
+}
+
+/// CLI 随应用分发在 `Contents/Resources/cli-bin/<架构>/` 下，不要求用户先在设置里安装；
+/// 装在别处的应用，靠用户安装的 `~/.local/bin/oxideterm` 链接找到。
+#[cfg(any(target_os = "macos", test))]
+fn oxideterm_cli_candidates(home: &Path) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    for applications in [PathBuf::from("/Applications"), home.join("Applications")] {
+        for target in ["aarch64-apple-darwin", "x86_64-apple-darwin"] {
+            candidates.push(applications.join(format!(
+                "OxideTerm.app/Contents/Resources/cli-bin/{target}/oxideterm"
+            )));
+        }
+    }
+    candidates.push(home.join(".local/bin/oxideterm"));
+    candidates
+}
+
 /// Web 端启动脚本统一由 bash 执行（与其它 macOS 终端一致）。
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn build_macos_dash_c_command(script_file: &Path) -> String {
@@ -1919,8 +1944,8 @@ fn macos_otty_cli_candidates() -> Vec<std::path::PathBuf> {
     candidates
 }
 
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn is_executable_file(path: &Path) -> bool {
+#[cfg_attr(target_os = "windows", allow(dead_code))]
+pub(super) fn is_executable_file(path: &Path) -> bool {
     let Ok(metadata) = path.metadata() else {
         return false;
     };
@@ -1982,15 +2007,50 @@ fn build_shell_cd_command(cwd: Option<&Path>) -> String {
     .unwrap_or_default()
 }
 
-#[cfg_attr(target_os = "windows", allow(dead_code))]
-/// 用户参数接在 `claude --settings` 后面（启动脚本由用户 shell 执行，逐个加引号）。
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-fn shell_user_args(args: &[String]) -> String {
-    args.iter()
-        .map(|arg| format!(" {}", shell_single_quote(arg)))
-        .collect()
+/// `claude --settings <临时配置>` 的启动脚本。临时配置里有 Key：窗口中途关掉由 EXIT trap 删，
+/// 正常退出时在换成交互 shell 前删（`exec` 不触发 trap）。
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
+fn build_claude_launcher_script(
+    script_file: &Path,
+    config_file: &Path,
+    claude_line: &str,
+    cwd: Option<&Path>,
+) -> String {
+    let config_q = shell_single_quote(&config_file.to_string_lossy());
+    let remove_temp_files = format!(
+        "rm -f -- {config_q} {}",
+        shell_single_quote(&script_file.to_string_lossy())
+    );
+    format!(
+        "#!/bin/bash\ntrap {trap} EXIT\n{cd_command}echo 'Using provider-specific claude config:'\necho {config_q}\n{claude_line}\n{remove_temp_files}\nexec bash --norc --noprofile\n",
+        trap = shell_single_quote(&remove_temp_files),
+        cd_command = build_shell_cd_command(cwd),
+    )
 }
 
+/// 写好 [`build_claude_launcher_script`] 的脚本；`claude` 经用户自己的 shell 跑。
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn write_claude_launcher_script(
+    script_file: &Path,
+    config_file: &Path,
+    user_args: &[String],
+    cwd: Option<&Path>,
+) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut args = vec![
+        "--settings".to_string(),
+        config_file.to_string_lossy().into_owned(),
+    ];
+    args.extend(user_args.iter().cloned());
+    let claude_line = super::user_shell::launcher_line("claude", &args, &[], None);
+    let script = build_claude_launcher_script(script_file, config_file, &claude_line, cwd);
+    std::fs::write(script_file, script).map_err(|e| format!("写入启动脚本失败: {e}"))?;
+    std::fs::set_permissions(script_file, std::fs::Permissions::from_mode(0o755))
+        .map_err(|e| format!("设置脚本权限失败: {e}"))
+}
+
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 fn shell_single_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\"'\"'"))
 }
@@ -2435,12 +2495,18 @@ mod tests {
     #[cfg(not(target_os = "windows"))]
     fn take_env_file(command: &str) -> String {
         let env_file = command
-            .strip_prefix(". '")
+            .strip_prefix("(set -a; . '")
             .and_then(|rest| rest.split('\'').next())
             .expect("env file path");
         let content = std::fs::read_to_string(env_file).unwrap();
         let _ = std::fs::remove_file(env_file);
         content
+    }
+
+    /// 命令里清掉了这个变量：后面跟着下一个名字或语句结尾。
+    #[cfg(not(target_os = "windows"))]
+    fn clears_variable(command: &str, name: &str) -> bool {
+        command.contains(&format!("{name} ")) || command.contains(&format!("{name};"))
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -2458,22 +2524,25 @@ mod tests {
             &args,
         )
         .unwrap();
+        // 整条命令又作为一个参数交给用户 shell，里面的单引号写成 `'"'"'`
         assert!(
-            command.ends_with(
-                "; copilot '--model=relay/gpt-5.4' '--reasoning-effort=none' '--allow-all' '--add-dir' '/tmp/a b'"
+            command.contains(
+                " copilot --model=relay/gpt-5.4 --reasoning-effort=none --allow-all --add-dir '\"'\"'/tmp/a b'\"'\"'"
             ),
             "{command}"
         );
         assert!(!command.contains("fixture-key"), "{command}");
         assert!(!command.contains("gho_fixture"), "{command}");
-        let env = take_env_file(&command);
         // 有任何 COPILOT_PROVIDER_* Copilot 就不读 providers.json：全部清掉，Key 不进环境。
         for key in crate::copilot_config::BYOK_ENV_KEYS {
-            assert!(env.contains(&format!("unset {key}")), "{key}: {env}");
+            assert!(clears_variable(&command, key), "{key}: {command}");
         }
-        assert!(env.contains("unset COPILOT_MODEL"), "{env}");
-        assert!(!env.contains("fixture-key"));
-        assert!(!env.contains("gho_fixture"));
+        assert!(clears_variable(&command, "COPILOT_MODEL"), "{command}");
+        if command.starts_with("(set -a; . '") {
+            let env = take_env_file(&command);
+            assert!(!env.contains("fixture-key"));
+            assert!(!env.contains("gho_fixture"));
+        }
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -2486,12 +2555,14 @@ mod tests {
         );
         let command = super::copilot_launch_command(&card, None, &[]).unwrap();
         assert!(
-            command.ends_with("; copilot '--model=claude-sonnet-4.6'"),
+            command.contains(" copilot --model=claude-sonnet-4.6"),
             "{command}"
         );
-        let env = take_env_file(&command);
-        assert!(env.contains("unset COPILOT_PROVIDER_BASE_URL"));
-        assert!(!env.contains("COPILOT_GITHUB_TOKEN"));
+        assert!(clears_variable(&command, "COPILOT_PROVIDER_BASE_URL"));
+        assert!(!command.contains("COPILOT_GITHUB_TOKEN"));
+        if command.starts_with("(set -a; . '") {
+            take_env_file(&command);
+        }
 
         let command = super::copilot_launch_command(
             &card,
@@ -2500,9 +2571,11 @@ mod tests {
         )
         .unwrap();
         assert!(!command.contains("gho_fixture"), "{command}");
+        assert!(command.contains("COPILOT_GITHUB_TOKEN="), "{command}");
+        assert!(command.contains("COPILOT_GH_HOST="), "{command}");
         let env = take_env_file(&command);
-        assert!(env.contains("export COPILOT_GITHUB_TOKEN='gho_fixture'"));
-        assert!(env.contains("export COPILOT_GH_HOST='github.com'"));
+        assert!(env.contains("='gho_fixture'\n"), "{env}");
+        assert!(env.contains("='github.com'\n"), "{env}");
     }
 
     #[cfg(target_os = "windows")]
@@ -2610,8 +2683,8 @@ mod tests {
             );
             #[cfg(not(target_os = "windows"))]
             {
+                assert!(command.contains("COPILOT_HOME="), "{command}");
                 let env = take_env_file(&command);
-                assert!(env.contains("export COPILOT_HOME="), "{env}");
                 assert!(env.contains(&custom), "{env}");
             }
         }
@@ -2756,17 +2829,112 @@ mod tests {
         let command =
             super::grok_launch_command("grok-1", "/home/me/.grok".to_string(), &args).unwrap();
         assert!(
-            command.ends_with("grok '--always-approve' '--model' 'grok-4.6'"),
+            command.contains(" grok --always-approve --model grok-4.6"),
             "{command}"
         );
-        // GROK_HOME 写进只有本人可读的临时文件，命令里读入后删掉
-        let env_file = command
-            .strip_prefix(". '")
-            .and_then(|rest| rest.split('\'').next())
-            .expect("env file path");
-        let content = std::fs::read_to_string(env_file).unwrap();
-        let _ = std::fs::remove_file(env_file);
-        assert_eq!(content, "export GROK_HOME='/home/me/.grok'\n");
+        // GROK_HOME 的值写进只有本人可读的临时文件，命令里读入后删掉
+        assert!(command.contains("GROK_HOME="), "{command}");
+        assert!(!command.contains("/home/me/.grok"), "{command}");
+        assert_eq!(
+            take_env_file(&command),
+            "CC_SWITCH_LAUNCH_ENV_0='/home/me/.grok'\n"
+        );
+    }
+
+    /// 临时配置和脚本路径里的空格、引号都按字面处理，正常退出前两个文件都删掉。
+    #[test]
+    fn claude_launcher_script_quotes_paths_and_removes_both_files() {
+        let script = super::build_claude_launcher_script(
+            std::path::Path::new("/tmp/it's dir/run.sh"),
+            std::path::Path::new("/tmp/it's dir/claude $(id).json"),
+            "claude-line",
+            Some(std::path::Path::new("/tmp/project O'Brien")),
+        );
+        let remove =
+            "rm -f -- '/tmp/it'\"'\"'s dir/claude $(id).json' '/tmp/it'\"'\"'s dir/run.sh'";
+        assert!(
+            script.contains(&format!(
+                "\nclaude-line\n{remove}\nexec bash --norc --noprofile\n"
+            )),
+            "{script}"
+        );
+        assert!(script.contains("\ncd '/tmp/project O'\"'\"'Brien' || exit 1\necho "));
+        assert!(script.contains("\necho '/tmp/it'\"'\"'s dir/claude $(id).json'\n"));
+    }
+
+    /// 上游 253a49e7e：用户目录带撇号时，PowerShell 的单引号字符串不能断开。
+    #[test]
+    fn powershell_call_command_escapes_apostrophes() {
+        assert_eq!(
+            super::powershell_call_command(r"C:\Users\O'Neil/AppData/Local/Temp/a b.bat"),
+            r"& 'C:\Users\O''Neil/AppData/Local/Temp/a b.bat'"
+        );
+        assert_eq!(
+            super::powershell_call_command(r"C:/Temp/a.bat"),
+            r"& 'C:/Temp/a.bat'"
+        );
+    }
+
+    /// 上游 993c1c85a：目录和脚本作为独立参数传给 OxideTerm，不经 shell。
+    #[test]
+    fn oxideterm_passes_the_script_as_a_separate_argument() {
+        let home = std::path::Path::new("/Users/me Doe");
+        assert_eq!(
+            super::build_oxideterm_args(std::path::Path::new("/tmp/it's $(id).sh"), home),
+            [
+                "terminal",
+                "--cwd",
+                "/Users/me Doe",
+                "--",
+                "/bin/bash",
+                "/tmp/it's $(id).sh",
+            ]
+        );
+        let candidates = super::oxideterm_cli_candidates(std::path::Path::new("/Users/me"));
+        for expected in [
+            "/Applications/OxideTerm.app/Contents/Resources/cli-bin/aarch64-apple-darwin/oxideterm",
+            "/Users/me/Applications/OxideTerm.app/Contents/Resources/cli-bin/x86_64-apple-darwin/oxideterm",
+            "/Users/me/.local/bin/oxideterm",
+        ] {
+            assert!(candidates.contains(&std::path::PathBuf::from(expected)));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn oxideterm_cli_run_does_not_wait_for_the_app_it_starts() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let cli = dir.path().join("oxideterm");
+        // 假 CLI：后台进程继承输出并继续运行，就像冷启动时被拉起的 GUI。
+        std::fs::write(&cli, "#!/bin/sh\nsleep 20 &\nexit \"$1\"\n").unwrap();
+        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let started = std::time::Instant::now();
+        assert!(super::run_oxideterm_cli(&cli, &["0".to_string()]).is_ok());
+        // 旧版没有 `terminal` 子命令，以非零状态退出，要报错让调用方回退。
+        assert!(super::run_oxideterm_cli(&cli, &["2".to_string()]).is_err());
+        assert!(started.elapsed() < std::time::Duration::from_secs(15));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn command_in_path_finds_only_executable_files() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("my-term");
+        std::fs::write(&exe, "").unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(dir.path().join("not-exe"), "").unwrap();
+        std::fs::create_dir(dir.path().join("a-dir")).unwrap();
+
+        let path = std::env::join_paths(["/nonexistent", dir.path().to_str().unwrap()]).unwrap();
+        assert!(super::command_in_path("my-term", &path));
+        assert!(!super::command_in_path("not-exe", &path));
+        assert!(!super::command_in_path("a-dir", &path));
+        assert!(!super::command_in_path("missing", &path));
     }
 
     #[cfg(target_os = "windows")]

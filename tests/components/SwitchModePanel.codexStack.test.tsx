@@ -218,4 +218,72 @@ describe("Codex 聚合：目录、旧客户端与聚合设置", () => {
     expect(saved[1].codexStackAutoReviewModel).toBe("ccs-b/b-pro");
     client.clear();
   });
+
+  it("聚合设置：官方做默认那家时可选它的原生模型当子代理，自动审批不列出", async () => {
+    let settings = {} as Settings;
+    const saved: Settings[] = [];
+    server.use(
+      http.post("http://runtime.local/get_app_mode", () =>
+        HttpResponse.json(
+          modeView({
+            subagentModels: [
+              {
+                id: "gpt-official",
+                providerId: "a",
+                displayName: "GPT Official（Alpha）",
+                efforts: ["low", "high"],
+                defaultEffort: "high",
+              },
+              {
+                id: "ccs-b/b-pro",
+                providerId: "b",
+                displayName: "b-pro（Beta）",
+                efforts: ["low"],
+              },
+            ],
+          }),
+        ),
+      ),
+      http.post("http://runtime.local/get_settings", () =>
+        HttpResponse.json(settings),
+      ),
+      http.post("http://runtime.local/save_settings", async ({ request }) => {
+        const body = (await request.json()) as { settings: Settings };
+        settings = body.settings;
+        saved.push(body.settings);
+        return HttpResponse.json(true);
+      }),
+      http.post("http://runtime.local/codex_forces_multi_agent_v2", () =>
+        HttpResponse.json(false),
+      ),
+    );
+    const client = renderPanel();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "mode.stackSettings.title" }),
+    );
+    const model = await screen.findByRole("combobox", {
+      name: "mode.stackSettings.subagentModel",
+    });
+    await waitFor(() => expect(model).not.toBeDisabled());
+    fireEvent.change(model, { target: { value: "gpt-official" } });
+    await waitFor(() =>
+      expect(saved.at(-1)?.codexStackSubagentModel).toBe("gpt-official"),
+    );
+    const effort = screen.getByRole("combobox", {
+      name: "mode.stackSettings.subagentEffort",
+    });
+    await waitFor(() => expect(effort).not.toBeDisabled());
+    fireEvent.change(effort, { target: { value: "high" } });
+    await waitFor(() =>
+      expect(saved.at(-1)?.codexStackSubagentReasoningEffort).toBe("high"),
+    );
+    const review = screen.getByRole("combobox", {
+      name: "mode.stackSettings.autoReviewModel",
+    }) as HTMLSelectElement;
+    expect(Array.from(review.options).map((option) => option.value)).toEqual([
+      "",
+      "ccs-b/b-pro",
+    ]);
+    client.clear();
+  });
 });

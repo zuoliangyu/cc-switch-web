@@ -514,6 +514,7 @@
           "kitty": "Kitty",
           "ghostty": "Ghostty",
           "otty": "Otty",
+          "oxideterm": "OxideTerm",
           "wezterm": "WezTerm",
           "kaku": "Kaku"
         },
@@ -1070,7 +1071,7 @@
     "toolUpgradeDesktopManagedDetail": "This OpenCode CLI is bundled with OpenCode Desktop and is updated with the Desktop app.",
     "codexQuotaProtection": {
       "title": "Official quota protection",
-      "help": "Pause new official requests when either usage threshold is reached; third-party models remain available. Covers Codex official requests through CC Switch local routing only. Usage is read from the quota information official responses already carry, so normal use adds no extra requests; only the first request, or one after about 5 idle minutes, triggers a separate quota lookup. When usage can't be determined (network problems, expired login, and so on) requests go through as usual instead of being blocked. Requests already admitted and other apps can still push usage past a threshold; while paused, ordinary-quota exhaustion won't activate Luna Reserve.",
+      "help": "Pause new official requests when either usage threshold is reached; third-party models remain available. Covers Codex official requests through CC Switch local routing only. Usage is read from the quota information official responses already carry, so normal use adds no extra requests; only the first request, or one after about 5 idle minutes, triggers a separate quota lookup. If a lookup fails (network problems, for example) and the last known usage had already reached a threshold, requests stay paused until the window resets or a lookup succeeds; with no known usage or an expired login, requests go through as usual. Requests already admitted and other apps can still push usage past a threshold; while paused, ordinary-quota exhaustion won't activate Luna Reserve.",
       "thresholds": "Usage cutoffs for official requests",
       "fiveHour": "5-hour usage (%)",
       "weekly": "Weekly usage (%)",
@@ -1115,7 +1116,11 @@
       "about": "About"
     },
     "appConfig": {
-      "configDir": "Config directory"
+      "configDir": "Config directory",
+      "quickJump": "Quick jump",
+      "unsavedChanges": "Unsaved changes",
+      "scrollUp": "Scroll apps up",
+      "scrollDown": "Scroll apps down"
     },
     "data": {
       "location": "Location"
@@ -1536,6 +1541,7 @@
       "outlineAborted": "Interrupted",
       "outlineNoReply": "No reply",
       "chapter": "Chapter",
+      "outlineChaptersOnly": "Chapters only",
       "viewOptions": "Display options",
       "noChanges": "No file changes in this session",
       "rawMatch": "Matches in source",
@@ -1814,6 +1820,7 @@
     "terminalNeedsAdd": "Add this provider to Copilot first so the terminal can select its model."
   },
   "endpointTest": {
+    "removeEndpoint": "Remove endpoint {{url}}",
     "title": "API Endpoint Management",
     "endpoints": "endpoints",
     "autoSelect": "Auto Select",
@@ -3212,7 +3219,6 @@
       "skillCount": "{{count}} skills detected"
     },
     "skillssh": {
-      "loadMore": "Load more",
       "loading": "Searching skills.sh...",
       "error": "Failed to search skills.sh",
       "poweredBy": "Powered by skills.sh",
@@ -4407,6 +4413,23 @@
     }
   },
   "mcpPage": {
+    "discovery": {
+      "available": "Unmanaged local MCP servers: {{count}}.",
+      "review": "Review and import",
+      "ignore": "Ignore",
+      "readOnly": "Discovery only reads user-level app configurations. Nothing is imported until you choose to import.",
+      "partial": "Could not read MCP configurations for: {{apps}}. Other sources were checked.",
+      "failed": "Could not check local MCP configurations.",
+      "retry": "Check again",
+      "dialogTitle": "Import local MCP servers",
+      "dialogLead": "Choose the MCP servers to import. Each one is enabled in the apps where it was found; the original config files stay as they are.",
+      "searchPlaceholder": "Search name or app",
+      "searchAria": "Search MCP servers to import",
+      "selectAll": "Select all",
+      "selectNone": "Select none",
+      "foundIn": "Found in: {{apps}}",
+      "submit": "Import {{count}}"
+    },
     "noun": "MCP servers",
     "listSeparator": ", ",
     "helpTitle": "How MCP syncs",
@@ -4605,7 +4628,7 @@
     "visibleHelp": "When off, the app no longer appears in the sidebar, the MCP / Skills app columns, or the app pickers on Prompts and Sessions. It is only hidden: its providers, MCP servers and other settings stay, and its own config files are left untouched.",
     "desktopHelp": "Claude Desktop is a desktop app and can't be installed or upgraded here; CC Switch connects to it through its config file.",
     "workbuddyHelp": "WorkBuddy is a desktop app and can't be installed or upgraded here; it updates itself. CC Switch connects to it through its config file (~/.workbuddy/models.json).",
-    "agyDesktopHelp": "Antigravity Desktop on the machine running CC Switch updates itself and can't be installed or uninstalled here. It shares MCP, Skills, and prompts under ~/.gemini/config with Antigravity CLI, and shares the same Antigravity entry in the sidebar.",
+    "agyDesktopHelp": "Antigravity Desktop on the machine running CC Switch updates itself and can't be installed or uninstalled here. It shares MCP, Skills, and prompts under ~/.gemini/config with Antigravity CLI, and shares the same Antigravity entry in the sidebar, which the switch on the Antigravity CLI row above shows or hides. Copies not set up with the installer (for example, run from an extracted folder) may show \"Not detected\"; this doesn't affect configuration.",
     "zcodeHelp": "ZCode is a desktop app and can't be installed or upgraded here; it updates itself. CC Switch connects to it through its config file (~/.zcode/v2/provider_config.json).",
     "codebuddyHelp": "CC Switch connects to CodeBuddy through its config files (~/.codebuddy/models.json and settings.json); this shows whether they exist on the server machine running CC Switch.",
     "qoderHelp": "The Qoder CLI global edition (~/.qoder) and China edition (~/.qoder-cn) are one app; the switch above picks which one CC Switch manages. This shows whether the selected edition's settings.json exists on the server machine running CC Switch.",
@@ -5092,6 +5115,7 @@
       "installedMany": "Installed {{count}} Skills and enabled them in {{apps}}",
       "enableFailed": "Couldn't enable in {{apps}}; marked in the list",
       "uninstalledMany": "Uninstalled {{count}} Skills",
+      "missingRemoved": "Skill records removed: {{count}}",
       "backupAt": "Backed up to {{path}}",
       "copiedName": "Copied {{name}}",
       "noUpdatesInSelection": "None of the selected Skills have updates",
@@ -5160,6 +5184,18 @@
     },
     "restore": {
       "lead": "Pick a backup to restore its files and add it back to the list, enabled in {{apps}} (set by “Install to” in Discover)."
+    },
+    "missing": {
+      "title": "Files are missing for {{count}} Skills",
+      "body": "They may have been deleted outside CC Switch. Only the records are left in the list.",
+      "review": "Review and remove",
+      "badge": "Files missing",
+      "confirmTitle": "Remove {{count}} Skill records?",
+      "confirmTitleOne": "Remove the record for {{name}}?",
+      "confirmBody": "This removes only the records in CC Switch and cleans up broken links to them in your apps. Actual files in app folders are kept, and no backup is made. Later you can import the files that were kept, or reinstall. If the disk that stores your Skills just isn't connected, cancel first.",
+      "uninstallNote": "Files are already missing for {{count}} of them: only their records are removed, and actual files in app folders are kept.",
+      "confirmButton": "Remove records",
+      "listAria": "Records to remove"
     },
     "repoFail": {
       "title": "Couldn't read {{count}} repositories: {{repos}}",
@@ -5346,7 +5382,7 @@
       "unavailableOption": "{{model}} (no longer aggregated)",
       "unavailable": "The selected model is no longer in the aggregation (the provider was removed or stopped publishing it), so sub-agents follow the main model for now. It comes back once you add it again.",
       "noModels": "No aggregated models are published yet. Add providers to the aggregation first.",
-      "classicOff": "The sub-agent runs on a different provider from the main agent, so Codex's new sub-agent tools encrypt its task where only the main agent's provider can read it, and the sub-agent receives nothing. You must turn on \"Classic sub-agent tools in aggregation\" below.",
+      "classicOff": "If the sub-agent runs on a different provider from the main agent, Codex's new sub-agent tools encrypt its task where only the main agent's provider can read it, and the sub-agent receives nothing. You must turn on \"Classic sub-agent tools in aggregation\" below.",
       "autoReviewModel": "Auto Review model",
       "autoReviewDescription": "The model Codex uses to decide whether an action may go ahead when automatic approval (Approve for me) is on. It can be another provider's aggregated model. Restart Codex after changes.",
       "autoReviewDefaultOfficial": "Official Auto Review (default)",
@@ -5471,6 +5507,7 @@
       "upToDate": "{{name}} is already up to date",
       "updateFailed": "Couldn't update {{name}}",
       "updateNeedsReinstall": "This plugin is in a folder used by older versions of Antigravity, so CC Switch can't update it. Uninstall it, then install it again from Discover to get the latest version.",
+      "updateUnsupportedSource": "This plugin wasn't installed from an Antigravity marketplace (for example, it came from a GitHub URL or a local folder, or was imported from another tool), so CC Switch can't check for or install updates. Update it from where you installed it, for example by running agy plugin install <original address> again in a terminal.",
       "refreshed": "Marketplaces refreshed",
       "refreshFailed": "Couldn't refresh marketplaces",
       "marketAdded": "Added marketplace {{source}}",

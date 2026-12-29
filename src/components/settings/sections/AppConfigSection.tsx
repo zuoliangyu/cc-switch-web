@@ -29,6 +29,8 @@ interface AppConfigSectionProps {
   settings: SettingsFormState;
   savedSettings?: Settings;
   resolvedDirs: ResolvedDirectories;
+  dirtyApps?: ReadonlySet<DirectoryAppId>;
+  orderedApps?: readonly DirectoryAppId[];
   isSaving: boolean;
   /** Web 里目录在服务所在的电脑上，浏览器选不了文件夹，只能手填 */
   allowBrowse: boolean;
@@ -39,6 +41,22 @@ interface AppConfigSectionProps {
   onSaveDirectories: () => Promise<void>;
 }
 
+/** 计算当前存在未保存目录修改的应用集合。 */
+export function getDirtyDirectoryApps(
+  settings: SettingsFormState,
+  savedSettings?: Settings,
+  language?: string,
+): Set<DirectoryAppId> {
+  const dirty = new Set<DirectoryAppId>();
+  for (const { app } of DIRECTORY_APPS) {
+    const field = directoryFieldForApp(app, settings, language);
+    if (sanitizeDir(settings[field]) !== sanitizeDir(savedSettings?.[field])) {
+      dirty.add(app);
+    }
+  }
+  return dirty;
+}
+
 /**
  * 设置 → 应用配置（上游 v7）：每个应用一节，放只属于它的开关和配置目录。
  * 目录改动要点「保存」才写入（各节自己的保存按钮，保存时一并写入所有改过的目录）。
@@ -47,6 +65,8 @@ export function AppConfigSection({
   settings,
   savedSettings,
   resolvedDirs,
+  dirtyApps,
+  orderedApps,
   isSaving,
   allowBrowse,
   onAutoSave,
@@ -57,14 +77,16 @@ export function AppConfigSection({
 }: AppConfigSectionProps) {
   const { t, i18n } = useTranslation();
 
+  const appList = orderedApps ?? DIRECTORY_APPS.map(({ app }) => app);
+
   // Qoder 国际版 / 国内版的目录各自独立，按页面上所选版本显示对应的那个
   const fieldForApp = (app: DirectoryAppId) =>
     directoryFieldForApp(app, settings, i18n?.language);
 
-  const isDirty = (app: DirectoryAppId) => {
-    const field = fieldForApp(app);
-    return sanitizeDir(settings[field]) !== sanitizeDir(savedSettings?.[field]);
-  };
+  const resolvedDirtyApps =
+    dirtyApps ?? getDirtyDirectoryApps(settings, savedSettings, i18n?.language);
+
+  const isDirty = (app: DirectoryAppId) => resolvedDirtyApps.has(app);
 
   const placeholderForApp = (app: DirectoryAppId) => {
     const text = t(DIRECTORY_APP[app].placeholderKey);
@@ -116,11 +138,11 @@ export function AppConfigSection({
 
   return (
     <>
-      {DIRECTORY_APPS.map(({ app }) => (
+      {appList.map((app) => (
         <SettingsBlock
           key={app}
           id={`app-config-${app}`}
-          className="rounded-xl"
+          className="scroll-mt-6 rounded-xl"
           title={blockTitle(app)}
           actions={saveButton(app)}
         >

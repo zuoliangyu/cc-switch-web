@@ -5,6 +5,10 @@ use crate::test_support::TempUserHome;
 use serial_test::serial;
 use std::sync::Arc;
 
+mod agy_projection;
+mod missing;
+mod update_fetch;
+
 /// `#7772`：运行 Skill 留下的 `__pycache__/`、`*.pyc` 不属于 Skill 自身
 /// 内容，必须在目录哈希里忽略，否则只跑一遍 Skill 就会改变哈希并被报为
 /// 「有更新」，点更新又会触发整目录替换、覆盖本地修改。
@@ -1569,7 +1573,7 @@ async fn check_updates_report_lists_unreadable_repos() {
     db.save_skill(&installed).expect("seed installed skill");
 
     let report = SkillService::new()
-        .check_updates_report(&db)
+        .check_updates_report(&db, None)
         .await
         .expect("check updates report");
 

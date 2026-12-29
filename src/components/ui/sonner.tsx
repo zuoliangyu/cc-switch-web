@@ -18,6 +18,8 @@ export function Toaster() {
         classNames: {
           toast:
             "group rounded-md border bg-background text-foreground shadow-lg",
+          // pre-line 由标题和说明继承：不少提示用 \n 分行（失败明细、路径），不加会挤成一行
+          content: "whitespace-pre-line",
           title: "text-sm font-semibold",
           description: "text-sm text-muted-foreground",
           closeButton:

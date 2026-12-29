@@ -92,7 +92,11 @@ vi.mock("@/lib/api/providers", () => ({
 }));
 vi.mock("@/lib/api/claudeDesktop", () => ({
   claudeDesktopApi: {
-    getStatus: async () => ({ supported: true, configured: true }),
+    getStatus: async () => ({
+      supported: true,
+      installed: true,
+      configured: true,
+    }),
   },
 }));
 vi.mock("@/hooks/useSettings", () => ({
@@ -2119,10 +2123,10 @@ describe("AppsPage concurrent CLI upgrades", () => {
     );
     const codebuddy = names.findIndex((name) => name.includes("CodeBuddy"));
     expect(names[codebuddy - 1]).toContain("WorkBuddy");
-    expect(card("CodeBuddy").getByText("1.0.0")).toBeInTheDocument();
+    expect(card("CodeBuddy CLI").getByText("1.0.0")).toBeInTheDocument();
 
-    fireEvent.click(updateButton("CodeBuddy"));
-    await waitFor(() => expect(isReady("CodeBuddy")).toBe(true));
+    fireEvent.click(updateButton("CodeBuddy CLI"));
+    await waitFor(() => expect(isReady("CodeBuddy CLI")).toBe(true));
     expect(mocks.probeToolInstallations).toHaveBeenCalledWith(["codebuddy"]);
     expect(
       mocks.runToolLifecycleAction.mock.calls.map(([tools]) => tools),
@@ -2133,12 +2137,12 @@ describe("AppsPage concurrent CLI upgrades", () => {
     missing.add("codebuddy");
     await renderApps();
     expect(
-      card("CodeBuddy").queryByRole("button", {
+      card("CodeBuddy CLI").queryByRole("button", {
         name: "appsPage.rowMoreActions",
       }),
     ).toBeNull();
     fireEvent.click(
-      card("CodeBuddy").getByRole("button", {
+      card("CodeBuddy CLI").getByRole("button", {
         name: "settings.toolInstall",
       }),
     );
@@ -2572,11 +2576,11 @@ describe("AppsPage visibility column", () => {
     vi.resetModules();
     await renderApps();
     expect(
-      await card("CodeBuddy").findByText("appsPage.configStatus"),
+      await card("CodeBuddy CLI").findByText("appsPage.configStatus"),
     ).toBeInTheDocument();
     expect(mocks.getCodebuddyConfigStatus).toHaveBeenCalled();
     expect(
-      card("CodeBuddy").getByRole("button", { name: "CodeBuddy" }),
+      card("CodeBuddy CLI").getByRole("button", { name: "CodeBuddy CLI" }),
     ).toBeInTheDocument();
   });
 
@@ -2586,7 +2590,7 @@ describe("AppsPage visibility column", () => {
     mocks.updateSettings.mockReset();
     mocks.autoSaveSettings.mockReset().mockResolvedValue(null);
     await renderApps();
-    const toggle = card("CodeBuddy").getByRole("switch", {
+    const toggle = card("CodeBuddy CLI").getByRole("switch", {
       name: /appsPage\.showInSidebar/,
     });
     expect(toggle).toBeChecked();
@@ -2609,7 +2613,7 @@ describe("AppsPage visibility column", () => {
     };
     try {
       await renderApps();
-      const toggle = card("CodeBuddy").getByRole("switch", {
+      const toggle = card("CodeBuddy CLI").getByRole("switch", {
         name: /appsPage\.showInSidebar/,
       });
       expect(toggle).toBeChecked();
@@ -2741,7 +2745,9 @@ describe("AppsPage visibility column", () => {
       '[data-tool-row="agy"] [data-agy-desktop-subrow]',
     ) as HTMLElement;
     expect(subRow).not.toBeNull();
-    expect(within(subRow).getByText("common.notInstalled")).toBeInTheDocument();
+    expect(
+      within(subRow).getByText("appsPage.notDetected"),
+    ).toBeInTheDocument();
 
     const callsBefore = mocks.getAgyDesktopStatus.mock.calls.length;
     await userEvent.click(

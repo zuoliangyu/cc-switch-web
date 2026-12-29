@@ -251,6 +251,8 @@ export const handlers = [
   http.post(`${RUNTIME_ENDPOINT}/check_env_conflicts`, () => success([])),
 
   http.post(`${RUNTIME_ENDPOINT}/get_installed_skills`, () => success([])),
+  http.post(`${RUNTIME_ENDPOINT}/get_missing_skills`, () => success([])),
+  http.post(`${RUNTIME_ENDPOINT}/remove_missing_skills`, () => success([])),
 
   http.post(`${RUNTIME_ENDPOINT}/get_session_messages`, async ({ request }) => {
     const { providerId, sourcePath } = await withJson<{
@@ -399,6 +401,9 @@ export const handlers = [
   http.post(`${RUNTIME_ENDPOINT}/get_unreadable_mcp_servers`, () =>
     success([]),
   ),
+  http.post(`${RUNTIME_ENDPOINT}/scan_unmanaged_mcp_servers`, () =>
+    success({ servers: [], failedApps: [] }),
+  ),
 
   http.post(`${RUNTIME_ENDPOINT}/workbuddy_model_owners`, () =>
     success(getWorkBuddyModelOwners()),
@@ -423,6 +428,14 @@ export const handlers = [
   http.post(`${RUNTIME_ENDPOINT}/get_workbuddy_config_status`, () =>
     success({ exists: false, path: "/home/mock/.workbuddy" }),
   ),
+  http.post(`${RUNTIME_ENDPOINT}/get_zcode_config_status`, () =>
+    success({
+      exists: false,
+      path: "/home/mock/.zcode/v2/provider_config.json",
+    }),
+  ),
+  // 安装概览（应用排序会读）：默认没有查到任何安装
+  http.post(`${RUNTIME_ENDPOINT}/list_tool_installations`, () => success([])),
 
   // Sync current providers live (no-op success)
   http.post(`${RUNTIME_ENDPOINT}/sync_current_providers_live`, () =>

@@ -118,6 +118,8 @@ import {
   getWebCustomEndpoints,
   getWebInstalledSkills,
   checkWebSkillUpdates,
+  getWebMissingSkills,
+  removeWebMissingSkills,
   getWebLiveProviderSettings,
   getWebStreamCheckConfig,
   getWebSkillRepos,
@@ -173,6 +175,7 @@ import {
   switchWebProvider,
   switchWebProxyProvider,
   importWebMcpFromApps,
+  scanWebUnmanagedMcpServers,
   importWebConfigUpload,
   migrateWebFromCcSwitch,
   importWebDefaultProviderConfig,
@@ -940,7 +943,11 @@ export async function invoke<T>(
         Boolean(args?.enabled),
       )) as T;
     case "import_mcp_from_apps":
-      return (await importWebMcpFromApps()) as T;
+      return (await importWebMcpFromApps(
+        args?.ids as string[] | undefined,
+      )) as T;
+    case "scan_unmanaged_mcp_servers":
+      return (await scanWebUnmanagedMcpServers()) as T;
     case "get_prompts":
       return (await getWebPrompts(args?.app as AppId)) as T;
     case "upsert_prompt":
@@ -987,7 +994,13 @@ export async function invoke<T>(
         args?.name as string,
       )) as T;
     case "check_skill_updates":
-      return (await checkWebSkillUpdates()) as T;
+      return (await checkWebSkillUpdates(
+        args?.ids as string[] | undefined,
+      )) as T;
+    case "get_missing_skills":
+      return (await getWebMissingSkills()) as T;
+    case "remove_missing_skills":
+      return (await removeWebMissingSkills(args?.ids as string[])) as T;
     case "install_skill_unified":
       return (await installWebSkillUnified(
         args?.skill as any,
@@ -1001,7 +1014,6 @@ export async function invoke<T>(
       return (await searchWebSkillsSh(
         args?.query as string,
         args?.limit as number,
-        args?.offset as number,
       )) as T;
     case "restore_skill_backup":
       return (await restoreWebSkillBackup(

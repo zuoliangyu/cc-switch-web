@@ -618,12 +618,13 @@ impl Database {
             log::warn!("Periodic rollup_and_prune failed: {e}");
         }
         // Also reclaim pages left by deletions before the last shutdown.
-        {
-            let conn = lock_conn!(self.conn);
-            if let Err(e) = Self::incremental_vacuum_on_conn(&conn) {
-                log::warn!("Periodic incremental vacuum failed: {e}");
-            }
+        if let Err(e) = Self::incremental_vacuum_in_batches(&self.conn, || {
+            // Give queued foreground work a chance to acquire the connection.
+            std::thread::sleep(Duration::from_millis(1));
+        }) {
+            log::warn!("Periodic incremental vacuum failed: {e}");
         }
+        self.shrink_memory();
 
         backup_result
     }
@@ -632,6 +633,12 @@ impl Database {
     pub(crate) fn backup_database_file(&self) -> Result<Option<PathBuf>, AppError> {
         let backup_file_guard = lock_backup_file_operations();
         self.backup_database_file_locked(&backup_file_guard)
+    }
+
+    /// 升级前备份：直接用刚打开的连接，此时还没有切 WAL、建表，主库文件原样未动。
+    pub(super) fn backup_before_migration(conn: &Connection) -> Result<(), AppError> {
+        let backup_file_guard = lock_backup_file_operations();
+        Self::backup_database_file_from_conn(&backup_file_guard, conn, &[]).map(|_| ())
     }
 
     fn backup_database_file_locked(

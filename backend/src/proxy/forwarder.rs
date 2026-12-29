@@ -944,10 +944,13 @@ impl RequestForwarder {
                     }
 
                     // 检测是否需要触发整流器（上游为 Anthropic Messages 的供应商）
-                    let is_anthropic_provider = uses_anthropic_rectifiers(
+                    let provider_type =
                         matches!(app_type, AppType::Claude | AppType::ClaudeDesktop)
-                            .then(|| ClaudeAdapter::new().provider_type(provider)),
-                    );
+                            .then(|| ClaudeAdapter::new().provider_type(provider));
+                    let is_anthropic_provider = uses_anthropic_rectifiers(provider_type);
+                    // OpenRouter 的 /v1/messages 同样是 Anthropic Messages 透传：budget / 关思考
+                    // 整流一并放行，签名整流仍只走 uses_anthropic_rectifiers 的原门控。
+                    let thinking_rectifier_provider = thinking_rectifiers_allowed(provider_type);
                     let mut signature_rectifier_non_retryable_client_error = false;
 
                     // 密文整流已经去掉推理块重试过一次：签名整流的「invalid request」兜底
@@ -1098,9 +1101,10 @@ impl RequestForwarder {
                         }
                     }
 
-                    // 检测是否需要触发 budget 整流器（上游为 Anthropic Messages 的供应商）；
+                    // 检测是否需要触发 budget 整流器（上游为 Anthropic Messages 的供应商，
+                    // 以及透传该协议的 OpenRouter）；
                     // 上游拒绝关思考（#8887、#9671）也走这条重试路径
-                    if is_anthropic_provider {
+                    if thinking_rectifier_provider {
                         let error_message = extract_error_message(&e);
                         let budget_hit = should_rectify_thinking_budget(
                             error_message.as_deref(),
@@ -1613,8 +1617,8 @@ impl RequestForwarder {
         };
         let codex_official_auth_passthrough = matches!(app_type, AppType::Codex)
             && super::providers::is_codex_official_provider(provider);
-        // 官方请求的账号令牌：额度保护按它放行，并从响应头记下这个账号的用量。
-        let mut quota_token = None;
+        // 官方请求的账号令牌和模型：额度保护按它们放行，并从响应头记下这个账号的用量。
+        let mut quota_request = None;
         if codex_official_auth_passthrough {
             // 暂停使用官方登录时 Codex 带的是占位 Key，没有官方凭据可透传：本地拒绝并说明
             // 怎么恢复，不发往上游。
@@ -1666,7 +1670,7 @@ impl RequestForwarder {
             })?;
             let request_model = original_model.as_ref().and_then(|value| value.as_str());
             super::codex_quota_protection::admit(token, headers, request_model).await?;
-            quota_token = Some(token);
+            quota_request = Some((token, request_model.map(str::to_owned)));
         }
         let codex_impersonate_claude_code = codex_responses_to_anthropic
             && provider
@@ -2272,8 +2276,13 @@ impl RequestForwarder {
             .await?;
 
         // 官方响应（含错误响应）带着这个账号的用量头：下一个请求的额度判断直接用，不用另查。
-        if let Some(token) = quota_token {
-            super::codex_quota_protection::observe_response(token, headers, response.headers());
+        if let Some((token, request_model)) = &quota_request {
+            super::codex_quota_protection::observe_response(
+                token,
+                headers,
+                request_model.as_deref(),
+                response.headers(),
+            );
         }
 
         // Some Responses gateways reject optional sampling fields; strip the
@@ -2449,6 +2458,13 @@ fn uses_anthropic_rectifiers(provider_type: Option<ProviderType>) -> bool {
         provider_type,
         Some(ProviderType::Claude | ProviderType::ClaudeAuth | ProviderType::GitHubCopilot)
     )
+}
+
+/// budget / 关思考整流的供应商门控：除签名整流的原门控外，额外放行 OpenRouter。它以
+/// Anthropic Messages 透传 `/v1/messages`，常开思考的模型会拒绝 `thinking: disabled`
+/// （"Reasoning is mandatory … cannot be disabled"），和原生 Anthropic 供应商走同一条路径。
+fn thinking_rectifiers_allowed(provider_type: Option<ProviderType>) -> bool {
+    uses_anthropic_rectifiers(provider_type) || provider_type == Some(ProviderType::OpenRouter)
 }
 
 /// 故障转移换家时按目标家改 Codex 模型名，只对对话请求。图片、搜索这些独立接口带的是

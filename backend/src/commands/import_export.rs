@@ -42,18 +42,20 @@ pub async fn create_db_backup_internal(db: std::sync::Arc<Database>) -> Result<S
     .map_err(|e: AppError| e.to_string())
 }
 
-/// Restore database from a backup file
+/// Restore database from a backup file, then sync the restored state to live configs.
+/// 恢复成功后的同步失败只作为 `warning` 返回，和导入 SQL 一致。
 pub async fn restore_db_backup_internal(
-    db: std::sync::Arc<Database>,
+    state: std::sync::Arc<AppState>,
     filename: String,
-) -> Result<String, String> {
+) -> Result<Value, String> {
     spawn_blocking(move || {
-        let restored = db.restore_from_backup(&filename)?;
-        // 恢复整表替换了 settings：全局出站代理跟着新库走，无效时已退回直连。
-        if let Err(error) = super::global_proxy::reload_global_proxy_from_db(&db) {
-            log::warn!("[Restore] reload global proxy failed: {error}");
+        let restored = state.db.restore_from_backup(&filename)?;
+        // 恢复整表替换了 settings：全局出站代理也在这一步里跟着新库重建。
+        let warning = super::sync_support::post_import_sync_warning_for_state(&state);
+        if let Some(message) = &warning {
+            log::warn!("[Restore] post-import sync warning: {message}");
         }
-        Ok(restored)
+        Ok(json!({ "backupId": restored, "warning": warning }))
     })
     .await
     .map_err(|e| format!("Restore failed: {e}"))?

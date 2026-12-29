@@ -1213,8 +1213,16 @@ pub async fn stack_view(state: &AppState, app: &AppType) -> Result<stack::StackV
             view.notice_reasons = reasons;
         }
         // 名单里每一家都列上（含路由那家）：切换到聚合的确认框里还能换默认那家，由前端按默认
-        // 那家去掉它的模型（默认那家不发布 `ccs-*` 模型，选了也写不进去）。
+        // 那家去掉它的 `ccs-*` 模型；官方默认供应商的原生模型保留。
         view.subagent_models = codex_direct::stack_subagent_choices(&members);
+        if roster.enabled {
+            if let Some(route) = route {
+                if let Some(provider) = state.db.get_provider_by_id(route, app)? {
+                    view.subagent_models
+                        .extend(codex_direct::published_official_subagent_choices(&provider));
+                }
+            }
+        }
         let check_catalog = view.notice != Some("routeOwnsCatalog");
         (view.stale_clients, view.stale_revision) = codex_direct::off_runtime(move || {
             use crate::services::provider::codex_client_catalog;

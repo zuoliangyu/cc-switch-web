@@ -1735,8 +1735,10 @@ export async function listWebDbBackups(): Promise<BackupEntry[]> {
   return requestJson<BackupEntry[]>("/api/backups/db");
 }
 
-export async function restoreWebDbBackup(filename: string): Promise<string> {
-  return requestWithBody<string>(
+export async function restoreWebDbBackup(
+  filename: string,
+): Promise<{ backupId: string; warning: string | null }> {
+  return requestWithBody(
     `/api/backups/db/${encodeURIComponent(filename)}/restore`,
     "POST",
   );
@@ -1949,8 +1951,15 @@ export async function toggleWebMcpApp(
   );
 }
 
-export async function importWebMcpFromApps(): Promise<number> {
-  return requestWithBody<number>("/api/mcp/servers/import", "POST");
+export async function scanWebUnmanagedMcpServers(): Promise<
+  import("@/lib/api/mcp").McpDiscoveryResult
+> {
+  return requestJson("/api/mcp/servers/unmanaged");
+}
+
+/** 传 ids 只导入这些名字，不传导入全部 */
+export async function importWebMcpFromApps(ids?: string[]): Promise<number> {
+  return requestWithBody<number>("/api/mcp/servers/import", "POST", { ids });
 }
 
 export async function getWebPrompts(
@@ -2142,8 +2151,25 @@ export async function discoverWebRepoSkills(
     { owner, name },
   );
 }
-export async function checkWebSkillUpdates(): Promise<SkillUpdateCheckResult> {
-  return requestJson<SkillUpdateCheckResult>("/api/skills/updates");
+/** 不传 `ids` 检查全部；传了只检查这些 Skill 所在的仓库 */
+export async function checkWebSkillUpdates(
+  ids?: string[],
+): Promise<SkillUpdateCheckResult> {
+  return requestWithBody<SkillUpdateCheckResult>(
+    "/api/skills/updates",
+    "POST",
+    { ids },
+  );
+}
+/** 主副本已经不在、只剩记录的 Skill，返回 ID */
+export async function getWebMissingSkills(): Promise<string[]> {
+  return requestJson<string[]>("/api/skills/missing");
+}
+/** 只移除主副本已经不在的 Skill 记录，返回实际移除的 ID */
+export async function removeWebMissingSkills(ids: string[]): Promise<string[]> {
+  return requestWithBody<string[]>("/api/skills/missing/remove", "POST", {
+    ids,
+  });
 }
 export async function resyncWebSkills(): Promise<SkillAppSyncOutcome[]> {
   return requestWithBody<SkillAppSyncOutcome[]>("/api/skills/resync", "POST");
@@ -2179,13 +2205,8 @@ export async function migrateWebSkillStorage(
 export async function searchWebSkillsSh(
   query: string,
   limit: number,
-  offset: number,
 ): Promise<SkillsShSearchResult> {
-  const params = new URLSearchParams({
-    query,
-    limit: String(limit),
-    offset: String(offset),
-  });
+  const params = new URLSearchParams({ query, limit: String(limit) });
   return requestJson<SkillsShSearchResult>(
     `/api/skills/skillssh/search?${params.toString()}`,
   );

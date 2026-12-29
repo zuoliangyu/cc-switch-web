@@ -250,6 +250,99 @@ pub fn get_app_config_dir() -> PathBuf {
     get_default_app_config_dir()
 }
 
+/// 启动时把默认数据目录收紧为仅属主可访问（0700）。失败只记警告，不影响启动：
+/// Docker 挂载的目录可能不支持 chmod。属主不是当前用户或是符号链接时不动。
+#[cfg(unix)]
+pub(crate) fn restrict_default_app_config_dir() {
+    let dir = get_default_app_config_dir();
+    // home 目录本身可能还不存在；真建不出来时由后面打开数据库的步骤报错。
+    if let Some(parent) = dir.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Err(error) = ensure_private_default_app_config_dir(&dir) {
+        log::warn!("无法把数据目录权限收紧为 0700，继续启动: {error}");
+    }
+}
+
+#[cfg(unix)]
+pub(crate) fn ensure_private_default_app_config_dir(dir: &Path) -> Result<(), AppError> {
+    use std::io::ErrorKind;
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+
+    match fs::DirBuilder::new().mode(0o700).create(dir) {
+        Ok(()) => {}
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(AppError::io(dir, error)),
+    }
+
+    // Treat a symlink as a user-managed location. Open the directory itself so
+    // a concurrent replacement cannot redirect the permission change.
+    let metadata = fs::symlink_metadata(dir).map_err(|error| AppError::io(dir, error))?;
+    // SAFETY: geteuid takes no arguments and has no memory preconditions.
+    let uid = unsafe { libc::geteuid() };
+    if metadata.is_symlink() || metadata.uid() != uid {
+        return Ok(());
+    }
+    let open_directory = |flags| {
+        fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | flags)
+            .open(dir)
+    };
+    let (directory, path_only) = match open_directory(0) {
+        Ok(directory) => (directory, false),
+        #[cfg(target_os = "linux")]
+        Err(error) if error.kind() == ErrorKind::PermissionDenied => (
+            open_directory(libc::O_PATH).map_err(|error| AppError::io(dir, error))?,
+            true,
+        ),
+        #[cfg(target_os = "macos")]
+        Err(error) if error.kind() == ErrorKind::PermissionDenied => (
+            open_directory(libc::O_SEARCH).map_err(|error| AppError::io(dir, error))?,
+            false,
+        ),
+        Err(error) => return Err(AppError::io(dir, error)),
+    };
+    let metadata = directory
+        .metadata()
+        .map_err(|error| AppError::io(dir, error))?;
+    if metadata.uid() == uid && metadata.mode() & 0o7777 != 0o700 {
+        let permissions = fs::Permissions::from_mode(0o700);
+        let result = if path_only {
+            set_path_only_directory_permissions(&directory, permissions)
+        } else {
+            directory.set_permissions(permissions)
+        };
+        result.map_err(|error| AppError::io(dir, error))?;
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn set_path_only_directory_permissions(
+    directory: &fs::File,
+    permissions: fs::Permissions,
+) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::PermissionsExt;
+
+    // Linux fchmod rejects O_PATH descriptors. Resolving "." through the
+    // descriptor only needs search access and keeps the operation on that directory.
+    let fd = directory.as_raw_fd();
+    let mode = permissions.mode() as libc::mode_t;
+    // SAFETY: the directory keeps fd open, and c"." is NUL-terminated.
+    if unsafe { libc::fchmodat(fd, c".".as_ptr(), mode, 0) } == 0 {
+        return Ok(());
+    }
+    let error = std::io::Error::last_os_error();
+    if error.kind() != std::io::ErrorKind::PermissionDenied {
+        return Err(error);
+    }
+
+    // With search access also missing, use the procfs link to the same descriptor.
+    fs::set_permissions(format!("/proc/self/fd/{fd}"), permissions)
+}
+
 /// 获取应用配置文件路径
 #[cfg(test)]
 pub fn get_app_config_path() -> PathBuf {
@@ -752,6 +845,76 @@ mod tests {
     fn atomic_write_replaces_existing_file() {
         let dir = tempfile::tempdir().unwrap();
         assert_atomic_write_replaces_existing_file(dir.path());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn default_app_config_dir_is_private_on_creation_and_upgrade() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join(".cc-switch");
+        ensure_private_default_app_config_dir(&dir).unwrap();
+        assert_eq!(
+            fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+
+        let data = dir.join("existing-data");
+        fs::write(&data, b"existing contents").unwrap();
+        let upgrade_modes = [
+            0o755,
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            0o300,
+            #[cfg(target_os = "linux")]
+            0o000,
+        ];
+        for mode in upgrade_modes {
+            fs::set_permissions(&dir, fs::Permissions::from_mode(mode)).unwrap();
+            ensure_private_default_app_config_dir(&dir).unwrap();
+
+            assert_eq!(
+                fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+            assert_eq!(fs::read(&data).unwrap(), b"existing contents");
+        }
+    }
+
+    /// Web 补充：目录建不出来 / 收紧不了时只警告，不能让服务起不来。
+    #[cfg(unix)]
+    #[test]
+    #[serial_test::serial]
+    fn restricting_the_default_dir_never_fails_startup() {
+        let home = tempfile::tempdir().unwrap();
+        // 主目录是个普通文件：建目录和 chmod 都必然失败
+        let blocked = home.path().join("not-a-directory");
+        fs::write(&blocked, b"file").unwrap();
+        let _env = crate::test_support::EnvVars::new().set("CC_SWITCH_TEST_HOME", &blocked);
+        assert!(ensure_private_default_app_config_dir(&get_default_app_config_dir()).is_err());
+        restrict_default_app_config_dir();
+        assert_eq!(fs::read(&blocked).unwrap(), b"file");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn default_app_config_dir_preserves_symlink_target_permissions() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+
+        let home = tempfile::tempdir().unwrap();
+        let target = home.path().join("shared-config");
+        fs::create_dir(&target).unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o755)).unwrap();
+        let dir = home.path().join(".cc-switch");
+        symlink(&target, &dir).unwrap();
+
+        ensure_private_default_app_config_dir(&dir).unwrap();
+
+        assert_eq!(fs::read_link(&dir).unwrap(), target);
+        assert_eq!(
+            fs::metadata(&target).unwrap().permissions().mode() & 0o777,
+            0o755
+        );
     }
 
     #[test]

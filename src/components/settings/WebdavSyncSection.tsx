@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
   Link2,
@@ -177,6 +177,7 @@ export function WebdavSyncSection({
   onAutoSave,
 }: WebdavSyncSectionProps) {
   const { t } = useTranslation();
+  const webdavPresetLabelId = useId();
   const queryClient = useQueryClient();
   const [actionState, setActionState] = useState<ActionState>("idle");
   const [dirty, setDirty] = useState(false);
@@ -682,7 +683,10 @@ export function WebdavSyncSection({
         <div className="space-y-3">
           {/* Service preset selector */}
           <div className="flex items-center gap-4">
-            <label className="w-40 text-xs font-medium text-foreground shrink-0">
+            <label
+              id={webdavPresetLabelId}
+              className="w-40 text-xs font-medium text-foreground shrink-0"
+            >
               {t("settings.webdavSync.presets.label")}
             </label>
             <Select
@@ -690,7 +694,10 @@ export function WebdavSyncSection({
               onValueChange={handlePresetChange}
               disabled={isLoading}
             >
-              <SelectTrigger className="text-xs flex-1">
+              <SelectTrigger
+                aria-labelledby={webdavPresetLabelId}
+                className="text-xs flex-1"
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>

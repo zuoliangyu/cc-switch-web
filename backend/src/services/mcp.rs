@@ -1,4 +1,5 @@
 use indexmap::IndexMap;
+use std::collections::HashSet;
 
 use crate::app_config::{AppType, McpServer};
 use crate::database::UnreadableEntry;
@@ -19,6 +20,44 @@ pub struct McpAppSyncOutcome {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
+
+/// 一个还没纳入 CC Switch 的本机 MCP：名字和在哪些应用里找到。连接定义和凭据留在原生文件里，不传给页面。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnmanagedMcpServer {
+    pub id: String,
+    pub apps: Vec<String>,
+}
+
+/// 只读发现的结果：按名字排序的未纳管条目，以及读失败的应用
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpDiscoveryResult {
+    pub servers: Vec<UnmanagedMcpServer>,
+    pub failed_apps: Vec<String>,
+}
+
+/// 从应用导入 MCP 的范围和顺序，导入和发现共用这一张表。
+/// 新应用支持 MCP 时加在这里，再在 `import_from_app` / `discover_from_app` 的 match 里各补一支
+/// （两处都不写兜底分支，漏写编译不过）。
+const MCP_IMPORT_APPS: [AppType; 16] = [
+    AppType::Claude,
+    AppType::Codex,
+    AppType::Gemini,
+    AppType::GrokBuild,
+    AppType::OpenCode,
+    AppType::Mcode,
+    AppType::Pi,
+    AppType::Kimi,
+    AppType::Dsh,
+    AppType::WorkBuddy,
+    AppType::Codebuddy,
+    AppType::Agy,
+    AppType::Omp,
+    AppType::Copilot,
+    AppType::ZCode,
+    AppType::Qoder,
+];
 
 /// 这些应用的 live 写入和数据库提交在同一步完成（各自的 `sync_and_commit`），
 /// 保存/删除之后的逐应用同步和移除要跳过它们。
@@ -88,6 +127,75 @@ impl McpService {
                 )
             })
             .collect()
+    }
+
+    /// 只读扫描导入会读的那些用户级配置，列出库里还没有的名字。不写数据库，不改任何应用的文件；
+    /// 一个应用读失败只记进 `failed_apps`，不影响其他应用。
+    pub fn scan_unmanaged(state: &AppState) -> Result<McpDiscoveryResult, AppError> {
+        let rows = state.db.get_mcp_server_rows()?;
+        let managed: HashSet<&str> = rows
+            .readable
+            .keys()
+            .map(String::as_str)
+            .chain(rows.unreadable.iter().map(|entry| entry.id.as_str()))
+            .collect();
+        let mut found: IndexMap<String, Vec<String>> = IndexMap::new();
+        let mut failed_apps = Vec::new();
+        for app in MCP_IMPORT_APPS {
+            match Self::discover_from_app(&app, &rows.readable) {
+                Ok(ids) => {
+                    for id in ids {
+                        if !managed.contains(id.as_str()) {
+                            found.entry(id).or_default().push(app.as_str().to_string());
+                        }
+                    }
+                }
+                Err(err) => {
+                    log::warn!("扫描 {} 的 MCP 配置失败: {err}", app.as_str());
+                    failed_apps.push(app.as_str().to_string());
+                }
+            }
+        }
+        found.sort_keys();
+        Ok(McpDiscoveryResult {
+            servers: found
+                .into_iter()
+                .map(|(id, apps)| UnmanagedMcpServer { id, apps })
+                .collect(),
+            failed_apps,
+        })
+    }
+
+    /// 单个应用里导入会收下的名字（只读）。规则与 [`Self::import_from_app`] 一致，
+    /// 否则提示「可导入」的条目导入时会被跳过，提示一直消不掉。
+    fn discover_from_app(
+        app: &AppType,
+        managed: &IndexMap<String, McpServer>,
+    ) -> Result<Vec<String>, AppError> {
+        let read_live: fn(&mut ImportedMcpServers) -> Result<usize, AppError> = match app {
+            AppType::Claude => mcp::import_from_claude,
+            AppType::Codex => mcp::import_from_codex,
+            AppType::Gemini => mcp::import_from_gemini,
+            AppType::GrokBuild => mcp::import_from_grokbuild,
+            AppType::OpenCode => mcp::import_from_opencode,
+            AppType::ZCode => return mcp::zcode::discover_ids(),
+            AppType::Mcode => return mcp::mcode::discover_ids(),
+            AppType::Kimi => return mcp::kimi::discover_ids(),
+            AppType::Dsh => return mcp::dsh::discover_ids(),
+            AppType::WorkBuddy => return mcp::workbuddy::discover_ids(),
+            AppType::Agy => return mcp::agy::discover_ids(),
+            AppType::Pi => return mcp::pi::discover_ids(managed),
+            AppType::Omp => return mcp::omp::discover_ids(),
+            AppType::Copilot => return mcp::copilot::discover_ids(),
+            AppType::Codebuddy => return mcp::codebuddy::discover_ids(),
+            AppType::Qoder => return mcp::qoder::discover_ids(),
+            // Hermes 与导入一致：Web 后端还没有它的 MCP 同步，不扫描。
+            AppType::ClaudeDesktop | AppType::OpenClaw | AppType::Hermes => return Ok(Vec::new()),
+        };
+        // 这几个读取器只填内存里的临时结构，不碰原生文件和数据库
+        let mut imported = ImportedMcpServers::new();
+        read_live(&mut imported)?;
+        Ok(imported.into_keys().collect())
     }
 
     /// 获取所有 MCP 服务器（统一结构）
@@ -653,6 +761,7 @@ impl McpService {
         state: &AppState,
         imported: ImportedMcpServers,
         app: AppType,
+        selection: Option<&HashSet<String>>,
     ) -> Result<usize, AppError> {
         if imported.is_empty() {
             return Ok(0);
@@ -665,6 +774,9 @@ impl McpService {
             .into_readable_and_unreadable_ids();
 
         for server in imported.into_values() {
+            if mcp::outside_selection(selection, &server.id) {
+                continue;
+            }
             if unreadable.contains(&server.id) {
                 log::warn!(
                     "从 {} 导入 MCP 时跳过 '{}'：库里同名的这一行读不出来",
@@ -691,61 +803,65 @@ impl McpService {
         Ok(new_count)
     }
 
-    /// 从一个应用的 live 配置导入 MCP 服务器，返回新导入的数量。按 [`AppType`] 穷尽匹配：
-    /// 新增应用必须写明它怎么导入（或不导入）。
+    /// 从一个应用的 live 配置导入 MCP 服务器，返回新导入的数量。正式代码都走
+    /// [`Self::import_selected`]，这里只给用例用。
+    #[cfg(test)]
     pub fn import_from_app(state: &AppState, app: &AppType) -> Result<usize, AppError> {
+        Self::import_selected_from_app(state, app, None)
+    }
+
+    /// 同 [`Self::import_from_app`]，`selection` 为 `Some` 时只导入其中列出的名字。
+    /// 按 [`AppType`] 穷尽匹配：新增应用必须写明它怎么导入（或不导入）。
+    fn import_selected_from_app(
+        state: &AppState,
+        app: &AppType,
+        selection: Option<&HashSet<String>>,
+    ) -> Result<usize, AppError> {
         let read_live: fn(&mut ImportedMcpServers) -> Result<usize, AppError> = match app {
             AppType::Claude => mcp::import_from_claude,
             AppType::Codex => mcp::import_from_codex,
             AppType::Gemini => mcp::import_from_gemini,
             AppType::GrokBuild => mcp::import_from_grokbuild,
             AppType::OpenCode => mcp::import_from_opencode,
-            AppType::Mcode => return mcp::mcode::import(state),
-            AppType::Pi => return mcp::pi::import(state),
-            AppType::Kimi => return mcp::kimi::import(state),
-            AppType::Dsh => return mcp::dsh::import(state),
-            AppType::Agy => return mcp::agy::import(state),
-            AppType::Omp => return mcp::omp::import(state),
-            AppType::Copilot => return mcp::copilot::import(state),
-            AppType::WorkBuddy => return mcp::workbuddy::import(state),
-            AppType::Codebuddy => return mcp::codebuddy::import(state),
-            AppType::ZCode => return mcp::zcode::import(state),
-            AppType::Qoder => return mcp::qoder::import(state),
+            AppType::Mcode => return mcp::mcode::import(state, selection),
+            AppType::Pi => return mcp::pi::import(state, selection),
+            AppType::Kimi => return mcp::kimi::import(state, selection),
+            AppType::Dsh => return mcp::dsh::import(state, selection),
+            AppType::Agy => return mcp::agy::import(state, selection),
+            AppType::Omp => return mcp::omp::import(state, selection),
+            AppType::Copilot => return mcp::copilot::import(state, selection),
+            AppType::WorkBuddy => return mcp::workbuddy::import(state, selection),
+            AppType::Codebuddy => return mcp::codebuddy::import(state, selection),
+            AppType::ZCode => return mcp::zcode::import(state, selection),
+            AppType::Qoder => return mcp::qoder::import(state, selection),
             // Web 后端还没有 Hermes 的 MCP 同步（见 `sync_server_to_app`），不导入。
             AppType::ClaudeDesktop | AppType::OpenClaw | AppType::Hermes => return Ok(0),
         };
         let mut imported = ImportedMcpServers::new();
         read_live(&mut imported)?;
-        Self::persist_imported_servers(state, imported, app.clone())
+        Self::persist_imported_servers(state, imported, app.clone(), selection)
     }
 
-    /// 从所有支持 MCP 的应用导入服务器，返回新导入的数量。
+    /// 导入全部条目，等于 `import_selected(state, None)`，只给用例用。
+    #[cfg(test)]
+    pub fn import_from_all_apps(state: &AppState) -> Result<usize, AppError> {
+        Self::import_selected(state, None)
+    }
+
+    /// 从所有支持 MCP 的应用导入服务器，返回新导入的数量。`selection` 为 `Some` 时只导入其中
+    /// 列出的名字（MCP 页上勾选导入）：没勾的条目一律不动，已有同名的也不会顺带勾上这个应用。
     ///
     /// Best-effort：单个应用导入失败（如坏 config.toml）不阻断其余应用；
     /// 全部跑完后若有失败，聚合成一个错误上报。
-    pub fn import_from_all_apps(state: &AppState) -> Result<usize, AppError> {
+    pub fn import_selected(
+        state: &AppState,
+        selection: Option<&HashSet<String>>,
+    ) -> Result<usize, AppError> {
         let mut total = 0;
         let mut failures = Vec::new();
 
-        for app in [
-            AppType::Claude,
-            AppType::Codex,
-            AppType::Gemini,
-            AppType::GrokBuild,
-            AppType::OpenCode,
-            AppType::Mcode,
-            AppType::Pi,
-            AppType::Kimi,
-            AppType::Dsh,
-            AppType::WorkBuddy,
-            AppType::Codebuddy,
-            AppType::Agy,
-            AppType::Omp,
-            AppType::Copilot,
-            AppType::ZCode,
-            AppType::Qoder,
-        ] {
-            match Self::import_from_app(state, &app) {
+        for app in MCP_IMPORT_APPS {
+            match Self::import_selected_from_app(state, &app, selection) {
                 Ok(count) => total += count,
                 Err(error) => {
                     log::warn!("从 {} 导入 MCP 失败: {error}", app.as_str());
@@ -764,6 +880,9 @@ impl McpService {
         }
     }
 }
+
+#[cfg(test)]
+mod discovery_tests;
 
 #[cfg(test)]
 mod tests {

@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { ChevronRight, Loader2 } from "lucide-react";
 import type { AppId } from "@/lib/api";
 import { proxyApi } from "@/lib/api/proxy";
+import { copyText } from "@/lib/clipboard";
 import { useProvidersQuery } from "@/lib/query";
 import {
   useGlobalProxyConfig,
@@ -301,10 +302,15 @@ export function RoutingSection({ onOpenApp }: RoutingSectionProps) {
                   variant="outline"
                   size="sm"
                   onClick={() => {
-                    void navigator.clipboard?.writeText(serviceUrl).then(() =>
-                      toast.success(t("proxy.panel.addressCopied"), {
-                        closeButton: true,
-                      }),
+                    void copyText(serviceUrl).then(
+                      () =>
+                        toast.success(t("proxy.panel.addressCopied"), {
+                          closeButton: true,
+                        }),
+                      (error) =>
+                        toast.error(t("common.error"), {
+                          description: String(error),
+                        }),
                     );
                   }}
                 >

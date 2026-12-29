@@ -801,8 +801,8 @@ export function CodebuddyAccountQuota({
   const now = useNow(
     Boolean(
       quota?.success &&
-        !quota.unlimited &&
-        hasPendingCreditExpiry(quota.expiries),
+      !quota.unlimited &&
+      hasPendingCreditExpiry(quota.expiries),
     ),
   );
   const state: AccountQuotaState =

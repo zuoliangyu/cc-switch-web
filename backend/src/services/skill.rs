@@ -30,6 +30,7 @@ mod repo;
 mod skills_sh;
 mod sync;
 mod update;
+mod update_fetch;
 mod zip_install;
 
 // Coordinates database Skill rows with the filesystem SSOT.
@@ -314,7 +315,6 @@ enum PiSkillDeployment {
 struct SkillsShApiResponse {
     pub query: String,
     pub skills: Vec<SkillsShApiSkill>,
-    pub count: usize,
 }
 
 /// skills.sh API 原始技能条目
@@ -333,7 +333,6 @@ struct SkillsShApiSkill {
 #[serde(rename_all = "camelCase")]
 pub struct SkillsShSearchResult {
     pub skills: Vec<SkillsShDiscoverableSkill>,
-    pub total_count: usize,
     pub query: String,
 }
 
@@ -610,6 +609,7 @@ struct SkillServiceShared {
     platform_cache: Arc<Mutex<HashMap<String, RepoPlatform>>>,
     credential_epoch: Arc<AtomicU64>,
     repo_tokens: Arc<RepoTokenStore>,
+    update_fetch: Arc<update_fetch::UpdateFetchState>,
 }
 
 impl SkillServiceShared {
@@ -621,6 +621,7 @@ impl SkillServiceShared {
             platform_cache: Arc::new(Mutex::new(HashMap::new())),
             credential_epoch: Arc::new(AtomicU64::new(0)),
             repo_tokens: Arc::new(RepoTokenStore::system()),
+            update_fetch: Default::default(),
         }
     }
 
@@ -632,6 +633,7 @@ impl SkillServiceShared {
             platform_cache: Arc::clone(&self.platform_cache),
             credential_epoch: Arc::clone(&self.credential_epoch),
             repo_tokens: Arc::clone(&self.repo_tokens),
+            update_fetch: Arc::clone(&self.update_fetch),
         }
     }
 
@@ -662,6 +664,8 @@ pub struct SkillService {
     credential_epoch: Arc<AtomicU64>,
     /// 按主机存的访问令牌（#9666），读私有仓库用。读钥匙串可能起子进程，经 spawn_blocking 调。
     repo_tokens: Arc<RepoTokenStore>,
+    /// 检查更新时下载的归档，留半小时给随后的更新用。
+    update_fetch: Arc<update_fetch::UpdateFetchState>,
 }
 
 /// host / owner / name / branch（branch 是配置值，哨兵 HEAD/空串会归一为解析后的真实分支）
@@ -702,6 +706,7 @@ impl SkillService {
             platform_cache: shared.platform_cache,
             credential_epoch: shared.credential_epoch,
             repo_tokens: shared.repo_tokens,
+            update_fetch: shared.update_fetch,
         }
     }
 
@@ -1170,6 +1175,103 @@ impl SkillService {
     /// 仅检查有 repo_owner 的 Skill（本地 Skill 跳过），
     /// 按仓库分组下载，避免重复下载同一仓库。
 
+    /// 主副本是否确定不在了。查不出来（没有权限、磁盘报错）不算缺失，
+    /// 目录名非法的旧记录也不算：它们走普通卸载。
+    fn main_copy_is_missing(ssot_dir: &Path, directory: &str) -> bool {
+        Self::require_valid_directory(directory)
+            .is_ok_and(|directory| matches!(ssot_dir.join(directory).try_exists(), Ok(false)))
+    }
+
+    /// 查「主副本在不在」用的 SSOT 目录。数据目录改过、进程还开着旧目录里的数据库时，
+    /// 拿新目录来对比会把正常的 Skill 全判成缺失：这时返回 None，重启后再查。
+    fn ssot_dir_matching_db(db: &Arc<Database>) -> Result<Option<PathBuf>> {
+        if crate::settings::get_skill_storage_location() == SkillStorageLocation::CcSwitch {
+            let conn = crate::database::lock_conn!(db.conn);
+            // 内存库（测试）的路径是空串
+            let db_dir = conn
+                .path()
+                .filter(|path| !path.is_empty())
+                .and_then(|path| Path::new(path).parent());
+            let config_dir = get_app_config_dir();
+            let same_dir = |dir: &Path| {
+                dir == config_dir
+                    || matches!(
+                        (dir.canonicalize(), config_dir.canonicalize()),
+                        (Ok(left), Ok(right)) if left == right
+                    )
+            };
+            if db_dir.is_some_and(|dir| !same_dir(dir)) {
+                return Ok(None);
+            }
+        }
+        Self::get_ssot_dir().map(Some)
+    }
+
+    /// 列出「记录还在、主副本已经不在」的 Skill（用户在 CC Switch 之外删了文件，上游 #2279）。
+    /// 每条只查一次目录是否存在，不读内容。
+    pub fn list_missing(db: &Arc<Database>) -> Result<Vec<String>> {
+        let _state_guard = skill_state_read_guard();
+        let Some(ssot_dir) = Self::ssot_dir_matching_db(db)? else {
+            return Ok(Vec::new());
+        };
+        Ok(db
+            .get_all_installed_skills()?
+            .into_values()
+            .filter(|skill| Self::main_copy_is_missing(&ssot_dir, &skill.directory))
+            .map(|skill| skill.id)
+            .collect())
+    }
+
+    /// 移除主副本已经不在的 Skill 记录，返回实际移除的 ID。
+    ///
+    /// 不走 [`Self::uninstall`]：没有主副本可比对时，它会把部分应用目录里的同名目录
+    /// 当成自己的副本删掉，又会因为无法核对另一些应用里的副本而拒绝卸载。这里只删
+    /// 记录和指向主副本的失效链接，应用目录里的真实目录一律保留（之后可以重新导入）。
+    /// 主副本又出现了的跳过。
+    pub fn remove_missing(db: &Arc<Database>, ids: &[String]) -> Result<Vec<String>> {
+        let _state_guard = skill_state_write_guard();
+        let Some(ssot_dir) = Self::ssot_dir_matching_db(db)? else {
+            return Ok(Vec::new());
+        };
+        let app_dirs: Vec<(AppType, PathBuf)> = AppType::all()
+            .filter(|app| !matches!(app, AppType::ClaudeDesktop))
+            .filter_map(|app| Self::get_app_skills_dir(&app).ok().map(|dir| (app, dir)))
+            .collect();
+
+        let mut removed = Vec::new();
+        for id in ids {
+            let Some(skill) = db.get_installed_skill(id)? else {
+                continue;
+            };
+            if !Self::main_copy_is_missing(&ssot_dir, &skill.directory) {
+                continue;
+            }
+
+            let source = ssot_dir.join(&skill.directory);
+            for (app, app_dir) in &app_dirs {
+                let destination = app_dir.join(&skill.directory);
+                if destination == source || !Self::is_symlink(&destination) {
+                    continue;
+                }
+                // 指向别处的链接是用户自己的，inspect 会返回 Err，保留
+                if let Ok(Some(PiSkillDeployment::Symlink { .. })) =
+                    Self::inspect_pi_skill_destination(&source, &destination, &skill.directory, app)
+                {
+                    if let Err(err) = Self::remove_path(&destination) {
+                        log::warn!("清理 {app:?} 中失效的 Skill 链接 {id} 失败: {err}");
+                    }
+                }
+            }
+
+            if db.delete_skill(id)? {
+                removed.push(id.clone());
+            }
+        }
+
+        log::info!("已移除 {} 条文件缺失的 Skill 记录", removed.len());
+        Ok(removed)
+    }
+
     /// 迁移 Skill 存储位置（在两个 SSOT 目录间移动文件）
     ///
     /// 安全策略：先移动文件，再写入设置。若中途失败，设置仍指向旧目录。
@@ -1443,6 +1545,16 @@ impl SkillService {
 
             // 启用状态仅信任用户本次显式选择，不再根据“在哪些位置找到”自动推断。
             let mut apps = selection.apps;
+
+            // Antigravity 目录里的链接换成主副本的真实目录（见 `app_requires_copy_sync`）；
+            // 内容和主副本不同就不换，也不记启用。
+            if apps.agy {
+                if let Err(error) = Self::adopt_agy_link(&dest, &dir_name) {
+                    log::warn!("导入 Skill {dir_name} 时处理 Antigravity 链接失败: {error:#}");
+                    apps.agy = false;
+                    not_enabled.push(format!("{dir_name} (agy): {error:#}"));
+                }
+            }
 
             // 勾选的应用里还没有这个 Skill（它是在别处发现的）：导入时就投影过去。
             // 只存标志的话，界面显示已启用、应用却读不到，要等下次切换供应商才补上。

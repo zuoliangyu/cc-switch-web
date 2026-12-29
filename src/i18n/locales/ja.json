@@ -342,6 +342,7 @@
       "description": "選んだフォルダでターミナルを開き、「{{name}}」の設定で {{app}} を起動します。通常はプロジェクトのフォルダを選びます。",
       "isolationTitle": "このターミナルは分離されています",
       "isolationBody": "常に「{{name}}」を使います。あとで CC Switch でプロバイダーを切り替えても影響を受けず、CC Switch で使用中のプロバイダーも変更しません。",
+      "isolationBodyAgy": "このターミナルでは「{{name}}」を使い続けます。現在のプロバイダーは変わりません。agy はこのカードの許可ルールを個別に保存するため、他で許可した操作でも再度確認を求めることがあります。",
       "isolationBodyCopilot": "このターミナルの copilot は --model で「{{name}}」の先頭モデルを選んで起動し、このセッションにのみ有効です。エンドポイントとキーは Copilot の providers.json から読むので、ほかのターミナルでも /model で選べます。",
       "dirLabel": "フォルダ",
       "dirPlaceholder": "例: /home/me/project や D:\\work\\project",
@@ -4892,6 +4893,8 @@
       "pasteLabel": "認証コードまたはコールバック URL",
       "pasteSubmit": "送信",
       "pasteSubmitted": "送信しました。ログインを完了しています…",
+      "loginVerificationRequired": "Google がこのアカウントの確認を求めているため、再試行してもログインできません。CC Switch を実行しているマシンの Antigravity デスクトップアプリでこのアカウントにログインするか、そのマシンのターミナルで agy login を実行して表示されたリンクを開き、確認を済ませてから、ここで「現在のアカウントを取り込む」をクリックしてください。",
+      "loginFailedDetail": "agy のエラー：{{detail}}",
       "pendingNoteDesktop": "サーバーに agy CLI がないため、デスクトップアプリでのログインに切り替えました：CC Switch を実行しているマシンの Antigravity デスクトップアプリで、追加したいアカウントにログインしてください（現在のログインには影響しません）。完了すると自動的に取り込まれます。同じアカウントでの再ログインは新しいアカウントとして扱われません。先にデスクトップアプリでログアウトしてください。",
       "openDesktop": "Antigravity を開く",
       "reopenTerminal": "ターミナルを再度開く",
@@ -4899,7 +4902,8 @@
       "quotaRefreshNotCurrent": "agy で確認できるのは、現在ログイン中のアカウントの残量だけです。ここには切り替える前に最後に確認した値が表示されています。このアカウントに切り替えてから更新してください。",
       "quotaRefreshGatewayInUse": "Antigravity は現在サードパーティのゲートウェイを使用中のため、公式の残量は公式カードに戻してから更新できます。表示は前回取得した内容です。",
       "quotaRefreshDisabledHint": "このアカウントに切り替えると最新の残量を確認できます",
-      "quotaNotFound": "agy が見つからないか、ログイン状態が変化しました。再試行してください。"
+      "quotaCliMissing": "残量の確認には Antigravity CLI（agy）が必要です。「アプリ」ページでインストールしてから更新してください。",
+      "quotaNotFound": "ログイン状態が変化しました。再試行してください。"
     },
     "codebuddy": {
       "mainland": "国内版",

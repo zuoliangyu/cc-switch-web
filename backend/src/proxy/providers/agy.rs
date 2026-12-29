@@ -122,6 +122,27 @@ pub fn replace_request_model(path: &str, body: &mut Value, model: &str) -> Strin
     path.to_string()
 }
 
+/// 路径的一段是不是版本段（`v1`、`v4`、`v1beta` 这种：`v` 后面数字打头，其余是数字或小写字母）。
+fn is_version_segment(seg: &str) -> bool {
+    seg.strip_prefix('v').is_some_and(|rest| {
+        rest.as_bytes().first().is_some_and(u8::is_ascii_digit)
+            && rest
+                .bytes()
+                .all(|b| b.is_ascii_digit() || b.is_ascii_lowercase())
+    })
+}
+
+/// 地址末尾是不是版本段，如 `https://x.test/api/coding/paas/v4`。
+fn ends_with_version(base: &str) -> bool {
+    base.rsplit('/').next().is_some_and(is_version_segment)
+}
+
+/// 去掉 endpoint 开头的版本段：`v1/chat/completions` → `chat/completions`；没有返回 `None`。
+fn strip_version_prefix(endpoint: &str) -> Option<&str> {
+    let (seg, rest) = endpoint.split_once('/')?;
+    is_version_segment(seg).then_some(rest)
+}
+
 /// genai 生成请求对应的会话日志 ID：`agy:<会话>:<步骤>`，和
 /// `services::session_usage_agy` 导入时用的一样，代理和导入才不会各记一份。
 ///
@@ -203,11 +224,17 @@ impl ProviderAdapter for AgyAdapter {
     }
 
     fn build_url(&self, base_url: &str, endpoint: &str) -> String {
-        format!(
-            "{}/{}",
-            base_url.trim_end_matches('/'),
-            endpoint.trim_start_matches('/')
-        )
+        let base = base_url.trim_end_matches('/');
+        let endpoint = endpoint.trim_start_matches('/');
+        // 地址已带版本段（如智谱 Coding Plan 的 /v4）时沿用它，去掉 endpoint 自带的版本段：
+        // 否则拼成 `/v4/v1/chat/completions`，上游 404。`gateway_url` 只去掉 `/v1beta`、`/v1`，
+        // 其他版本段靠这里处理。
+        if ends_with_version(base) {
+            if let Some(rest) = strip_version_prefix(endpoint) {
+                return format!("{base}/{rest}");
+            }
+        }
+        format!("{base}/{endpoint}")
     }
 
     /// Web 的适配器接口不返回 `Result`：Key 写进行时已校验为单行，编码不了的头跳过并记日志。
@@ -307,6 +334,42 @@ mod tests {
             adapter.extract_base_url(&google).unwrap(),
             GOOGLE_GEMINI_API_URL
         );
+    }
+
+    #[test]
+    fn build_url_reuses_the_base_version_segment() {
+        let adapter = AgyAdapter::new();
+        // 智谱 Coding Plan 只有 /v4：/v4/v1/chat/completions 会 404。
+        let zhipu = "https://open.bigmodel.cn/api/coding/paas/v4";
+        assert_eq!(
+            adapter.build_url(zhipu, "/v1/chat/completions"),
+            "https://open.bigmodel.cn/api/coding/paas/v4/chat/completions"
+        );
+        // genai 的版本段同样不重复。
+        assert_eq!(
+            adapter.build_url(
+                "https://relay.test/v1beta",
+                "/v1beta/models/m:streamGenerateContent?alt=sse"
+            ),
+            "https://relay.test/v1beta/models/m:streamGenerateContent?alt=sse"
+        );
+        // 地址没带版本段时照旧。
+        assert_eq!(
+            adapter.build_url("https://api.deepseek.com", "/v1/chat/completions"),
+            "https://api.deepseek.com/v1/chat/completions"
+        );
+        // endpoint 开头不是版本段时整段保留。
+        assert_eq!(
+            adapter.build_url(zhipu, "/chat/completions"),
+            "https://open.bigmodel.cn/api/coding/paas/v4/chat/completions"
+        );
+        // 只有末尾是版本段才算：主机名、`v` 开头的普通单词不算。
+        for base in ["https://v4.relay.test", "https://relay.test/vertex"] {
+            assert_eq!(
+                adapter.build_url(base, "/v1/chat/completions"),
+                format!("{base}/v1/chat/completions")
+            );
+        }
     }
 
     #[test]

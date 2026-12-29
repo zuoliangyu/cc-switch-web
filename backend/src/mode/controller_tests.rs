@@ -134,6 +134,190 @@ async fn agy_route_mode_points_the_gateway_at_the_router_and_back() {
     assert!(!current::is_proxy(&app));
 }
 
+/// 等切换锁期间目标卡被编辑过：进入路由和换路由都按锁到手后的新内容写契约。
+#[tokio::test]
+#[serial]
+async fn explicit_routes_read_the_provider_after_waiting_for_the_switch_lock() {
+    let f = Fixture::new();
+    let state = &f.state;
+    let mut global = state.db.get_global_proxy_config().await.unwrap();
+    global.listen_port = 0;
+    state.db.update_global_proxy_config(global).await.unwrap();
+    let app = AppType::Agy;
+    let card = |id: &str, model: &str| {
+        Provider::with_id(
+            id.into(),
+            id.into(),
+            json!({
+                "env": {"GEMINI_API_KEY": "fixture", "GOOGLE_GEMINI_BASE_URL": "https://relay.test"},
+                "gateway": {"wireProtocol": "openai", "models": [model]}
+            }),
+            None,
+        )
+    };
+    for (id, model) in [("a", "old-a"), ("b", "old-b")] {
+        state.db.save_provider(&app, &card(id, model)).unwrap();
+    }
+    let model = || {
+        let live: Value =
+            crate::config::read_json_file(&crate::agy_config::gateway_config_path()).unwrap();
+        live["models"]["list"][0]["modelId"].clone()
+    };
+
+    // 持锁发起操作，等它卡在锁上再改卡，不靠 sleep 猜时序
+    let guard = lock_settled(state, &app).await.unwrap();
+    let mut entering = std::pin::pin!(enter(state, &app, Some("a")));
+    assert!(futures::poll!(&mut entering).is_pending());
+    state.db.save_provider(&app, &card("a", "new-a")).unwrap();
+    drop(guard);
+    entering.await.unwrap();
+    let entered = model();
+
+    let guard = lock_settled(state, &app).await.unwrap();
+    let mut switching = std::pin::pin!(set_route(state, &app, "b"));
+    assert!(futures::poll!(&mut switching).is_pending());
+    state.db.save_provider(&app, &card("b", "new-b")).unwrap();
+    drop(guard);
+    switching.await.unwrap();
+    let switched = model();
+    exit(state, &app).await.unwrap();
+    assert_eq!([entered, switched], [json!("new-a"), json!("new-b")]);
+}
+
+/// 聚合模式下经本地路由取一次模型列表：默认那家回 `upstream_list`，成员填了 `member_models`。
+/// 返回写进 config.json 的契约和 agy 读到的列表（上游 `agy_stack_discovery` 按 Web 改写）。
+async fn agy_stack_discovery(
+    gateway: Value,
+    member_models: &[&str],
+    endpoint: &str,
+    upstream_list: Value,
+) -> (Value, Value) {
+    let f = Fixture::new();
+    let state = &f.state;
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let mut global = state.db.get_global_proxy_config().await.unwrap();
+    global.listen_address = "127.0.0.1".into();
+    global.listen_port = 0;
+    state.db.update_global_proxy_config(global).await.unwrap();
+
+    let path = endpoint.split('?').next().unwrap().to_string();
+    let upstream = axum::Router::new().route(
+        &path,
+        axum::routing::get(move || {
+            let list = upstream_list.clone();
+            async move { axum::Json(list) }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
+
+    let app = AppType::Agy;
+    let protocol = gateway["wireProtocol"].clone();
+    for (id, key, url, gateway) in [
+        ("relay-a", "key-a", format!("http://{addr}"), gateway),
+        (
+            "relay-b",
+            "key-b",
+            "http://127.0.0.1:9".to_string(),
+            json!({"wireProtocol": protocol, "models": member_models}),
+        ),
+    ] {
+        let settings = json!({
+            "env": {"GEMINI_API_KEY": key, "GOOGLE_GEMINI_BASE_URL": url},
+            "gateway": gateway,
+        });
+        let card = Provider::with_id(id.into(), id.into(), settings, None);
+        state.db.save_provider(&app, &card).unwrap();
+    }
+    enter_mode(state, &app, Some("relay-a"), true)
+        .await
+        .unwrap();
+    set_stack_member(state, &app, "relay-b", true)
+        .await
+        .unwrap();
+
+    let contract = crate::config::read_json_file(&crate::agy_config::gateway_config_path());
+    let port = state.proxy_service.get_status().await.unwrap().port;
+    let response = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap()
+        .get(format!("http://127.0.0.1:{port}/agy{endpoint}"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let list = response.json().await.unwrap();
+    exit(state, &app).await.unwrap();
+    server.abort();
+    (contract.unwrap(), list)
+}
+
+#[tokio::test]
+#[serial]
+async fn agy_stack_discovery_adds_members_to_the_upstream_list() {
+    let (_, list) = agy_stack_discovery(
+        json!({"wireProtocol": "genai"}),
+        &["model-b"],
+        "/v1beta/models?pageSize=1000",
+        json!({"models": [{"name": "models/model-a"}]}),
+    )
+    .await;
+    let names: Vec<_> = list["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|model| model["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["models/model-a", "models/ccs-relay-b--model-b"]);
+
+    let upstream = json!({"id": "model-a", "object": "model", "owned_by": "relay-a"});
+    let member = json!({"id": "ccs-relay-b--model-b", "object": "model"});
+    let (contract, list) = agy_stack_discovery(
+        json!({"wireProtocol": "openai"}),
+        &["model-b"],
+        "/v1/models",
+        json!({"object": "list", "data": [upstream], "has_more": false}),
+    )
+    .await;
+    assert!(contract.get("models").is_none(), "agy must use discovery");
+    assert_eq!(
+        list,
+        json!({"object": "list", "data": [upstream, member], "has_more": false})
+    );
+
+    // 只填了空白 ID 不算有模型表；上游一个模型都没有时仍给出成员的
+    let (contract, list) = agy_stack_discovery(
+        json!({"wireProtocol": "openai", "models": [" "]}),
+        &["model-b"],
+        "/v1/models",
+        json!({"object": "list", "data": []}),
+    )
+    .await;
+    assert!(contract.get("models").is_none());
+    assert_eq!(list, json!({"object": "list", "data": [member]}));
+}
+
+#[tokio::test]
+#[serial]
+async fn agy_v1_models_passes_through_outside_openai_member_discovery() {
+    let upstream = json!({"data": [{"id": "upstream-only"}], "extra": true});
+    let member: &[&str] = &["model-b"];
+    for (gateway, models) in [
+        (json!({"wireProtocol": "genai"}), member),
+        (json!({"wireProtocol": "openai"}), &[]),
+        (
+            json!({"wireProtocol": "openai", "models": ["saved"]}),
+            member,
+        ),
+    ] {
+        let (_, list) = agy_stack_discovery(gateway, models, "/v1/models", upstream.clone()).await;
+        assert_eq!(list, upstream);
+    }
+}
+
 pub(crate) struct Fixture {
     pub(crate) state: AppState,
     previous_home: Option<OsString>,

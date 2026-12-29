@@ -128,20 +128,28 @@ fn save_row(
     let _guard = lock_operations(state);
     ProviderService::validate_provider_settings(&app, &provider)?;
     // 写文件前先校验，不合法的行连库都不进。
-    projection(&provider)?;
+    let projected = projection(&provider)?;
     let previous = state.db.get_provider_by_id(&provider.id, &app)?;
     official_account_cards::ensure_official_binding_unchanged(&app, previous.as_ref(), &provider)?;
     let binding_changed =
         bound_account_id(&provider) != previous.as_ref().and_then(bound_account_id);
+    // 上面的原生锁就是切换锁，这里只补完上一次没做完的写入。补完可能改变直连指针，所以要在
+    // 判断这张卡是不是当前卡之前做，免得改旧卡时把新卡的网关盖掉。
+    crate::mode::controller::settle_locked(state, &app)?;
     let current =
         crate::mode::current::provider_for(&state.db, &app, crate::mode::current::Purpose::Direct)?;
     let is_current = current.as_deref() == Some(provider.id.as_str());
     // 路由模式下 config.json 是代理契约：直连投影不能写进去。只存行、写全局设置；这张卡是路由
     // 那家时按新行重算契约（契约没变就不碰文件）。直连那张官方卡换了绑定账号照样换登录：
     // 网关在用时登录不生效，退出路由后就是它。
-    // 上面的原生锁就是切换锁，这里只补完上一次没做完的写入。
-    crate::mode::controller::settle_locked(state, &app)?;
     if crate::mode::current::is_proxy(&app) {
+        // 路由那家改成不能路由的样子时先拒绝，不要等编辑器的全局设置写进去了才失败。
+        if let Err(error) = crate::mode::controller::validate_agy_route(&provider, &projected) {
+            let mode = crate::mode::current::mode_state(&app);
+            if mode.attached && mode.proxy_route.as_deref() == Some(provider.id.as_str()) {
+                return Err(error);
+            }
+        }
         state.db.save_provider(&app, &provider)?;
         let written = (|| {
             if binding_changed && is_current {
@@ -178,7 +186,8 @@ fn save_row(
 }
 
 /// 写文件（或换登录）失败时把这一行恢复成保存前的样子（新卡则删掉），不留下与 live
-/// 不一致的行（上游 `ProviderService::keep_row_if_written`）。
+/// 不一致的行（上游 `ProviderService::keep_row_if_written`）。文件已经开始发布、只是没落定的
+/// 不恢复：下次操作或启动时会补完到新行。恢复不了时连同原因一起报错，新内容仍在库里。
 fn keep_row_if_written(
     state: &AppState,
     id: &str,
@@ -189,14 +198,26 @@ fn keep_row_if_written(
         return Ok(true);
     };
     let app = AppType::Agy;
+    let store = crate::live::engine::DeviceStore::for_device();
+    if matches!(
+        crate::mode::operation::pending_published(&store, app.as_str()),
+        Ok(Some(true))
+    ) {
+        return Err(error);
+    }
     let rollback = match previous {
         Some(previous) => state.db.save_provider(&app, previous),
         None => state.db.delete_provider(&app, id),
     };
-    if let Err(rollback) = rollback {
-        log::warn!("恢复 agy 供应商 '{id}' 失败: {rollback}");
-    }
-    Err(error)
+    let Err(rollback) = rollback else {
+        return Err(error);
+    };
+    log::error!("恢复 agy 供应商 '{id}' 失败: {rollback}");
+    Err(AppError::localized(
+        "agy.save.rollback_failed",
+        format!("保存失败：{error}。恢复保存前的内容也失败了：{rollback}。这张卡里现在是新内容，但没有写进 Antigravity 的配置，请排查后重新保存"),
+        format!("Save failed: {error}. Restoring the previous card also failed: {rollback}. The card now holds the new content, but it was not written to Antigravity's config. Fix the cause and save again."),
+    ))
 }
 
 /// 切到 `id`（供应商列表的「启用」）。官方卡绑了授权中心账号时，先换 agy 的登录（`accounts`
@@ -816,6 +837,203 @@ mod tests {
             None,
         )
     }
+
+    fn check_save_after_interrupted_switch(id: &str, expected_url: &str) {
+        use crate::mode::current::{provider_for, Purpose};
+        use crate::mode::operation::{failpoint, has_pending};
+        use crate::test_support::TestHome;
+        use std::sync::Arc;
+
+        let home = TestHome::new();
+        let accounts = AgyAccountManager::new(home.path().to_path_buf());
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+        let db = &state.db;
+        let app = AppType::Agy;
+        for name in ["a", "b"] {
+            let mut row = provider(name);
+            row.id = name.into();
+            row.settings_config["env"]["GOOGLE_GEMINI_BASE_URL"] =
+                json!(format!("https://{name}.test"));
+            db.save_provider(&app, &row).unwrap();
+        }
+        let direct = || provider_for(db, &app, Purpose::Direct).unwrap();
+        let config = || crate::config::read_json_file::<Value>(&config_file().path).unwrap();
+        let stored = || db.get_provider_by_id(id, &app).unwrap().unwrap();
+
+        // A → B 已经写完 config.json，直连指针还在 A。
+        switch_with_login(&state, &accounts, "a").unwrap();
+        failpoint::crash_at(Some("published:0"));
+        let interrupted = switch_with_login(&state, &accounts, "b");
+        failpoint::crash_at(None);
+        assert!(interrupted.is_err());
+        let before = config();
+        assert_eq!(before["gateway"]["url"], "https://b.test");
+        assert_eq!(direct().as_deref(), Some("a"));
+
+        let mut edited = stored();
+        let original = edited.settings_config.clone();
+        edited.settings_config["env"]["GOOGLE_GEMINI_BASE_URL"] = json!("https://edited.test");
+        let save = || save_from_editor(&state, &accounts, edited.clone(), None);
+        failpoint::crash_at(Some("recover:target"));
+        let refused = save();
+        failpoint::crash_at(None);
+        assert!(refused.is_err());
+        assert!(has_pending(app.as_str()));
+        assert_eq!(stored().settings_config, original);
+        assert_eq!(config(), before);
+        assert_eq!(direct().as_deref(), Some("a"));
+
+        save().unwrap();
+        assert!(!has_pending(app.as_str()));
+        assert_eq!(direct().as_deref(), Some("b"));
+        assert_eq!(stored().settings_config, edited.settings_config);
+        assert_eq!(config()["gateway"]["url"], expected_url);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn editing_the_previous_card_after_recovery_preserves_the_gateway() {
+        check_save_after_interrupted_switch("a", "https://b.test");
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn editing_the_recovered_card_updates_the_gateway() {
+        check_save_after_interrupted_switch("b", "https://edited.test");
+    }
+
+    /// 当前卡 `test` 已写进 config.json，再编辑它；返回编辑后的行。
+    fn edited_current_card(state: &AppState, before: &str) -> Provider {
+        let app = AppType::Agy;
+        let mut row = provider("relay");
+        state.db.save_provider(&app, &row).unwrap();
+        state.db.set_current_provider(&app, &row.id).unwrap();
+        crate::settings::set_current_provider(&app, Some(&row.id)).unwrap();
+        let path = config_file().path;
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, before).unwrap();
+        row.settings_config["env"]["GOOGLE_GEMINI_BASE_URL"] = json!("https://edited.test");
+        row
+    }
+
+    fn block_first_write_backup() {
+        let dir = crate::live::engine::DeviceStore::for_device().first_write_backup_dir();
+        std::fs::create_dir_all(dir.parent().unwrap()).unwrap();
+        std::fs::write(dir, "blocked").unwrap();
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn backup_failure_rolls_back_the_edited_current_row() {
+        let home = crate::test_support::TestHome::new();
+        let state = AppState::new(std::sync::Arc::new(Database::memory().unwrap()));
+        let accounts = AgyAccountManager::new(home.path().to_path_buf());
+        let app = AppType::Agy;
+        let before = r#"{"gateway":{"url":"https://example.test"}}"#;
+        let row = edited_current_card(&state, before);
+        block_first_write_backup();
+
+        save_row(&state, &accounts, row, None).unwrap_err();
+        assert!(!crate::mode::operation::has_pending(app.as_str()));
+        assert_eq!(std::fs::read_to_string(config_file().path).unwrap(), before);
+        let stored = state.db.get_provider_by_id("test", &app).unwrap().unwrap();
+        assert_eq!(
+            stored.settings_config["env"]["GOOGLE_GEMINI_BASE_URL"],
+            "https://example.test"
+        );
+    }
+
+    /// 已经换进文件、只差落定状态：下次操作会补完到新行，不能把行恢复成旧的。
+    #[test]
+    #[serial_test::serial]
+    fn a_published_save_keeps_the_new_row_for_roll_forward() {
+        let home = crate::test_support::TestHome::new();
+        let state = AppState::new(std::sync::Arc::new(Database::memory().unwrap()));
+        let accounts = AgyAccountManager::new(home.path().to_path_buf());
+        let app = AppType::Agy;
+        let row = edited_current_card(&state, r#"{"gateway":{"url":"https://example.test"}}"#);
+
+        crate::mode::operation::failpoint::crash_at(Some("published:0"));
+        let result = save_row(&state, &accounts, row, None);
+        crate::mode::operation::failpoint::crash_at(None);
+        assert!(result.is_err());
+        crate::mode::operation::settle(&state.db, app.as_str()).unwrap();
+        let config: Value = crate::config::read_json_file(&config_file().path).unwrap();
+        assert_eq!(config["gateway"]["url"], "https://edited.test");
+        let stored = state.db.get_provider_by_id("test", &app).unwrap().unwrap();
+        assert_eq!(
+            stored.settings_config["env"]["GOOGLE_GEMINI_BASE_URL"],
+            "https://edited.test"
+        );
+    }
+
+    /// 恢复原来的行也失败时要说出来，不能只报写文件的错。
+    #[test]
+    #[serial_test::serial]
+    fn a_failed_rollback_is_reported_with_the_original_error() {
+        let _home = crate::test_support::TestHome::new();
+        let state = AppState::new(std::sync::Arc::new(Database::memory().unwrap()));
+        state
+            .db
+            .conn
+            .lock()
+            .unwrap()
+            .execute_batch("PRAGMA query_only = ON")
+            .unwrap();
+        let error = keep_row_if_written(
+            &state,
+            "test",
+            Some(&provider("relay")),
+            Err(AppError::Message("disk full".into())),
+        )
+        .unwrap_err();
+        assert!(matches!(
+            &error,
+            AppError::Localized { key, .. } if *key == "agy.save.rollback_failed"
+        ));
+        assert!(error.to_string().contains("disk full"), "{error}");
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn rejected_route_edits_leave_global_settings_untouched() {
+        use crate::live::engine::DeviceStore;
+        use crate::mode::state::{self, Mode};
+        let home = crate::test_support::TestHome::new();
+        let state = AppState::new(std::sync::Arc::new(Database::memory().unwrap()));
+        let accounts = AgyAccountManager::new(home.path().to_path_buf());
+        let app = AppType::Agy;
+        let mut row = provider("relay");
+        state.db.save_provider(&app, &row).unwrap();
+        state::update(&DeviceStore::for_device(), |live| {
+            let mode = live.apps.entry("agy".into()).or_default();
+            mode.mode = Some(Mode::Proxy);
+            mode.attached = true;
+            mode.proxy_route = Some(row.id.clone());
+        })
+        .unwrap();
+        let path = config_file().path;
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let before = r#"{"userSettings":{"theme":"dark"}}"#;
+        std::fs::write(&path, before).unwrap();
+        let base = agy_editor::view(&state, &row.settings_config, None)
+            .unwrap()
+            .settings;
+        row.settings_config = base.clone();
+        row.settings_config["gateway"]["caCertPath"] = json!("/fixture/ca.pem");
+        row.settings_config["liveConfig"]["userSettings"]["theme"] = json!("light");
+        let editor = Some(EditorSave {
+            base,
+            on_conflict: Default::default(),
+        });
+
+        let err = save_row(&state, &accounts, row.clone(), editor).unwrap_err();
+        assert!(err.to_string().contains("CA"), "{err}");
+        let stored = state.db.get_provider_by_id(&row.id, &app).unwrap().unwrap();
+        assert!(can_route(&stored));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+    }
+
     #[test]
     fn agy_provider_names_do_not_override_credentials() {
         let row = provider("Google API key");

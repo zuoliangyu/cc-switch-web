@@ -38,6 +38,7 @@ use tokio::sync::Mutex;
 
 use crate::error::AppError;
 use crate::services::subscription::SubscriptionQuota;
+use crate::services::subscription_agy::{global_usage_gate, UsagePauseGuard, UsageQueryGate};
 use crate::sync_utils::MutexExt;
 use keychain::AgyLoginStore;
 
@@ -303,6 +304,9 @@ pub struct AgyAccountManager {
     login_generation: AtomicU64,
     /// 最近一次读（或写）钥匙串后认出的当前账号，见 [`Self::last_known_current`]。
     last_known_current: std::sync::Mutex<Option<String>>,
+    /// 与后台 `agy /usage` 协调：改钥匙串前先停掉在跑的查询并等它退出，免得它续期后把旧号的
+    /// 凭据写回来。只在持有 `login_transition` 和 `store` 时去拿。
+    usage_gate: Arc<UsageQueryGate>,
 }
 
 impl AgyAccountManager {
@@ -314,6 +318,7 @@ impl AgyAccountManager {
             data_dir,
             Arc::new(keychain::AgyLogin::new(standalone_token)),
             keychain::default_desktop_user_data_dir(),
+            global_usage_gate(),
         )
     }
 
@@ -324,7 +329,7 @@ impl AgyAccountManager {
 
     #[cfg(test)]
     pub fn with_login_store(data_dir: PathBuf, login: Arc<dyn AgyLoginStore>) -> Self {
-        Self::with_parts(data_dir, login, None)
+        Self::with_parts(data_dir, login, None, Arc::new(UsageQueryGate::new()))
     }
 
     #[cfg(test)]
@@ -333,13 +338,33 @@ impl AgyAccountManager {
         login: Arc<dyn AgyLoginStore>,
         desktop_user_data_dir: Option<PathBuf>,
     ) -> Self {
-        Self::with_parts(data_dir, login, desktop_user_data_dir)
+        Self::with_parts(
+            data_dir,
+            login,
+            desktop_user_data_dir,
+            Arc::new(UsageQueryGate::new()),
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_usage_gate(
+        data_dir: PathBuf,
+        login: Arc<dyn AgyLoginStore>,
+        usage_gate: Arc<UsageQueryGate>,
+    ) -> Self {
+        Self::with_parts(data_dir, login, None, usage_gate)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn usage_gate(&self) -> Arc<UsageQueryGate> {
+        Arc::clone(&self.usage_gate)
     }
 
     fn with_parts(
         data_dir: PathBuf,
         login: Arc<dyn AgyLoginStore>,
         desktop_user_data_dir: Option<PathBuf>,
+        usage_gate: Arc<UsageQueryGate>,
     ) -> Self {
         let path = data_dir.join(STORE_FILENAME);
         let store = crate::config::load_json_or_set_aside(&path, "AgyAccount");
@@ -352,6 +377,7 @@ impl AgyAccountManager {
             login_transition: Mutex::new(()),
             login_generation: AtomicU64::new(0),
             last_known_current: std::sync::Mutex::new(None),
+            usage_gate,
         }
     }
 
@@ -367,6 +393,13 @@ impl AgyAccountManager {
 
     fn bump_login_generation(&self) {
         self.login_generation.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// 改钥匙串前调用（须持有 `store`）：停掉在跑的 `/usage` 并等它退出，守卫放开前不会再起。
+    /// 先推高版本号，被停的查询回来时就认得出登录变过，改用上次的额度，不写缓存也不记账。
+    async fn pause_usage(&self) -> Result<UsagePauseGuard<'_>, AppError> {
+        self.bump_login_generation();
+        self.usage_gate.pause_for_keychain_write().await
     }
 
     #[cfg(test)]
@@ -445,7 +478,7 @@ impl AgyAccountManager {
                     self.persist(&store)?;
                 }
                 if clear_keychain {
-                    self.bump_login_generation();
+                    let _usage_pause = self.pause_usage().await?;
                     let login = Arc::clone(&self.login);
                     run_blocking(move || login.delete()).await?;
                     self.remember_current(None);
@@ -625,17 +658,18 @@ impl AgyAccountManager {
         })
     }
 
-    /// 将认得出的实时登录收录、同步回退凭据与 Desktop scope 并完成收尾。
+    /// 将认得出的实时登录收录、同步回退凭据与 Desktop scope 并完成收尾。`_usage_pause` 要在读
+    /// `live` 之前拿到，免得读完之后被在跑的查询写回旧号。
     async fn finalize_live_login(
         &self,
         store: &mut StoreFile,
         live: LiveLogin,
+        _usage_pause: &UsagePauseGuard<'_>,
     ) -> Result<Option<AgyAccount>, AppError> {
         let (id, _) = absorb(store, live, true, true);
         let Some(id) = id else {
             return Ok(None);
         };
-        self.bump_login_generation();
         self.forget_stashed(&id);
         let data = store
             .accounts
@@ -731,15 +765,22 @@ impl AgyAccountManager {
                 }
                 let result = {
                     let mut store = self.store.lock().await;
-                    match self.read_live(&store, true).await {
-                        Ok(live) if matches!(live, LiveLogin::Known { .. }) => {
-                            match self.finalize_live_login(&mut store, live).await? {
-                                Some(account) => Ok(Some(account)),
-                                None => Err(acp_keyring_missing()),
-                            }
-                        }
-                        Ok(_) => Err(acp_keyring_missing()),
+                    // 暂停失败时新登录仍在钥匙串里，可以在授权中心点「收录当前账号」收进来
+                    match self.pause_usage().await {
                         Err(error) => Err(error),
+                        Ok(usage_pause) => match self.read_live(&store, true).await {
+                            Ok(live) if matches!(live, LiveLogin::Known { .. }) => {
+                                match self
+                                    .finalize_live_login(&mut store, live, &usage_pause)
+                                    .await?
+                                {
+                                    Some(account) => Ok(Some(account)),
+                                    None => Err(acp_keyring_missing()),
+                                }
+                            }
+                            Ok(_) => Err(acp_keyring_missing()),
+                            Err(error) => Err(error),
+                        },
                     }
                 };
                 if result.is_err() {
@@ -806,7 +847,26 @@ impl AgyAccountManager {
             {
                 return Ok(None);
             }
-            self.finalize_live_login(&mut store, live).await?
+            // 停掉在跑的查询后重读一次：第一次读完之后它可能把旧号写了回来。没停下或内容变了
+            // 都留给下一次轮询，这次登录还在等待中。
+            let usage_pause = match self.pause_usage().await {
+                Ok(pause) => pause,
+                Err(error) => {
+                    log::warn!("[AgyAccount] 收录新登录前没能停下额度查询，下次轮询再试: {error}");
+                    return Ok(None);
+                }
+            };
+            let seen = live.fingerprint();
+            let live = match self.read_live(&store, false).await {
+                Ok(live) if live.fingerprint() == seen => live,
+                Ok(_) => return Ok(None),
+                Err(error) => {
+                    log::debug!("[AgyAccount] 收录新登录前重读钥匙串失败: {error}");
+                    return Ok(None);
+                }
+            };
+            self.finalize_live_login(&mut store, live, &usage_pause)
+                .await?
         };
         self.pending.lock().await.remove(flow_id);
         Ok(result)
@@ -846,10 +906,18 @@ impl AgyAccountManager {
         };
         // 持锁到写回结束，免得和切号、登录确认交错。
         let _store = self.store.lock().await;
+        // 先停查询再看钥匙串空不空：查询续期时可能正好写回。停不下来就不写，原登录在账号表或
+        // 暂存文件里都有副本，可以在授权中心切回去。
+        let _usage_pause = match self.pause_usage().await {
+            Ok(pause) => pause,
+            Err(error) => {
+                log::warn!("[AgyAccount] 没有恢复取消前的 Antigravity 登录: {error}");
+                return;
+            }
+        };
         let login = Arc::clone(&self.login);
         match run_blocking(move || login.read()).await {
             Ok(None) => {
-                self.bump_login_generation();
                 let login = Arc::clone(&self.login);
                 let raw = restore.raw;
                 if let Err(error) = run_blocking(move || login.write(&raw)).await {
@@ -979,6 +1047,8 @@ impl AgyAccountManager {
             return Ok(());
         }
 
+        // 停不下在跑的查询就在这里报错：还没改任何东西。
+        let _usage_pause = self.pause_usage().await?;
         if already_current {
             // read_live/absorb 已拿到当前凭据，重试时不能拿切换前的副本覆盖它。
             let credential = store.accounts[account_id].credential.clone();
@@ -991,7 +1061,6 @@ impl AgyAccountManager {
         self.persist(&store)?;
         let credential = target.credential;
         let expected = refresh_token_of(&credential).map(str::to_string);
-        self.bump_login_generation();
         let login = Arc::clone(&self.login);
         let credential_for_write = credential.clone();
         run_blocking(move || login.write_credential(&credential_for_write)).await?;

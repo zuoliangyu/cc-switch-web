@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -181,6 +181,172 @@ describe("UsageScriptModal official subscription hint", () => {
       screen.queryByText("usageScript.officialSubscriptionHint"),
     ).not.toBeInTheDocument();
   });
+});
+
+describe("UsageScriptModal Antigravity query interval", () => {
+  const official: Provider = {
+    id: "agy-official",
+    name: "Google Official",
+    category: "official",
+    settingsConfig: { env: {}, config: {} },
+  };
+  const relay: Provider = {
+    id: "agy-relay",
+    name: "Relay",
+    settingsConfig: {
+      env: {
+        GEMINI_API_KEY: "sk-relay",
+        GOOGLE_GEMINI_BASE_URL: "https://relay.example.com",
+      },
+    },
+  };
+  const subscriptionScript: UsageScript = {
+    enabled: true,
+    language: "javascript",
+    code: "",
+    templateType: "official_subscription",
+  };
+  const generalScript: UsageScript = {
+    ...provider.meta!.usage_script!,
+    templateType: "general",
+  };
+
+  function openAgy(card: Provider, usageScript?: UsageScript) {
+    const onSave = vi.fn();
+    const view = render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <UsageScriptModal
+          provider={
+            usageScript
+              ? { ...card, meta: { usage_script: usageScript } }
+              : card
+          }
+          appId="agy"
+          isOpen
+          onClose={() => {}}
+          onSave={onSave}
+        />
+      </QueryClientProvider>,
+    );
+    return { onSave, unmount: view.unmount };
+  }
+  const interval = () =>
+    screen.getByLabelText("usageScript.autoIntervalMinutes");
+  const save = () =>
+    userEvent.click(
+      screen.getByRole("button", { name: "usageScript.saveConfig" }),
+    );
+
+  // 每次查询都要冷启 agy：打开弹窗原样保存，不能变成每 5 分钟查一次；没配置过时额度本来就开着
+  it("keeps an official card enabled and unpolled when saved unchanged", async () => {
+    const { onSave } = openAgy(official);
+    expect(interval()).toHaveValue(0);
+    await save();
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        enabled: true,
+        templateType: "official_subscription",
+        autoQueryInterval: 0,
+      }),
+    );
+  });
+
+  it("defaults to 0 when a saved official script has no interval", async () => {
+    const { onSave } = openAgy(official, subscriptionScript);
+    expect(interval()).toHaveValue(0);
+    await save();
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({ enabled: true, autoQueryInterval: 0 }),
+    );
+  });
+
+  // 存的是别的模板时卡片不查官方额度，弹窗也显示为关，间隔不沿用那份模板的
+  it("does not carry over the interval of another template", async () => {
+    const { onSave } = openAgy(official, {
+      ...generalScript,
+      autoQueryInterval: 30,
+    });
+    await save();
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        enabled: false,
+        templateType: "official_subscription",
+        autoQueryInterval: 0,
+      }),
+    );
+  });
+
+  it("keeps an interval that was already saved", async () => {
+    const first = openAgy(official, {
+      ...subscriptionScript,
+      autoQueryInterval: 15,
+    });
+    expect(interval()).toHaveValue(15);
+    await save();
+    expect(first.onSave).toHaveBeenCalledWith(
+      expect.objectContaining({ autoQueryInterval: 15 }),
+    );
+    first.unmount();
+
+    const legacy = openAgy(official, {
+      ...subscriptionScript,
+      autoIntervalMinutes: 12,
+    });
+    expect(interval()).toHaveValue(12);
+    await save();
+    expect(legacy.onSave).toHaveBeenCalledWith(
+      expect.objectContaining({ autoQueryInterval: 12 }),
+    );
+  });
+
+  it("turns polling on and off again from the dialog", async () => {
+    const first = openAgy(official);
+    fireEvent.change(interval(), { target: { value: "15" } });
+    await save();
+    const saved = first.onSave.mock.calls[0][0] as UsageScript;
+    expect(saved.autoQueryInterval).toBe(15);
+    first.unmount();
+
+    const { onSave } = openAgy(official, saved);
+    expect(interval()).toHaveValue(15);
+    fireEvent.change(interval(), { target: { value: "" } });
+    await save();
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({ autoQueryInterval: 0 }),
+    );
+  });
+
+  it("keeps 5 minutes as the default for key cards", async () => {
+    const { onSave } = openAgy(relay);
+    await save();
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({ autoQueryInterval: 5 }),
+    );
+  });
+
+  // 后端按无符号整数解析，空值、小数、负数会让整份配置保存失败
+  it.each([
+    [7.8, 12.9, 7, 12],
+    [-3, -5, 0, 10],
+    [2000, 30, 1440, 30],
+    ["" as unknown as number, "" as unknown as number, 0, 10],
+  ])(
+    "cleans up a saved interval of %s and timeout of %s",
+    async (autoQueryInterval, timeout, wantInterval, wantTimeout) => {
+      const { onSave } = openAgy(relay, {
+        ...generalScript,
+        autoQueryInterval,
+        timeout,
+      });
+      await save();
+      expect(onSave).toHaveBeenCalledWith(
+        expect.objectContaining({
+          autoQueryInterval: wantInterval,
+          timeout: wantTimeout,
+        }),
+      );
+    },
+  );
 });
 
 describe("UsageScriptModal Claude official card bound to an account", () => {

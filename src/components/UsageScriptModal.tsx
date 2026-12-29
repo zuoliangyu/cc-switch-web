@@ -411,6 +411,21 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
         savedScript?.templateType === TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION
           ? savedScript
           : undefined;
+      if (appId === "agy") {
+        // 与卡片一致：没配置过默认查额度；每次查询都要冷启 agy，所以默认不定时查（间隔 0），
+        // 免得打开弹窗原样保存就开始轮询
+        return {
+          enabled: savedScript ? (savedOfficial?.enabled ?? false) : true,
+          language: "javascript",
+          code: "",
+          timeout: savedScript?.timeout ?? 10,
+          autoQueryInterval:
+            savedOfficial?.autoQueryInterval ??
+            savedOfficial?.autoIntervalMinutes ??
+            0,
+          templateType: TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION,
+        };
+      }
       return {
         enabled: isBoundOfficial
           ? (savedScript?.enabled ?? true)
@@ -595,9 +610,15 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
         return;
       }
     }
-    // 保存时记录当前选择的模板类型
+    // 保存时记录当前选择的模板类型。数值再归整一次：已存的配置可能缺值，或带小数、负数、
+    // 超上限的值，后端按无符号整数解析会整份拒收。缺间隔按输入框显示的 0 保存
     const scriptWithTemplate = {
       ...script,
+      timeout:
+        script.timeout == null ? 10 : validateTimeout(String(script.timeout)),
+      autoQueryInterval: validateAndClampInterval(
+        String(script.autoQueryInterval ?? script.autoIntervalMinutes ?? 0),
+      ),
       templateType: (selectedTemplate ?? undefined) as TemplateType | undefined,
     };
     onSave(scriptWithTemplate);

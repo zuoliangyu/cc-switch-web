@@ -79,18 +79,20 @@ fn reject_official(app: &AppType, row: &Provider) -> Result<(), AppError> {
     }
 }
 
-/// agy 路由那家的代理契约。不能路由的卡在这里拒绝：
+/// 保存路由卡和生成代理契约共用的检查，写全局设置之前就能拒绝。不能路由的有：
 /// - 官方登录卡：Google 登录走 agy 自己的内部接口，代理接不了，也不冒充客户端；
 /// - 没有 Key 的卡：投影出来就是官方登录；
 /// - 带自定义 CA 证书的卡：代理的上游客户端是共用的，没有按供应商加证书的口子，只能直连。
-fn agy_contract(route: &Provider, proxy_url: &str) -> Result<AgyProjection, AppError> {
+pub(crate) fn validate_agy_route(
+    route: &Provider,
+    projection: &AgyProjection,
+) -> Result<(), AppError> {
     if agy_direct::is_official(route) {
         return Err(AppError::Message(
             "Antigravity 的官方登录不能走路由 (An Antigravity official login cannot be routed)"
                 .to_string(),
         ));
     }
-    let projection = agy_direct::projection(route)?;
     if projection.is_login() {
         return Err(AppError::Message(format!(
             "「{}」没有 API Key，不能走路由 (\"{}\" has no API key and cannot be routed)",
@@ -103,6 +105,13 @@ fn agy_contract(route: &Provider, proxy_url: &str) -> Result<AgyProjection, AppE
             route.name, route.name
         )));
     }
+    Ok(())
+}
+
+/// agy 路由那家的代理契约；不能路由的卡在 [`validate_agy_route`] 里拒绝。
+fn agy_contract(route: &Provider, proxy_url: &str) -> Result<AgyProjection, AppError> {
+    let projection = agy_direct::projection(route)?;
+    validate_agy_route(route, &projection)?;
     Ok(AgyProjection::proxy_contract(
         &projection,
         proxy_url,

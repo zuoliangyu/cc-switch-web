@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useRef,
   useState,
   type Ref,
 } from "react";
@@ -44,7 +45,12 @@ import { BillingMultiplierField } from "./BillingMultiplierField";
 import { PeakPricingField } from "./PeakPricingField";
 import { RequestHeadersEditor } from "./RequestHeadersEditor";
 import { normalizeRequestHeaders } from "./helpers/requestHeaders";
-import { ModelDropdown, TokenLimitInput } from "./shared";
+import {
+  FieldError,
+  fieldErrorProps,
+  ModelDropdown,
+  TokenLimitInput,
+} from "./shared";
 import { ReasoningLevelsPicker } from "./shared/ReasoningLevelsPicker";
 
 /** 没填地址的 Key 卡走 Google 自己的 Gemini API（同后端 `GOOGLE_GEMINI_API_URL`） */
@@ -315,6 +321,8 @@ interface AgyGatewayFieldsProps {
   peakPricing?: boolean;
   onPeakPricingChange?: (value: boolean | undefined) => void;
   actionsRef?: Ref<AgyGatewayFieldsActions>;
+  /** 按输入框 id 取保存校验的红字；模型行用 `rowId` */
+  errorFor?: (field: string) => string | undefined;
 }
 
 /**
@@ -331,6 +339,7 @@ export function AgyGatewayFields({
   peakPricing,
   onPeakPricingChange,
   actionsRef,
+  errorFor,
 }: AgyGatewayFieldsProps) {
   const { t } = useTranslation();
   const [fetchedModels, setFetchedModels] = useState<FetchedModel[]>([]);
@@ -356,16 +365,34 @@ export function AgyGatewayFields({
   );
   // 元数据补全可能晚到，补的时候按最新的草稿改；commit 先写 ref 再通知父组件
   const [valueRef, commit] = useCommittableRef(value, onChange);
-  const metadataBaseUrl = baseUrl.trim() || GOOGLE_GEMINI_API_URL;
+  // 只有 genai 能不填地址；OpenAI 协议没填时不能拿着 Key 去问 Google
+  const modelBaseUrl =
+    baseUrl.trim() ||
+    (value.wireProtocol === "genai" ? GOOGLE_GEMINI_API_URL : "");
+
+  // 换了地址、Key 或协议就清掉取回的列表（已配置的行不动），还没回来的那次作废：
+  // 晚到也不能打开选择框、报错或结束新一次的加载状态（同 ClaudeFormFields）
+  const modelFetchGeneration = useRef(0);
+  useEffect(() => {
+    setFetchedModels((prev) => (prev.length ? [] : prev));
+    setIsFetching(false);
+    return () => {
+      modelFetchGeneration.current += 1;
+    };
+  }, [apiKey, modelBaseUrl, value.wireProtocol]);
 
   const handleFetch = useCallback(() => {
-    if (!apiKey.trim()) {
-      showFetchModelsError(null, t, { hasApiKey: false, hasBaseUrl: true });
+    if (!apiKey.trim() || !modelBaseUrl) {
+      showFetchModelsError(null, t, {
+        hasApiKey: !!apiKey.trim(),
+        hasBaseUrl: !!modelBaseUrl,
+      });
       return;
     }
+    const generation = ++modelFetchGeneration.current;
     setIsFetching(true);
     fetchModelsForConfig(
-      metadataBaseUrl,
+      modelBaseUrl,
       apiKey,
       false,
       undefined,
@@ -375,6 +402,7 @@ export function AgyGatewayFields({
         : undefined,
     )
       .then((models) => {
+        if (generation !== modelFetchGeneration.current) return;
         setFetchedModels(models);
         // 拉到了就在选择弹窗里列出来，和其他用弹窗的表单一样不再弹成功提示
         if (models.length === 0) {
@@ -382,14 +410,17 @@ export function AgyGatewayFields({
         }
       })
       .catch((err) => {
+        if (generation !== modelFetchGeneration.current) return;
         console.warn("[ModelFetch] Failed:", err);
         showFetchModelsError(err, t);
       })
-      .finally(() => setIsFetching(false));
-  }, [apiKey, metadataBaseUrl, value.wireProtocol, t]);
+      .finally(() => {
+        if (generation === modelFetchGeneration.current) setIsFetching(false);
+      });
+  }, [apiKey, modelBaseUrl, value.wireProtocol, t]);
 
   const fillModelMetadata = useModelMetadataFill({
-    baseUrl: metadataBaseUrl,
+    baseUrl: modelBaseUrl,
     presets: () => [],
     prefetch: fetchedModels.length > 0,
   });
@@ -448,6 +479,9 @@ export function AgyGatewayFields({
       else next.add(rowId);
       return next;
     });
+
+  // 空行保存时会去掉，所以第一个填了 ID 的行才是默认模型（同 agyModelIds）
+  const defaultRow = value.models.find((row) => row.id.trim());
 
   // 弹窗里勾选的增删：新勾的追加到末尾，取消勾选的移除
   const applyFetchedModels = ({ add, remove }: FetchedModelSelection) => {
@@ -509,7 +543,7 @@ export function AgyGatewayFields({
               onApply={applyFetchedModels}
               onFetch={handleFetch}
               isFetching={isFetching}
-              metadataSource={{ baseUrl: metadataBaseUrl }}
+              metadataSource={{ baseUrl: modelBaseUrl }}
             />
             <Button
               type="button"
@@ -530,7 +564,9 @@ export function AgyGatewayFields({
           </p>
         ) : (
           <div className="space-y-2">
-            {value.models.map((row, index) => {
+            {value.models.map((row) => {
+              const isDefault = row === defaultRow;
+              const idError = errorFor?.(row.rowId);
               const isExpanded = expanded.has(row.rowId);
               const issue = agyModelRowIssue(row);
               return (
@@ -555,6 +591,11 @@ export function AgyGatewayFields({
                       </Button>
                     </HoverTip>
                     <Input
+                      id={row.rowId}
+                      aria-describedby={
+                        isDefault ? `${row.rowId}-default` : undefined
+                      }
+                      {...fieldErrorProps(row.rowId, idError)}
                       value={row.id}
                       onChange={(event) =>
                         updateRow(row.rowId, { id: event.target.value })
@@ -566,7 +607,7 @@ export function AgyGatewayFields({
                       placeholder="gemini-3.8-flash"
                       aria-label={t("provider.form.agy.models")}
                       autoComplete="off"
-                      className="flex-1"
+                      className="min-w-0 flex-1"
                     />
                     {fetchedModels.length > 0 && (
                       <ModelDropdown
@@ -577,33 +618,37 @@ export function AgyGatewayFields({
                         }}
                       />
                     )}
-                    {index === 0 ? (
-                      <span className="w-16 shrink-0 text-center text-xs font-medium text-muted-foreground">
-                        {t("provider.form.agy.defaultModel")}
-                      </span>
-                    ) : (
-                      <HoverTip
-                        content={t("provider.form.agy.setDefaultModel")}
-                      >
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          className="w-16 shrink-0"
-                          aria-label={t("provider.form.agy.setDefaultModel")}
-                          onClick={() =>
-                            setRows([
-                              row,
-                              ...value.models.filter(
-                                (other) => other.rowId !== row.rowId,
-                              ),
-                            ])
-                          }
+                    <div className="flex w-16 shrink-0 justify-center">
+                      {isDefault ? (
+                        <span
+                          id={`${row.rowId}-default`}
+                          className="text-center text-xs font-medium text-muted-foreground"
                         >
-                          <ArrowUp className="h-4 w-4" />
-                        </Button>
-                      </HoverTip>
-                    )}
+                          {t("provider.form.agy.defaultModel")}
+                        </span>
+                      ) : row.id.trim() ? (
+                        <HoverTip
+                          content={t("provider.form.agy.setDefaultModel")}
+                        >
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            aria-label={t("provider.form.agy.setDefaultModel")}
+                            onClick={() =>
+                              setRows([
+                                row,
+                                ...value.models.filter(
+                                  (other) => other.rowId !== row.rowId,
+                                ),
+                              ])
+                            }
+                          >
+                            <ArrowUp className="h-4 w-4" />
+                          </Button>
+                        </HoverTip>
+                      ) : null}
+                    </div>
                     <HoverTip content={t("common.delete")}>
                       <Button
                         type="button"
@@ -623,6 +668,11 @@ export function AgyGatewayFields({
                     </HoverTip>
                   </div>
 
+                  <FieldError
+                    field={row.rowId}
+                    message={idError}
+                    className="ml-10 [overflow-wrap:anywhere]"
+                  />
                   {isExpanded && (
                     <div className="ml-10 space-y-2 border-l border-border pl-3">
                       <div className="hidden grid-cols-4 gap-2 px-1 text-xs font-medium text-muted-foreground sm:grid">
@@ -681,9 +731,9 @@ export function AgyGatewayFields({
                           options={effortLevels}
                           levels={row.effortVariants}
                           defaultLevel={row.defaultEffort}
-                          // 默认档位只对默认模型（第一行）有用
+                          // 默认档位只对默认模型有用
                           onDefaultLevelChange={
-                            index === 0
+                            isDefault
                               ? (level) =>
                                   updateRow(row.rowId, {
                                     defaultEffort: isEffortLevel(level)

@@ -87,6 +87,29 @@ describe("Antigravity gateway model rows", () => {
     expect(ids()).toEqual(["a", "c"]);
   });
 
+  it("marks only the first non-empty ID as default and never promotes a blank row", () => {
+    render(<Harness models={["gemini-a", "gemini-b"]} />);
+    const first = screen.getByDisplayValue("gemini-a");
+    const second = screen.getByDisplayValue("gemini-b");
+    fireEvent.change(first, { target: { value: "  " } });
+    expect(ids()).toEqual(["gemini-b"]);
+    expect(second).toHaveAccessibleDescription(
+      "provider.form.agy.defaultModel",
+    );
+    expect(
+      screen.queryByRole("button", {
+        name: "provider.form.agy.setDefaultModel",
+      }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.change(second, { target: { value: "" } });
+    expect(
+      screen.queryByText("provider.form.agy.defaultModel"),
+    ).not.toBeInTheDocument();
+    fireEvent.change(first, { target: { value: "gemini-c" } });
+    expect(first).toHaveAccessibleDescription("provider.form.agy.defaultModel");
+  });
+
   it("edits display name and limits in the expanded options", () => {
     render(<Harness models={["a"]} />);
     fireEvent.click(

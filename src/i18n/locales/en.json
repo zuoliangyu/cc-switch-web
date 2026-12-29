@@ -342,6 +342,7 @@
       "description": "A terminal opens in the folder you pick and starts {{app}} with \"{{name}}\"'s settings. Usually you'd pick your project folder.",
       "isolationTitle": "This terminal is isolated",
       "isolationBody": "It stays on \"{{name}}\": switching providers in CC Switch later won't affect it, and it won't change the provider CC Switch is currently using.",
+      "isolationBodyAgy": "This terminal stays on “{{name}}” without changing the active provider. agy saves permission rules separately for this card, so it may ask again about actions you’ve allowed elsewhere.",
       "isolationBodyCopilot": "copilot in this terminal starts with --model set to the first model of \"{{name}}\", for this session only. The endpoint and key come from Copilot's providers.json, so other terminals can pick it with /model too.",
       "dirLabel": "Folder",
       "dirPlaceholder": "e.g. /home/me/project or D:\\work\\project",
@@ -4892,6 +4893,8 @@
       "pasteLabel": "Authorization code or callback URL",
       "pasteSubmit": "Submit",
       "pasteSubmitted": "Submitted, completing sign-in…",
+      "loginVerificationRequired": "Google wants this account verified first, so retrying won't help. On the machine running CC Switch, sign in with it in the Antigravity desktop app, or run agy login in a terminal and open the link it prints. Once verified, come back and click \"Import current account\".",
+      "loginFailedDetail": "agy reported: {{detail}}",
       "pendingNoteDesktop": "No agy CLI on the server — switched to desktop sign-in: sign in with the account to add in the Antigravity desktop app on the machine running CC Switch (your current sign-in is unaffected). It will be picked up here automatically. Signing in with the same account does not count as a new one; sign out in the desktop app first.",
       "openDesktop": "Open Antigravity",
       "reopenTerminal": "Reopen terminal",
@@ -4899,7 +4902,8 @@
       "quotaRefreshNotCurrent": "agy can only check the quota of the account it's signed in with. This shows the last quota checked before you switched away. Switch to this account, then refresh.",
       "quotaRefreshGatewayInUse": "Antigravity is currently using a third-party gateway, so the official quota can only be refreshed after switching back to the official card. Showing the last result.",
       "quotaRefreshDisabledHint": "Switch to this account to check its latest quota",
-      "quotaNotFound": "agy was not found or the sign-in state changed. Try again."
+      "quotaCliMissing": "Checking the quota requires the Antigravity CLI (agy). Install it on the Apps page, then refresh.",
+      "quotaNotFound": "The sign-in state changed. Try again."
     },
     "codebuddy": {
       "mainland": "China",

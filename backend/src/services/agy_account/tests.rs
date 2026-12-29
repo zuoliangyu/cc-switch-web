@@ -2165,6 +2165,66 @@ mod acp {
         );
     }
 
+    /// agy 的报错行去掉凭据后才给用户看；要先验证账号的单独给错误码。
+    #[test]
+    fn login_error_detail_keeps_the_message_and_drops_credentials() {
+        use crate::services::agy_account::acp_login::{login_error_detail, login_failed_message};
+
+        let detail = |raw: &str| login_error_detail(raw.as_bytes());
+        assert_eq!(detail("Paste the code\nya29.secret\n"), None);
+        assert!(login_failed_message(None).contains("登录未完成"));
+        for (raw, expected) in [
+            (
+                "\u{1b}[31mError:\u{1b}[0m Post \"https://user:pw@oauth2.googleapis.com/token?code=4/0Asecret\": dial tcp 127.0.0.1:7890: i/o timeout\n",
+                "Post https://oauth2.googleapis.com/… dial tcp 127.0.0.1:7890: i/o timeout",
+            ),
+            (
+                "Error: old\nerror: oauth2: \"invalid_grant\" \"Bad Request\" status 400\r\n",
+                "oauth2: \"invalid_grant\" \"Bad Request\" status 400",
+            ),
+            (
+                "Error: ya29.a0AfB_byCsecretsecretsecret 1//0gsecret-Secret_9 code=abc G-123456 118234567890123456789 /srv/fixture/.gemini/x \u{1b}]8;;https://a.test/?t=secret\u{7}link\u{1b}]8;;\u{7}",
+                "[redacted] [redacted] [redacted] [redacted] [redacted] [redacted] link",
+            ),
+        ] {
+            assert_eq!(detail(raw).as_deref(), Some(expected));
+        }
+        for raw in [
+            "Error: invalid code 4/0AeanS0",
+            "Error: open \"/srv/alice\": permission denied",
+            "Error: open \"D:\\people\\alice Smith\\x\": permission denied",
+            "Error: open (~/alice): permission denied",
+            "Error: open /srv/alice: denied",
+        ] {
+            let shown = detail(raw).unwrap();
+            assert!(shown.contains("[redacted]"), "{shown}");
+            assert!(
+                !shown.contains("alice") && !shown.contains("0Aean"),
+                "{shown}"
+            );
+        }
+        for (raw, required) in [
+            ("Error: Verify your account to continue.", true),
+            (
+                "Error: failed to verify your account: context deadline exceeded",
+                false,
+            ),
+            ("Error: certificate verification is required", false),
+            (
+                "Error: failed to check whether account verification is required: EOF",
+                false,
+            ),
+        ] {
+            assert_eq!(
+                login_failed_message(detail(raw).as_deref()) == "agy_login_verification_required",
+                required,
+                "{raw}"
+            );
+        }
+        assert!(detail(&format!("Error: {}", "word ".repeat(200)))
+            .is_some_and(|text| text.chars().count() == 301));
+    }
+
     #[tokio::test]
     async fn acp_login_stashes_uncollected_login_without_importing_and_clears_stash_on_finalize() {
         let (dir, login, manager) = manager();
@@ -2189,9 +2249,10 @@ mod acp {
 
         {
             let mut store = manager.store.lock().await;
+            let usage_pause = manager.pause_usage().await.unwrap();
             let live = manager.read_live(&store, true).await.unwrap();
             let account = manager
-                .finalize_live_login(&mut store, live)
+                .finalize_live_login(&mut store, live, &usage_pause)
                 .await
                 .unwrap()
                 .expect("finalized account");
@@ -2474,6 +2535,42 @@ exit 1
             assert!(!msg.contains("SECRET_STDOUT_TOKEN"));
             assert!(!msg.contains("SECRET_STDERR_TOKEN"));
             assert!(manager.poll_login(&start.flow_id).await.is_err());
+        }
+
+        /// 上游 #11036：agy 自己的报错能到用户眼前，但不带凭据。
+        #[tokio::test]
+        #[serial_test::serial]
+        async fn nonzero_exit_reports_the_redacted_agy_error() {
+            for (stderr, expected) in [
+                (
+                    "Error: Account verification is required for your personal Antigravity plan. Verify your account to continue. (https://accounts.google.com/v3/signin/continue?plt=SECRET_PLT)",
+                    "agy_login_verification_required",
+                ),
+                (
+                    "Error: token exchange failed for alice@example.com: 4/0AbCdEf123456789SECRETCODE",
+                    "agy_login_failed:token exchange failed for [email] [redacted]",
+                ),
+            ] {
+                let dir = tempfile::tempdir().unwrap();
+                let bin = mock_agy(
+                    dir.path(),
+                    &format!(
+                        r#"
+printf '%s\n' '{VALID_URL}'
+echo 'SECRET_STDOUT_TOKEN'
+echo '{stderr}' >&2
+exit 1
+"#
+                    ),
+                    true,
+                );
+                let login = Arc::new(MemoryLogin::default());
+                let manager = AgyAccountManager::with_login_store(dir.path().to_path_buf(), login);
+
+                let start = manager.start_login_acp(&bin).await.unwrap();
+                let err = wait_poll(&manager, &start.flow_id).await.unwrap_err();
+                assert_eq!(err.to_string(), expected);
+            }
         }
 
         #[tokio::test]

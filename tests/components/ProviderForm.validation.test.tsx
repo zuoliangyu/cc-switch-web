@@ -194,6 +194,42 @@ describe("共用供应商表单的校验", () => {
     );
   });
 
+  it("Antigravity 的模型 ID 重复时指出后一行，改好后选项还在", async () => {
+    const { submit, save } = await mount("agy", {
+      name: "Relay",
+      category: "custom",
+      settingsConfig: {
+        env: { GEMINI_API_KEY: "fixture" },
+        gateway: {
+          models: ["gemini-a", "gemini-b"],
+          modelOptions: { "gemini-b": { displayName: "Second" } },
+        },
+      },
+    });
+    const second = screen.getByDisplayValue("gemini-b");
+    fireEvent.change(second, { target: { value: " gemini-a " } });
+    await expectSaveBlocked(
+      save,
+      submit,
+      second.id,
+      "providerForm.validation.modelIdDuplicate",
+    );
+    expect(second).toHaveAccessibleDescription(
+      "providerForm.validation.modelIdDuplicate",
+    );
+
+    fireEvent.change(second, { target: { value: "gemini-c" } });
+    expect(second).not.toHaveAttribute("aria-invalid");
+    fireEvent.click(save);
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(
+      JSON.parse(submit.mock.calls[0][0].settingsConfig).gateway,
+    ).toMatchObject({
+      models: ["gemini-a", "gemini-c"],
+      modelOptions: { "gemini-c": { displayName: "Second" } },
+    });
+  });
+
   describe.each([
     [
       "opencode",

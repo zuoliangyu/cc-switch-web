@@ -18,6 +18,7 @@
 use std::fs;
 use std::path::PathBuf;
 
+use crate::app_config::AppType;
 use crate::config::{commit_staged, delete_file};
 use crate::database::Database;
 use crate::error::AppError;
@@ -128,9 +129,20 @@ pub fn run(
         let mut replans = 0;
         loop {
             failpoint::before_publish(index, &current_planned.file.path);
-            let current = read_current(&current_planned.file.path)?;
+            // 还没发布过任何文件时的 I/O 错误也撤销意图，否则保存方会以为要等前滚而留下新行。
+            // Web 版只对 agy 这样做，其他应用保持原来的行为（留着没发布的 pending，下次操作时
+            // 丢弃）；上游对所有应用生效。
+            let abort_unpublished = |_: &AppError| {
+                if !published_any && guard.app() == AppType::Agy.as_str() {
+                    drop_unpublished(store, guard, &pending);
+                }
+            };
+            let current = read_current(&current_planned.file.path)
+                .map_err(AppError::from)
+                .inspect_err(abort_unpublished)?;
             if digest(current.as_deref()) == current_planned.pre {
-                ensure_first_write_backup(store, &current_planned.file.path, current.as_deref())?;
+                ensure_first_write_backup(store, &current_planned.file.path, current.as_deref())
+                    .inspect_err(abort_unpublished)?;
                 // 换进第一个文件之前先记下「已开始发布」，记不下来就不发布：换进去之后才记的
                 // 话，中间崩溃、这个文件又被客户端改掉（Codex 刷新登录），恢复时就分不出发布
                 // 开始过没有，还没发布的登录暂存会被当成没用的丢掉。
@@ -187,7 +199,9 @@ pub fn run(
                 break;
             }
             let old = pending.files[index].clone();
-            let new_staged = stage(&replanned)?.map(|write| write.tmp_path().to_path_buf());
+            let new_staged = stage(&replanned)
+                .inspect_err(abort_unpublished)?
+                .map(|write| write.tmp_path().to_path_buf());
             pending.files[index] = pending_file(&replanned, new_staged);
             state::set_pending(store, guard.app(), Some(pending.clone()))?;
             discard_staged(&old);
@@ -1152,6 +1166,62 @@ mod tests {
         assert_eq!(*pointer.borrow(), None);
         assert_eq!(state::pending(&fx.store, &fx.app).unwrap(), None);
         assert!(fx.temp_files().is_empty());
+    }
+
+    /// agy：还没发布过就出错时撤销意图，保存方才会恢复原来的行；发布过的照样前滚。
+    #[test]
+    fn backup_failure_discards_only_a_wholly_unpublished_operation() {
+        for index in [0, 1] {
+            let mut fx = Fixture::new();
+            fx.app = AppType::Agy.as_str().to_string();
+            let pointer = RefCell::new(None);
+            let dir = fx.store.first_write_backup_dir();
+            let blocked = dir.clone();
+            failpoint::on_before_publish(Some(Box::new(move |i, _| {
+                if i == index {
+                    fs::create_dir_all(blocked.parent().unwrap()).unwrap();
+                    if blocked.is_dir() {
+                        fs::rename(&blocked, blocked.with_extension("saved")).unwrap();
+                    }
+                    fs::write(&blocked, "blocked").unwrap();
+                }
+            })));
+            let result = switch(&fx, &pointer);
+            failpoint::on_before_publish(None);
+            result.expect_err("backup directory is a file");
+            assert_eq!(*pointer.borrow(), None);
+            fs::remove_file(&dir).unwrap();
+            if index == 0 {
+                assert_old(&fx);
+                assert!(fx.temp_files().is_empty());
+                assert_eq!(recover_now(&fx, &pointer), None);
+            } else {
+                fs::rename(dir.with_extension("saved"), &dir).unwrap();
+                assert_eq!(fx.temp_files().len(), 1);
+                assert_eq!(
+                    recover_now(&fx, &pointer),
+                    Some(RecoveryOutcome::RolledForward)
+                );
+                assert_new(&fx);
+                assert_eq!(*pointer.borrow(), Some("B".into()));
+            }
+        }
+    }
+
+    /// 写入引擎由各应用共用：agy 以外的应用遇到同样的错误，行为和以前一样（意图留到下次操作时
+    /// 丢弃）。
+    #[test]
+    fn backup_failure_keeps_the_unpublished_pending_for_other_apps() {
+        let fx = Fixture::new();
+        let pointer = RefCell::new(None);
+        let dir = fx.store.first_write_backup_dir();
+        fs::create_dir_all(dir.parent().unwrap()).unwrap();
+        fs::write(&dir, "blocked").unwrap();
+        switch(&fx, &pointer).expect_err("backup directory is a file");
+        assert_eq!(pending_published(&fx.store, &fx.app).unwrap(), Some(false));
+        fs::remove_file(&dir).unwrap();
+        assert_eq!(recover_now(&fx, &pointer), Some(RecoveryOutcome::Discarded));
+        assert_old(&fx);
     }
 
     #[test]

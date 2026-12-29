@@ -486,6 +486,35 @@ describe("useManagedAuth", () => {
   });
 
   it.each([
+    [
+      "agy_login_verification_required",
+      "authCenter.agy.loginVerificationRequired",
+    ],
+    [
+      "agy_login_failed:request still pending",
+      "authCenter.agy.loginFailedDetail",
+    ],
+  ])("shows why agy refused the login (%s)", async (error, shown) => {
+    apiMocks.authStartLogin.mockResolvedValue({
+      provider: "agy_oauth",
+      device_code: "agy-flow",
+      user_code: "",
+      verification_uri: "https://accounts.google.com/o/oauth2/auth",
+      expires_in: 900,
+      interval: 1,
+    });
+    apiMocks.authPollForAccount.mockRejectedValue(new Error(error));
+    const { result, unmount } = renderHook(() => useManagedAuth("agy_oauth"), {
+      wrapper: createWrapper(),
+    });
+    await waitFor(() => expect(result.current.isStatusSuccess).toBe(true));
+    act(() => result.current.addAccount());
+    await waitFor(() => expect(result.current.pollingState).toBe("error"));
+    expect(result.current.error).toBe(shown);
+    unmount();
+  });
+
+  it.each([
     [1, 8000],
     [10, 13000],
   ])("keeps device-code backoff for interval %s", async (interval, delay) => {

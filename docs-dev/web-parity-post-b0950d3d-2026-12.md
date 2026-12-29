@@ -1,6 +1,6 @@
 # Web 跟进 cc-switch v4.0.51–v4.0.64 差异清单
 
-> 状态：进行中（2026-12-27 建立台账；443 项：已迁移 309、待迁移 41、已有 6、不适用 87。建账时：待迁移 350、已有 6、不适用 87）。
+> 状态：进行中（2026-12-27 建立台账；443 项：已迁移 319、待迁移 31、已有 6、不适用 87。建账时：待迁移 350、已有 6、不适用 87）。
 > 上游：`upstream` = `git@github.com:farion1231/cc-switch.git`，只读（push URL 为 `DISABLED_READ_ONLY`）。
 > 起点：`b0950d3d`（上一轮冻结目标）；目标：`a26b7be87`（v4.0.64 发行说明，2026-12-27）。
 > 范围：443 个提交（无合并提交），1134 个文件变化（+156993/−29586）。Web 起点为 `e7634ccc2`（3.7.0）。
@@ -75,7 +75,7 @@
 | G3 | 应用页后续：版本源、NVM、OpenCode Desktop 等 | 19 | `4b7132360` `23b86b1d6` `1e39b90f1` `71f10f083` `fc43d2b0d` `c034f2ec7` `45c2265a1` `abbe89552` `c8388dd25` `04d62a086` `45a084dd7` `7e27d5b68` `a8b346e2d` `061cb31c3` `49a032b06` `e8049ce95` `3b01b73f2` `f0da3f930` `3930b0d92` | 6 | 已合入：19 项全部已迁移（`e8049ce95`、`3930b0d92` 有部分不适用） |
 | C3b | Codex / Claude 配置写入（后半）、深链 | 17 | `f22d739bc` `348e90d86` `1ec76c073` `e2bb4567a` `d2317442b` `ec229fe02` `574d5497e` `6c791142c` `2540a2e91` `35d57ce75` `bb5fa9b59` `ac35fdabc` `fa97fce7d` `8e730f4de` `f463a59e5` `c85273670` `cef52bfce` | 6 | 已合入：17 项全部已迁移 |
 | C4 | 预设与 OpenKodo 用量 | 29 | `dd5fbbd9d` `5a402b226` `ea47bb832` `caf0508ca` `8a1297404` `ab1e2af67` `ff796d8a2` `20edb1bc8` `89102015a` `193ac16b4` `4af4b48d9` `a40a62c92` `b69c327f7` `9f8bed5d2` `2e40ec83d` `57faa2102` `b04fbe30b` `c3598f121` `c80de12e9` `a7ef6eedb` `4100eb334` `255625801` `5e9758126` `db9f65cce` `3f612792e` `1127f2e4a` `edb2bfd33` `a7dd9b940` `26adc9b8c` | 7 | 已合入：29 项全部已迁移 |
-| D2 | agy 后续修正 | 10 | `4badb5c2e` `25fba4ff8` `55d00f76c` `82d89314f` `5a0af9f22` `e8b20d36e` `fc26151cb` `b4d66c4f1` `7b9dc3c5f` `6182d5519` | 7 | 待执行 |
+| D2 | agy 后续修正 | 10 | `4badb5c2e` `25fba4ff8` `55d00f76c` `82d89314f` `5a0af9f22` `e8b20d36e` `fc26151cb` `b4d66c4f1` `7b9dc3c5f` `6182d5519` | 7 | 已合入：10 项全部已迁移 |
 | J | Step Code 新应用（按终态整体移植） | 3 | `26cc203eb` `819948434` `81da150fe`（另含 `ae7cc91ee` 的 Step Code 部分） | 8 | 待执行 |
 | G4 | 一键重启桌面版（只限本机访问） | 1 | `d510f7652` | 8 | 待执行 |
 | I | 应用 / 功能开关与引导（按 `3ee13f8ff` 终态一次迁） | 17 | `61868129c` `e09654c6c` `200e2d12e` `1e0b2aea6` `f512ded92` `ed9ba3326` `dbea42aa4` `704b6ef43` `6002ea0e3` `6e89f6310` `9e3c0cdf3` `13e4ac42e` `ed90c6391` `44e31ce24` `fc1db2db1` `0b3053eeb` `3ee13f8ff` | 9 | 待执行 |
@@ -373,7 +373,7 @@
 | `11ea746c7` | v4.0.59 | feat(usage): turn on DeepSeek peak pricing for more providers | B | 百炼、MiniMax、ClinePass、Ollama Cloud、Command Code、OpenCode Go 默认打开峰谷计价，识别供应商时忽略 MCP 地址；前后端名单经 `tests/config/backendConstants.json` 核对。Web 没有峰谷计价，和 `212616944` 合并按本提交终态迁；`5e9758126` 换过 OpenCode Go 地址，要一起核对。规模中 | 已迁移 |
 | `63debd534` | v4.0.59 | chore(release): v4.0.59 | — | 上游版本号与 CHANGELOG | 不适用 |
 | `f9b7253b1` | v4.0.60 | docs(release): add v4.0.59 release notes | — | 上游发行说明、手册与 whats-new | 不适用 |
-| `4badb5c2e` | v4.0.60 | fix(agy): list every stack member's models behind OpenAI gateways (#10760) | D | 默认供应商走 OpenAI 协议又没填模型时，模型列表也带上其他聚合成员；旧会话钉着不可路由的成员时给明确报错。Web `proxy/handlers.rs` 的 `agy_upstream_model_list_with` 仍是更早写法，要先迁前两段 `54b514a78`；另改 `live/project/agy.rs`、`mode/stack.rs`。上游集成用例 Web 没有对应文件，需改写。规模中 | 待迁移 |
+| `4badb5c2e` | v4.0.60 | fix(agy): list every stack member's models behind OpenAI gateways (#10760) | D | 默认供应商走 OpenAI 协议又没填模型时，模型列表也带上其他聚合成员；旧会话钉着不可路由的成员时给明确报错。Web `proxy/handlers.rs` 的 `agy_upstream_model_list_with` 仍是更早写法，要先迁前两段 `54b514a78`；另改 `live/project/agy.rs`、`mode/stack.rs`。上游集成用例 Web 没有对应文件，需改写。规模中 | 已迁移 |
 | `3930b0d92` | v4.0.60 | test: isolate launcher and loopback checks from machine defaults (#10764) | R | 主要是测试隔离：`proxy/error.rs` 的连接拒绝用例改用 `get_for_url`，`services/coding_plan.rs` 的 ZenMux 查询改 `get_for_url(base_url)`（回环地址直连，算小的生产改动）并去掉 6 处 `ensure_no_proxy_for_loopback`。Web 两文件同源可套用；终端 rc 用例 Web 没有，不迁。规模小 | 已迁移 |
 | `8cb37ad54` | v4.0.60 | fix(update): disable the update button during auto download (#10769) | — | 桌面应用内自动下载更新时禁用按钮；Web「关于」页只打开发布页，没有应用内下载 | 不适用 |
 | `c80de12e9` | v4.0.60 | feat(presets): add Anthropic API and Gemini API presets (#10854) | C | 新增 Anthropic API（x-api-key）与 Gemini API 预设，`claudeEditorOverlay.ts` 对 `https://api.anthropic.com` 不写关闭 auto mode 服务端检查的变量。Web 预设与 overlay 同源且都没有；插入位置按组内 A–Z，搜索别名同步。Gemini Helium 价格随 `0b7e5cba5`。规模小 | 已迁移 |
@@ -385,10 +385,10 @@
 | `56ac21cf1` | v4.0.60 | fix(proxy): drop tool_choice from Codex requests without tools | A | 发往第三方原生 Responses、没有可调用工具且 `tool_choice` 为 auto 时去掉 `tool_choice` 与 `parallel_tool_calls`，严格上游不再让压缩失败。Web `proxy/forwarder.rs`、`codex_compaction.rs` 只有带 `compaction_trigger` 的重试；依赖 `8b57c574d` 的 `request_has_tools`。规模小 | 已迁移 |
 | `7f64fc268` | v4.0.60 | fix(codex): leave instruction examples alone when editing context limits | C | 顶层整数读写跳过多行字符串，`developer_instructions` 里的示例不再被改写或删除；另认负数、十六 / 八 / 二进制整数。Web `src/utils/codexConfigUtils.ts` 有同样问题（会改坏用户文本）；作为 `d2d5744a7` 的终态一起迁。规模小 | 已迁移 |
 | `d510f7652` | v4.0.60 | feat(desktop): offer one-click restart for Codex, Claude Desktop and Antigravity (#10569) | G | 改写配置后提供「重启应用」：检测桌面端进程、先请求退出、超时才结束，增删改接口改返回是否写了客户端配置。Web 有 `desktop_app.rs` 但没有 `services/desktop_app/`，进程只在服务端机器上，需新 HTTP 路由，远程与 Docker 要隐藏按钮；`tauri` 打开方式要改写。远程重启他人桌面程序要不要做需用户定。约 5000 行，规模大 | 待迁移 |
-| `25fba4ff8` | v4.0.60 | docs(agy): explain per-card permissions when opening a terminal from an API key card (#10758) | D | 手册与 agy 设计文档不适用；适用部分是打开终端弹窗给 agy Key 卡单独说明「权限规则单独保存，可能还需确认」。Web `OpenTerminalDialog.tsx` 现在用通用 `isolationBody`，加 `isolationBodyAgy` 分支与 zh / en / ja 文案、用例。规模小 | 待迁移 |
-| `55d00f76c` | v4.0.60 | fix(agy): ignore stale model lookups and validate gateway address and model IDs (#10766) | D | 地址、协议、Key 改过后丢弃迟到的模型列表；OpenAI 协议必须填地址；第一个有 ID 的行为默认；重复模型 ID 保存时指出。Web `AgyGatewayFields.tsx` 与改前基本一致，`ProviderForm.tsx`、`GeminiFormFields.tsx` 的字段级报错依赖前两段 `85febea07`、`019dfc0e9`。规模中 | 待迁移 |
+| `25fba4ff8` | v4.0.60 | docs(agy): explain per-card permissions when opening a terminal from an API key card (#10758) | D | 手册与 agy 设计文档不适用；适用部分是打开终端弹窗给 agy Key 卡单独说明「权限规则单独保存，可能还需确认」。Web `OpenTerminalDialog.tsx` 现在用通用 `isolationBody`，加 `isolationBodyAgy` 分支与 zh / en / ja 文案、用例。规模小 | 已迁移 |
+| `55d00f76c` | v4.0.60 | fix(agy): ignore stale model lookups and validate gateway address and model IDs (#10766) | D | 地址、协议、Key 改过后丢弃迟到的模型列表；OpenAI 协议必须填地址；第一个有 ID 的行为默认；重复模型 ID 保存时指出。Web `AgyGatewayFields.tsx` 与改前基本一致，`ProviderForm.tsx`、`GeminiFormFields.tsx` 的字段级报错依赖前两段 `85febea07`、`019dfc0e9`。规模中 | 已迁移 |
 | `411687cdb` | v4.0.60 | fix(openclaw): read live sessions from the per-agent SQLite store (#10866) | F | 新版 OpenClaw 会话在每个 agent 的 SQLite 里，按活动记录索引读取、解 zstd 事件、可搜索与展开，冷存储给提示，库内会话不许删。Web `session_manager/providers/openclaw.rs` 只读 JSONL，会话页会是空的；同改 `content.rs`、`mod.rs`、`search_revision.rs`、`pi_blocks.rs` 与前端 `utils.ts`、文案。`zstd` 已有。规模大 | 已迁移 |
-| `82d89314f` | v4.0.60 | fix(usage): stop official Antigravity cards from polling after saving usage settings (#10873) | D | agy 官方卡用量弹窗默认间隔显示 0（每次查询都要冷启 agy），保存时把空值、小数、负数、超限的间隔与超时归整。Web `src/components/UsageScriptModal.tsx` 默认全是 5，弹窗结构与上游不同，需手工迁；其他应用保持 5。规模小 | 待迁移 |
+| `82d89314f` | v4.0.60 | fix(usage): stop official Antigravity cards from polling after saving usage settings (#10873) | D | agy 官方卡用量弹窗默认间隔显示 0（每次查询都要冷启 agy），保存时把空值、小数、负数、超限的间隔与超时归整。Web `src/components/UsageScriptModal.tsx` 默认全是 5，弹窗结构与上游不同，需手工迁；其他应用保持 5。规模小 | 已迁移 |
 | `c034f2ec7` | v4.0.60 | fix(tools): check the Node version for npm and pnpm installs on every platform (#10734) | G | 升级前的 Node 版本检查按包归属认 npm / pnpm 安装（Windows shim、pnpm 包装脚本以前都漏掉），逐份升级也查，Volta / bun 仍跳过。Web `commands/tool_node_requirement.rs` 只看路径含 node_modules；上游改在前两段 `4da6f08a5` 的逐份管理之上，需在其后迁。规模中 | 已迁移 |
 | `1acd9133d` | v4.0.60 | docs: refresh outdated comments, docs and interface text (#10878) | R | README、指南、手册、标签配置、Flatpak、S3 与托盘面板注释不适用。适用：`ProviderList.tsx` 里 agy 只有直连的分支在 Web 也已走不到（agy 支持模式，`App.tsx` 先进 `SwitchModePanel`），可删；授权中心说明漏了 Claude / Kimi / agy 等账号切换，改 zh / en / ja；顺带更正过时注释，`main.tsx` 监听 Web 没有。规模小 | 待迁移 |
 | `45c2265a1` | v4.0.60 | fix(ui): align the upgrade confirmation dialog with the design system | G | 升级确认弹窗改中性边框卡，只有认不出默认安装的才用警示色，长命令换行显示、补左右内边距。Web `ToolUpgradeConfirmDialog.tsx`、`ToolInstallRow.tsx` 是同一布局，命令仍截断，手工套用并换成 Web 主题类名；在前两段 `4da6f08a5` 改完应用页后做。规模小 | 已迁移 |
@@ -415,12 +415,12 @@
 | `7e27d5b68` | v4.0.61 | fix(agy): download Windows upgrades directly to avoid the 10-minute limit (#10924) | G | Windows 脚本安装的 agy 升级改由后端按官方清单下载、断点续传、校验 SHA-512 后换名替换，失败还原；报错只留进度输出的最后状态。Web `tool_lifecycle_command.rs` 仍用 `agy update`；依赖 `4b7132360` 的 curl 处理，只影响 Windows 服务端。涉及替换可执行文件，要实机验证。规模中 | 已迁移 |
 | `8ef5da9a4` | v4.0.61 | fix(usage): count MiniMax Code advisor tokens (#10914) | B | 从消息行导入 MiniMax Code 的 `advisor` / `advisor_review` 用量，作为「MiniMax Code (Advisor)」来源，扣掉缓存、跳过已入用量表的调用，只读 2 分钟前的行。Web `session_usage_mcode.rs` 没有这段，`usage_stats.rs` 加来源名；同源可基本套用。规模中 | 已迁移 |
 | `84edb33c1` | v4.0.61 | fix(copilot): show the used count in quota hover details when displaying usage (#10911) | H | 额度显示设为「已用」时，Copilot 行的悬停说明也写已用次数。Web `src/components/CopilotQuotaFooter.tsx` 与改前一致，悬停仍写剩余；改组件、zh / en / ja 文案与 `tests/lib/copilotQuota.test.tsx`。规模小 | 已迁移 |
-| `5a0af9f22` | v4.0.61 | fix(agy): skip quota queries when the CLI is too old for the unified Google session (#10908) | D | 统一 Google 会话生效但 CLI 早于 1.5.28 时不查额度、提示升级，避免把上一个账号的额度记到当前账号；探测失败单独报。Web 的 `keychain.rs`、`acp_login.rs` 还没有统一会话支持，必须先迁前两段 `869907db5`；再改 `subscription_agy.rs`、`commands/agy_account.rs`。规模中 | 待迁移 |
+| `5a0af9f22` | v4.0.61 | fix(agy): skip quota queries when the CLI is too old for the unified Google session (#10908) | D | 统一 Google 会话生效但 CLI 早于 1.5.28 时不查额度、提示升级，避免把上一个账号的额度记到当前账号；探测失败单独报。Web 的 `keychain.rs`、`acp_login.rs` 还没有统一会话支持，必须先迁前两段 `869907db5`；再改 `subscription_agy.rs`、`commands/agy_account.rs`。规模中 | 已迁移 |
 | `78df45512` | v4.0.61 | fix(quota): correct pace indicators for used-up tiers and warning bars (#10910) | H | 用完的档不再显示节奏徽标、标记与阴影，橙色警示条保留红色「过快」段，不足 1 分钟时显示文字。作为节奏显示的终态，与前两段 `83b947a24` 和 `f1b8f3f6a` 合并迁（Web 还没有 `quotaPace.ts` 等三个文件）；托盘面板用例不适用。规模小 | 已迁移 |
 | `50ebdaba7` | v4.0.61 | fix(gemini): verify text before positional shadow replay (#10906) | A | 按位置回放思考签名前先比对可见文本，不一致时保留客户端自己的内容，避免旁路回复顶替历史。Web `proxy/providers/transform_gemini.rs` 有同源的 shadow 回放且没有这一检查，补丁可直接套用带用例。规模小 | 已迁移 |
-| `e8b20d36e` | v4.0.61 | fix(agy): cancel in-flight quota queries before keychain mutations (#10913) | D | 切号或开始新登录前先停掉正在跑的额度查询、等进程退出，改完钥匙串才放行新查询；被停的查询保留上次额度且不报错。Web `services/subscription_agy.rs` 与上游差异较大，依赖前两段 `662e21c58`、`88e801658`、`869907db5` 与 `5a0af9f22`。涉及并发与凭据写回，风险较高。规模中 | 待迁移 |
+| `e8b20d36e` | v4.0.61 | fix(agy): cancel in-flight quota queries before keychain mutations (#10913) | D | 切号或开始新登录前先停掉正在跑的额度查询、等进程退出，改完钥匙串才放行新查询；被停的查询保留上次额度且不报错。Web `services/subscription_agy.rs` 与上游差异较大，依赖前两段 `662e21c58`、`88e801658`、`869907db5` 与 `5a0af9f22`。涉及并发与凭据写回，风险较高。规模中 | 已迁移 |
 | `2f12cc64c` | v4.0.61 | fix(macos): show the tray panel and native menu over full-screen apps (#10905) | — | macOS 托盘面板与主窗口焦点；原生菜单部分是在有主窗口、常规激活策略时临时切成 Accessory。Web 托盘没有窗口，启动时就固定 `ActivationPolicy::Accessory`（`backend/src/tray/mod.rs`），不需要这段（未在 macOS 真机验证全屏场景） | 不适用 |
-| `fc26151cb` | v4.0.61 | fix(agy): reuse the version segment in the provider address when routing (#10895) | D | agy 路由时地址已带版本段（如智谱 Coding Plan 的 `/v4`）就不再补 `/v1`，修 404。Web `backend/src/proxy/providers/agy.rs` 与上游改前一致，可直接套用带用例。规模小 | 待迁移 |
+| `fc26151cb` | v4.0.61 | fix(agy): reuse the version segment in the provider address when routing (#10895) | D | agy 路由时地址已带版本段（如智谱 Coding Plan 的 `/v4`）就不再补 `/v1`，修 404。Web `backend/src/proxy/providers/agy.rs` 与上游改前一致，可直接套用带用例。规模小 | 已迁移 |
 | `359f35d59` | v4.0.61 | fix(usage): shorten the session scan description in usage settings (#10893) | B | 用量设置的「自动扫描会话日志」卡片只留一行状态，扫描周期与支持的应用移进帮助提示，汇率说明分两行。Web `UsageSettingsSheet.tsx`、`UsageDisplaySection.tsx` 仍是长文案，手工套用；应用清单按 Web 实际支持写，只改 zh / en / ja。规模小 | 已迁移 |
 | `105f98741` | v4.0.61 | fix(skills): show up to 200 skills.sh search results and remove the broken Load More (#10888) | E | 搜索接口不认 `offset`，改为一次取最多 200 条并去掉「加载更多」，回车可重试，刷新失败有提示，新搜索回到顶部。Web `SkillsPage.tsx`、`useSkills.ts`、`skills_sh.rs` 与 `/api/skills/skillssh/search` 仍带 offset，前后端一起改，可基本套用。规模中 | 已迁移 |
 | `255625801` | v4.0.61 | fix(presets): fetch Tencent Token Plan models from the new endpoint (#10869) | C | 腾讯 Token Plan（国内个人版）模型列表移到 `tokenhub.tencentmaas.com`，预设改地址，`model-fetch.ts` 把该套餐新旧地址都映射过去，已存的卡不用改。Web `claudeProviderPresets.ts` 仍用旧 `api.lkeap.cloud.tencent.com` 地址，可直接套用带用例。规模小 | 已迁移 |
@@ -442,7 +442,7 @@
 | `ec229fe02` | v4.0.62 | fix(codex): preserve the official mirror WebSocket preference (#8459) | C | 官方卡上显式写的 `supports_websockets` 保存、切换、进出路由后都保留，默认仍为 true，删字段即恢复默认，本地路由照旧关闭。Web `live/project/codex.rs`、`codex_direct.rs`、`codex_editor.rs`、`codexConfigUtils.ts` 同源；前两段 `3a6a0ab6d`、`4b5fb3e15` 改过同一套供应商 ID 写入，排在其后。规模中 | 已迁移 |
 | `19359f4c8` | v4.0.62 | fix(codex): enable on-demand tool search for Gemini Native and guard 512 limit (#10955) | A | 只迁目录部分：Gemini Native 行标记支持工具搜索，MCP / 插件工具按需加载（`backend/src/codex_config.rs` 与用例）。本地拒绝超过 512 个工具声明的检查已被第 4 段 `199f85afe` 删除，不迁。依赖 `2f4b9abbe`。规模小 | 已迁移 |
 | `22b5befb9` | v4.0.62 | fix(usage): import time to first token from Oh My Pi sessions (#10989) | B | Oh My Pi 会话的 `ttft`（毫秒）取整后写进首字时间，只收 (0, 总时长] 内的值，只影响新导入的行。Web `services/session_usage_omp.rs`、`session_usage_pi.rs` 仍一律写空，需迁。`ae62da59a`（思考强度）也大改 `session_usage_pi.rs`，排在它之后。规模小 | 已迁移 |
-| `b4d66c4f1` | v4.0.62 | fix(agy): tell users to install the CLI when quota lookup can't find agy | D | 后端把「找不到 agy 命令行」单独标出，授权中心改提示去应用页安装，原文案只留给登录状态变化。Web 改 `services/subscription.rs`、`subscription_agy.rs`、`settings/auth/AccountQuota.tsx`、`types/subscription.ts` 与 zh / en / ja，Web 现无此标记。规模小 | 待迁移 |
+| `b4d66c4f1` | v4.0.62 | fix(agy): tell users to install the CLI when quota lookup can't find agy | D | 后端把「找不到 agy 命令行」单独标出，授权中心改提示去应用页安装，原文案只留给登录状态变化。Web 改 `services/subscription.rs`、`subscription_agy.rs`、`settings/auth/AccountQuota.tsx`、`types/subscription.ts` 与 zh / en / ja，Web 现无此标记。规模小 | 已迁移 |
 | `4439254ff` | v4.0.62 | feat(usage): show reasoning effort for Antigravity requests | B | 读请求日志时从 agy 模型名推出思考强度（`@<level>` 对所有模型有效，`-<level>` 后缀只认 gemini / claude / gpt），已记录的值优先。Web 改 `services/usage_stats.rs`；Web 还没有 `reasoning_effort` 列，依赖 `ae62da59a`。手册部分不适用。规模小 | 已迁移 |
 | `c50eb5b97` | v4.0.62 | build: shrink bundled icons and drop unused dependency code | R | 只迁图标瘦身：Web 的 `src/icons/extracted/zcode.png`（216 KB）、qiniu、dmxapi、hermes 仍是旧图，claudeapi / claudecn / eflowcode / huoshan / relaxcode 在 `src/assets/icons/`，路径不同。arboard Web 没用；brotli 升 8 是为和 tauri-utils 合并，不适用。规模小 | 待迁移 |
 | `ee9d9ae1d` | v4.0.62 | ci: run Windows clippy in parallel with the tests on PRs | — | 只改上游 `ci.yml` 与对应用例；Web 用自己的 `web-ci.yml` / `web-package.yml` | 不适用 |
@@ -483,7 +483,7 @@
 | `1127f2e4a` | v4.0.63 | feat(presets): offer every sponsor in ZCode and CodeBuddy | C | 上游从 WorkBuddy 的 Chat 预设派生 ZCode / CodeBuddy 列表，但按 `isPartner` 只取赞助商。Web 没有这个标记，需先定范围（全部派生，或按名称清单取）。改 `workbuddyProviderPresets.ts`、`zcodeProviderPresets.ts`、`codebuddyProviderPresets.ts`、`workbuddyChatPresets.ts`、`ProviderForm.tsx`（`nameKey`）；赞助覆盖用例改写。规模中 | 已迁移 |
 | `35d57ce75` | v4.0.63 | fix(codex): report edits to generated official routing fields (#10953) | C | 官方 Codex 卡编辑器里由 CC Switch 生成的路由字段被改动时，拒绝保存并列出字段，编辑器上方加提示。Web `codex_editor.rs` 没有这项检查，会静默丢掉改动；连带 `CodexConfigEditor.tsx`、`ProviderForm.tsx`、三语文案。排在 `574d5497e`、`6c791142c` 之后。规模中 | 已迁移 |
 | `faaabf99e` | v4.0.63 | fix(codex): sync last configuration_update effort into top-level reasoning before stripping (#11006) | A | 会话中途改思考强度时，发给第三方 Responses 上游前先把最后一条 `configuration_update` 的强度抄到顶层再删该项。Web `proxy/providers/codex.rs` 现在只删不抄，仍按旧强度跑。终态以 `866a655f7` 为准，合并迁。规模小 | 已迁移 |
-| `7b9dc3c5f` | v4.0.63 | fix(agy): recover interrupted switches before saving and roll back failed saves (#10762) | D | agy 保存前先补完中断的切换；路由卡先校验再写全局设置；首个文件替换前出错就撤销操作并回滚行；进路由时拿到切换锁后再读目标卡。Web 改 `mode/controller.rs`、`mode/operation.rs`、`agy_direct.rs`；写入引擎是各应用共用的，回归面大。规模中 | 待迁移 |
+| `7b9dc3c5f` | v4.0.63 | fix(agy): recover interrupted switches before saving and roll back failed saves (#10762) | D | agy 保存前先补完中断的切换；路由卡先校验再写全局设置；首个文件替换前出错就撤销操作并回滚行；进路由时拿到切换锁后再读目标卡。Web 改 `mode/controller.rs`、`mode/operation.rs`、`agy_direct.rs`；写入引擎是各应用共用的，回归面大。规模中 | 已迁移 |
 | `89b4612a5` | v4.0.63 | fix(settings): keep the current provider when saving settings (#10761) | G | 设置整份保存与失败回滚时，在写锁内保留各应用最新的当前供应商。Web 的 `merge_settings_for_save` 没有保留这些字段，页面开着时用托盘或另一个浏览器切换后再改设置，会写回旧供应商。改 `settings.rs`、`commands/settings.rs`；Web 没有 Hermes 的这个字段。建议优先。规模小 | 已迁移 |
 | `866a655f7` | v4.0.63 | fix(codex): honor mid-session effort changes in converted requests and usage | A | 把 `faaabf99e` 的取值逻辑抽成共用，转 Chat / Anthropic / Gemini 前以及记用量时都用最新强度。Web 改 `providers/codex.rs`、`transform_codex_anthropic.rs`、`transform_codex_chat.rs`；`transform_codex_gemini.rs` 依赖 `2f4b9abbe`，`usage/reasoning.rs` 依赖 `ae62da59a`（用量记录这一小块随 B2 迁）。规模中 | 已迁移 |
 | `bb5fa9b59` | v4.0.63 | fix(codex): parse value-taking global server flags (#10588) | C | 识别正在运行的 Codex app-server 时，跳过所有带值的全局参数并在 `--` 处停止，避免漏认进程。Web `services/provider/codex_client_catalog.rs` 只认 `-c` / `--config`，可直接迁。规模小 | 已迁移 |
@@ -539,7 +539,7 @@
 | `a7dd9b940` | v4.0.64 | fix(workbuddy): remove the Command Code preset | C | Command Code 要求带会话 id，WorkBuddy 发不了，去掉该预设，已加的卡保留。Web `src/config/workbuddyChatPresets.ts` 仍有这一项，删掉并核对预设数量类用例。上游注明没有真实套餐密钥复现 400。规模小 | 已迁移 |
 | `6cf5cd01e` | v4.0.64 | fix(proxy): send Command Code a session id when the client has none | A | 发往 commandcode.ai 且没有可识别的会话 id 时，补 `commandcode-session-id`，取值方式同 OpenCode，用户自设的优先。Web 改 `proxy/forwarder.rs`、`forwarder/opencode.rs`，结构与上游基本一致。规模小 | 已迁移 |
 | `679410883` | v4.0.64 | fix(codex-oauth): keep managed accounts on their own workspace | H | 刷新返回的是另一个工作区时拒收，账号保留原工作区；Codex 正用同一登录访问别的工作区时，既不刷新也不写回。Web 改 `codex_config.rs`、`codex_oauth_auth.rs`、`provider/mod.rs`；建立在 `02362c868` 之上，两项一起迁。规模中 | 已迁移 |
-| `6182d5519` | v4.0.64 | fix(agy): show why agy refused an in-app sign-in | D | agy 登录进程出错退出时，取最后一行 `Error:` 脱敏后显示，账号需要验证时单独提示。Web 改 `agy_account/acp_login.rs`、`useManagedAuth.ts`、`lib/api/auth.ts` 与三语文案；同文件前面还有 `869907db5`、`464326c5d`、`5a0af9f22` 等改动。脱敏规则要原样保留。规模中 | 待迁移 |
+| `6182d5519` | v4.0.64 | fix(agy): show why agy refused an in-app sign-in | D | agy 登录进程出错退出时，取最后一行 `Error:` 脱敏后显示，账号需要验证时单独提示。Web 改 `agy_account/acp_login.rs`、`useManagedAuth.ts`、`lib/api/auth.ts` 与三语文案；同文件前面还有 `869907db5`、`464326c5d`、`5a0af9f22` 等改动。脱敏规则要原样保留。规模中 | 已迁移 |
 | `26adc9b8c` | v4.0.64 | feat(dsh): add the Command Code provider preset | C | 给 DeepSeek Harness 加 Command Code 预设，并放行 `promptCacheKeyMode` 兼容项（DSH 靠它发会话 id）。Web 改 `src/config/dshProviderPresets.ts` 与用例，没有这一项。规模小 | 已迁移 |
 | `8e730f4de` | v4.0.64 | fix(codex): detect the Codex daemon inside WSL so it can be restarted | C | Windows 上 Codex 目录在 WSL 时，改用发行版里的 `ps` 核对守护进程，重启按钮才会出现。Web 改 `codex_client_catalog.rs`；Web 没有 `commands/tool_process.rs`，执行 WSL 命令的部分要接到现有工具命令代码里。只对 Windows 服务端有效，排在 `bb5fa9b59` 之后。规模中 | 已迁移 |
 | `2db68c25c` | v4.0.64 | fix(codex): show the reset time of a started window that reads 0% used | H | Codex 额度窗口显示已用 0% 但实际已开始时，用 `reset_after_seconds` 判断并保留重置时间。Web `services/subscription.rs` 没有读这个字段，直接迁，托盘额度文字也会随之正确。规模小 | 已迁移 |
@@ -902,3 +902,23 @@
   - Gemini CLI 不再列出它用不了的 Chat 格式预设；直连 `api.anthropic.com` 的新卡不再关掉 auto mode 的服务端检查。
 - 验证（Windows）：前端 390 个文件 4885 项通过；Rust 5667 项通过、0 失败、13 忽略；类型检查、rustfmt、prettier 通过。撤掉腾讯地址映射、`api.anthropic.com` 例外、Gemini CLI 隐藏 Chat 预设、ZCode 去重 4 处后，共 8 条用例如期失败。
 - 未做：没有用真实密钥或真实接口试过；没有在浏览器里看界面。
+
+### 2026-12-29 第七波 D2（Antigravity 后续修正，10 项）
+
+- 10 项都已迁移。没有新接口、新设置，Schema 不变。上游用户手册的改动没迁。
+- 与上游不同：
+  - `7b9dc3c5f`：「首个文件发布前出错就撤销」只对 Antigravity 生效，上游对所有应用生效。写入引擎各应用共用，要放开就另行单独做、单独测。
+  - `e8b20d36e`：切号前等额度查询停下来，最多等 10 秒；停不下来就报错，不改钥匙串。
+  - `82d89314f`：存过别的用量模板的官方卡仍显示「关」（上游显示「开」）；旧配置缺间隔时按 0 保存（上游按 5）。
+  - `6182d5519`：文案写明要在运行 CC Switch 的机器上操作。
+- 发布说明要写：
+  - 官方 Antigravity 卡没配置过用量时，弹窗默认打开额度查询，但不定时查（间隔 0）。
+  - 切换账号前先停下正在跑的额度查询，停不下来就报错不切。统一 Google 会话而 `agy` 太旧时不查额度，提示升级；找不到 `agy` 时提示去「应用」页安装。
+  - 登录失败会显示去掉敏感内容后的原因；Google 要求先验证账号时单独提示怎么做。
+  - 保存 Antigravity 卡前先补完上次没写完的操作；保存失败会恢复原来的内容，恢复也失败时明确报错。
+  - 地址末尾已带版本段（如智谱的 `/v4`）时不再多拼 `/v1`。
+  - 聚合模式会列出默认供应商和所有成员的模型；旧会话指定的模型对应的成员已不可用时明确报错。
+  - 网关表单：换了地址、Key 或协议后，晚到的模型列表不再覆盖新的；OpenAI 协议必须填地址；重复的模型 ID 会报错。
+  - 打开终端的弹窗说明每张卡单独保存权限规则。
+- 验证（Windows）：前端 391 个文件 4910 项通过；Rust 5696 项通过、0 失败、13 忽略；类型检查、rustfmt、prettier 通过。撤掉切号前先停查询、统一会话版本检查、保存前先补完、首个文件发布前出错撤销 4 处后，共 9 条用例如期失败。
+- 未做：只在 macOS / Linux 编译的用例没有跑；没有用真实的 `agy`、钥匙串和 Google 登录试过；没有在浏览器里看界面。

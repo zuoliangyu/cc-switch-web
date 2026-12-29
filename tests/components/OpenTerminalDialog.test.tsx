@@ -383,6 +383,32 @@ describe("OpenTerminalDialog", () => {
     ).toBe(false);
   });
 
+  // agy 的 Key 卡在自己的目录里保存权限规则，说明和别的应用不同；官方登录卡没有这条提示
+  it("explains that an Antigravity key card keeps its own permission rules", () => {
+    renderDialog(
+      vi.fn(),
+      {
+        id: "relay",
+        name: "Relay",
+        settingsConfig: { env: { GEMINI_API_KEY: "k" } },
+      } as Provider,
+      "agy",
+    );
+    expect(
+      screen.getByText("provider.openTerminalDialog.isolationBodyAgy"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("provider.openTerminalDialog.isolationBody"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("hides the isolation notice for the Antigravity login card", () => {
+    renderDialog(vi.fn(), agyOfficial(), "agy");
+    expect(
+      screen.queryByText("provider.openTerminalDialog.isolationTitle"),
+    ).not.toBeInTheDocument();
+  });
+
   // Copilot 自带模型卡以 --model=<卡片 id>/<模型> 启动；官方登录卡跟着 Copilot 自己的登录走
   it("explains the Copilot BYOK terminal and hides it for the login card", () => {
     renderDialog(

@@ -13,7 +13,11 @@ import {
   syncAgyLoginOnWindowFocus,
 } from "@/lib/query/subscription";
 import { subscribeWindowFocus } from "@/lib/windowActivity";
-import { CODEX_OAUTH_DUPLICATE_ACCOUNT_ERROR } from "@/lib/api/auth";
+import {
+  AGY_LOGIN_FAILED_ERROR_PREFIX,
+  AGY_LOGIN_VERIFICATION_REQUIRED_ERROR,
+  CODEX_OAUTH_DUPLICATE_ACCOUNT_ERROR,
+} from "@/lib/api/auth";
 import type { ManagedLoginMethod } from "@/lib/api/auth";
 import type {
   ManagedAuthAccount,
@@ -287,9 +291,14 @@ export function useManagedAuth(
         } catch (e) {
           if (request.generation !== flowGenerationRef.current) return;
           const errorMessage = e instanceof Error ? e.message : String(e);
+          // agy 的报错原文里可能正好有 pending，不能当成「还在等授权」
+          const agyFailed = errorMessage.startsWith(
+            AGY_LOGIN_FAILED_ERROR_PREFIX,
+          );
           if (
-            !errorMessage.includes("pending") &&
-            !errorMessage.includes("slow_down")
+            agyFailed ||
+            (!errorMessage.includes("pending") &&
+              !errorMessage.includes("slow_down"))
           ) {
             stopPolling();
             activeDeviceCodeRef.current = null;
@@ -302,7 +311,15 @@ export function useManagedAuth(
                 ? t("codexOauth.duplicateAccount", {
                     defaultValue: "该 ChatGPT 账号已添加，请直接使用现有账号。",
                   })
-                : errorMessage,
+                : errorMessage === AGY_LOGIN_VERIFICATION_REQUIRED_ERROR
+                  ? t("authCenter.agy.loginVerificationRequired")
+                  : agyFailed
+                    ? t("authCenter.agy.loginFailedDetail", {
+                        detail: errorMessage.slice(
+                          AGY_LOGIN_FAILED_ERROR_PREFIX.length,
+                        ),
+                      })
+                    : errorMessage,
             );
           }
         } finally {

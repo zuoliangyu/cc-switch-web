@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -22,6 +22,7 @@ import {
   routeSwitchNotification,
 } from "@/utils/routeSwitchNotification";
 import { showDesktopRestartableToast } from "@/utils/desktopRestartToast";
+import { preloadOnIdle } from "@/lib/preloadOnIdle";
 import { cn } from "@/lib/utils";
 import { sortProvidersByName } from "@/utils/providerSort";
 import { Button } from "@/components/ui/button";
@@ -35,7 +36,6 @@ import {
   toModeView,
   type ModeView,
 } from "@/components/providers/presentation";
-import { RouteSettingsSheet } from "./RouteSettingsSheet";
 import { appHas } from "@/config/appSpecs";
 import { StackSettingsSheet } from "./StackSettingsSheet";
 import { ClaudeStackSettingsSheet } from "./ClaudeStackSettingsSheet";
@@ -53,6 +53,12 @@ import {
   dismissCodexStaleRevision,
   readDismissedCodexStaleRevision,
 } from "./codexStaleDismiss";
+
+// 点开「路由设置」才用得到，不放进首屏
+const loadRouteSettingsSheet = () => import("./RouteSettingsSheet");
+const RouteSettingsSheet = lazy(() =>
+  loadRouteSettingsSheet().then((m) => ({ default: m.RouteSettingsSheet })),
+);
 
 type ListCallbacks = Pick<
   React.ComponentProps<typeof ProviderList>,
@@ -180,6 +186,10 @@ export function SwitchModePanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [needsRouteRequest?.nonce, providers]);
   const [routeSettingsOpen, setRouteSettingsOpen] = useState(false);
+  // 打开过才挂载；关掉后留着，好放完关闭动画
+  const [routeSettingsUsed, setRouteSettingsUsed] = useState(false);
+  if (routeSettingsOpen && !routeSettingsUsed) setRouteSettingsUsed(true);
+  useEffect(() => preloadOnIdle(loadRouteSettingsSheet), []);
   const [stackSettingsOpen, setStackSettingsOpen] = useState(false);
   const [confirmFailover, setConfirmFailover] = useState(false);
   // 关掉的是哪一代提示（后端的 staleRevision）。面板按应用卸载，所以记在组件外面：只切换
@@ -718,13 +728,15 @@ export function SwitchModePanel({
         }}
       />
 
-      {hasFailover && (
-        <RouteSettingsSheet
-          app={app}
-          open={routeSettingsOpen}
-          onOpenChange={setRouteSettingsOpen}
-          onOpenSettings={onOpenRoutingSettings}
-        />
+      {hasFailover && routeSettingsUsed && (
+        <Suspense fallback={null}>
+          <RouteSettingsSheet
+            app={app}
+            open={routeSettingsOpen}
+            onOpenChange={setRouteSettingsOpen}
+            onOpenSettings={onOpenRoutingSettings}
+          />
+        </Suspense>
       )}
       {app === "codex" && (
         <StackSettingsSheet

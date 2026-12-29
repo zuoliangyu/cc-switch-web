@@ -24,7 +24,9 @@ CC Switch Web 在本地运行 Rust 服务，可在浏览器中管理 Claude、Cl
 - Claude、Claude Desktop、Codex、Gemini、Grok Build、OpenCode、OpenClaw、Hermes、Pi 和 MiniMax Code 的 Provider 管理
 - MiniMax Code 的 Provider/模型（原生 `custom_provider`）、MCP、Skills、全局指令（`AGENTS.md`）、只读会话历史与用量导入；会话删除仍由 MiniMax Code 原生应用负责
 - Pi 的 Provider、Prompts、Skills、Sessions 与 Usage；Pi `/login`、`auth.json`、默认 Provider/Model、代理、故障转移和 OAuth 托管明确由 Pi 原生管理
-- Kimi Code、Antigravity、Oh My Pi、DeepSeek Harness 的 Provider、MCP、会话与用量导入；Antigravity 官方账号切换依赖 macOS 钥匙串，仅服务端为 macOS 时可用
+- Kimi Code、Antigravity、Oh My Pi、DeepSeek Harness 的 Provider、MCP、会话与用量导入；Antigravity 官方账号切换依赖服务端的系统凭据库（macOS 钥匙串、Windows 凭据管理器，Linux 需要桌面会话的 Secret Service）
+- Step Code 的 Provider、MCP、Skills、提示词、会话与用量导入，以及 Step Plan 官方账号切换与额度
+- 不用的应用和功能可以停用：停用应用后不再读写它的配置，已有数据保留
 - GitHub Copilot CLI 的 Provider、打开终端、MCP、Skills、指令文件、会话与用量导入：官方账号卡只用来打开终端，令牌仅经环境变量传给终端进程；自带模型卡「添加」后写进 Copilot 自己的 `providers.json`，Copilot 可直接选用
 - 会话正文全文搜索（默认关闭，索引建在服务端 Web 数据目录）
 - 隐私过滤（默认关闭）：路由与聚合模式下把请求里的个人信息与密钥换成占位符再转发

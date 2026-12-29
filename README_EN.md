@@ -24,7 +24,9 @@ Capabilities already available on the Web branch:
 - Provider management for Claude, Claude Desktop, Codex, Gemini, Grok Build, OpenCode, OpenClaw, Hermes, Pi, and MiniMax Code
 - MiniMax Code providers/models (native `custom_provider`), MCP, Skills, global instructions (`AGENTS.md`), read-only session history, and usage import; deleting sessions stays in the native MiniMax Code app
 - Pi Provider, Prompts, Skills, Sessions, and Usage support; Pi keeps ownership of `/login`, `auth.json`, the default Provider/Model, proxying, failover, and managed OAuth
-- Providers, MCP, sessions, and usage import for Kimi Code, Antigravity, Oh My Pi, and DeepSeek Harness; Antigravity official account switching relies on the macOS Keychain and works only when the server runs on macOS
+- Providers, MCP, sessions, and usage import for Kimi Code, Antigravity, Oh My Pi, and DeepSeek Harness; Antigravity official account switching relies on the server's system credential store (macOS Keychain, Windows Credential Manager, or Secret Service in a desktop session on Linux)
+- Step Code providers, MCP, Skills, prompts, sessions, and usage import, plus Step Plan official account switching and quota
+- Apps and features you do not use can be turned off: CC Switch stops reading and writing a disabled app's configuration and keeps its existing data
 - GitHub Copilot CLI providers, Open Terminal, MCP, Skills, the instructions file, sessions, and usage import: official-account cards only open a terminal, with tokens passed to the terminal process only through environment variables; bring-your-own-model cards are written into Copilot's own `providers.json` when added, so Copilot can select them directly
 - Full-text search of session content (off by default; the index lives in the server's Web data directory)
 - Privacy filter (off by default): in Routing and Aggregation modes, personal data and secrets in requests are replaced with placeholders before forwarding

@@ -1000,4 +1000,15 @@
   - `1c2b2c4e0`：npm 前缀用例不再依赖本机装没装 npm。`1e523155c` 随应用页安装渠道已带入。
 - 顺带修 Web 自有的缺口：「复制提示词到其他应用」原来写死 9 个应用，现在列出所有启用且没隐藏的应用（Claude Desktop 与 Claude Code 共用文件，不单独列）。
 - 验证（Windows）：前端 399 个文件 5068 项通过；Rust 5859 项通过、0 失败、13 忽略；类型检查、rustfmt、prettier 通过；真实配置文件的修改时间没有变化。
-- 至此 443 项中的 350 项待迁移全部迁完。还没做：Docker 检查、浏览器验收、真实账号与真实桌面版验证。
+- 至此 443 项中的 350 项待迁移全部迁完。
+
+### 2026-12-30 Docker 检查（Linux，严格模式）
+
+- 通过：`pnpm check`；`vite build` 零警告；vitest 399 个文件 5068 项；`cargo check --all-targets`（Linux 原生与 Windows 交叉）零警告；`cargo test` 5845 项通过、0 失败、13 忽略。
+- 用的是 `scripts/docker/verify.Dockerfile` 的副本，检查项相同，只限制了并发（cargo 4 个任务、Rust 用例 8 线程、vitest 4 个 worker），因为本机内存不够。
+- 检查中修的三处：
+  - 首屏主文件超过 500 kB，打包有警告：接口调用代码单独成 `api-client` 分块，路由设置面板按需加载，587 kB 降到 486 kB。
+  - `tool_management.rs` 引入的 `merge_path_segments_win` 只有 Windows 用得到，Linux 上报未使用：改为只在 Windows 引入。
+  - `cache_cleanup_failure_reports_error_and_retry_on_same_account_recovers` 靠去掉目录写权限制造删除失败，容器里是 root，拦不住：改用同名目录占位。只改用例，产品代码不变。
+- 这三处改动之后没有再跑 Windows 后端全量；Windows 部分由交叉检查覆盖编译。
+- 未做：macOS 编译与运行、真实账号与真实桌面版验证。

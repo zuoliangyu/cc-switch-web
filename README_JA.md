@@ -24,7 +24,9 @@ Web ブランチで既に利用できる機能:
 - Claude、Claude Desktop、Codex、Gemini、Grok Build、OpenCode、OpenClaw、Hermes、Pi、MiniMax Code の Provider 管理
 - MiniMax Code の Provider/モデル（ネイティブ `custom_provider`）、MCP、Skills、グローバル指示（`AGENTS.md`）、読み取り専用のセッション履歴、使用量の取り込み。セッション削除は MiniMax Code 本体で行う
 - Pi の Provider、Prompts、Skills、Sessions、Usage。Pi の `/login`、`auth.json`、デフォルト Provider/Model、プロキシ、フェイルオーバー、OAuth 管理は Pi 本体が所有
-- Kimi Code、Antigravity、Oh My Pi、DeepSeek Harness の Provider、MCP、セッション、使用量の取り込み。Antigravity の公式アカウント切替は macOS キーチェーンに依存し、サーバーが macOS の場合のみ利用可能
+- Kimi Code、Antigravity、Oh My Pi、DeepSeek Harness の Provider、MCP、セッション、使用量の取り込み。Antigravity の公式アカウント切替はサーバー側のシステム資格情報ストア（macOS キーチェーン、Windows 資格情報マネージャー、Linux ではデスクトップセッションの Secret Service）に依存
+- Step Code の Provider、MCP、Skills、プロンプト、セッション、使用量の取り込みと、Step Plan 公式アカウントの切替・クォータ表示
+- 使わないアプリや機能は無効にできます。無効にしたアプリの設定は読み書きせず、既存のデータは残ります
 - GitHub Copilot CLI の Provider、ターミナル起動、MCP、Skills、指示ファイル、セッション、使用量の取り込み。公式アカウントのカードはターミナルを開くためだけに使い、トークンは環境変数経由でのみターミナルプロセスに渡します。独自モデルのカードは「追加」すると Copilot 自身の `providers.json` に書き込まれ、Copilot から直接選べます
 - セッション本文の全文検索（既定はオフ。インデックスはサーバー側の Web データディレクトリに作成）
 - プライバシーフィルター（既定はオフ）：ルーティング／集約モードで、リクエスト内の個人情報と秘密情報をプレースホルダーに置き換えてから転送

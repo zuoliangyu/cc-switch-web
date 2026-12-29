@@ -128,6 +128,11 @@ const APP_DATA_CHUNKS: Array<[string, string[]]> = [
   ],
 ];
 
+// 调后端接口的一层，到处都用。单独成块，首屏主文件不超过 500 kB 提醒线。
+// 只有下面两个文件还引用别处的代码，留给 Rollup 分配，免得和主文件互相引用。
+const API_CLIENT = /\/src\/lib\/(?:api|runtime\/client)\/([\w-]+)\.ts$/;
+const API_CLIENT_EXCLUDED = ["model-fetch", "sessions"];
+
 function packageNameFromId(id: string): string | undefined {
   const marker = "/node_modules/";
   const normalized = id.replace(/\\/g, "/");
@@ -143,6 +148,10 @@ function manualChunks(id: string): string | undefined {
     if (files.some((file) => normalized.endsWith(`/${file}`))) {
       return chunk;
     }
+  }
+  const apiModule = API_CLIENT.exec(normalized)?.[1];
+  if (apiModule && !API_CLIENT_EXCLUDED.includes(apiModule)) {
+    return "api-client";
   }
   const name = packageNameFromId(id);
   if (!name) return undefined;

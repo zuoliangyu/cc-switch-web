@@ -2,6 +2,47 @@
 
 本仓库从 Web 分支独立维护开始，重新以 `0.1.0` 作为初始版本。
 
+## [未发布]
+
+跟进上游 `b0950d3d..a26b7be87`（v4.0.51–v4.0.64）：443 项提交中 350 项已迁移（个别提交只迁适用于 Web 的部分）、6 项 Web 已有、87 项不适用，详见 [迁移台账](docs-dev/web-parity-post-b0950d3d-2026-12.md)。另给 Web API 加了来源检查（Web 自有）。
+
+### 升级注意
+
+- **Web API 来源检查**：没设访问密钥时，服务只接受 CC Switch 自己的页面和命令行工具的请求，你打开的其他网页不能再调用接口。用 `localhost`、IP、不带点的机器名，或 `.local`、`.lan`、`.internal`、`.home.arpa` 结尾的域名访问不受影响。**用其他域名或反向代理访问、又没设访问密钥的部署，升级后要设置 `CC_SWITCH_WEB_ACCESS_KEY`，或把网址写进 `CC_SWITCH_WEB_ALLOWED_ORIGINS`**，否则接口会拒绝请求，页面会说明要设什么。前端与 API 不在同一地址时，无论有没有设密钥都要写后者。
+- 数据库 schema 从 v29 升到 v30（加 Step Code），启动时自动迁移。升级前的备份失败时改为停止启动并写明原因；确认不要备份时设 `CC_SWITCH_WEB_UPGRADE_WITHOUT_BACKUP=1`。
+- **历史费用会重算**：从 Codex 会话导入的 GPT-6 请求，用了 Fast / Ultrafast 或输入超过 272,000 的，下次同步时按实际档位重算一次，通常变高；原来查不到价格、费用为 0 的请求，补上价格后回填。经路由记录的请求、手动改过的金额和 30 天前已汇总的用量不变。
+- **历史用量会变**：Antigravity 的历史会话重扫一次，补回以前没计数的步骤，并删掉分叉会话重复计的明细；还在明细里的会话请求补记思考强度。
+- **官方账号独立成卡**：授权中心里的每个官方账号自动有一张供应商卡。绑定后不能改绑，换账号就切换到另一张卡；要删卡就到授权中心删账号。当前卡绑的账号已不在本机时，当前供应商改指向「本机登录」卡。已有卡的名称、备注、绑定和配置不变。
+- 「应用」页的开关由「在侧栏显示」改为「启用」，停用后 CC Switch 不再读写该应用的配置，也不导入它的用量。老用户默认全部启用，以前从侧栏隐藏的应用仍只是隐藏，也不会自动弹出教程。从桌面版迁移时会带上桌面版的停用名单。
+- 全新安装要先在页面上选应用和功能，再导入已有配置；一直没人打开页面时，等 10 分钟后按全部启用继续。
+- 代理：`socks5://` 现在等同 `socks5h://`，目标域名交给代理解析，依赖本机 DNS 或 hosts 的会受影响；POST 送达上游后断开时，不再向同一家重发，直接报错或换下一家；请求体 JSON 格式错误改回 400（原 500）。
+- 聚合：没有单独绑定的 Haiku / Sonnet / Opus / Fable 档位改按默认供应商自己的映射，后台任务使用的模型可能因此变化；升级后，在聚合模式里用过的 GPT 会话会压缩一次。
+- 路由模式使用 Opus / Sonnet 5.6 的模型 id，Claude Code 2.1.353 及更早版本不认识，会退回 32K 输出上限，建议先升级 Claude Code。
+- 接口变化：新增、修改、删除供应商的返回值由 `true` 改为 `{"clientConfigChanged": true/false}`；MCP 导入改为先扫描（`GET /api/mcp/servers/unmanaged`）再按选中的 id 导入；恢复 Skill 备份的返回值改为 `{backupId, warning}`；删除 `PUT /api/usage/model-pricing/batch`，`POST /api/usage/models-dev-sync/result` 改为带数据源和价格一起提交；停用的应用，其专用接口返回 409。
+
+### 新增与改进
+
+- 新应用 **Step Code**：供应商、MCP、Skills、提示词、会话、用量、Step Plan 官方账号与额度、导入链接，以及安装、升级、卸载。`step` 也是 Smallstep CLI 的命令名，认不出是 Step Code 的不升级、不卸载。其他应用里填了 Step Plan 地址的卡也能查套餐额度。
+- **WorkBuddy 国际版**：可选国内版或国际版，数据目录、额度、切号按版本区分，已在用的升级后仍是国内版；兼容 WorkBuddy 5.13 起的登录文件位置。
+- **应用与功能开关**：不用的应用可以停用；设置 → 通用可以关掉 MCP、Skills、提示词、插件、会话、授权中心、用量统计、路由、聚合。关路由、聚合或停用在路由里的应用时先退回直连，退不出来就报错，开关不变。
+- **应用页**：安装时可选渠道；装了多处时可逐处查看、升级、修复、卸载，并指定 CC Switch 用哪一处。Scoop（含全局安装）、自定义 npm prefix、pnpm / Bun / Yarn / Vite+、NVM for Windows 2.x 等来源各用自己的方式处理；查最新版本时主来源慢会改用备用来源；安装目录读不了时显示「检测失败」并可重试；显示 DeepSeek Harness 桌面版和 OpenCode Desktop；Windows 上升级 Antigravity CLI 可续传，校验通过才替换旧文件。
+- **一键重启桌面版**：Codex、Claude Desktop、Antigravity 的配置变了时，成功提示里可以直接重启应用。只在运行服务的电脑上用 `localhost` 或 `127.0.0.1` 打开网页时提供，远程访问和 Docker 没有。经 SSH 端口转发访问时分辨不出来，按钮照常显示，重启的是服务端那台电脑上的应用。
+- **Antigravity**：支持统一 Google 会话登录与切换；额度缓存 5 分钟，登录过期不再弹浏览器；切号前先停下正在跑的额度查询；保存前补完上次没写完的操作，失败时恢复原内容；登录失败显示去掉敏感内容后的原因；会话列表能看到 Orca 的会话。
+- **Codex**：自己起的 `model_provider` 名称和表原样保留；每个模型可选工具模式；保存正在用的卡时保留在 Codex 里选的模型和思考强度（第三方卡只保留思考强度）；升级 Codex 后自动更新官方模型目录；新增 500K 上下文窗口；Codex OAuth 令牌存本机，401 时刷新并重试一次；Linux 上只装 ChatGPT 桌面版时用它自带的 CLI。
+- **代理**：Codex / Grok Build 可接 Gemini Native 上游；每家供应商可设「上游流式」；聚合可分别绑定 Haiku / Sonnet / Opus / Fable，并列出所有成员的模型；会话中途换推理档位对第三方上游生效；非字符串的 enum 参数不再被 Gemini 拒绝；Gemini / Antigravity 流里的错误与中断记为失败；发往 ChatGPT 官方对话端点的大请求用 zstd 压缩。
+- **供应商与预设**：表单保存时一次标出所有问题，按钮不再置灰；拉取模型时读完所有分页；新增 88API（含余额查询）、LAYSO AI、ModelGo、DeepRouter、OpenDesign、OpenKodo（含用量查询）、Vercel Token Pass 等预设，ZCode 与 CodeBuddy 的预设增加到 150 条左右；多家服务商更新地址、默认型号和 1M 窗口，这些只影响以后新增的卡。
+- **用量**：Codex 的 Fast / Ultrafast / 长上下文按实际档位计价并在日志里标出；可选 DeepSeek 峰谷计价；定价数据源可选 models.dev 或 modelinfo.dev；请求日志显示思考强度；统计可点表头排序；计入 Grok Build 2.0 和 MiniMax Code 顾问用量；Claude Code、Codex 的估算速度扣掉首字等待，数值会变高。
+- **额度与授权中心**：额度条显示用量节奏（设置里可关），有效期显示倒计时；授权中心的分组可以隐藏、拖动排序；可查 OpenRouter 单个 Key 的额度。
+- **MCP、Skills 与提示词**：MCP 先扫描再选择导入；Skills 可检查更新、清理文件已缺失的条目，同步和卸载时保留用户自己的同名 Skill；修正迁移 Skills 存储位置后停用应用的链接断在旧目录；「复制提示词」列出所有启用且没隐藏的应用。
+- 修复：旧库里 `proxy_config` 有空值时数据库重建失败；保存设置把已切走的供应商写回；Codex 命名空间里的 custom 工具丢失。
+- 界面：路由设置面板按需加载，接口调用代码单独成分块，主入口分块从 587 kB 降到 486 kB；删去约 400 条没用到的文案。
+
+### 验证
+
+- Windows：前端 399 个文件 5068 项、Rust 5859 项通过（13 项忽略），类型检查与 `cargo check` 零警告。之后只改了前端分包、一处仅影响 Linux 编译的引入和一条 Unix 用例，由下面的 Linux 检查覆盖。
+- Linux（Docker 严格模式）：`pnpm check`、`vite build` 零警告；vitest 399 个文件 5068 项通过；`cargo check --all-targets`（Linux 与 Windows 交叉）零警告；`cargo test` 5845 项通过、13 项忽略。
+- 未做：macOS 编译与运行；真实账号、真实上游、真实安装升级和重启桌面版。
+
 ## [3.7.0] - 2026-12-09
 
 托盘补齐上游托盘的其余功能（设计见 [托盘设计](docs-dev/web-tray-design-2026-12.md) 第 8、10 节，T2–T4）。仍只在 Windows 与 macOS 发布包里，Linux 包与 Docker 镜像不变。

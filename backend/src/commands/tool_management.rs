@@ -34,9 +34,11 @@ use tool_version::*;
 #[cfg(target_os = "windows")]
 pub(super) use tool_windows_path::effective_path_string;
 #[cfg(target_os = "windows")]
-use tool_windows_path::{is_redirection_trust_enforced, WindowsRegistryEnv};
+pub(super) use tool_windows_path::merge_path_segments_win;
 #[cfg(any(target_os = "windows", test))]
-pub(super) use tool_windows_path::{merge_path_segments_win, windows_shell_compatible_path};
+pub(super) use tool_windows_path::windows_shell_compatible_path;
+#[cfg(target_os = "windows")]
+use tool_windows_path::{is_redirection_trust_enforced, WindowsRegistryEnv};
 
 use indexmap::IndexSet;
 use regex::Regex;

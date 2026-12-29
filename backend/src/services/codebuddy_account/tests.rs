@@ -906,19 +906,17 @@ async fn caches_written_back_by_a_running_codebuddy_can_be_cleared_afterwards() 
 
 #[tokio::test]
 async fn cache_cleanup_failure_reports_error_and_retry_on_same_account_recovers() {
+    // 去掉目录写权限拦不住 root（Docker 里就是 root），所以用同名目录占住位置：
+    // remove_file 对目录总会失败。放开时换回普通文件
     #[cfg(unix)]
-    struct PermissionGuard {
+    struct BlockedCache {
         path: PathBuf,
     }
     #[cfg(unix)]
-    impl Drop for PermissionGuard {
+    impl Drop for BlockedCache {
         fn drop(&mut self) {
-            use std::os::unix::fs::PermissionsExt;
-            if let Ok(meta) = std::fs::metadata(&self.path) {
-                let mut perms = meta.permissions();
-                perms.set_mode(0o755);
-                let _ = std::fs::set_permissions(&self.path, perms);
-            }
+            let _ = std::fs::remove_dir(&self.path);
+            let _ = std::fs::write(&self.path, r#""internal""#);
         }
     }
 
@@ -935,12 +933,11 @@ async fn cache_cleanup_failure_reports_error_and_retry_on_same_account_recovers(
 
     #[cfg(unix)]
     let guard = {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = fx.config_dir.join(LOCAL_STORAGE_DIRNAME);
-        let mut perms = std::fs::metadata(&dir).unwrap().permissions();
-        perms.set_mode(0o555);
-        std::fs::set_permissions(&dir, perms).unwrap();
-        PermissionGuard { path: dir }
+        std::fs::remove_file(&env_cache).unwrap();
+        std::fs::create_dir(&env_cache).unwrap();
+        BlockedCache {
+            path: env_cache.clone(),
+        }
     };
     #[cfg(windows)]
     let guard = {
@@ -967,6 +964,7 @@ async fn cache_cleanup_failure_reports_error_and_retry_on_same_account_recovers(
 
     // 放开占用后对已经是当前的账号再切一次就能清掉
     drop(guard);
+    assert!(env_cache.is_file());
     fx.manager.switch_to("200@www.codebuddy.ai").await.unwrap();
 
     assert!(!env_cache.exists());

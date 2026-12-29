@@ -92,7 +92,7 @@ fn normalize_path_lexically(path: &Path) -> PathBuf {
 /// and `\\wsl.localhost\<distro>\root\...` -> `\\wsl.localhost\<distro>\root`.
 /// Returns None for non-WSL paths and for WSL paths outside a home directory
 /// (e.g. `\\wsl$\<distro>\etc`), where no home can be derived safely.
-/// 仅用于 OMO 统一配置的位置探测（上游 37d04760）。
+/// 用于 OMO 统一配置的位置探测（上游 37d04760）和 agy 目录指向 WSL 时找 Orca 会话。
 #[cfg(windows)]
 pub(crate) fn derive_wsl_home_dir(dir: &Path) -> Option<PathBuf> {
     use std::path::Prefix;

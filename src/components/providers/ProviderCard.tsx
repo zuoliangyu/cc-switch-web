@@ -631,6 +631,7 @@ export function ProviderCard({
             // Antigravity 官方卡显示它用的号（绑定的号，没绑就是 agy 当前登录的号）
             <AgyOfficialSubtitle
               boundAccountId={agyBoundAccountId}
+              manualNote={manualNote}
               planSuffix={planSuffix}
               fallback={oauthSubtitle}
             />

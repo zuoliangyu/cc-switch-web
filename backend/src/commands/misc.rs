@@ -309,24 +309,15 @@ pub(crate) fn open_provider_terminal_internal(
     );
 
     if app_type == AppType::Agy {
-        // 绑了账号的官方卡：先把 agy 的全局登录切过去（不能切号的平台忽略绑定）；
+        // 绑了账号的官方卡：把 agy 的全局登录切过去（不能切号的平台忽略绑定）；
         // 用户勾了「本次使用 agy 当前登录」时不切
-        if !agy_use_current_login {
-            futures::executor::block_on(
-                crate::services::provider::agy_direct::switch_to_bound_account(
-                    &crate::commands::agy_account_manager(),
-                    provider,
-                ),
-            )
-            .map_err(|error| error.to_string())?;
-        }
-        open_agy_terminal(
+        let (args, env) = futures::executor::block_on(agy_args_with_login(
+            &crate::commands::agy_account_manager(),
             provider,
-            None,
             &user_args,
-            launch_cwd.as_deref(),
-            &proxy_env,
-        )?;
+            agy_use_current_login,
+        ))?;
+        run_agy_terminal(provider, &args, &env, launch_cwd.as_deref(), &proxy_env)?;
         return Ok(true);
     }
 
@@ -790,29 +781,48 @@ fn codex_launch_command(
     Ok(command)
 }
 
+/// agy 的命令行参数与只给这个 agy 进程的环境变量。
+type AgyTerminalArgs = (Vec<String>, Vec<(&'static str, Option<String>)>);
+
 /// Antigravity CLI 的「打开终端」（上游 agy_terminal_launch 的 Web 版）：官方登录卡跑 `agy`，
 /// 卡上设了模型就加 `--model`（只对这次会话生效），设置里覆盖了 agy 配置根目录时再加
 /// `--gemini_dir=<覆盖根目录>`；Key 卡用它的私有 `--gemini_dir`，Key 和地址只经这一个 agy
-/// 进程的环境传入，不进命令行。`conversation` 用来恢复 Key 卡的会话。
-pub(crate) fn open_agy_terminal(
+/// 进程的环境传入，不进命令行。参数由 [`agy_terminal_args`] 生成。
+fn run_agy_terminal(
     provider: &crate::provider::Provider,
-    conversation: Option<&str>,
-    user_args: &[String],
+    args: &[String],
+    env: &[(&'static str, Option<String>)],
     cwd: Option<&Path>,
     proxy_env: &[(&'static str, String)],
 ) -> Result<(), String> {
-    let (args, env) = agy_terminal_args(provider, conversation, user_args)?;
-    let command = env_launch_command("agy", &provider.id, &args, &env)?;
+    let command = env_launch_command("agy", &provider.id, args, env)?;
     launch_terminal_command(&command, cwd, None, proxy_env)
         .map_err(|e| format!("启动终端失败: {e}"))
 }
 
-/// [`open_agy_terminal`] 的命令行参数与只给这个 agy 进程的环境变量。
+/// 「打开终端」用：先生成启动参数，再把 agy 的全局登录换成卡上绑定的账号。网关在用时
+/// 前一步就报错，登录保持原样（上游 ac7425070）。`keep_login` 为真时不换登录。
+async fn agy_args_with_login(
+    accounts: &crate::services::agy_account::AgyAccountManager,
+    provider: &crate::provider::Provider,
+    user_args: &[String],
+    keep_login: bool,
+) -> Result<AgyTerminalArgs, String> {
+    let launch = agy_terminal_args(provider, None, user_args)?;
+    if !keep_login {
+        crate::services::provider::agy_direct::switch_to_bound_account(accounts, provider)
+            .await
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(launch)
+}
+
+/// [`run_agy_terminal`] 的参数与环境变量。`conversation` 用来恢复 Key 卡的会话。
 fn agy_terminal_args(
     provider: &crate::provider::Provider,
     conversation: Option<&str>,
     user_args: &[String],
-) -> Result<(Vec<String>, Vec<(&'static str, Option<String>)>), String> {
+) -> Result<AgyTerminalArgs, String> {
     let launch = crate::services::provider::agy_direct::terminal_launch(provider)
         .map_err(|e| e.to_string())?;
     // 只有 Key 卡有私有目录（官方卡的 `--gemini_dir` 可能是覆盖根目录）；卡上已经没有 Key
@@ -850,13 +860,8 @@ pub(crate) fn open_agy_resume_terminal(
         card_env_keys(provider),
         crate::proxy::http_client::get_current_proxy_url().as_deref(),
     );
-    open_agy_terminal(
-        provider,
-        Some(conversation),
-        &[],
-        cwd.as_deref(),
-        &proxy_env,
-    )
+    let (args, env) = agy_terminal_args(provider, Some(conversation), &[])?;
+    run_agy_terminal(provider, &args, &env, cwd.as_deref(), &proxy_env)
 }
 
 /// 把设置里的全局代理交给终端里启动的这一个客户端（上游 7c3d3f81 的 `add_global_proxy_env`，
@@ -2763,6 +2768,104 @@ mod tests {
         assert_eq!(args.last().unwrap(), "--conversation=abc");
 
         crate::settings::update_settings(prev).unwrap();
+    }
+
+    /// 网关在用时官方卡开终端被拦下，agy 的全局登录不能已经换掉（上游 ac7425070）。
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn agy_terminal_keeps_the_login_when_the_gateway_is_active() {
+        use crate::error::AppError;
+        use crate::provider::{AuthBinding, AuthBindingSource, ProviderMeta};
+        use crate::services::agy_account::{
+            keychain::{encode, AgyLoginStore},
+            AgyAccountManager,
+        };
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+        use std::sync::{Arc, Mutex};
+
+        struct StubLogin(Mutex<Option<String>>);
+        impl AgyLoginStore for StubLogin {
+            fn available(&self) -> bool {
+                true
+            }
+            fn read(&self) -> Result<Option<String>, AppError> {
+                Ok(self.0.lock().unwrap().clone())
+            }
+            fn write(&self, value: &str) -> Result<(), AppError> {
+                *self.0.lock().unwrap() = Some(value.to_string());
+                Ok(())
+            }
+            fn delete(&self) -> Result<(), AppError> {
+                *self.0.lock().unwrap() = None;
+                Ok(())
+            }
+        }
+        let credential = |sub: &str| {
+            let claims = serde_json::json!({"sub": sub, "email": format!("{sub}@example.com")});
+            let payload = URL_SAFE_NO_PAD.encode(claims.to_string());
+            encode(&serde_json::json!({
+                "token": {
+                    "access_token": format!("access-{sub}"),
+                    "token_type": "Bearer",
+                    "refresh_token": format!("refresh-{sub}"),
+                    "expiry": "2099-01-01T00:00:00Z",
+                    "expires_in": 3599
+                },
+                "auth_method": "consumer",
+                "id_token": format!("e30.{payload}.sig")
+            }))
+            .unwrap()
+        };
+
+        let _home = crate::test_support::TestHome::new();
+        let store_dir = tempfile::tempdir().unwrap();
+        let login = Arc::new(StubLogin(Mutex::new(Some(credential("bob")))));
+        let accounts =
+            AgyAccountManager::with_login_store(store_dir.path().to_path_buf(), login.clone());
+        let bob = accounts.import_current().await.unwrap().id;
+        login.write(&credential("alice")).unwrap();
+        let alice = accounts.import_current().await.unwrap().id;
+        let before = login.read().unwrap();
+
+        let mut card = crate::provider::Provider::with_id(
+            "login".into(),
+            "Google".into(),
+            serde_json::json!({"env":{},"config":{}}),
+            None,
+        );
+        card.category = Some("official".into());
+        card.meta = Some(ProviderMeta {
+            auth_binding: Some(AuthBinding {
+                source: AuthBindingSource::ManagedAccount,
+                auth_provider: Some("agy_oauth".into()),
+                account_id: Some(bob.clone()),
+            }),
+            ..Default::default()
+        });
+
+        let gateway = crate::agy_config::gateway_config_path();
+        std::fs::create_dir_all(gateway.parent().unwrap()).unwrap();
+        std::fs::write(&gateway, r#"{"gateway":{"enabled":true}}"#).unwrap();
+        let expected = crate::services::provider::agy_direct::terminal_launch(&card)
+            .unwrap_err()
+            .to_string();
+        let error = super::agy_args_with_login(&accounts, &card, &[], false)
+            .await
+            .expect_err("an active gateway must block the official card");
+        assert_eq!(error, expected);
+        assert_eq!(login.read().unwrap(), before);
+        assert_eq!(accounts.current_account_id().await, Some(alice.clone()));
+
+        // 网关关掉后照常换登录；选了沿用当前登录则不换。
+        std::fs::write(&gateway, r#"{"gateway":{"enabled":false}}"#).unwrap();
+        super::agy_args_with_login(&accounts, &card, &[], true)
+            .await
+            .unwrap();
+        assert_eq!(accounts.current_account_id().await, Some(alice));
+        super::agy_args_with_login(&accounts, &card, &[], false)
+            .await
+            .unwrap();
+        assert_eq!(accounts.current_account_id().await, Some(bob));
     }
 
     /// 绑定的账号已不在授权中心：报错，不退回 Copilot CLI 自己的登录。

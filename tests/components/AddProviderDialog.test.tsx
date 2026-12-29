@@ -12,6 +12,7 @@ import { hasUnsavedChanges } from "@/lib/unsavedChanges";
 import { AddProviderDialog } from "@/components/providers/AddProviderDialog";
 import type { ProviderFormValues } from "@/components/providers/forms/ProviderForm";
 import { usePresetStep } from "@/components/providers/forms/presetStep";
+import { APP_IDS } from "@/config/appSpecs";
 
 vi.mock("@/components/ui/dialog", () => ({
   Dialog: ({ children }: { children: React.ReactNode }) => (
@@ -419,32 +420,27 @@ context_window = 500000
     });
   });
 
-  it("只有能接收统一供应商的应用才拿到统一预设入口", async () => {
-    const { rerender } = render(
-      <AddProviderDialog
-        open
-        onOpenChange={vi.fn()}
-        appId="omp"
-        onSubmit={vi.fn()}
-      />,
-    );
-    await screen.findByRole("button", { name: "common.add" });
-    expect(universalProps.onUniversalPresetSelect).toBeUndefined();
-    expect(universalProps.onManageUniversalProviders).toBeUndefined();
-
-    rerender(
-      <AddProviderDialog
-        open
-        onOpenChange={vi.fn()}
-        appId="claude"
-        onSubmit={vi.fn()}
-      />,
-    );
-    await waitFor(() =>
-      expect(universalProps.onUniversalPresetSelect).toBeTypeOf("function"),
-    );
-    expect(universalProps.onManageUniversalProviders).toBeTypeOf("function");
-  });
+  // 统一供应商只能投影到 Claude Code / Codex / Gemini（后端 `UniversalProviderApps`），
+  // 其他应用（包括以后新增的）都不能把入口交给表单。
+  it.each(APP_IDS)(
+    "只有能接收统一供应商的应用才拿到统一预设入口：%s",
+    async (appId) => {
+      render(
+        <AddProviderDialog
+          open
+          onOpenChange={vi.fn()}
+          appId={appId}
+          onSubmit={vi.fn()}
+        />,
+      );
+      await screen.findByRole("button", { name: "common.add" });
+      const expected = ["claude", "codex", "gemini"].includes(appId)
+        ? "function"
+        : "undefined";
+      expect(universalProps.onUniversalPresetSelect).toBeTypeOf(expected);
+      expect(universalProps.onManageUniversalProviders).toBeTypeOf(expected);
+    },
+  );
 
   // 上游 9b6a9a0b：表单回报的聚合布局 / 提交中只属于当前会话，换应用或重新打开不残留
   it("resets stackLayout and submitting state when switching appId or reopening", async () => {

@@ -7,7 +7,6 @@ import { deliverLoginLink } from "@/lib/authLoginLink";
 import { copyText } from "@/lib/clipboard";
 import {
   invalidateAgyLoginCaches,
-  invalidateAgyQuotaCaches,
   invalidateManagedAuthQuotaCaches,
   subscriptionKeys,
   syncAgyLoginOnWindowFocus,
@@ -253,24 +252,16 @@ export function useManagedAuth(
             const created = !previousIds.has(newAccount.id);
             setLastCompletedLogin({ account: newAccount, created });
             setPollingState("success");
-            const refreshedStatus = await refetchStatus();
-            await queryClient.invalidateQueries({ queryKey });
             if (authProvider === "agy_oauth") {
-              await invalidateAgyLoginCaches(queryClient);
+              // 在 agy 里登录了新号：重读登录状态，再按新的当前号失效额度缓存（额度在后台重查）
+              await invalidateAgyLoginCaches(queryClient, {
+                awaitQuota: false,
+              });
+            } else {
+              await queryClient.invalidateQueries({ queryKey });
             }
             if (completionGeneration !== flowGenerationRef.current) return;
             onLoginCompleteRef.current?.(newAccount);
-            if (authProvider === "agy_oauth") {
-              // 在 agy 里登录了新号：agy 当前号变了，按新的当前号失效额度缓存
-              const nextStatus =
-                refreshedStatus.data ??
-                queryClient.getQueryData<ManagedAuthStatus>(queryKey);
-              await invalidateAgyQuotaCaches(
-                queryClient,
-                nextStatus?.default_account_id ?? null,
-              );
-              if (completionGeneration !== flowGenerationRef.current) return;
-            }
             setPollingState("idle");
             setDeviceCode(null);
           }

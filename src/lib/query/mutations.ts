@@ -226,7 +226,7 @@ export const useAddProviderMutation = (appId: AppId) => {
     onSettled: async (_data, _error, variables) => {
       if (appId === "agy") {
         // 添加绑了账号的官方卡会切 agy 的全局登录（失败时也可能已写了一半）
-        await invalidateAgyLoginCaches(queryClient);
+        await invalidateAgyLoginCaches(queryClient, { awaitQuota: false });
       } else if (
         appId === "claude" &&
         (variables.category === "official" ||
@@ -310,7 +310,7 @@ export const useUpdateProviderMutation = (appId: AppId) => {
     onSettled: async (_data, _error, variables) => {
       if (appId === "agy") {
         // 保存官方卡的新绑定会切 agy 的全局登录（失败时也可能已写了一半）
-        await invalidateAgyLoginCaches(queryClient);
+        await invalidateAgyLoginCaches(queryClient, { awaitQuota: false });
       } else if (appId === "grokbuild") {
         // 保存当前绑号的 Grok 官方卡会把原 CLI 登录收进授权中心再写入绑定的号；
         // 写入失败前也可能已经收过：成功失败都重读

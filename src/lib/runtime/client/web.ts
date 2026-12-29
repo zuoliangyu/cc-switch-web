@@ -732,11 +732,24 @@ export async function syncWebCopilotVscode(): Promise<void> {
   await requestWithBody<null>("/api/copilot/vscode/sync", "POST", {});
 }
 
+/** agy 额度接口的可选参数：`force` 跳过后端短时缓存，`maxAgeSecs` 限定复用窗口。 */
+function agyQuotaParams(force: boolean, maxAgeSecs?: number) {
+  const params = new URLSearchParams();
+  if (force) params.set("force", "true");
+  if (maxAgeSecs !== undefined) params.set("maxAgeSecs", String(maxAgeSecs));
+  return params;
+}
+
 export async function getWebSubscriptionQuota(
   tool: string,
+  options: { force?: boolean; maxAgeSecs?: number } = {},
 ): Promise<import("@/types/subscription").SubscriptionQuota> {
+  const query = agyQuotaParams(
+    options.force ?? false,
+    options.maxAgeSecs,
+  ).toString();
   return requestJson<import("@/types/subscription").SubscriptionQuota>(
-    `/api/subscription/${encodeURIComponent(tool)}`,
+    `/api/subscription/${encodeURIComponent(tool)}${query ? `?${query}` : ""}`,
   );
 }
 
@@ -1071,13 +1084,12 @@ export async function fetchWebModelsDev(): Promise<unknown> {
 
 /** Antigravity 官方账号（只有服务端是 macOS 时能用）与模型列表 */
 export const agyWeb = {
-  /** `force` 时跳过后端短时缓存（上游 d1ccdfc4） */
-  quota: <T>(accountId: string, force = false) =>
-    requestJson<T>(
-      `/api/auth/agy/quota?accountId=${encodeURIComponent(accountId)}${
-        force ? "&force=true" : ""
-      }`,
-    ),
+  /** `force` 时跳过后端短时缓存（上游 d1ccdfc4），`maxAgeSecs` 限定后端复用上次结果的窗口 */
+  quota: <T>(accountId: string, force = false, maxAgeSecs?: number) => {
+    const params = agyQuotaParams(force, maxAgeSecs);
+    params.set("accountId", accountId);
+    return requestJson<T>(`/api/auth/agy/quota?${params.toString()}`);
+  },
   lastQuota: <T>(accountId: string) =>
     requestJson<T>(
       `/api/auth/agy/last-quota?accountId=${encodeURIComponent(accountId)}`,

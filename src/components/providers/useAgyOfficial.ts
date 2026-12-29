@@ -51,7 +51,7 @@ export function useAgyAccountSwitch() {
           // 后端可能顺带把当前卡换成了目标账号对应的官方卡（上游 867a7f7c）
           await Promise.all([
             queryClient.invalidateQueries({ queryKey: ["providers", "agy"] }),
-            invalidateAgyLoginCaches(queryClient),
+            invalidateAgyLoginCaches(queryClient, { awaitQuota: false }),
           ]);
         }
       }

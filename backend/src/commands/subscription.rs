@@ -1,5 +1,6 @@
 use crate::services::subscription::SubscriptionQuota;
 
+/// `force` / `max_age_secs` 只对 agy 有意义（见 `agy_account_quota_internal`），别的工具忽略。
 pub(crate) async fn get_subscription_quota_internal(
     tool: String,
     xai: Option<
@@ -7,14 +8,16 @@ pub(crate) async fn get_subscription_quota_internal(
             tokio::sync::RwLock<crate::proxy::providers::xai_oauth_auth::XaiOAuthManager>,
         >,
     >,
+    force: bool,
+    max_age_secs: Option<u64>,
 ) -> Result<SubscriptionQuota, String> {
     // Antigravity 官方登录：只问 agy 自己的 `/usage`，短时间内重复的查询共用一次 agy 运行
     if tool == "agy" {
         return crate::commands::agy_quota(
             &crate::commands::agy_account_manager(),
             None,
-            crate::commands::QUOTA_REUSE_INTERACTIVE,
-            false,
+            crate::commands::effective_interactive_reuse(max_age_secs),
+            force,
         )
         .await;
     }

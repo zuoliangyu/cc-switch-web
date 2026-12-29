@@ -233,9 +233,18 @@ describe("provider switch result transport", () => {
       default_account_id: "a",
       accounts: [],
     });
-    const resetSpy = vi
-      .spyOn(client, "resetQueries")
-      .mockRejectedValueOnce(new Error("reset failed"));
+    const quotaKey = JSON.stringify(["subscription", "quota", "agy"]);
+    const originalInvalidate = client.invalidateQueries.bind(client);
+    let rejected = false;
+    vi.spyOn(client, "invalidateQueries").mockImplementation(
+      (filters, options) => {
+        if (!rejected && JSON.stringify(filters?.queryKey) === quotaKey) {
+          rejected = true;
+          return Promise.reject(new Error("quota invalidate failed"));
+        }
+        return originalInvalidate(filters, options);
+      },
+    );
 
     const wrapper = ({ children }: { children: ReactNode }) => (
       <QueryClientProvider client={client}>{children}</QueryClientProvider>
@@ -249,7 +258,7 @@ describe("provider switch result transport", () => {
       await Promise.resolve();
     });
 
-    expect(resetSpy).toHaveBeenCalled();
+    expect(rejected).toBe(true);
     client.clear();
   });
 

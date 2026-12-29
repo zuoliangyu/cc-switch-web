@@ -639,7 +639,11 @@ export async function invoke<T>(
         args?.id as string,
       )) as T;
     case "agy_account_quota":
-      return agyWeb.quota<T>(args?.accountId as string, args?.force === true);
+      return agyWeb.quota<T>(
+        args?.accountId as string,
+        args?.force === true,
+        args?.maxAgeSecs as number | undefined,
+      );
     case "agy_account_last_quota":
       return agyWeb.lastQuota<T>(args?.accountId as string);
     case "agy_account_open_login_terminal":
@@ -878,7 +882,10 @@ export async function invoke<T>(
     case "sync_copilot_vscode":
       return (await syncWebCopilotVscode()) as T;
     case "get_subscription_quota":
-      return (await getWebSubscriptionQuota(args?.tool as string)) as T;
+      return (await getWebSubscriptionQuota(args?.tool as string, {
+        force: args?.force === true,
+        maxAgeSecs: args?.maxAgeSecs as number | undefined,
+      })) as T;
     case "get_codex_oauth_quota":
       return (await getWebCodexOauthQuota(
         (args?.accountId as string | null | undefined) ?? null,

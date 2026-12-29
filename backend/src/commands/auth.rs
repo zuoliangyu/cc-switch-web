@@ -283,7 +283,8 @@ pub(crate) async fn auth_start_login_internal(
                 .map_err(|e| e.to_string())?;
             Ok(map_device_code_response(auth_provider, response))
         }
-        // 在 agy 里登录（上游 137f5f7c）：服务端这台机器上找到支持 ACP 的新版 agy 时，后台跑
+        // 在 agy 里登录（上游 137f5f7c、869907db5）：服务端这台机器上找到支持应用内登录的 agy 时，
+        // 后台跑 `agy login --no-browser`（1.5.28+，支持 Unified Google Session）或旧版的
         // `agy acp --login`，把 Google 授权链接回给浏览器；用户在自己的浏览器里授权后把回调地址
         // 或授权码粘贴回页面（`agy_account_submit_paste`），令牌由 agy 自己写进钥匙串——全程交给
         // 官方 agy，不冒充客户端，浏览器不在服务端那台机器上也能完成。旧版 agy 退回服务端终端跑
@@ -298,9 +299,12 @@ pub(crate) async fn auth_start_login_internal(
             let manager = crate::commands::agy_account_manager();
             match crate::commands::agy_account::resolve_login_surface().await {
                 LoginSurface::Terminal(bin) => {
-                    if crate::services::agy_account::acp_login::supports_acp_login(&bin).await {
+                    if let Some(mode) =
+                        crate::services::agy_account::acp_login::resolve_in_app_login_mode(&bin)
+                            .await
+                    {
                         let start = manager
-                            .start_login_acp(&bin)
+                            .start_login_in_app(&bin, mode)
                             .await
                             .map_err(|e| e.to_string())?;
                         Ok(ManagedAuthDeviceCodeResponse {

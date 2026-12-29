@@ -698,7 +698,7 @@ impl ProviderAdapter for ClaudeAdapter {
                     HeaderValue::from_str(&bearer).unwrap(),
                 )]
             }
-            AuthStrategy::Google => vec![(
+            AuthStrategy::Google | AuthStrategy::GoogleWithBearer => vec![(
                 HeaderName::from_static("x-goog-api-key"),
                 HeaderValue::from_str(&auth.api_key).unwrap(),
             )],

@@ -31,15 +31,17 @@ function useResolvedAgyAccount(boundAccountId: string | null) {
 }
 
 /**
- * Antigravity 官方卡副标题（账号邮箱 + 套餐），和 Claude / Codex 的绑号卡一样；它用的号是
- * 绑定的号，没绑就是 agy 当前登录的号；未查到账号时回落默认副标题（上游 82fc176f）。
+ * Antigravity 官方卡副标题（优先显示备注，否则账号邮箱，后接套餐），和 Claude / Codex 的绑号卡
+ * 一样；它用的号是绑定的号，没绑就是 agy 当前登录的号；未查到账号时回落默认副标题（上游 82fc176f）。
  */
 export function AgyOfficialSubtitle({
   boundAccountId,
+  manualNote,
   planSuffix,
   fallback,
 }: {
   boundAccountId: string | null;
+  manualNote?: string;
   planSuffix: ReactNode;
   fallback: ReactNode;
 }) {
@@ -49,10 +51,12 @@ export function AgyOfficialSubtitle({
     return fallback;
   }
 
+  const label = manualNote ?? account.login;
+
   return (
     <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-      <span className="min-w-0 truncate" title={account.login}>
-        {account.login}
+      <span className="min-w-0 truncate" title={label}>
+        {label}
       </span>
       {planSuffix}
     </div>

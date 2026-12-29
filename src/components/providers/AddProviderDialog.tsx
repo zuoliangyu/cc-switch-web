@@ -115,23 +115,9 @@ export function AddProviderDialog({
       appId !== "grokbuild" &&
       appId !== "agy") ||
     !!providerEditor.view;
-  // 累加模式应用、Pi、Grok Build 与 Claude Desktop 不支持统一供应商投影。
+  // 统一供应商只能同步到这三个应用（`UniversalProviderApps`）
   const showUniversal =
-    appId !== "opencode" &&
-    appId !== "openclaw" &&
-    appId !== "hermes" &&
-    appId !== "pi" &&
-    appId !== "omp" &&
-    appId !== "mcode" &&
-    appId !== "dsh" &&
-    appId !== "kimi" &&
-    appId !== "qoder" &&
-    appId !== "copilot" &&
-    appId !== "workbuddy" &&
-    appId !== "codebuddy" &&
-    appId !== "zcode" &&
-    appId !== "grokbuild" &&
-    appId !== "claude-desktop";
+    appId === "claude" || appId === "codex" || appId === "gemini";
   // 两步：先选预设，再填写（每次打开都从第 1 步开始）
   const [step, setStep] = useState<"pick" | "form">("pick");
   const [pickerHost, setPickerHost] = useState<HTMLDivElement | null>(null);

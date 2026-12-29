@@ -422,6 +422,8 @@ async fn query_one(
             crate::commands::get_subscription_quota_internal(
                 app.as_str().to_string(),
                 Some(&state.xai_oauth_state),
+                false,
+                None,
             )
             .await
         }

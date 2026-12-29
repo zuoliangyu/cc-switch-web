@@ -2,6 +2,8 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ProviderCard } from "@/components/providers/ProviderCard";
+import type { ManagedAuthStatus } from "@/lib/api";
+import { agyAuthStatusQuery, subscriptionKeys } from "@/lib/query/subscription";
 import type { Provider } from "@/types";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
@@ -35,9 +37,31 @@ vi.mock("@/lib/query/queries", () => ({
   useUsageQuery: () => ({ data: undefined }),
 }));
 
-function renderCard(provider: Provider, appId: "agy" | "gemini" = "agy") {
+function renderCard(
+  provider: Provider,
+  appId: "agy" | "gemini" = "agy",
+  cachedAgyAuthStatus?: ManagedAuthStatus,
+  cachedPlanName?: string,
+) {
+  const queryClient = createTestQueryClient();
+  if (cachedAgyAuthStatus) {
+    // 禁用的 React Query observer 仍会拿到同键的已有缓存
+    queryClient.setQueryDefaults(agyAuthStatusQuery.queryKey, {
+      staleTime: Infinity,
+    });
+    queryClient.setQueryData(agyAuthStatusQuery.queryKey, cachedAgyAuthStatus);
+  }
+  if (cachedPlanName) {
+    const accountId = provider.meta?.authBinding?.accountId;
+    queryClient.setQueryData(
+      accountId
+        ? ["agy_oauth", "quota", accountId]
+        : subscriptionKeys.quota(appId),
+      { success: true, planName: cachedPlanName },
+    );
+  }
   return render(
-    <QueryClientProvider client={createTestQueryClient()}>
+    <QueryClientProvider client={queryClient}>
       <ProviderCard
         provider={provider}
         appId={appId}
@@ -162,5 +186,82 @@ describe("ProviderCard Antigravity official quota", () => {
     expect(screen.getByTestId("subscription-quota")).toHaveTextContent("agy");
     expect(screen.queryByTestId("agy-account-quota")).not.toBeInTheDocument();
     platform.mac = true;
+  });
+});
+
+// 上游 72dccf7e0：查到账号后备注不能被邮箱盖掉
+describe("ProviderCard Antigravity official notes", () => {
+  const account = (id: string, login: string, isDefault: boolean) => ({
+    id,
+    provider: "agy_oauth" as const,
+    login,
+    avatar_url: null,
+    authenticated_at: 1,
+    is_default: isDefault,
+    github_domain: "",
+    requires_reauth: false,
+  });
+  const cachedAgyAuthStatus: ManagedAuthStatus = {
+    provider: "agy_oauth",
+    authenticated: true,
+    default_account_id: "agy-active",
+    accounts: [
+      account("agy-active", "alice@example.com", true),
+      account("agy-other", "bob@example.com", false),
+    ],
+  };
+  const official: Provider = {
+    id: "agy-official",
+    name: "Antigravity",
+    category: "official",
+    settingsConfig: { config: {} },
+  };
+  const boundMeta: Provider["meta"] = {
+    authBinding: {
+      source: "managed_account",
+      authProvider: "agy_oauth",
+      accountId: "agy-other",
+    },
+  };
+
+  it("preserves manual notes alongside the subscription tier on bound official cards", () => {
+    renderCard(
+      { ...official, notes: "  Work account  ", meta: boundMeta },
+      "agy",
+      cachedAgyAuthStatus,
+      "AI Pro",
+    );
+    const subtitle = screen.getByText("Work account");
+    expect(subtitle).toHaveAttribute("title", "Work account");
+    expect(subtitle).toHaveClass("truncate");
+    expect(screen.getByText("· AI Pro")).toBeInTheDocument();
+    expect(screen.queryByText("bob@example.com")).not.toBeInTheDocument();
+  });
+
+  it("preserves manual notes alongside the subscription tier on unbound official cards", () => {
+    renderCard(
+      { ...official, notes: "Personal account" },
+      "agy",
+      cachedAgyAuthStatus,
+      "AI Ultra",
+    );
+    expect(screen.getByText("Personal account")).toHaveAttribute(
+      "title",
+      "Personal account",
+    );
+    expect(screen.getByText("· AI Ultra")).toBeInTheDocument();
+    expect(screen.queryByText("alice@example.com")).not.toBeInTheDocument();
+  });
+
+  it("falls back to the account email when manual notes are whitespace only", () => {
+    renderCard(
+      { ...official, notes: "   ", meta: boundMeta },
+      "agy",
+      cachedAgyAuthStatus,
+    );
+    expect(screen.getByText("bob@example.com")).toHaveAttribute(
+      "title",
+      "bob@example.com",
+    );
   });
 });

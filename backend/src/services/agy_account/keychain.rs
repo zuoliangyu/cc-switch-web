@@ -1,4 +1,6 @@
-//! agy 官方登录在系统钥匙串里的那一条：service `gemini`、account `antigravity`。
+//! agy 官方登录在系统钥匙串里的条目：service `gemini`，account 是 `antigravity`（旧版会话）
+//! 或 `antigravity-unified`（Unified Google Session）。`~/.gemini/antigravity-unified-session`
+//! 标记文件在时 agy 只认后者，不在时只认前者。
 //!
 //! agy 用 zalando/go-keyring 读写它；macOS 上 go-keyring 自己就是调 `/usr/bin/security`，
 //! 条目的访问控制里信任的也是这个程序，所以这里同样经它读写，不会弹授权框（10-21 真机实测）。
@@ -30,7 +32,14 @@ mod linux;
 
 const GO_KEYRING_PREFIX: &str = "go-keyring-base64:";
 pub const STANDALONE_TOKEN_FILENAME: &str = "jetski-standalone-oauth-token";
+pub const STANDALONE_UNIFIED_TOKEN_FILENAME: &str = "jetski-standalone-oauth-token-unified";
+pub const UNIFIED_SESSION_FLAG_FILENAME: &str = "antigravity-unified-session";
 pub const DESKTOP_CREDENTIAL_SCOPE_FILENAME: &str = "credential-user-scope";
+
+/// 判断凭据是否属于 Antigravity Unified Google Session（`gemini:antigravity-unified`）。
+pub fn is_unified_credential(credential: &Value) -> bool {
+    credential.get("unified").and_then(Value::as_bool) == Some(true)
+}
 
 /// 钥匙串里那一条的读写。测试换成内存实现，别碰真实钥匙串。
 pub trait AgyLoginStore: Send + Sync {
@@ -59,26 +68,144 @@ pub trait AgyLoginStore: Send + Sync {
     }
 }
 
-/// Antigravity 原生登录存储：读写系统钥匙串；已存在的
-/// `~/.gemini/jetski-standalone-oauth-token`（Desktop standalone language server 的凭据文件）
-/// 只在写入核验成功后同步，不参与读取。
+/// 测试用空钥匙串（未启用 unified 时隔离宿主机真实钥匙串）。
+#[cfg(test)]
+struct EmptyKeychain;
+
+#[cfg(test)]
+impl AgyLoginStore for EmptyKeychain {
+    fn available(&self) -> bool {
+        true
+    }
+    fn read(&self) -> Result<Option<String>, AppError> {
+        Ok(None)
+    }
+    fn write(&self, _value: &str) -> Result<(), AppError> {
+        Ok(())
+    }
+    fn delete(&self) -> Result<(), AppError> {
+        Ok(())
+    }
+}
+
+/// Antigravity 原生登录存储：严格按 Antigravity `slottedTokenStorage` 协议读写系统钥匙串。
+/// `~/.gemini/antigravity-unified-session` 存在时激活 Unified Google Session 槽位
+/// （`gemini:antigravity-unified`），否则使用旧版槽位（`gemini:antigravity`）。
+/// 已存在的 `~/.gemini/jetski-standalone-oauth-token(-unified)`（Desktop standalone language
+/// server 的凭据文件）只在写入核验成功后同步，不参与读取。
 pub(crate) struct AgyLogin {
-    keychain: Arc<dyn AgyLoginStore>,
+    legacy: Arc<dyn AgyLoginStore>,
+    unified: Arc<dyn AgyLoginStore>,
     file: PathBuf,
+    unified_file: PathBuf,
+    unified_flag: PathBuf,
 }
 
 impl AgyLogin {
     pub(crate) fn new(file: PathBuf) -> Self {
-        Self {
-            keychain: Arc::new(SystemKeychain::agy()),
+        Self::with_slots(
             file,
+            Arc::new(SystemKeychain::agy()),
+            Arc::new(SystemKeychain::agy_unified()),
+        )
+    }
+
+    /// 标记文件和 unified 回退文件都与 `file` 放在同一个目录里。
+    fn with_slots(
+        file: PathBuf,
+        legacy: Arc<dyn AgyLoginStore>,
+        unified: Arc<dyn AgyLoginStore>,
+    ) -> Self {
+        let unified_file = file.with_file_name(STANDALONE_UNIFIED_TOKEN_FILENAME);
+        let unified_flag = file.with_file_name(UNIFIED_SESSION_FLAG_FILENAME);
+        Self {
+            legacy,
+            unified,
+            file,
+            unified_file,
+            unified_flag,
         }
     }
 
     #[cfg(test)]
     pub(crate) fn with_keychain(file: PathBuf, keychain: Arc<dyn AgyLoginStore>) -> Self {
-        Self { keychain, file }
+        Self::with_slots(file, keychain, Arc::new(EmptyKeychain))
     }
+
+    #[cfg(test)]
+    pub(crate) fn with_keychains(
+        file: PathBuf,
+        legacy: Arc<dyn AgyLoginStore>,
+        unified: Arc<dyn AgyLoginStore>,
+    ) -> Self {
+        Self::with_slots(file, legacy, unified)
+    }
+
+    fn has_unified_flag(&self) -> Result<bool, AppError> {
+        match std::fs::symlink_metadata(&self.unified_flag) {
+            Ok(_) => Ok(true),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(AppError::io(&self.unified_flag, error)),
+        }
+    }
+
+    fn remove_unified_flag(&self) -> Result<(), AppError> {
+        match std::fs::remove_file(&self.unified_flag) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(AppError::io(&self.unified_flag, error)),
+        }
+    }
+
+    fn write_unified_raw(&self, value: &str) -> Result<(), AppError> {
+        self.write_unified_raw_with(value, |flag| crate::config::atomic_write_private(flag, b""))
+    }
+
+    /// 先写槽位再建标记文件；标记建不出来就清掉刚写的槽位，不留下没人读的登录。
+    fn write_unified_raw_with(
+        &self,
+        value: &str,
+        write_flag: impl FnOnce(&Path) -> Result<(), AppError>,
+    ) -> Result<(), AppError> {
+        let flag_existed = self.has_unified_flag()?;
+        self.unified.write(value)?;
+        if !flag_existed {
+            if let Err(error) = write_flag(&self.unified_flag) {
+                let _ = self.unified.delete();
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
+    /// 旧槽位写成功之后才去掉标记、清 unified 槽位；写失败时原来的 unified 登录原样保留。
+    fn write_legacy_raw(&self, value: &str) -> Result<(), AppError> {
+        let flag_existed = self.has_unified_flag()?;
+        self.legacy.write(value)?;
+        if flag_existed {
+            self.remove_unified_flag()?;
+            let _ = self.unified.delete();
+        }
+        Ok(())
+    }
+
+    /// 眼下生效的槽位：由标记文件决定，和槽位里有没有内容无关。
+    fn active_slot(&self) -> Result<&Arc<dyn AgyLoginStore>, AppError> {
+        Ok(if self.has_unified_flag()? {
+            &self.unified
+        } else {
+            &self.legacy
+        })
+    }
+}
+
+/// 读取本机当前生效的 Antigravity 钥匙串条目（`~/.gemini/antigravity-unified-session`
+/// 存在时读 `gemini:antigravity-unified`，否则读 `gemini:antigravity`）。
+pub(crate) fn read_active_keychain() -> Result<Option<String>, AppError> {
+    let fallback = crate::config::get_home_dir()
+        .join(".gemini")
+        .join(STANDALONE_TOKEN_FILENAME);
+    AgyLogin::new(fallback).read()
 }
 
 fn encode_fallback_file(credential: &Value) -> Result<Vec<u8>, AppError> {
@@ -89,41 +216,58 @@ impl AgyLoginStore for AgyLogin {
     // 能不能切号看里面那层钥匙串：系统钥匙串跟着 `supported()`（Linux 要有 D-Bus），
     // 测试的内存钥匙串恒可用。不转交就会落到默认实现，没有 D-Bus 的 Linux 上连测试替身也用不了。
     fn available(&self) -> bool {
-        self.keychain.available()
+        self.legacy.available()
     }
 
     // 回退文件可能残留别的号（agy 里 /logout 不清它）：拿它当当前登录，会把「已是这个号」的切换
     // 跳过写钥匙串，也会让「添加账号」把残留的号当成新登录提前收进来。
     fn read(&self) -> Result<Option<String>, AppError> {
-        self.keychain.read()
+        self.active_slot()?.read()
     }
 
     fn read_for_switch(&self) -> Result<Option<String>, AppError> {
-        self.keychain.read_for_switch()
+        self.active_slot()?.read_for_switch()
     }
 
     fn write(&self, value: &str) -> Result<(), AppError> {
-        self.keychain.write(value)
+        match decode(value) {
+            Ok(credential) if is_unified_credential(&credential) => self.write_unified_raw(value),
+            Ok(_) => self.write_legacy_raw(value),
+            // 认不出的内容原样写回眼下生效的槽位，不改标记
+            Err(_) => self.active_slot()?.write(value),
+        }
     }
 
     fn delete(&self) -> Result<(), AppError> {
-        self.keychain.delete()
+        // 仅删当前活动槽位的钥匙串条目，保留 unified 标记文件，避免在终端登录暂清期间
+        // `read()` 意外穿透回旧槽位中的残留登录。
+        self.active_slot()?.delete()
     }
 
     fn write_credential(&self, credential: &Value) -> Result<(), AppError> {
         // agy CLI 只读钥匙串：写入失败必须报错，回退文件在核验成功后才同步。
-        self.keychain.write(&encode(credential)?)
+        let encoded = encode(credential)?;
+        if is_unified_credential(credential) {
+            self.write_unified_raw(&encoded)
+        } else {
+            self.write_legacy_raw(&encoded)
+        }
     }
 
     fn sync_fallback(&self, credential: &Value) -> Result<(), AppError> {
+        let target = if is_unified_credential(credential) {
+            &self.unified_file
+        } else {
+            &self.file
+        };
         let sync = || {
             // 不把权限错误当成「文件不存在」；已有的失效软链接也交给原子写入修复。
-            match std::fs::symlink_metadata(&self.file) {
+            match std::fs::symlink_metadata(target) {
                 Ok(_) => {}
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-                Err(error) => return Err(AppError::io(&self.file, error)),
+                Err(error) => return Err(AppError::io(target, error)),
             }
-            crate::config::atomic_write_private(&self.file, &encode_fallback_file(credential)?)
+            crate::config::atomic_write_private(target, &encode_fallback_file(credential)?)
         };
         sync().map_err(|error| AppError::localized(
             "agy.account.fallback_sync_failed",
@@ -284,11 +428,19 @@ pub struct SystemKeychain {
 }
 
 impl SystemKeychain {
-    /// agy 自己的那一条。
+    /// agy 旧版 standalone 那一条（`gemini:antigravity`）。
     pub fn agy() -> Self {
         Self {
             service: "gemini",
             account: "antigravity",
+        }
+    }
+
+    /// agy / Desktop 新版 Unified Google Session 那一条（`gemini:antigravity-unified`）。
+    pub fn agy_unified() -> Self {
+        Self {
+            service: "gemini",
+            account: "antigravity-unified",
         }
     }
 
@@ -813,5 +965,128 @@ mod tests {
         assert!(scope.exists());
         clear_desktop_user_scope_in(dir.path()).unwrap();
         assert!(!scope.exists());
+    }
+
+    fn stored(keychain: &StubKeychain) -> Option<Value> {
+        let raw = keychain.value.lock().unwrap().clone();
+        raw.map(|raw| decode(&raw).unwrap())
+    }
+
+    fn slot_credential(refresh_token: &str, email: &str, unified: bool) -> Value {
+        let mut credential = json!({
+            "token": {"refresh_token": refresh_token},
+            "auth_method": "consumer",
+            "id_token_email": email
+        });
+        if unified {
+            credential["unified"] = json!(true);
+        }
+        credential
+    }
+
+    #[test]
+    fn unified_flag_controls_slot_routing_and_bidirectional_switching() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(STANDALONE_TOKEN_FILENAME);
+        let unified_file = dir.path().join(STANDALONE_UNIFIED_TOKEN_FILENAME);
+        let flag = dir.path().join(UNIFIED_SESSION_FLAG_FILENAME);
+        let legacy = Arc::new(StubKeychain::default());
+        let unified = Arc::new(StubKeychain::default());
+        let login = AgyLogin::with_keychains(file.clone(), legacy.clone(), unified.clone());
+        let current = || login.read().unwrap().map(|raw| decode(&raw).unwrap());
+
+        let legacy_alice = slot_credential("r-legacy-alice", "alice@example.com", false);
+        let unified_bob = slot_credential("r-unified-bob", "bob@example.com", true);
+        let unified_carol = slot_credential("r-unified-carol", "carol@example.com", true);
+
+        // 1. 无 unified 标记文件时只读旧槽位，即便 unified 槽位有残留凭据也不误读。
+        *legacy.value.lock().unwrap() = Some(encode(&legacy_alice).unwrap());
+        *unified.value.lock().unwrap() = Some(encode(&unified_bob).unwrap());
+        assert_eq!(current().as_ref(), Some(&legacy_alice));
+
+        // 2. 写入 unified 凭据时写 unified 槽位并创建标记文件，不动旧槽位。
+        login.write_credential(&unified_carol).unwrap();
+        assert!(flag.exists());
+        assert_eq!(stored(&unified).as_ref(), Some(&unified_carol));
+        assert_eq!(current().as_ref(), Some(&unified_carol));
+        assert_eq!(
+            decode(&login.read_for_switch().unwrap().unwrap()).unwrap(),
+            unified_carol
+        );
+        assert_eq!(stored(&legacy).as_ref(), Some(&legacy_alice));
+
+        // 3. delete() 仅清 unified 槽位而保留标记文件；此后不回退读取旧槽位。
+        login.delete().unwrap();
+        assert_eq!(stored(&unified), None);
+        assert!(flag.exists());
+        assert_eq!(current(), None);
+        assert_eq!(stored(&legacy).as_ref(), Some(&legacy_alice));
+
+        // 4. write(raw) 恢复 unified 凭据（即便标记被外部删掉也会补回标记）。
+        std::fs::remove_file(&flag).unwrap();
+        login.write(&encode(&unified_bob).unwrap()).unwrap();
+        assert!(flag.exists());
+        assert_eq!(current().as_ref(), Some(&unified_bob));
+
+        // 5. 从 unified 切回 legacy 凭据：写旧槽位、删除标记文件并清理 unified 槽位。
+        login.write_credential(&legacy_alice).unwrap();
+        assert!(!flag.exists());
+        assert_eq!(stored(&unified), None);
+        assert_eq!(current().as_ref(), Some(&legacy_alice));
+
+        // 6. sync_fallback 按凭据类型分别同步已存在的回退文件，互不串扰。
+        let read_file = |path: &Path| decode(&std::fs::read_to_string(path).unwrap()).unwrap();
+        std::fs::write(&file, b"{}").unwrap();
+        std::fs::write(&unified_file, b"{}").unwrap();
+        login.sync_fallback(&unified_bob).unwrap();
+        assert_eq!(read_file(&unified_file), unified_bob);
+        assert_eq!(read_file(&file), json!({}));
+        login.sync_fallback(&legacy_alice).unwrap();
+        assert_eq!(read_file(&file), legacy_alice);
+        assert_eq!(read_file(&unified_file), unified_bob);
+    }
+
+    #[test]
+    fn write_unified_rolls_back_slot_when_flag_creation_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(STANDALONE_TOKEN_FILENAME);
+        let flag = dir.path().join(UNIFIED_SESSION_FLAG_FILENAME);
+        let unified = Arc::new(StubKeychain::default());
+        let login =
+            AgyLogin::with_keychains(file, Arc::new(StubKeychain::default()), unified.clone());
+
+        let encoded = encode(&slot_credential("r-unified-bob", "bob@example.com", true)).unwrap();
+        let err = login
+            .write_unified_raw_with(&encoded, |_| Err(AppError::Config("disk full".into())))
+            .unwrap_err();
+        assert!(err.to_string().contains("disk full"));
+        assert!(!flag.exists());
+        assert_eq!(
+            stored(&unified),
+            None,
+            "failed flag write must roll back unified keychain slot"
+        );
+    }
+
+    /// 切回旧槽位时写入失败：unified 登录和标记原样保留，眼下的登录不丢。
+    #[test]
+    fn failed_legacy_write_keeps_the_unified_login() {
+        let dir = tempfile::tempdir().unwrap();
+        let flag = dir.path().join(UNIFIED_SESSION_FLAG_FILENAME);
+        let legacy = Arc::new(StubKeychain::default());
+        let unified = Arc::new(StubKeychain::default());
+        let login = AgyLogin::with_keychains(
+            dir.path().join(STANDALONE_TOKEN_FILENAME),
+            legacy.clone(),
+            unified.clone(),
+        );
+        let bob = slot_credential("r-unified-bob", "bob@example.com", true);
+        login.write_credential(&bob).unwrap();
+
+        *legacy.write_fails.lock().unwrap() = true;
+        let alice = slot_credential("r-legacy-alice", "alice@example.com", false);
+        assert!(login.write_credential(&alice).is_err());
+        assert!(flag.exists());
+        assert_eq!(stored(&unified), Some(bob));
     }
 }

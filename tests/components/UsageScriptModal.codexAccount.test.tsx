@@ -294,7 +294,7 @@ describe("UsageScriptModal 没绑号的官方卡", () => {
     );
 
     await waitFor(() => {
-      expect(mocks.getQuota).toHaveBeenCalledWith("gemini");
+      expect(mocks.getQuota).toHaveBeenCalledWith("gemini", undefined);
     });
     expect(mocks.getCodexOauthQuota).not.toHaveBeenCalled();
     expect(

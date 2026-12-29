@@ -504,6 +504,9 @@ mod tests {
     }
 
     /// 构造测试代理：托管认证管理器使用独立临时目录，避免读写真实用户数据。
+    ///
+    /// 会转发请求的用例还要用 `TestHome` 并串行：选供应商时，设置里的当前供应商不在用例的
+    /// 内存库里就会被清掉，而设置是全进程共用的。
     fn new_test_proxy(config: ProxyConfig, db: Arc<Database>) -> ProxyServer {
         let data_dir = tempfile::tempdir().expect("create proxy test dir").keep();
         ProxyServer::new(
@@ -734,7 +737,9 @@ mod tests {
     /// Regression for #3787: a provider accidentally pointing at the proxy must
     /// fail before it creates another request, even with a dynamically bound port.
     #[tokio::test]
+    #[serial_test::serial]
     async fn codex_upstream_self_forwarding_is_rejected() {
+        let _home = crate::test_support::TestHome::new();
         let db = Arc::new(Database::memory().expect("memory database"));
         let proxy = new_test_proxy(
             ProxyConfig {
@@ -812,7 +817,9 @@ mod tests {
     /// must derive the sibling standalone endpoint instead of having the
     /// standalone path appended to it.
     #[tokio::test]
+    #[serial_test::serial]
     async fn codex_standalone_endpoints_derive_from_pasted_full_base_url() {
+        let _home = crate::test_support::TestHome::new();
         let captured = Arc::new(Mutex::new(Vec::<CapturedRequest>::new()));
         let capture_handler = {
             let captured = captured.clone();
@@ -973,7 +980,9 @@ mod tests {
     /// `compaction_trigger`）时，上游只回普通消息，代理要补上 Codex 必需的 compaction 条目。
     /// `/responses/compact` 是另一套接口，同样的请求体原样透传，不补条目。
     #[tokio::test]
+    #[serial_test::serial]
     async fn codex_compaction_item_is_added_on_responses_but_not_on_compact() {
+        let _home = crate::test_support::TestHome::new();
         const UPSTREAM_SSE: &str = "event: response.output_item.done\n\
 data: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"message\",\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"summary so far\"}]}}\n\n\
 event: response.completed\n\
@@ -1085,7 +1094,9 @@ data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\
     }
 
     #[tokio::test]
+    #[serial_test::serial]
     async fn codex_images_generation_aliases_forward_and_record_usage() {
+        let _home = crate::test_support::TestHome::new();
         let captured = Arc::new(Mutex::new(Vec::<CapturedRequest>::new()));
         let mock_app = Router::new().route(
             "/v1/images/generations",
@@ -1288,7 +1299,9 @@ data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\
     }
 
     #[tokio::test]
+    #[serial_test::serial]
     async fn codex_images_edit_aliases_forward_and_record_usage() {
+        let _home = crate::test_support::TestHome::new();
         // Real Images API responses carry `input_tokens_details` with text/image
         // splits; the shared Codex usage parser must tolerate them.
         const UPSTREAM_BODY: &str = r#"{"created":1,"data":[{"b64_json":"ZWRpdA=="}],"usage":{"input_tokens":13,"output_tokens":17,"total_tokens":30,"input_tokens_details":{"text_tokens":5,"image_tokens":8}}}"#;
@@ -1507,7 +1520,9 @@ data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\
     }
 
     #[tokio::test]
+    #[serial_test::serial]
     async fn alpha_search_routes_forward_to_canonical_upstream() {
+        let _home = crate::test_support::TestHome::new();
         let captured = Arc::new(Mutex::new(Vec::<CapturedRequest>::new()));
         let mock_app = Router::new().route(
             "/v1/alpha/search",
@@ -1791,7 +1806,9 @@ data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\
     /// 非 Anthropic 格式转换会把请求体重建成另一种 wire format，`safeguards`
     /// 在转换目标里没有对应物，不参与本单的透传验收。
     #[tokio::test]
+    #[serial_test::serial]
     async fn claude_native_non_streaming_passthrough_keeps_safeguards_fields() {
+        let _home = crate::test_support::TestHome::new();
         let captured = Arc::new(Mutex::new(Vec::<CapturedRequest>::new()));
         let upstream_body = r#"{
             "id": "msg_test",
@@ -1843,7 +1860,9 @@ data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\
     }
 
     #[tokio::test]
+    #[serial_test::serial]
     async fn claude_native_streaming_passthrough_keeps_safeguard_results() {
+        let _home = crate::test_support::TestHome::new();
         let captured = Arc::new(Mutex::new(Vec::<CapturedRequest>::new()));
         let upstream_sse = "event: message_start\n\
 data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_test\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-sonnet-4-5\",\"content\":[],\"usage\":{\"input_tokens\":1,\"output_tokens\":1}},\"safeguard_results\":[{\"type\":\"bash\",\"verdict\":\"allow\"}]}\n\

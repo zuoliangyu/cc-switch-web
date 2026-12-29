@@ -177,8 +177,7 @@ export const AgyOAuthSection: React.FC<AgyOAuthSectionProps> = ({
           login: account.login,
         }),
       );
-      await refetchStatus();
-      await invalidateAgyLoginCaches(queryClient);
+      await invalidateAgyLoginCaches(queryClient, { awaitQuota: false });
     },
     onError: (e) => {
       toast.error(extractErrorMessage(e) || String(e));
@@ -274,7 +273,7 @@ export const AgyOAuthSection: React.FC<AgyOAuthSectionProps> = ({
       iconName="antigravity"
       help={t("authCenter.group.agyHelp", {
         defaultValue:
-          "Antigravity 桌面端与 CLI（agy）共用的官方登录。同时只能登录一个号，「切换」会把选中的账号写进去并清理桌面端状态，重新打开后即生效。「添加账号」会在运行 CC Switch 的机器上通过 agy 获取登录链接，你在自己的浏览器里完成授权后把代码粘贴回来（那台机器上的 agy 是旧版时会在那台机器上打开终端；没装 agy 但装了桌面端时，会在那台机器上打开桌面端让你在里面登录）。额度仅在手动刷新时用 agy 自己的 /usage 查，只查得到当前登着的号，其他号显示切走前最后一次查到的。",
+          "Antigravity 桌面端与 CLI（agy）共用的官方登录。同时只能登录一个号，「切换」会把选中的账号写进去并清理桌面端状态，重新打开后即生效。「添加账号」会在运行 CC Switch 的机器上通过 agy 获取登录链接，你在自己的浏览器里完成授权后把代码粘贴回来（那台机器上的 agy 是旧版时会在那台机器上打开终端；没装 agy 但装了桌面端时，会在那台机器上打开桌面端让你在里面登录）。额度用 agy 自己的 /usage 查，只查得到当前登着的号，其他号显示切走前最后一次查到的。",
       })}
       helpSide={helpSide}
       accounts={rows}

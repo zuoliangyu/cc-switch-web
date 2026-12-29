@@ -1,6 +1,6 @@
 # Web 跟进 cc-switch v4.0.51–v4.0.64 差异清单
 
-> 状态：进行中（2026-12-27 建立台账；443 项：已迁移 120、待迁移 230、已有 6、不适用 87。建账时：待迁移 350、已有 6、不适用 87）。
+> 状态：进行中（2026-12-27 建立台账；443 项：已迁移 136、待迁移 214、已有 6、不适用 87。建账时：待迁移 350、已有 6、不适用 87）。
 > 上游：`upstream` = `git@github.com:farion1231/cc-switch.git`，只读（push URL 为 `DISABLED_READ_ONLY`）。
 > 起点：`b0950d3d`（上一轮冻结目标）；目标：`a26b7be87`（v4.0.64 发行说明，2026-12-27）。
 > 范围：443 个提交（无合并提交），1134 个文件变化（+156993/−29586）。Web 起点为 `e7634ccc2`（3.7.0）。
@@ -62,7 +62,7 @@
 | E1 | Skills / MCP / 数据库 | 17 | `17b30dcf4` `6738a51ed` `7946f7e8d` `32607bfbb` `792a5afbe` `c2825a3cb` `b82ef6082` `d1278dbf6` `5a6a69eab` `3332f2938` `105f98741` `91d3e9538` `dfb84fd59` `75272b3ff` `ee48eff08` `e752202c9` `7cb3ace1a` | 2 | 已合入：17 项全部已迁移 |
 | G1 | 应用页小修、终端、设置、界面、会话页 | 29 | `d99f7413f` `92597fa66` `9e598900b` `84dfce7cf` `703d9d5b8` `a62f95d31` `993c1c85a` `c45520626` `03948786d` `782f2b87f` `7a58baecc` `a76caf818` `a28374475` `2a11f8b85` `253a49e7e` `b038bf805` `c340c40d1` `4af308d1f` `ea7bd2f57` `a66f88621` `c0ec2d700` `783cf7dce` `7f8215ee7` `deb12b5c6` `415551575` `07421e82a` `57eda6c55` `2f4ed00fa` `ac78878b1` | 2 | 已合入：29 项全部已迁移 |
 | A2 | 逐供应商流式覆盖与代理修正（v4.0.57 起） | 19 | `6eac13f70` `a473a6aab` `17aca2bed` `334d06ff2` `eb04ad7d5` `b29d60af5` `aa8d9da17` `a6bae867c` `d4e8b7cf6` `8b57c574d` `6aa60364a` `56ac21cf1` `6c5f88a71` `da8ed8d18` `335270b15` `50ebdaba7` `4a56cace0` `6cf5cd01e` `d46474021` | 3 | 已合入：19 项全部已迁移 |
-| D1 | agy 账号、额度、统一 Google 会话 | 16 | `d53cba106` `72dccf7e0` `54b514a78` `ac7425070` `878c21bde` `228deac67` `722ecd566` `28eff4570` `662e21c58` `88e801658` `21adc0b5c` `1442f297c` `869907db5` `464326c5d` `1fe1d88c2` `5e269389d` | 3 | 待执行 |
+| D1 | agy 账号、额度、统一 Google 会话 | 16 | `d53cba106` `72dccf7e0` `54b514a78` `ac7425070` `878c21bde` `228deac67` `722ecd566` `28eff4570` `662e21c58` `88e801658` `21adc0b5c` `1442f297c` `869907db5` `464326c5d` `1fe1d88c2` `5e269389d` | 3 | 已合入：16 项全部已迁移 |
 | C2 | 供应商表单、聚合档位、通用供应商 | 24 | `491dafd30` `fe15958fa` `4096ec373` `7b88b07cc` `85febea07` `344071905` `019dfc0e9` `6edfdddcd` `209cfa552` `98567666f` `40ada7228` `cf4696209` `c91b52a74` `c30eb4080` `ceca75fd4` `0cefa5d9d` `12c76c183` `bfaf7bf7f` `16169a18e` `1b6355fa8` `53b32e783` `cb338c4b2` `788c88aff` `4dc4bdc63` | 3 | 已合入：24 项全部已迁移 |
 | U | 官方账号独立成卡 | 5 | `e34b91cfc` `1375752bf` `a04a8e2a9` `dbc626dd2` `bada57295` | 4 | 待执行 |
 | A3 | Codex 的 Gemini Native 上游、压缩改道、中途改强度 | 14 | `2f4b9abbe` `1822a96fe` `19359f4c8` `199f85afe` `a91ff07b9` `6da6f679f` `7d5eaa6df` `b87db925a` `599ba7fbc` `a70e03dc9` `5b22d96b9` `88aab0f61` `faaabf99e` `866a655f7` | 4 | 待执行 |
@@ -112,25 +112,25 @@
 | `9e598900b` | v4.0.51 | fix(terminal): preserve shell aliases when opening a provider terminal (#9015) | G | 按用户配置文件选 bash 启动参数，环境变量改用赋值前缀，使别名和函数能展开。Web 没有 `terminal_launch.rs`：`commands/misc.rs` 的 `env_launch_command` 与启动脚本直接用 bash 跑程序，不经用户 shell，别名本来就不生效；要先补「在用户 shell 里执行」这一层再套补丁。规模中，只对 macOS / Linux 桌面有意义 | 已迁移 |
 | `633c51163` | v4.0.51 | feat(usage): built-in 88API balance query, enabled when the provider is added (#8773) | H | 用供应商自己的 Key 查 88API 余额（`/api/usage/token/`，认 88api.ai / 88api.net 的 HTTPS 地址），新增该预设时自动启用余额模板。改 `backend/src/services/balance.rs`、`src/config/balanceProviders.ts`、`useProviderActions.ts` 与对照夹具 `backendConstants.json`；Web 都有同源文件、无 88API。自动启用只给这一家，是否保留可由用户定。规模中 | 待迁移 |
 | `64237c52e` | v4.0.51 | fix(prompts): open prompt file folder instead of app config folder (#10376) | — | 把「打开文件夹」改为打开提示词文件所在目录。Web 提示词页没有打开目录的入口（`src/components/prompts`、`promptsApi` 均无），沿用「打开目录类功能改为显示 / 复制路径」的取舍，没有可修的对应代码 | 不适用 |
-| `d53cba106` | v4.0.51 | fix(agy): show stored last_quota snapshot for current account in Auth Center (#10316) | D | 授权中心里当前登录的 agy 账号也先显示上次保存的额度，刷新失败时保留旧值并提示。Web `AccountQuota.tsx` 的 `CurrentAgyAccountQuota` 只用实时查询结果，快照只给非当前账号；改 `AccountQuota.tsx`、`src/lib/query/subscription.ts` 与三语文案。后续 `88e801658`、`21adc0b5c` 又改同处，按终态迁。规模中 | 待迁移 |
-| `72dccf7e0` | v4.0.51 | fix(agy): preserve manual notes in Antigravity official card subtitle (#10404) | D | agy 官方卡副标题保留用户写的备注。Web `ProviderCardAccountLines.tsx` 的 `AgyOfficialSubtitle` 没有 `manualNote` 参数，查到账号后备注被盖掉；`ProviderCard.tsx:276` 已算出 `manualNote`，传进去即可。规模小；副标题随后被 `e34b91cfc` 改写 | 待迁移 |
-| `54b514a78` | v4.0.51 | fix(agy): keep aggregation models when the default provider's list fails | D | 聚合模式取默认那家的模型列表时先解压再解析，`/v1beta/models` 不可用再试 `/v1/models`，10 秒内都不行就只返回成员的模型。Web `proxy/handlers.rs` 的 `agy_upstream_model_list_with` 直接解析原始字节、丢掉 `content-encoding`，问题相同。规模中 | 待迁移 |
+| `d53cba106` | v4.0.51 | fix(agy): show stored last_quota snapshot for current account in Auth Center (#10316) | D | 授权中心里当前登录的 agy 账号也先显示上次保存的额度，刷新失败时保留旧值并提示。Web `AccountQuota.tsx` 的 `CurrentAgyAccountQuota` 只用实时查询结果，快照只给非当前账号；改 `AccountQuota.tsx`、`src/lib/query/subscription.ts` 与三语文案。后续 `88e801658`、`21adc0b5c` 又改同处，按终态迁。规模中 | 已迁移 |
+| `72dccf7e0` | v4.0.51 | fix(agy): preserve manual notes in Antigravity official card subtitle (#10404) | D | agy 官方卡副标题保留用户写的备注。Web `ProviderCardAccountLines.tsx` 的 `AgyOfficialSubtitle` 没有 `manualNote` 参数，查到账号后备注被盖掉；`ProviderCard.tsx:276` 已算出 `manualNote`，传进去即可。规模小；副标题随后被 `e34b91cfc` 改写 | 已迁移 |
+| `54b514a78` | v4.0.51 | fix(agy): keep aggregation models when the default provider's list fails | D | 聚合模式取默认那家的模型列表时先解压再解析，`/v1beta/models` 不可用再试 `/v1/models`，10 秒内都不行就只返回成员的模型。Web `proxy/handlers.rs` 的 `agy_upstream_model_list_with` 直接解析原始字节、丢掉 `content-encoding`，问题相同。规模中 | 已迁移 |
 | `6eac13f70` | v4.0.51 | feat(claude-desktop): add User-Agent and request overrides to the provider form | C | Claude Desktop 表单加「高级选项」（自定义 User-Agent、请求头与请求体覆盖），拉模型列表时也带上；官方卡与 Copilot 卡不显示。Web `ClaudeDesktopProviderForm.tsx` 没有这几个字段，可复用 Claude 表单的组件；后端只加用例。`a473a6aab` 依赖这一节。规模小到中 | 已迁移 |
-| `ac7425070` | v4.0.51 | fix(agy): check the gateway before switching accounts for a terminal | D | 官方卡开终端时先检查第三方网关、通过后才切 agy 全局登录。Web `commands/misc.rs` 的 `open_provider_terminal_internal` 先调 `switch_to_bound_account`，网关检查在后面的 `terminal_launch` 里，拒绝时登录已被切走，问题相同。规模小 | 待迁移 |
-| `878c21bde` | v4.0.51 | feat(agy): ship Gemini 4 models and thinking levels with nine more presets | D | 再给 9 家中转的 agy 预设补 Gemini 4 模型表（七牛 Hydrogen / Carbon / Argon，其余 8 家 Hydrogen / Neon / Carbon）。改 `src/config/geminiProviderPresets.ts` 约 21 行；设计文档与手册不迁。DMXAPI 等后续有增删，合并时看终态。规模小 | 待迁移 |
+| `ac7425070` | v4.0.51 | fix(agy): check the gateway before switching accounts for a terminal | D | 官方卡开终端时先检查第三方网关、通过后才切 agy 全局登录。Web `commands/misc.rs` 的 `open_provider_terminal_internal` 先调 `switch_to_bound_account`，网关检查在后面的 `terminal_launch` 里，拒绝时登录已被切走，问题相同。规模小 | 已迁移 |
+| `878c21bde` | v4.0.51 | feat(agy): ship Gemini 4 models and thinking levels with nine more presets | D | 再给 9 家中转的 agy 预设补 Gemini 4 模型表（七牛 Hydrogen / Carbon / Argon，其余 8 家 Hydrogen / Neon / Carbon）。改 `src/config/geminiProviderPresets.ts` 约 21 行；设计文档与手册不迁。DMXAPI 等后续有增删，合并时看终态。规模小 | 已迁移 |
 | `dfc189fd8` | v4.0.51 | fix(proxy): keep Codex command session snapshots out of the system prompt | A | Codex 的 `<command_sessions>` 快照留在原位置（接在上一条工具结果后，或作为用户文本），不再挪进系统提示导致上游缓存失效。Web `transform_codex_chat.rs`、`transform_codex_anthropic.rs` 没有这个判断；两文件同源，可套补丁。规模中 | 已迁移 |
 | `27d17b8cc` | v4.0.51 | fix(codex): keep quota protection engaged after a threshold is reached | A | 额度保护到阈值后不再提前放行：查询失败保留旧读数并 5 分钟后重试，响应头读数在窗口内只升不降，单个模型的限额单独存。改 `proxy/codex_quota_protection.rs`（改动约 430 行）、`forwarder.rs` 与三语说明；Web 同源。上游注明没用真实到限账号试过。规模中 | 已迁移 |
-| `228deac67` | v4.0.51 | feat(agy): discover Orca's per-chat Antigravity sessions | D | 会话列表与用量扫描加上 Orca 每个对话的私有目录（`agy-sessions/<hash>` 或 `~/.gemini/sessions/<hash>`），只读、无恢复命令，排在 CLI 目录之前。改 `session_manager/providers/agy.rs`、`session_usage_agy.rs`、`src/components/sessions/utils.ts`；Web 无此目录。范围后段 `1fe1d88c2` 再补 Linux 与 WSL。规模中 | 待迁移 |
-| `722ecd566` | v4.0.51 | fix(agy): send Google's Gemini API key only as x-goog-api-key | D | 直连 Google 官方地址的 genai 卡把 `gateway.apiKey` 写空、Key 只放 `x-goog-api-key`，否则 agy 会多发 Bearer 而 401；读回时从请求头取 Key。改 `live/project/agy.rs`、`agy_config.rs`；Web 投影仍两处都写。规模小，`28eff4570` 复用这里的判断 | 待迁移 |
+| `228deac67` | v4.0.51 | feat(agy): discover Orca's per-chat Antigravity sessions | D | 会话列表与用量扫描加上 Orca 每个对话的私有目录（`agy-sessions/<hash>` 或 `~/.gemini/sessions/<hash>`），只读、无恢复命令，排在 CLI 目录之前。改 `session_manager/providers/agy.rs`、`session_usage_agy.rs`、`src/components/sessions/utils.ts`；Web 无此目录。范围后段 `1fe1d88c2` 再补 Linux 与 WSL。规模中 | 已迁移 |
+| `722ecd566` | v4.0.51 | fix(agy): send Google's Gemini API key only as x-goog-api-key | D | 直连 Google 官方地址的 genai 卡把 `gateway.apiKey` 写空、Key 只放 `x-goog-api-key`，否则 agy 会多发 Bearer 而 401；读回时从请求头取 Key。改 `live/project/agy.rs`、`agy_config.rs`；Web 投影仍两处都写。规模小，`28eff4570` 复用这里的判断 | 已迁移 |
 | `b5d9c48b7` | v4.0.51 | fix(linux): don't hide the tray icon right before exiting | — | 只改桌面端重启前隐藏托盘图标的 Linux 分支；Web 的托盘只在 Windows / macOS 编译，Linux 包没有托盘 | 不适用 |
 | `84dfce7cf` | v4.0.51 | fix(apps): keep app names readable in narrow windows | G | 应用页「重试」改成带提示的图标按钮，版本列按内容定宽、最多 168px。Web `AppsPage.tsx:205` 仍是固定 168px，1309 行的重试仍是文字按钮，问题相同。规模小 | 已迁移 |
 | `703d9d5b8` | v4.0.51 | fix(apps): say "Not detected" for Antigravity Desktop and explain its switch | G | Antigravity 桌面端没找到时改说「未检测到」，帮助里说明侧栏开关与上面的 CLI 行共用。Web `AppsPage.tsx` 的 `agyDesktopSubRow` 仍用 `common.notInstalled`；改这一处与三语 `agyDesktopHelp`。规模小 | 已迁移 |
 | `8a4fb544a` | v4.0.51 | fix(windows): lower the minimum window height to fit scaled screens | — | 只改桌面窗口最小高度（`window_fit.rs`、`tauri.windows.conf.json`）；Web 在浏览器里运行，没有窗口尺寸设置 | 不适用 |
-| `28eff4570` | v4.0.51 | fix(agy): send only x-goog-api-key to Google in routing mode | D | 路由模式下发往 Google 官方地址（或没填地址）的 genai 请求只带 `x-goog-api-key`。Web `proxy/providers/agy.rs` 的 `get_auth_headers` 总是先发 Bearer，问题相同；连带 `auth.rs`、`claude.rs` 的鉴权策略分支。依赖 `722ecd566` 的地址判断；Web 适配器接口不返回 `Result`，需手工合。规模小 | 待迁移 |
+| `28eff4570` | v4.0.51 | fix(agy): send only x-goog-api-key to Google in routing mode | D | 路由模式下发往 Google 官方地址（或没填地址）的 genai 请求只带 `x-goog-api-key`。Web `proxy/providers/agy.rs` 的 `get_auth_headers` 总是先发 Bearer，问题相同；连带 `auth.rs`、`claude.rs` 的鉴权策略分支。依赖 `722ecd566` 的地址判断；Web 适配器接口不返回 `Result`，需手工合。规模小 | 已迁移 |
 | `a62f95d31` | v4.0.51 | fix(wsl): run tool CLIs with wsl.exe --exec | G | 经 WSL 跑工具命令改用 `--exec`，避免发行版默认 shell 先展开脚本里的变量，导致插件页误报「未安装」；另把 `MINIMAX_DATA_DIR` 转成 Linux 路径。Web 对应 `commands/tool_management.rs:1567`（仍是 `--`）和同文件的路径变量清单；CI 部分不迁。Web 的 OpenCode 模型列表直接跑本机命令，不经这里。规模小 | 已迁移 |
 | `ff0d1c434` | v4.0.51 | feat(codex): let each model choose its tool mode | C | Codex 模型列表每行加 `toolMode`（`direct` / `code_mode_only`），只对原生 Responses 写入目录并留 `cc_switch_tool_mode` 标记，聚合按实际生效的模式分组。改 `codex_config.rs`、`CodexFormFields.tsx`、`ProviderForm.tsx`、`useCodexConfigState.ts`、`types.ts` 与三语文案；Web 已有同类的 Fast / Lite 可照做。说明文字以 `f503a6e3d` 为准。规模中 | 待迁移 |
 | `993c1c85a` | v4.0.51 | feat(terminal): add OxideTerm on macOS | G | macOS 首选终端加 OxideTerm（应用包内 CLI 的 `terminal --cwd … -- <程序>`，丢弃标准输出以免卡住）。Web 没有 `session_manager/terminal`，开终端与恢复会话都走 `commands/misc.rs` 的 `launch_macos_command_terminal`；另改 `settings.rs` 注释、`TerminalSettings.tsx` 与三语文案。上游注明没在真机试过。规模小 | 已迁移 |
-| `5e269389d` | v4.0.51 | fix(providers): hide universal providers when adding an Antigravity provider | C | 添加 Antigravity 供应商时不再显示统一供应商，改成只列 Claude Code / Codex / Gemini 三个支持的应用。Web `AddProviderDialog.tsx:119` 的排除名单同样漏了 agy，问题相同。规模小 | 待迁移 |
+| `5e269389d` | v4.0.51 | fix(providers): hide universal providers when adding an Antigravity provider | C | 添加 Antigravity 供应商时不再显示统一供应商，改成只列 Claude Code / Codex / Gemini 三个支持的应用。Web `AddProviderDialog.tsx:119` 的排除名单同样漏了 agy，问题相同。规模小 | 已迁移 |
 | `f503a6e3d` | v4.0.51 | fix(codex): shorten the tool mode help text | C | 缩短 `ff0d1c434` 的工具模式说明；随它一起按终态文案迁 `CodexFormFields.tsx` 与 zh / en / ja。规模小 | 待迁移 |
 | `dca8e63bf` | v4.0.51 | docs(manual): cover v4.0.51 changes | — | 只改上游用户手册 | 不适用 |
 | `4427ea04b` | v4.0.51 | chore(release): v4.0.51 | — | 上游版本号与 CHANGELOG | 不适用 |
@@ -171,7 +171,7 @@
 | `8d4d9bb88` | v4.0.53 | ci: register config.rs in macos_full | — | 只改上游 CI 路径过滤 | 不适用 |
 | `e34b91cfc` | v4.0.53 | feat(providers): show each official account as an individual card (#10007) | C | 授权中心每个官方账号自动生成一张供应商卡（Claude、Codex、Grok Build、agy、Copilot、WorkBuddy、CodeBuddy），本机没有该账号时隐藏；加删账号只在授权中心，已绑定的卡不能删或改绑。Web 仍在表单里选账号，也没有官方种子表（`OFFICIAL_SEEDS`），要先补；只加卡片行，不改 schema。原生托盘的隐藏规则也适用。终态含 `1375752bf` 与后段 `a04a8e2a9`、`dbc626dd2`、`bada57295`。上游 85 个文件，规模大，风险最高，建议请用户定 | 待迁移 |
 | `deb12b5c6` | v4.0.53 | feat(sessions): add a chapters-only view to the session outline (#9837) | F | 会话目录加「只看章节」开关，切换后保持当前轮可见。改 `SessionOutline.tsx`、`reader/i18n.ts`、三语文案与 `SessionReader.test.tsx`；Web 同源，章节数据已有、没有开关。规模小 | 已迁移 |
-| `662e21c58` | v4.0.53 | fix(agy): prevent rapid account switches from recording stale quota (#10405) | D | 快速切换 agy 账号时，旧查询结果不再记到新账号上。大改 `commands/agy_account.rs`（约 1000 行，含大量用例）与 `services/agy_account/mod.rs`；Web 同源但去掉了 Tauri，需手工合。`88e801658` 与后段 `e8b20d36e` 继续改同处，建议依次迁。规模大 | 待迁移 |
+| `662e21c58` | v4.0.53 | fix(agy): prevent rapid account switches from recording stale quota (#10405) | D | 快速切换 agy 账号时，旧查询结果不再记到新账号上。大改 `commands/agy_account.rs`（约 1000 行，含大量用例）与 `services/agy_account/mod.rs`；Web 同源但去掉了 Tauri，需手工合。`88e801658` 与后段 `e8b20d36e` 继续改同处，建议依次迁。规模大 | 已迁移 |
 | `80ffe91ae` | v4.0.53 | fix(proxy): add required Responses SSE fields for Grok Build on Chat/Anthropic upstreams (#7908) | A | 由 Chat / Anthropic 转出的 Responses 流补 `sequence_number`、字符串错误码与 `input_tokens_details`，否则 Grok Build 解析失败。Web 的 `codex_responses_sse.rs`、`streaming_codex_{chat,anthropic}.rs`、`transform_codex_anthropic.rs` 都没有生成 `sequence_number`；同源可套补丁。规模中 | 已迁移 |
 | `1f287a669` | v4.0.53 | ci: allow pull_request_target for the two PR triage workflows (#10463) | — | 只改上游 GitHub 工作流策略 | 不适用 |
 | `5a402b226` | v4.0.53 | chore(presets): move five sponsors to their new domains | C | APINebula、PackyCode、9527CODE、AICodeMirror、RunAPI 换新域名，旧地址留作备用。改 10 个预设文件（含 `workbuddyChatPresets.ts`）与相关用例；README 赞助行、邀请链接不迁，`websiteUrl` 只写官网。与 `dd5fbbd9d` 一起按终态做，已有卡片不动。规模小到中 | 待迁移 |
@@ -212,8 +212,8 @@
 | `49e07f608` | v4.0.54 | fix(claude): strip full endpoint suffix from base URL to avoid double-path 404 (#6292) | A | 地址误填成完整端点（`/v1/chat/completions`、`/v1/messages` 等）时先去掉后缀再拼路径。Web `proxy/providers/claude.rs` 的 `build_url` 只去重 `/v1/v1`，可直接套用并带用例。规模小 | 已迁移 |
 | `b9ed8c6d9` | v4.0.54 | fix(proxy): keep GPT-6.3-Astra system prompt cacheable (#10517) | A | `gpt-6.3-astra` 与 GPT-6.2 一样把系统提示放在 `input[0]` 并带稳定的 `prompt_cache_key`。Web `transform_responses.rs:2085` 只列了 `gpt-6.2-sol` / `gpt-6.2-astra`。规模小 | 已迁移 |
 | `24da83eca` | v4.0.54 | fix(proxy): preserve plaintext reasoning for DeepSeek in Messages <-> Responses bridge (#8140) | A | DeepSeek 的 Responses 返回明文推理时保留下来并能回放，避免后续请求 400。Web `reasoning_bridge.rs` 的 `reasoning_summary_text` 只读 `summary`；连同 `streaming_responses.rs` 迁移。规模小到中 | 已迁移 |
-| `88e801658` | v4.0.54 | perf(agy): optimize Antigravity quota query latency and caching (#10318) | D | agy 额度查询提速：复用近期结果、清理子进程、先给快照再刷新。改 `commands/agy_account.rs`、`commands/subscription.rs`、`subscription_agy.rs` 与前端 `subscription.ts`、`useManagedAuth.ts` 等。Web 没有 `useUsageCacheBridge` 和 `UsageCache`，那部分要改用服务端事件或不迁；`backend/src/tray/usage.rs` 有自己的 agy 节流，需核对。接在 `662e21c58` 之后。规模大 | 待迁移 |
-| `21adc0b5c` | v4.0.54 | fix(agy): explain why quota refresh returns the snapshot while a gateway is in use | D | 网关在用时手动刷新 agy 额度，提示要切回官方卡才能刷新，提示停留 5 秒。改 `AgyAccountQuotaFooter.tsx`、`AccountQuota.tsx` 与三语文案；Web 已有 `gatewayInUse` 字段、没有这个提示。依赖 `d53cba106`、`88e801658` 的终态。规模小 | 待迁移 |
+| `88e801658` | v4.0.54 | perf(agy): optimize Antigravity quota query latency and caching (#10318) | D | agy 额度查询提速：复用近期结果、清理子进程、先给快照再刷新。改 `commands/agy_account.rs`、`commands/subscription.rs`、`subscription_agy.rs` 与前端 `subscription.ts`、`useManagedAuth.ts` 等。Web 没有 `useUsageCacheBridge` 和 `UsageCache`，那部分要改用服务端事件或不迁；`backend/src/tray/usage.rs` 有自己的 agy 节流，需核对。接在 `662e21c58` 之后。规模大 | 已迁移 |
+| `21adc0b5c` | v4.0.54 | fix(agy): explain why quota refresh returns the snapshot while a gateway is in use | D | 网关在用时手动刷新 agy 额度，提示要切回官方卡才能刷新，提示停留 5 秒。改 `AgyAccountQuotaFooter.tsx`、`AccountQuota.tsx` 与三语文案；Web 已有 `gatewayInUse` 字段、没有这个提示。依赖 `d53cba106`、`88e801658` 的终态。规模小 | 已迁移 |
 | `a04a8e2a9` | v4.0.54 | fix(agy): keep a native-login official card so a gateway card can't strand the user | D | 列表里有第三方卡、却没有看得见的官方卡时，自动补一张不绑账号的本机登录卡（`agy-official`），切过去就能关掉网关；网关开着导致登录拿不到链接时，报错指向官方卡。Web 没有 `official_account_cards.rs` / `official_cards_sync.rs`，依赖 `e34b91cfc`（官方账号逐张成卡）与 `1375752bf`；登录报错部分改 `services/agy_account/acp_login.rs`，可单独做。中 | 待迁移 |
 | `18d908925` | v4.0.54 | fix(codex): judge login staleness by the access token's exp, not only last_refresh | C | 先看 access_token 的 JWT `exp` 判断登录是否过期，读不到才退回 `last_refresh` 超过 8 天。Web `backend/src/services/subscription.rs:562` 仍只看 8 天；另改 `codex_official_models.rs:509` 文案与 zh / en / ja 的 `loginStale`。会连带影响额度查询的过期判断。小 | 待迁移 |
 | `80ea5b1ee` | v4.0.54 | fix(codex): stop passing model_supports_reasoning_summaries to the terminal via -c | C | Codex 0.177 起 `-c` 不认这个键，会直接退出。Web `backend/src/services/provider/codex_terminal.rs:403` 仍对 live 里的残留键输出覆盖值；卡片自带该键的那条路径也要一起跳过。补上游用例。小 | 待迁移 |
@@ -242,12 +242,12 @@
 | `a155cc432` | v4.0.55 | fix(quota): recompute expiry lines and tier breakdown hints (#10508) | H | 额度的到期行、分档明细提示改为随当前时间重算，不再停在查询那一刻；涉及 `QuotaLines` / `QuotaBreakdown` / `quotaRules` / `workbuddyQuota` / `AccountQuota` 与 CodeBuddy 页脚。Web 有同名文件，但没有节奏标记（`quotaPace.ts`），依赖 `83b947a24` 与 `8e137c6bc`；明细里的 pace 字段随它们一起。中到大（大半是用例） | 待迁移 |
 | `77e94a2dd` | v4.0.55 | docs(guides): update Codex official login guide for routing mode and new screenshots | — | 上游指南文档与截图 | 不适用 |
 | `3f1e6f309` | v4.0.55 | docs(guides): describe unified Codex history with current resume behavior | — | 上游指南文档 | 不适用 |
-| `869907db5` | v4.0.55 | fix(agy): support Unified Google Session login and keychain switching (#10556) | D | 新版 agy 改用统一 Google 会话：应用内登录增加对应模式、识别多套餐选择提示，钥匙串读写新槽位并维护标志位。Web `agy_account/{acp_login,keychain,mod}.rs`、`commands/auth.rs`、`subscription_agy.rs` 都没有 unified 处理；后续 `5a0af9f22`、`e8b20d36e`、`6182d5519` 再改同一处，看终态。涉及登录凭据，需真机验证。大 | 待迁移 |
+| `869907db5` | v4.0.55 | fix(agy): support Unified Google Session login and keychain switching (#10556) | D | 新版 agy 改用统一 Google 会话：应用内登录增加对应模式、识别多套餐选择提示，钥匙串读写新槽位并维护标志位。Web `agy_account/{acp_login,keychain,mod}.rs`、`commands/auth.rs`、`subscription_agy.rs` 都没有 unified 处理；后续 `5a0af9f22`、`e8b20d36e`、`6182d5519` 再改同一处，看终态。涉及登录凭据，需真机验证。大 | 已迁移 |
 | `b038bf805` | v4.0.55 | fix(clipboard): route remaining clipboard writes through native helper (#10561) | G | 原生剪贴板部分不适用，但 Web 的 `copyText`（`src/lib/clipboard.ts`）在非 HTTPS 访问时会退回 execCommand，直接调 `navigator.clipboard` 的地方会失败：改 `useToolManagement.ts:1004`、`SessionManagerPage.tsx:450`、`:492`；Web 自有的 `AboutSection`、`RoutingSection`、`workspace/*` 同类写法可一并换。`promptUtils.tsx` Web 没有。小 | 已迁移 |
 | `decad5a33` | v4.0.55 | fix(links): open remaining external links through settingsApi.openExternal (#10576) | — | 桌面 WebView 里 `target="_blank"` 不走系统浏览器才需要改；Web 就在浏览器里，`XaiOAuthSection`、`ApiKeySection`、`UsageDisplaySection` 的 `target="_blank"` 本来就能打开新标签页，改成脚本打开反而失去中键与右键菜单 | 不适用 |
 | `ab1ef8432` | v4.0.55 | fix(proxy): carry Codex audio attachments through the Chat conversion | A | Codex 发的音频是 `input_audio` 块加 `audio_url` data URL，转 Chat 时被丢掉；上游改成裸 base64 加按 MIME 推出的 format，用户内容与工具输出共用。Web `backend/src/proxy/tool_media.rs:150`、`:421` 仍只认嵌套的 `input_audio` 对象，`transform_codex_chat.rs` 同源，可基本套用。小 | 已迁移 |
 | `ab1e2af67` | v4.0.55 | feat(presets): declare audio input for MiMo V2.6 Pro on OpenCode Go | C | OpenCode Go 的 Codex 预设给 mimo-v2.6-pro 声明 `audio`（Web `src/config/codexProviderPresets.ts:4456` 起）。依赖 `8a7606421` 与 `ab1ef8432`，否则目录或转换会丢掉音频。小 | 待迁移 |
-| `464326c5d` | v4.0.55 | refactor(agy): gate test-only ACP login helpers behind cfg(test) | R | `RunningAcpLogin::start` 与 `start_login_acp` 改为只在测试编译。Web `commands/auth.rs:303` 现在仍在正式路径上调用 `start_login_acp`，要等 `869907db5` 换成带模式的入口之后才能加；`4da6f08a5` 又把 `start` 收窄为仅 Unix 测试，按终态写。小 | 待迁移 |
+| `464326c5d` | v4.0.55 | refactor(agy): gate test-only ACP login helpers behind cfg(test) | R | `RunningAcpLogin::start` 与 `start_login_acp` 改为只在测试编译。Web `commands/auth.rs:303` 现在仍在正式路径上调用 `start_login_acp`，要等 `869907db5` 换成带模式的入口之后才能加；`4da6f08a5` 又把 `start` 收窄为仅 Unix 测试，按终态写。小 | 已迁移 |
 | `c340c40d1` | v4.0.55 | fix(clipboard): route inactive-field and switch-error copies through the helper | G | 切换失败提示里的「复制」改用 `copyText`：Web `src/lib/query/mutations.ts:493` 仍直接调 `navigator.clipboard`，非 HTTPS 时点了没反应。`InactiveFieldsPanel` Web 没有（编辑弹窗只列字段名、不能点复制），那部分不适用。随 `b038bf805` 一起做。小 | 已迁移 |
 | `26f884d58` | v4.0.55 | docs(partners): refresh SudoCode sponsor copy | — | README 赞助行与应用内推广文案，Web 不展示 | 不适用 |
 | `e313900de` | v4.0.55 | fix(codex): re-audit the web_search reject list for Chinese vendors | C | 按厂商文档重核不支持托管 `web_search` 的名单：加 teleai.com.cn、ollama.com，去掉 MiniMax 与智谱 / z.ai 的域名和 minimax、glm 模型前缀。Web `backend/src/codex_config.rs:78–117` 仍是旧名单；直连写配置与路由剥离工具两条路径共用，用例一起改。小 | 待迁移 |
@@ -300,7 +300,7 @@
 | `89102015a` | v4.0.57 | feat(presets): add ModelGo as a full sponsor | C | 预设适用：给 Claude、Claude Desktop、Codex、CodeBuddy、Grok、Hermes、OpenClaw、OpenCode、Pi、ZCode 加 ModelGo（没有 Haiku，指到 Sonnet）与图标。README、横幅、赞助标记、推广文案不适用；链接换官网、按 A–Z 排。Web 现在没有 ModelGo。中 | 待迁移 |
 | `193ac16b4` | v4.0.57 | feat(presets): add ModelGo for Antigravity over Chat Completions | C | agy 加 ModelGo 预设，预设可声明 `apiFormat: "openai_chat"`，选中后网关切到 OpenAI 协议；Gemini CLI 不列这类预设。改 Web `geminiProviderPresets.ts`（现无 `apiFormat` 字段）、`agyPresetModels.ts`、`ProviderForm.tsx:926`；赞助标记与推广链接去掉。依赖 `89102015a` 的图标；上游注明没用真 Key 验证多轮工具调用。小 | 待迁移 |
 | `56723a5f6` | v4.0.57 | chore(presets): shorten the ModelGo promo line in all locales | — | 只改推广文案 | 不适用 |
-| `1442f297c` | v4.0.57 | fix(agy): block browser sign-in and fail fast when a quota query needs login (#10246) | D | 后台查额度时登录过期，agy 会弹浏览器并干等 30 秒；改为拦掉浏览器、逐行读输出，看到 Google 授权链接就结束进程并报登录过期，已读到的额度照常返回。Web `subscription_agy.rs` 仍一次读完输出；`acp_login.rs:405` 的浏览器拦截模块已有，可复用。接在 `88e801658`、`869907db5` 之后。中 | 待迁移 |
+| `1442f297c` | v4.0.57 | fix(agy): block browser sign-in and fail fast when a quota query needs login (#10246) | D | 后台查额度时登录过期，agy 会弹浏览器并干等 30 秒；改为拦掉浏览器、逐行读输出，看到 Google 授权链接就结束进程并报登录过期，已读到的额度照常返回。Web `subscription_agy.rs` 仍一次读完输出；`acp_login.rs:405` 的浏览器拦截模块已有，可复用。接在 `88e801658`、`869907db5` 之后。中 | 已迁移 |
 | `17aca2bed` | v4.0.57 | fix(proxy): prevent transparent POST replay after upstream delivery (#10642) | A | 直连上游时，请求已发出但响应丢失，不再悄悄重发 POST（避免重复扣费），只有 GET 等安全方法才重试；一个字节都没写出去的仍可重试。Web `backend/src/proxy/hyper_client.rs:529` 与上游改前一致，可直接套用。改变直连的重试行为，断开的复用连接可能更常见到 502，由故障转移或客户端重试接手。小 | 已迁移 |
 | `334d06ff2` | v4.0.57 | fix(proxy): bound the wait for upstream error bodies (#10641) | A | 读上游错误响应体最多等 10 秒，超时按状态码报错、不带正文，免得故障转移被卡住。Web `response_check.rs:564` 在没有截止时间时会一直等，可直接套用。与 `9187b1522` 改同一文件。小 | 已迁移 |
 | `792a5afbe` | v4.0.57 | fix(settings): show sync warnings after database restore (#10643) | E | 恢复数据库备份后，同步到客户端配置的警告要显示出来。Web `commands/import_export.rs:46` 的 `restore_db_backup_internal` 只返回文件名，而且恢复后没有跑 `run_post_import_sync`（导入 SQL 有），要先补上这一步，再改 `web_server.rs:4355` 的返回值、`settings.ts:457`、`BackupListSection.tsx`、MSW。提示换行依赖 `ea7bd2f57`。小到中 | 已迁移 |
@@ -482,7 +482,7 @@
 | `89b4612a5` | v4.0.63 | fix(settings): keep the current provider when saving settings (#10761) | G | 设置整份保存与失败回滚时，在写锁内保留各应用最新的当前供应商。Web 的 `merge_settings_for_save` 没有保留这些字段，页面开着时用托盘或另一个浏览器切换后再改设置，会写回旧供应商。改 `settings.rs`、`commands/settings.rs`；Web 没有 Hermes 的这个字段。建议优先。规模小 | 已迁移 |
 | `866a655f7` | v4.0.63 | fix(codex): honor mid-session effort changes in converted requests and usage | A | 把 `faaabf99e` 的取值逻辑抽成共用，转 Chat / Anthropic / Gemini 前以及记用量时都用最新强度。Web 改 `providers/codex.rs`、`transform_codex_anthropic.rs`、`transform_codex_chat.rs`；`transform_codex_gemini.rs` 依赖 `2f4b9abbe`，`usage/reasoning.rs` 依赖 `ae62da59a`。规模中 | 待迁移 |
 | `bb5fa9b59` | v4.0.63 | fix(codex): parse value-taking global server flags (#10588) | C | 识别正在运行的 Codex app-server 时，跳过所有带值的全局参数并在 `--` 处停止，避免漏认进程。Web `services/provider/codex_client_catalog.rs` 只认 `-c` / `--config`，可直接迁。规模小 | 待迁移 |
-| `1fe1d88c2` | v4.0.63 | feat(agy): discover Orca session slots on Linux and configured WSL homes (#10592) | F | 扫描 Linux 的 `~/.orca/agy-sessions`，以及 agy 目录指向 WSL 时该家目录下的 Orca 会话，均只读。Web `session_manager/providers/agy.rs` 还没有任何 Orca 支持，依赖 `228deac67`，两项合并迁。对 Linux / Docker 服务端有实际意义。规模小 | 待迁移 |
+| `1fe1d88c2` | v4.0.63 | feat(agy): discover Orca session slots on Linux and configured WSL homes (#10592) | F | 扫描 Linux 的 `~/.orca/agy-sessions`，以及 agy 目录指向 WSL 时该家目录下的 Orca 会话，均只读。Web `session_manager/providers/agy.rs` 还没有任何 Orca 支持，依赖 `228deac67`，两项合并迁。对 Linux / Docker 服务端有实际意义。规模小 | 已迁移 |
 | `d46474021` | v4.0.63 | fix(proxy): drop converted reasoning ids before native Responses upstreams (#10615) | A | 发给第三方原生 Responses 上游前，去掉转换时自造的 `rs_resp_…` 推理项 id（只针对没有加密内容的项），避免整条请求被 400。Web 改 `proxy/forwarder.rs`、`providers/codex_compaction.rs`；后者另有 `8b57c574d`、`56ac21cf1` 在前。规模小 | 已迁移 |
 | `e8049ce95` | v4.0.63 | fix(windows): escape RedirectionGuard after in-app updates so CLIs are detected (#10620) | G | 应用内更新后的重启脱离（`windows_launch_guard.rs`）不适用，Web 没有内置更新器。适用部分：环境变量从注册表兜底读取、PATH 段规范化去重、解析重解析点、补 nvm-windows v2 目录、版本探测失败记日志。改 `commands/tool_discovery.rs` 与 `misc.rs`，与 `49a032b06` 一起做。规模中 | 待迁移 |
 | `72f99b742` | v4.0.63 | fix(codebuddy): clear stale site caches when switching accounts (#10654) | H | 切换 CodeBuddy 账号后删掉它 local_storage 里的环境 / 产品 / ab_test 缓存，避免国内与国际账号互切后仍连旧站点；提示改为先退出 CodeBuddy。Web 改 `services/codebuddy_account/mod.rs`、`commands/auth.rs`、`lib/query/codebuddy.ts` 与三语文案，Web 没有这段清理。规模中 | 待迁移 |
@@ -619,3 +619,33 @@
   - 全屏面板打开时列表搜索快捷键不触发；通用供应商页补回「添加」按钮，同步失败单独提示。
 - 验证（Windows）：前端 363 个文件 4212 项通过；Rust 5159 项通过、13 项忽略；类型检查、rustfmt、prettier 通过。
 - 未做：没有在浏览器里看界面。
+
+### 2026-12-29 第三波 D1（agy 账号、额度、统一 Google 会话，16 项）
+
+- 与上游不同：
+  - 能不能切换账号看 `manager.switchable()`；上游的 `UsageCache` 与 Tauri 事件不迁。
+  - 七牛预设的模型按 `a7ef6eedb` 的终态写，不带已停用的 Argon。
+- 留给后面：查询与切号互斥（`e8b20d36e`）、登录失败详情（`6182d5519`）、CLI 太旧时不查额度（`5a0af9f22`）属 D2；`a04a8e2a9` 属 U。
+- 顺带修好一条时过时不过的用例 `frontend_save_keeps_latest_current_provider_of_every_app`：
+  - 原因：设置是全进程共用的，`proxy/server.rs` 里 8 条会转发请求的用例没有隔离，取当前供应商时把别的用例写的设置清掉了。只影响用例，不影响正式运行。
+  - 处理：这 8 条加 `#[serial_test::serial]` 与 `TestHome`。以后会转发请求的用例都要这样写。
+  - 复测：两组放在一起跑，修复前 40 次全部失败，修复后 40 次全部通过。
+- 发布说明要写：
+  - 支持新版 agy（1.5.28 起）的统一 Google 会话登录；有多个订阅计划的账号提示到终端登录。
+  - 额度缓存 5 分钟，手动刷新强制重查；第三方网关在用时说明为什么只能显示上次的额度；登录过期很快提示，不再弹浏览器。
+  - 第三方网关在用时开官方卡的终端，不再先把登录换掉。
+  - 聚合里默认那家取不到模型列表时，仍显示其他成员的模型。
+  - 会话列表能看到 Orca 的 Antigravity 会话。
+  - Google 官方地址的 Key 只放 `x-goog-api-key`；通用供应商入口只在 Claude / Codex / Gemini 显示。
+- 需要真机验证：
+  1. agy 1.5.28 及以上：添加账号、粘贴授权码，服务端不弹浏览器。
+  2. 只支持 `acp --login` 的旧版、只能终端登录的更旧版各加一次账号。
+  3. 有多个订阅计划的账号很快提示改用终端。
+  4. 统一会话之间、统一会话与旧版之间来回切换，每次运行 agy 确认；检查 `~/.gemini/antigravity-unified-session` 与钥匙串条目 `gemini:antigravity`、`gemini:antigravity-unified`。
+  5. 切换后重开 Antigravity 桌面端，账号一致。
+  6. 添加中途取消，原来的登录还在。
+  7. 登录过期时查额度很快提示，不弹浏览器。
+  8. 快速切号并刷新额度，不串账号。
+  9. 没有 agy 的 Docker、没有 D-Bus 的 Linux 打开授权中心和额度，不报 500。
+- 验证（Windows）：前端 363 个文件 4267 项通过；Rust 5187 项通过、13 项忽略；类型检查、rustfmt、prettier 通过。
+- 未做：只在 Unix 上编译的代码没有编译过，留给 Docker 检查；没有在浏览器里看界面；没有用真实账号试过。

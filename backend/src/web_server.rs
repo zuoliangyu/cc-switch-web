@@ -1378,12 +1378,15 @@ struct AgyAccountQuotaQuery {
     /// 行内 ↻、「全部刷新」、not_found 重试时为 true：跳过短时缓存（上游 d1ccdfc4）。
     #[serde(default)]
     force: bool,
+    /// 卡片自己的刷新间隔（秒），决定服务端复用上次结果的窗口。
+    #[serde(default)]
+    max_age_secs: Option<u64>,
 }
 
 async fn agy_account_quota(
     Query(query): Query<AgyAccountQuotaQuery>,
 ) -> Result<Json<crate::commands::AgyAccountQuota>, ApiError> {
-    crate::commands::agy_account_quota_internal(&query.account_id, query.force)
+    crate::commands::agy_account_quota_internal(&query.account_id, query.force, query.max_age_secs)
         .await
         .map(Json)
         .map_err(ApiError::internal)
@@ -4314,14 +4317,29 @@ async fn get_copilot_cli_signed_in_account(
     ))))
 }
 
+/// `force` / `maxAgeSecs` 目前只对 Antigravity（问 agy 自己的 `/usage`）有意义。
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SubscriptionQuotaQuery {
+    #[serde(default)]
+    force: bool,
+    #[serde(default)]
+    max_age_secs: Option<u64>,
+}
+
 async fn get_subscription_quota(
     State(state): State<WebApiState>,
     Path(tool): Path<String>,
+    Query(query): Query<SubscriptionQuotaQuery>,
 ) -> Result<Json<crate::services::subscription::SubscriptionQuota>, ApiError> {
-    let quota =
-        crate::commands::get_subscription_quota_internal(tool, Some(&state.xai_oauth_state))
-            .await
-            .map_err(|e| ApiError::internal(format!("failed to load subscription quota: {e}")))?;
+    let quota = crate::commands::get_subscription_quota_internal(
+        tool,
+        Some(&state.xai_oauth_state),
+        query.force,
+        query.max_age_secs,
+    )
+    .await
+    .map_err(|e| ApiError::internal(format!("failed to load subscription quota: {e}")))?;
     Ok(Json(quota))
 }
 

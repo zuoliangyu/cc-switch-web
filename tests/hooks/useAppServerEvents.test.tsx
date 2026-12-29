@@ -212,6 +212,17 @@ describe("useAppServerEvents", () => {
     });
   });
 
+  it("re-reads everything once the initial setup is answered anywhere", async () => {
+    // 另一个浏览器先选完了：这边的设置、供应商、MCP 都换了，教程也靠它收起
+    const { invalidate, wrapper } = setup();
+    renderHook(() => useAppServerEvents(), { wrapper });
+    await flush();
+    await act(async () => {
+      emitRuntimeEvent("initial-setup-finished", null);
+    });
+    expect(invalidate).toHaveBeenCalledWith();
+  });
+
   it("invalidates everything on resync and universal provider changes", async () => {
     const { invalidate, wrapper } = setup();
     renderHook(() => useAppServerEvents(), { wrapper });

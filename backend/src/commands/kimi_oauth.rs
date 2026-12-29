@@ -71,5 +71,7 @@ pub(crate) async fn kimi_oauth_use_account_internal(
     account_id: &str,
     manager: &KimiOAuthManager,
 ) -> Result<(), String> {
+    // 会改 Kimi Code 的 config.toml
+    crate::scope::require_enabled(&crate::app_config::AppType::Kimi).map_err(|e| e.to_string())?;
     manager.use_account(account_id).await
 }

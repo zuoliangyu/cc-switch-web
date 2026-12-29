@@ -1637,6 +1637,42 @@ export async function saveWebSettings(settings: Settings): Promise<boolean> {
   return requestWithBody<boolean>("/api/settings", "PUT", settings);
 }
 
+export async function setWebAppManaged(
+  app: string,
+  enabled: boolean,
+): Promise<{ changed: boolean; exitedRouteMode: boolean }> {
+  return requestWithBody(
+    `/api/settings/apps/${encodeURIComponent(app)}/managed`,
+    "PUT",
+    { enabled },
+  );
+}
+
+export async function setWebFeatureEnabled(
+  feature: string,
+  enabled: boolean,
+): Promise<boolean> {
+  return requestWithBody<boolean>(
+    `/api/settings/features/${encodeURIComponent(feature)}`,
+    "PUT",
+    { enabled },
+  );
+}
+
+export async function getWebAppsInUse(): Promise<string[]> {
+  return requestJson<string[]>("/api/settings/apps-in-use");
+}
+
+export async function completeWebInitialSetup(
+  apps: string[] | null,
+  disabledFeatures: string[],
+): Promise<string> {
+  return requestWithBody<string>("/api/settings/initial-setup", "POST", {
+    apps,
+    disabledFeatures,
+  });
+}
+
 export async function hasWebCodexUnifyHistoryBackup(): Promise<boolean> {
   return requestJson<boolean>("/api/settings/codex-unify-history-backup");
 }

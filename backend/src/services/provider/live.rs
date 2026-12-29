@@ -1194,7 +1194,7 @@ pub(crate) fn sync_current_provider_for_app_to_live(
     state: &AppState,
     app_type: &AppType,
 ) -> Result<(), AppError> {
-    if *app_type == AppType::Pi {
+    if *app_type == AppType::Pi || !crate::scope::app_enabled(app_type) {
         return Ok(());
     }
     if app_type.spec().additive {
@@ -1243,6 +1243,9 @@ pub(crate) fn sync_current_provider_for_app_to_live(
 /// id would hide a managed node the profile may already carry. It only fails while some profile
 /// is actually waiting, so it can't break every later sync（上游 52497306）.
 pub(crate) fn initialize_dsh_profiles(state: &AppState) -> Result<(), AppError> {
+    if !crate::scope::app_enabled(&AppType::Dsh) {
+        return Ok(());
+    }
     let provider_rows = state.db.get_provider_rows(&AppType::Dsh)?;
     let server_rows = state.db.get_mcp_server_rows()?;
     let dsh_server_ids = state.db.mcp_server_ids_enabled_for(&AppType::Dsh)?;
@@ -1285,8 +1288,8 @@ pub fn sync_current_to_live(state: &AppState) -> Result<(), AppError> {
     // 已管理的供应商与 MCP，失败不阻断其余应用，最后一并上报（同上游）。
     let dsh_result = initialize_dsh_profiles(state);
     let mut provider_failures = Vec::new();
-    // Sync providers based on mode
-    for app_type in AppType::all() {
+    // Sync providers based on mode。停用的应用不写；Claude Desktop 由模式控制器维护，不在全量同步里
+    for app_type in crate::scope::enabled_apps().filter(|app| *app != AppType::ClaudeDesktop) {
         // MiniMax Code / Kimi Code 的原生配置由各自维护，不做全量回写（上游 06082e18、e4873bc8）；
         // Oh My Pi 的 models.yml 只经它自己的供应商服务改动（上游同样跳过）；
         // GitHub Copilot CLI 的自带模型卡只经「添加 / 编辑」写进 providers.json（文件里的条目归
@@ -1335,8 +1338,8 @@ pub fn sync_current_to_live(state: &AppState) -> Result<(), AppError> {
     // MCP 逐应用同步失败不应跳过后续 Skill 同步，但最终仍需上报结果不完整。
     let mcp_result = McpService::sync_all_enabled(state);
 
-    // Skill sync
-    for app_type in AppType::all() {
+    // Skill sync（功能关着时 `sync_to_app` 自己跳过）
+    for app_type in crate::scope::enabled_apps().filter(|app| *app != AppType::ClaudeDesktop) {
         if let Err(e) = crate::services::skill::SkillService::sync_to_app(&state.db, &app_type) {
             log::warn!("同步 Skill 到 {app_type:?} 失败: {e}");
             // Continue syncing other apps, don't abort
@@ -1655,6 +1658,20 @@ pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool
 /// （它的官方登录卡是启动式，从 settings.json 的模型导入，自带模型卡才是累加式）。
 pub(crate) fn imports_default_config(app_type: &AppType) -> bool {
     !app_type.spec().additive || matches!(app_type, AppType::Copilot)
+}
+
+/// 应用刚启用时要不要从 live 导入 `default`：还没有当前供应商就导。
+///
+/// 已经有当前供应商的（停用前就在用，包括用官方卡的）不导，免得多出一张卡、还把当前那家
+/// 换掉。用户自己加过供应商的由 [`import_default_config`] 跳过。
+pub(crate) fn should_import_default_config_on_enable(
+    state: &AppState,
+    app_type: &AppType,
+) -> Result<bool, AppError> {
+    use crate::mode::current::{provider_for, Purpose};
+
+    Ok(imports_default_config(app_type)
+        && provider_for(&state.db, app_type, Purpose::Direct)?.is_none())
 }
 
 /// Remove an OpenCode provider from the live configuration

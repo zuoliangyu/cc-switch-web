@@ -153,14 +153,16 @@ pub struct Database {
     pub(crate) log_count_cache: Arc<Mutex<Option<crate::services::usage_stats::LogCountCache>>>,
     /// 每个应用的路由版本号：路由、模式、Stack、故障转移开关变更时加一，见
     /// [`Database::route_revision`]。只在进程内有效，不落库。
+    // 不看启用：数组长度，每个应用一格
     pub(crate) route_revisions: Arc<[AtomicU64; AppType::ALL.len()]>,
 }
 
 fn route_revision_slot(app: &AppType) -> usize {
+    // 不看启用：按固定清单找这个应用的格子
     AppType::ALL
         .iter()
         .position(|candidate| candidate == app)
-        .expect("AppType::ALL lists every app")
+        .expect("every app has a route revision slot")
 }
 
 fn register_db_change_hook(conn: &Connection, cache: Arc<read_cache::ProxyReadCache>) {

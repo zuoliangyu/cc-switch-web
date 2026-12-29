@@ -181,6 +181,7 @@ fn backend_constants_match_shared_fixture() {
             crate::services::subscription::TIER_KIMI_MONTHLY_TOTAL,
             crate::services::subscription::TIER_KIMI_MONTHLY_CODE,
         ],
+        "features": crate::scope::Feature::ALL.map(crate::scope::Feature::as_str),
     });
     let expected = serde_json::to_string_pretty(&constants).unwrap() + "\n";
     if std::env::var_os("CC_SWITCH_UPDATE_GOLDEN").is_some() {

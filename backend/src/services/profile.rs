@@ -12,6 +12,7 @@ use crate::app_config::AppType;
 use crate::database::Profile;
 use crate::error::AppError;
 use crate::prompt::Prompt;
+use crate::scope::Feature;
 use crate::services::skill::SkillService;
 use crate::services::{mcp::McpService, prompt::PromptService, provider::ProviderService};
 use crate::store::AppState;
@@ -102,6 +103,8 @@ pub(crate) struct ProfilePayload {
 }
 
 impl ProfilePayload {
+    /// MCP、Skills、提示词三项这次没拍（`None`：功能关着）时保留原来存的，切走时的自动保存
+    /// 不会把它们清空。
     fn merge_scope_from(&mut self, other: &Self, scope: ProfileScope) {
         for app in scope.apps() {
             if let (Some(target), Some(source)) =
@@ -109,17 +112,19 @@ impl ProfilePayload {
             {
                 *target = source.clone();
             }
-            if let (Some(target), Some(source)) = (self.mcp.get_mut(app), other.mcp.get(app)) {
-                *target = source.clone();
-            }
-            if let (Some(target), Some(source)) = (self.skills.get_mut(app), other.skills.get(app))
+            if let (Some(target), Some(Some(source))) = (self.mcp.get_mut(app), other.mcp.get(app))
             {
-                *target = source.clone();
+                *target = Some(source.clone());
             }
-            if let (Some(target), Some(source)) =
+            if let (Some(target), Some(Some(source))) =
+                (self.skills.get_mut(app), other.skills.get(app))
+            {
+                *target = Some(source.clone());
+            }
+            if let (Some(target), Some(Some(source))) =
                 (self.prompts.get_mut(app), other.prompts.get(app))
             {
-                *target = source.clone();
+                *target = Some(source.clone());
             }
         }
     }
@@ -172,7 +177,12 @@ impl ProfileService {
                     crate::mode::current::Purpose::InUse,
                 )?;
             }
-            if let Some(slot) = payload.mcp.get_mut(app) {
+            // 关掉的功能不拍：那几个标志这会儿不作数，留 `None`
+            if let Some(slot) = payload
+                .mcp
+                .get_mut(app)
+                .filter(|_| Feature::Mcp.enabled_for(app))
+            {
                 *slot = Some(
                     mcp_servers
                         .values()
@@ -181,7 +191,11 @@ impl ProfileService {
                         .collect(),
                 );
             }
-            if let Some(slot) = payload.skills.get_mut(app) {
+            if let Some(slot) = payload
+                .skills
+                .get_mut(app)
+                .filter(|_| Feature::Skills.enabled_for(app))
+            {
                 *slot = Some(
                     skills
                         .values()
@@ -190,7 +204,11 @@ impl ProfileService {
                         .collect(),
                 );
             }
-            if let Some(slot) = payload.prompts.get_mut(app) {
+            if let Some(slot) = payload
+                .prompts
+                .get_mut(app)
+                .filter(|_| Feature::Prompts.enabled_for(app))
+            {
                 *slot = Some(
                     state
                         .db
@@ -281,6 +299,11 @@ impl ProfileService {
     ) -> Result<Vec<String>, AppError> {
         let mut warnings = Vec::new();
 
+        // 停用的应用（旧页面、托盘里还开着的菜单）整个拒绝，不留下切到一半的项目
+        for app in scope.apps() {
+            crate::scope::require_enabled(app)?;
+        }
+
         if let Some(current_id) = state.db.get_current_profile_id(scope.as_str())? {
             if current_id != profile_id {
                 if let Err(error) = Self::update(state, &current_id, None, true, Some(scope)) {
@@ -345,7 +368,12 @@ impl ProfileService {
                 }
             }
 
-            if let Some(Some(target_ids)) = payload.mcp.get(app) {
+            // 关掉的功能不跟着项目切，存着的内容原样留到重新打开
+            if let Some(Some(target_ids)) = payload
+                .mcp
+                .get(app)
+                .filter(|_| Feature::Mcp.enabled_for(app))
+            {
                 let current = state
                     .db
                     .get_mcp_server_rows()?
@@ -368,7 +396,11 @@ impl ProfileService {
                 }
             }
 
-            if let Some(Some(target_ids)) = payload.skills.get(app) {
+            if let Some(Some(target_ids)) = payload
+                .skills
+                .get(app)
+                .filter(|_| Feature::Skills.enabled_for(app))
+            {
                 let current = state
                     .db
                     .get_all_installed_skills()?
@@ -391,7 +423,11 @@ impl ProfileService {
             }
 
             // Prompt：None = 不动；NO_ACTIVE_PROMPT = 停用当前启用项；已激活则幂等跳过
-            if let Some(Some(target_prompt)) = payload.prompts.get(app) {
+            if let Some(Some(target_prompt)) = payload
+                .prompts
+                .get(app)
+                .filter(|_| Feature::Prompts.enabled_for(app))
+            {
                 let prompts = state.db.get_prompts(app)?;
                 match prompts.get(target_prompt) {
                     None if target_prompt == NO_ACTIVE_PROMPT => {
@@ -504,5 +540,56 @@ mod tests {
             vec![("b".to_string(), true), ("c".to_string(), false)]
         );
         assert_eq!(dangling, ids(&["ghost"]));
+    }
+
+    /// 功能关着时切项目：旧项目存的勾选原样留着，新项目的也不套用。
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn switching_while_a_feature_is_off_keeps_what_the_old_project_saved() {
+        let _home = crate::test_support::TestHome::new();
+        let state = AppState::new(std::sync::Arc::new(
+            crate::database::Database::memory().unwrap(),
+        ));
+        let scope = ProfileScope::Claude;
+        let saved = |id: &str| -> ProfilePayload {
+            serde_json::from_str(&state.db.get_profile(id).unwrap().unwrap().payload).unwrap()
+        };
+        let mut old = ProfileService::create(&state, "old", scope).unwrap();
+        let new = ProfileService::create(&state, "new", scope).unwrap();
+        // 旧项目存着勾选，现在库里的状态已经不是它了
+        let mut payload = saved(&old.id);
+        payload.mcp.claude = Some(ids(&["m1"]));
+        payload.skills.claude = Some(ids(&["s1"]));
+        payload.prompts.claude = Some("p1".into());
+        old.payload = serde_json::to_string(&payload).unwrap();
+        state.db.save_profile(&old).unwrap();
+        state
+            .db
+            .set_current_profile_id(scope.as_str(), Some(&old.id))
+            .unwrap();
+
+        {
+            let _off = crate::scope::disable_features_for_test(&[
+                Feature::Mcp,
+                Feature::Skills,
+                Feature::Prompts,
+            ]);
+            ProfileService::apply(&state, &new.id, scope).await.unwrap();
+            let kept = saved(&old.id);
+            assert_eq!(kept.mcp.claude, Some(ids(&["m1"])));
+            assert_eq!(kept.skills.claude, Some(ids(&["s1"])));
+            assert_eq!(kept.prompts.claude, Some("p1".to_string()));
+            // 这时新建的项目：关着的功能记成「没拍过」，以后切过来不会清空勾选
+            let created = ProfileService::create(&state, "created", scope).unwrap();
+            assert_eq!(saved(&created.id).mcp.claude, None);
+        }
+
+        // 功能开着时照常按当前状态更新
+        state
+            .db
+            .set_current_profile_id(scope.as_str(), Some(&old.id))
+            .unwrap();
+        ProfileService::apply(&state, &new.id, scope).await.unwrap();
+        assert_eq!(saved(&old.id).mcp.claude, Some(vec![]));
     }
 }

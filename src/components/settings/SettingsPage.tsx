@@ -44,6 +44,7 @@ import {
 } from "@/components/settings/sections/AppConfigSection";
 import { AppConfigSideNav } from "@/components/settings/sections/AppConfigSideNav";
 import { DIRECTORY_APPS, type DirectoryAppId } from "@/config/directoryApps";
+import { isSettingsSectionListed } from "@/config/features";
 import { RoutingSection } from "@/components/settings/sections/RoutingSection";
 import {
   SettingsBlock,
@@ -661,7 +662,9 @@ export function SettingsPage({
         aria-label={t("settings.title")}
         className="flex shrink-0 gap-1 overflow-x-auto border-b border-border px-4 py-2 md:w-48 md:flex-col md:overflow-x-visible md:overflow-y-auto md:border-b-0 md:border-r md:px-2 md:py-4"
       >
-        {SETTINGS_SECTIONS.map((item) => {
+        {SETTINGS_SECTIONS.filter((item) =>
+          isSettingsSectionListed(savedSettings, item),
+        ).map((item) => {
           const Icon = SECTION_ICON[item];
           const active = item === section;
           return (

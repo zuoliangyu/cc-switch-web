@@ -234,6 +234,36 @@ describe("SettingsPage", () => {
     expect(props.onSectionChange).toHaveBeenCalledWith("routing");
   });
 
+  describe("disabled apps and features", () => {
+    const saved = savedSettings as Record<string, unknown>;
+    afterEach(() => {
+      delete saved.disabledFeatures;
+      delete saved.managedApps;
+    });
+
+    it("leaves local routing out of the directory while routing is off", () => {
+      saved.disabledFeatures = ["routing"];
+      renderSettingsPage();
+      expect(
+        screen.queryByRole("button", { name: /settings\.sections\.routing/ }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: /settings\.sections\.network/ }),
+      ).toBeInTheDocument();
+    });
+
+    it("keeps only the directory of a disabled app", () => {
+      saved.managedApps = ["claude"];
+      renderSettingsPage({ section: "appConfig" });
+      // Codex 停用着：目录还能改，要写客户端文件的开关不显示
+      expect(screen.getByDisplayValue("/codex")).toBeInTheDocument();
+      expect(screen.queryByText("codex-auth-settings")).not.toBeInTheDocument();
+      expect(
+        screen.getByText("settings.enableClaudePluginIntegration"),
+      ).toBeInTheDocument();
+    });
+  });
+
   it("places IP diagnostics under Network, after the global proxy", () => {
     renderSettingsPage({ section: "network" });
     const proxy = screen.getByText("global-proxy-settings");

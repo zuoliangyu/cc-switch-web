@@ -1,7 +1,7 @@
 import { Suspense, type ComponentType } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, fireEvent } from "@testing-library/react";
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { afterEach, describe, it, expect, beforeEach, vi } from "vitest";
 import { http, HttpResponse } from "msw";
 import { server } from "../msw/server";
 import {
@@ -16,12 +16,20 @@ const toastSuccessMock = vi.fn();
 // 新增 / 编辑面板被挂载（渲染）过几次：没打开过之前不该挂载，也就不会去加载表单代码
 const editorRenders = vi.hoisted(() => ({ add: 0, edit: 0 }));
 const toastErrorMock = vi.fn();
+const toastInfoMock = vi.fn();
 
 vi.mock("sonner", () => ({
   toast: {
     success: (...args: unknown[]) => toastSuccessMock(...args),
     error: (...args: unknown[]) => toastErrorMock(...args),
+    info: (...args: unknown[]) => toastInfoMock(...args),
   },
+}));
+
+vi.mock("@/components/settings/SettingsPage", () => ({
+  SettingsPage: ({ section }: any) => (
+    <div data-testid="settings-page">{section}</div>
+  ),
 }));
 
 vi.mock("@/components/providers/ProviderList", () => ({
@@ -185,6 +193,97 @@ describe("App integration with MSW", () => {
     });
     toastSuccessMock.mockReset();
     toastErrorMock.mockReset();
+    toastInfoMock.mockReset();
+  });
+
+  describe("disabled apps and features", () => {
+    afterEach(() => {
+      window.history.replaceState(null, "", "/");
+      localStorage.removeItem("cc-switch-last-app");
+      localStorage.removeItem("cc-switch-last-view");
+    });
+
+    const providersShown = (id: string) =>
+      waitFor(() =>
+        expect(screen.getByTestId("provider-list")).toHaveTextContent(id),
+      );
+
+    it("explains why an old link to a disabled app goes nowhere", async () => {
+      setSettings({ managedApps: ["claude"] });
+      window.history.replaceState(null, "", "/?app=codex&intent=add");
+      renderApp(App);
+      await waitFor(() =>
+        expect(toastInfoMock).toHaveBeenCalledWith("nav.appNotEnabled", {
+          description: "nav.appNotEnabledDesc",
+        }),
+      );
+      await providersShown("claude-1");
+      // 链接里的「添加供应商」也不执行
+      expect(
+        screen.queryByTestId("add-provider-dialog"),
+      ).not.toBeInTheDocument();
+      expect(toastErrorMock).not.toHaveBeenCalled();
+    });
+
+    it("still follows links to enabled apps", async () => {
+      setSettings({ managedApps: ["claude", "codex"] });
+      window.history.replaceState(null, "", "/?app=codex");
+      renderApp(App);
+      await providersShown("codex-1");
+      expect(toastInfoMock).not.toHaveBeenCalled();
+    });
+
+    it("opens on an enabled app when the last one was disabled meanwhile", async () => {
+      localStorage.setItem("cc-switch-last-app", "codex");
+      setSettings({ managedApps: ["claude"] });
+      renderApp(App);
+      await providersShown("claude-1");
+      expect(toastErrorMock).not.toHaveBeenCalled();
+    });
+
+    it("leaves the page of a feature that is turned off and says so", async () => {
+      localStorage.setItem("cc-switch-last-view", "mcp");
+      setSettings({ disabledFeatures: ["mcp"] });
+      renderApp(App);
+      await providersShown("claude-1");
+      expect(toastInfoMock).toHaveBeenCalledWith("nav.featureNotEnabled", {
+        description: "nav.featureNotEnabledDesc",
+      });
+    });
+
+    it("lands on General when the routing link comes in while routing is off", async () => {
+      setSettings({ disabledFeatures: ["routing"] });
+      window.history.replaceState(null, "", "/?section=routing");
+      renderApp(App);
+      await waitFor(() =>
+        expect(screen.getByTestId("settings-page")).toHaveTextContent(
+          "general",
+        ),
+      );
+      await waitFor(() => expect(toastInfoMock).toHaveBeenCalledTimes(1));
+    });
+
+    it("keeps a settings link in place on a fresh install until it is left", async () => {
+      setSettings({
+        firstRunNoticeConfirmed: undefined,
+        onboardingTourSeen: undefined,
+        initialSetup: "waiting",
+      });
+      window.history.replaceState(null, "", "/?section=routing");
+      renderApp(App);
+      await waitFor(() =>
+        expect(screen.getByTestId("settings-page")).toHaveTextContent(
+          "routing",
+        ),
+      );
+      // 等设置读到，教程也不把页面切走
+      await screen.findByRole("button", { name: "Codex" });
+      expect(screen.queryByTestId("onboarding-tour")).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: "Codex" }));
+      expect(await screen.findByTestId("onboarding-tour")).toBeInTheDocument();
+      setSettings({ initialSetup: undefined });
+    });
   });
 
   const mockOpenCodeProvider = (settingsConfig: Record<string, unknown>) => {

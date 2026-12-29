@@ -4,6 +4,10 @@ import {
   resyncWebMcp,
   getWebSkillStoragePaths,
   getWebInstalledSkillDir,
+  setWebAppManaged,
+  setWebFeatureEnabled,
+  getWebAppsInUse,
+  completeWebInitialSetup,
 } from "./web";
 import type { AppMode, StackRoleBindings } from "@/types/proxy";
 import { getDefaultAppProxyConfig } from "./defaults";
@@ -313,6 +317,23 @@ export async function invoke<T>(
       return (await getWebSettings()) as T;
     case "save_settings":
       return (await saveWebSettings(args?.settings as any)) as T;
+    case "set_app_managed":
+      return (await setWebAppManaged(
+        args?.app as string,
+        Boolean(args?.managed),
+      )) as T;
+    case "set_feature_enabled":
+      return (await setWebFeatureEnabled(
+        args?.feature as string,
+        Boolean(args?.enabled),
+      )) as T;
+    case "get_apps_in_use":
+      return (await getWebAppsInUse()) as T;
+    case "complete_initial_setup":
+      return (await completeWebInitialSetup(
+        (args?.apps as string[] | null | undefined) ?? null,
+        (args?.disabledFeatures as string[] | undefined) ?? [],
+      )) as T;
     case "has_codex_unify_history_backup":
       return (await hasWebCodexUnifyHistoryBackup()) as T;
     case "codex_forces_multi_agent_v2":

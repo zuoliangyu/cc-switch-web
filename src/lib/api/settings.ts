@@ -78,6 +78,17 @@ export interface DesktopAppStatus {
   installPath: string | null;
 }
 
+/**
+ * 提交初次选择的结果：
+ * - completed：按这份选择写下并导入了；
+ * - useSwitches：服务没在等初次选择（已经按全部启用工作了），选的走各自的开关；
+ * - alreadyCompleted：别的页面先提交过，这次什么都没改。
+ */
+export type InitialSetupOutcome =
+  | "completed"
+  | "useSwitches"
+  | "alreadyCompleted";
+
 export const settingsApi = {
   async get(): Promise<Settings> {
     return await invoke("get_settings");
@@ -85,6 +96,41 @@ export const settingsApi = {
 
   async save(settings: Settings): Promise<boolean> {
     return await invoke("save_settings", { settings });
+  },
+
+  /**
+   * 启用或停用一个应用（应用页的开关）。停用后它从界面和托盘消失，CC Switch 不再读写它的
+   * 客户端文件；在路由模式的会先切回直连（`exitedRouteMode`）。名单没变时 `changed` 为 false。
+   */
+  async setAppManaged(
+    app: AppId,
+    managed: boolean,
+  ): Promise<{ changed: boolean; exitedRouteMode: boolean }> {
+    return await invoke("set_app_managed", { app, managed });
+  },
+
+  /**
+   * 打开或关掉一项功能（设置 → 通用的功能开关）。关掉后入口从界面消失，CC Switch 不再为它
+   * 读写各应用的文件；重新打开时后端补上关着那段时间错过的同步。返回名单有没有变。
+   */
+  async setFeatureEnabled(feature: string, enabled: boolean): Promise<boolean> {
+    return await invoke("set_feature_enabled", { feature, enabled });
+  },
+
+  /**
+   * 首启的初始设置：写下要管的应用（null＝全部）和关掉的功能，再按这个范围导入。可以重复
+   * 提交，只有第一次生效；答 `useSwitches` 时由调用方用 `applySetupChoices` 逐项保存。
+   */
+  async completeInitialSetup(
+    apps: AppId[] | null,
+    disabledFeatures: string[],
+  ): Promise<InitialSetupOutcome> {
+    return await invoke("complete_initial_setup", { apps, disabledFeatures });
+  },
+
+  /** 正在用的应用（在路由模式、有当前供应商，或添加过供应商）；教程默认把它们也勾上 */
+  async getAppsInUse(): Promise<AppId[]> {
+    return await invoke("get_apps_in_use");
   },
 
   async hasCodexUnifyHistoryBackup(): Promise<boolean> {

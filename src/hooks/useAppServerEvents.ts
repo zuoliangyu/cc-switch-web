@@ -142,6 +142,12 @@ export function useAppServerEvents() {
     (payload) => showCodexUnifyMigrationFinished(payload, t),
   );
 
+  // 初次选择有结果了（别的页面选完，或者服务端没等到人来选、按全部启用放行）：后端随后导入过
+  // 各应用的供应商、MCP，整体重取；还开着教程的页面据此收起
+  useServerEvent("initial-setup-finished", async () => {
+    await queryClient.invalidateQueries();
+  });
+
   // 断线期间可能漏了事件（或服务端判定落后）：整体重取
   useServerEvent(SERVER_EVENT_RESYNC, async () => {
     await queryClient.invalidateQueries();

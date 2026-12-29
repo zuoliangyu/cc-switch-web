@@ -11,26 +11,42 @@ import { createTestQueryClient } from "../utils/testQueryClient";
 
 const mocks = vi.hoisted(() => ({
   save: vi.fn(),
+  completeInitialSetup: vi.fn(),
+  setAppManaged: vi.fn(),
+  setFeatureEnabled: vi.fn(),
+  getAppsInUse: vi.fn(),
   toastError: vi.fn(),
+  toastInfo: vi.fn(),
   settings: undefined as
     | {
         firstRunNoticeConfirmed?: boolean;
         onboardingTourSeen?: boolean;
+        initialSetup?: "waiting" | "released";
+        managedApps?: string[];
+        visibleApps?: Record<string, boolean>;
+        disabledFeatures?: string[];
       }
     | undefined,
 }));
 
 vi.mock("@/lib/api", () => ({
-  settingsApi: { save: mocks.save },
+  settingsApi: {
+    save: mocks.save,
+    completeInitialSetup: mocks.completeInitialSetup,
+    setAppManaged: mocks.setAppManaged,
+    setFeatureEnabled: mocks.setFeatureEnabled,
+    getAppsInUse: mocks.getAppsInUse,
+  },
 }));
 vi.mock("@/lib/query", () => ({
   useSettingsQuery: () => ({ data: mocks.settings }),
 }));
 vi.mock("sonner", () => ({
-  toast: { error: mocks.toastError },
+  toast: { error: mocks.toastError, info: mocks.toastInfo },
 }));
 
 import { FirstRunNoticeDialog } from "@/components/FirstRunNoticeDialog";
+import { APP_IDS } from "@/config/appSpecs";
 import { OnboardingTour, TOUR_STEPS } from "@/components/OnboardingTour";
 import { startOnboardingTour } from "@/lib/onboardingTour";
 
@@ -42,14 +58,48 @@ function withClient(ui: React.ReactNode) {
 const next = () =>
   fireEvent.click(screen.getByRole("button", { name: "tutorial.next" }));
 
+const addAnchor = (
+  id: string,
+  rect: Partial<DOMRect>,
+  parent: HTMLElement = document.body,
+) => {
+  const el = document.createElement("div");
+  el.setAttribute("data-tour", id);
+  el.getBoundingClientRect = () =>
+    ({
+      top: 0,
+      left: 0,
+      right: 0,
+      bottom: 0,
+      width: 0,
+      height: 0,
+      ...rect,
+    }) as DOMRect;
+  parent.appendChild(el);
+  return el;
+};
+
+const resetMocks = () => {
+  mocks.save.mockReset().mockResolvedValue(true);
+  mocks.completeInitialSetup.mockReset().mockResolvedValue("completed");
+  mocks.setAppManaged
+    .mockReset()
+    .mockResolvedValue({ changed: true, exitedRouteMode: false });
+  mocks.setFeatureEnabled.mockReset().mockResolvedValue(true);
+  mocks.getAppsInUse.mockReset().mockResolvedValue([]);
+  mocks.toastError.mockReset();
+  mocks.toastInfo.mockReset();
+};
+
 describe("FirstRunNoticeDialog", () => {
   beforeEach(() => {
-    mocks.settings = { onboardingTourSeen: undefined };
-    mocks.save.mockReset().mockResolvedValue(true);
-    mocks.toastError.mockReset();
+    // 只有全新安装才带 initialSetup
+    mocks.settings = { initialSetup: "waiting" };
+    resetMocks();
   });
 
   it("walks a fresh install through the tour and records it once finished", async () => {
+    mocks.settings = { initialSetup: "waiting", managedApps: ["claude"] };
     const onBeforeOpen = vi.fn();
     const onNavigatePage = vi.fn();
     render(
@@ -62,8 +112,8 @@ describe("FirstRunNoticeDialog", () => {
     );
     // 教程按需加载：等它挂上
     expect(await screen.findByText("firstRunNotice.title")).toBeInTheDocument();
-    // 首次启动不切页面：设置是异步读到的，那时切会把用户刚点开的页面拽回去
-    expect(onBeforeOpen).not.toHaveBeenCalled();
+    // 打开网页时可能停在上次的页面（比如设置）：弹出时先回到供应商页，只切这一次
+    expect(onBeforeOpen).toHaveBeenCalledTimes(1);
     expect(onNavigatePage).not.toHaveBeenCalled();
 
     // 第一步没有「上一步」，「跳过」统一放在小窗右上角
@@ -76,7 +126,9 @@ describe("FirstRunNoticeDialog", () => {
 
     for (const step of TOUR_STEPS.slice(1)) {
       next();
-      expect(screen.getByText(step.titleKey)).toBeInTheDocument();
+      expect(
+        screen.getByText(step.choice?.titleKey ?? step.titleKey),
+      ).toBeInTheDocument();
     }
 
     expect(onNavigatePage.mock.calls.map((c) => c[0])).toEqual([
@@ -86,7 +138,9 @@ describe("FirstRunNoticeDialog", () => {
       "providers",
     ]);
 
-    // 最后一步没有「下一步」和「跳过」，按钮换成「开始使用」
+    expect(onBeforeOpen).toHaveBeenCalledTimes(1);
+
+    // 最后一步没有「下一步」和「跳过」，按钮换成「保存并开始使用」
     expect(
       screen.queryByRole("button", { name: "tutorial.next" }),
     ).not.toBeInTheDocument();
@@ -95,10 +149,13 @@ describe("FirstRunNoticeDialog", () => {
     ).not.toBeInTheDocument();
     expect(mocks.save).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: "tutorial.done" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "tutorial.setup.finish" }),
+    );
     await waitFor(() =>
       expect(screen.queryByText("tutorial.more.title")).not.toBeInTheDocument(),
     );
+    await waitFor(() => expect(mocks.save).toHaveBeenCalled());
     // Web 没有「界面改版」与更新摘要弹窗：只记教程已看，并顺带确认旧欢迎框
     expect(mocks.save).toHaveBeenCalledTimes(1);
     expect(mocks.save).toHaveBeenCalledWith(
@@ -107,6 +164,8 @@ describe("FirstRunNoticeDialog", () => {
         firstRunNoticeConfirmed: true,
       }),
     );
+    // 「在等初次选择」是服务端自己的状态，不跟着整份设置写回去
+    expect(mocks.save.mock.calls[0][0]).not.toHaveProperty("initialSetup");
   });
 
   it("records the tour as seen when skipped", async () => {
@@ -150,24 +209,65 @@ describe("FirstRunNoticeDialog", () => {
     render(withClient(<FirstRunNoticeDialog />));
     const dialog = screen.getByRole("dialog");
     fireEvent.keyDown(dialog, { key: "ArrowRight" });
-    expect(screen.getByText(TOUR_STEPS[1].titleKey)).toBeInTheDocument();
+    expect(screen.getByText("tutorial.setup.appsTitle")).toBeInTheDocument();
     fireEvent.keyDown(dialog, { key: "ArrowLeft" });
     expect(screen.getByText("firstRunNotice.title")).toBeInTheDocument();
   });
 
-  it("shows once to users who dismissed the old welcome dialog", () => {
-    mocks.settings = { firstRunNoticeConfirmed: true };
-    render(withClient(<FirstRunNoticeDialog />));
-    expect(screen.getByText("firstRunNotice.title")).toBeInTheDocument();
+  // 老用户升级后什么都不弹：看没看过教程都一样，只有服务端说在等初次选择时才弹
+  it.each([
+    ["never saw any notice", {}],
+    [
+      "dismissed the old welcome dialog only",
+      { firstRunNoticeConfirmed: true },
+    ],
+    [
+      "saw the tour before it had choices",
+      { firstRunNoticeConfirmed: true, onboardingTourSeen: true },
+    ],
+  ])("never opens by itself for existing users who %s", (_name, settings) => {
+    mocks.settings = settings;
+    const onBeforeOpen = vi.fn();
+    render(withClient(<FirstRunNoticeDialog onBeforeOpen={onBeforeOpen} />));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(onBeforeOpen).not.toHaveBeenCalled();
+    expect(mocks.save).not.toHaveBeenCalled();
+    expect(mocks.completeInitialSetup).not.toHaveBeenCalled();
   });
 
-  it("stays hidden once the tour was seen", () => {
-    mocks.settings = {
-      firstRunNoticeConfirmed: true,
-      onboardingTourSeen: true,
-    };
-    render(withClient(<FirstRunNoticeDialog />));
-    expect(screen.queryByText("firstRunNotice.title")).not.toBeInTheDocument();
+  it("waits while a settings link is being followed, then opens", () => {
+    const onBeforeOpen = vi.fn();
+    const client = createTestQueryClient();
+    const ui = (paused: boolean) => (
+      <QueryClientProvider client={client}>
+        <FirstRunNoticeDialog
+          onBeforeOpen={onBeforeOpen}
+          autoOpenPaused={paused}
+        />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(ui(true));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(onBeforeOpen).not.toHaveBeenCalled();
+
+    rerender(ui(false));
+    expect(screen.getByText("firstRunNotice.title")).toBeInTheDocument();
+    expect(onBeforeOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes when another browser has already answered", () => {
+    const client = createTestQueryClient();
+    const ui = () => (
+      <QueryClientProvider client={client}>
+        <FirstRunNoticeDialog />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(ui());
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    mocks.settings = { onboardingTourSeen: true };
+    rerender(ui());
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(mocks.completeInitialSetup).not.toHaveBeenCalled();
   });
 
   it("stays hidden until settings load", () => {
@@ -181,6 +281,8 @@ describe("FirstRunNoticeDialog", () => {
     const onBeforeOpen = vi.fn();
     render(withClient(<FirstRunNoticeDialog onBeforeOpen={onBeforeOpen} />));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    // 教程不弹就不动页面
+    expect(onBeforeOpen).not.toHaveBeenCalled();
 
     act(() => startOnboardingTour());
     expect(screen.getByText("firstRunNotice.title")).toBeInTheDocument();
@@ -242,26 +344,6 @@ describe("OnboardingTour", () => {
     expect(spotlight().style.height).toBe("212px");
   });
 
-  const addAnchor = (
-    id: string,
-    rect: Partial<DOMRect>,
-    parent: HTMLElement = document.body,
-  ) => {
-    const el = document.createElement("div");
-    el.setAttribute("data-tour", id);
-    el.getBoundingClientRect = () =>
-      ({
-        top: 0,
-        left: 0,
-        right: 0,
-        bottom: 0,
-        width: 0,
-        height: 0,
-        ...rect,
-      }) as DOMRect;
-    parent.appendChild(el);
-    return el;
-  };
   const goTo = (stepId: string) => {
     const target = TOUR_STEPS.findIndex((step) => step.id === stepId);
     for (let i = 0; i < target; i++) next();
@@ -380,6 +462,67 @@ describe("OnboardingTour", () => {
     goTo("add");
     fireEvent.click(screen.getByRole("button", { name: "tutorial.skip" }));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips the steps about features that are turned off", () => {
+    const onNavigatePage = vi.fn();
+    render(
+      <OnboardingTour
+        open
+        onClose={vi.fn()}
+        onNavigatePage={onNavigatePage}
+        disabledFeatures={["usage", "mcp"]}
+      />,
+    );
+    // 用量统计那一步没了；「共用功能」那一步还有别的功能可讲，留着
+    const dots = screen.getByRole("group").querySelectorAll("button");
+    expect(dots).toHaveLength(TOUR_STEPS.length - 1);
+    for (let i = 1; i < dots.length; i++) next();
+    expect(screen.queryByText("tutorial.usage.title")).not.toBeInTheDocument();
+    expect(onNavigatePage).not.toHaveBeenCalledWith("usage");
+    expect(onNavigatePage).toHaveBeenCalledWith("auth");
+  });
+
+  it("skips the auth center step when it is turned off", () => {
+    const onNavigatePage = vi.fn();
+    render(
+      <OnboardingTour
+        open
+        onClose={vi.fn()}
+        onNavigatePage={onNavigatePage}
+        disabledFeatures={["auth"]}
+      />,
+    );
+    const dots = screen.getByRole("group").querySelectorAll("button");
+    expect(dots).toHaveLength(TOUR_STEPS.length - 1);
+    for (let i = 1; i < dots.length; i++) next();
+    expect(onNavigatePage).not.toHaveBeenCalledWith("auth");
+  });
+
+  it("leaves out the connection modes that are turned off", () => {
+    const goToModes = () => {
+      const index = TOUR_STEPS.findIndex((step) => step.id === "modes");
+      fireEvent.click(
+        screen.getByRole("group").querySelectorAll("button")[index],
+      );
+    };
+    const { rerender } = render(
+      <OnboardingTour open onClose={vi.fn()} disabledFeatures={["stack"]} />,
+    );
+    goToModes();
+    expect(screen.getByText("mode.tabsLabel")).toBeInTheDocument();
+    expect(screen.getByText("tutorial.modes.routeTitle")).toBeInTheDocument();
+    expect(
+      screen.queryByText("tutorial.modes.stackTitle"),
+    ).not.toBeInTheDocument();
+
+    // 路由关着就只剩直连，这一步没什么可讲
+    rerender(
+      <OnboardingTour open onClose={vi.fn()} disabledFeatures={["routing"]} />,
+    );
+    expect(screen.getByRole("group").querySelectorAll("button")).toHaveLength(
+      TOUR_STEPS.length - 1,
+    );
   });
 
   it("jumps directly to a step when clicking progress dots", () => {
@@ -680,6 +823,89 @@ describe("OnboardingTour", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps the card still while the sidebar changes under the choices", async () => {
+    const list = addAnchor("nav-mcp", {
+      top: 300,
+      left: 8,
+      right: 192,
+      bottom: 400,
+      width: 184,
+      height: 100,
+    });
+    render(
+      <OnboardingTour
+        open
+        onClose={vi.fn()}
+        setup={{
+          appsContent: null,
+          featuresContent: null,
+          modesContent: null,
+          canConfirmApps: true,
+          confirmed: ["apps"],
+          onConfirm: vi.fn(),
+          importsOnFinish: false,
+          onFinish: vi.fn(),
+        }}
+      />,
+    );
+    next();
+    next();
+    expect(spotlights()).toHaveLength(1);
+    const { top, left } = screen.getByRole("dialog").style;
+    // 功能全关掉，侧栏里要圈的入口都没了
+    list.remove();
+    await waitFor(() => expect(spotlights()).toHaveLength(0));
+    expect(screen.getByRole("dialog").style.top).toBe(top);
+    expect(screen.getByRole("dialog").style.left).toBe(left);
+  });
+
+  it("puts each step straight in place instead of sliding the card there", async () => {
+    addAnchor("add-provider", {
+      top: 10,
+      left: 600,
+      right: 700,
+      bottom: 40,
+      width: 100,
+      height: 30,
+    });
+    render(<OnboardingTour open onClose={vi.fn()} />);
+    const card = screen.getByRole("dialog");
+    // 宽高是瞬间变的，位置带过渡就会看着像抖动
+    expect(card.className).not.toMatch(/transition/);
+    goTo("add");
+    const { top, left } = card.style;
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect([card.style.top, card.style.left]).toEqual([top, left]);
+  });
+
+  it("keeps the card out of sight until the page of the step is there", async () => {
+    render(<OnboardingTour open onClose={vi.fn()} />);
+    goTo("appsPage");
+    const card = screen.getByRole("dialog");
+    expect(card).toHaveClass("opacity-0");
+
+    addAnchor("apps-row", {
+      top: 100,
+      left: 220,
+      right: 800,
+      bottom: 160,
+      width: 580,
+      height: 60,
+    });
+    await waitFor(() => expect(spotlights()).toHaveLength(1));
+    expect(card).not.toHaveClass("opacity-0");
+  });
+
+  it("shows the card anyway when the page never offers anything to point at", async () => {
+    render(<OnboardingTour open onClose={vi.fn()} />);
+    goTo("usage");
+    const card = screen.getByRole("dialog");
+    expect(card).toHaveClass("opacity-0");
+    await waitFor(() => expect(card).not.toHaveClass("opacity-0"), {
+      timeout: 3000,
+    });
+  });
+
   it("snaps centered card coordinates to whole pixels on odd viewports", () => {
     const prevWidth = window.innerWidth;
     const prevHeight = window.innerHeight;
@@ -706,5 +932,550 @@ describe("OnboardingTour", () => {
         value: prevHeight,
       });
     }
+  });
+});
+
+describe("FirstRunNoticeDialog initial setup", () => {
+  beforeEach(() => {
+    mocks.settings = { initialSetup: "waiting" };
+    resetMocks();
+    // 服务器上「检测到」Claude Code 和 Codex（应用页共用的安装状态缓存）
+    localStorage.setItem(
+      "cc-switch-cache:installed-apps",
+      JSON.stringify(
+        Object.fromEntries(
+          APP_IDS.map((app) => [app, app === "claude" || app === "codex"]),
+        ),
+      ),
+    );
+  });
+
+  afterEach(() => {
+    localStorage.removeItem("cc-switch-cache:installed-apps");
+    document.querySelectorAll("[data-tour]").forEach((el) => el.remove());
+  });
+
+  type Props = React.ComponentProps<typeof FirstRunNoticeDialog>;
+
+  const nextReady = async () => {
+    await screen.findByText("tutorial.setup.appsTitle");
+    // 默认勾选要等「正在用的应用」读回来
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "tutorial.next" }),
+      ).toBeEnabled(),
+    );
+  };
+  const goToAppChoices = async (props: Props = {}) => {
+    render(withClient(<FirstRunNoticeDialog {...props} />));
+    next();
+    await nextReady();
+  };
+  const goToFeatureChoices = async (props?: Props) => {
+    await goToAppChoices(props);
+    next();
+    expect(
+      screen.getByText("tutorial.setup.featuresTitle"),
+    ).toBeInTheDocument();
+  };
+  /** 老用户从关于页重看，停在「应用」一步 */
+  const replayToAppChoices = async (settings: typeof mocks.settings) => {
+    mocks.settings = settings;
+    render(withClient(<FirstRunNoticeDialog />));
+    act(() => startOnboardingTour());
+    next();
+    await nextReady();
+  };
+  const app = (name: RegExp) => screen.getByRole("checkbox", { name });
+  const routing = () => app(/^mode\.names\.route/);
+  const stack = () => app(/^mode\.names\.stack/);
+  const dots = () =>
+    screen.getAllByRole("button", { name: "tutorial.progress" });
+  const click = (name: string) =>
+    fireEvent.click(screen.getByRole("button", { name }));
+  const goToModeChoices = () => {
+    next();
+    next();
+    next();
+    expect(screen.getByText("tutorial.modes.title")).toBeInTheDocument();
+  };
+  const goToEnd = () => {
+    fireEvent.click(dots().at(-1)!);
+    expect(screen.getByText("tutorial.more.title")).toBeInTheDocument();
+  };
+  const finished = () =>
+    waitFor(() =>
+      expect(mocks.save).toHaveBeenCalledWith(
+        expect.objectContaining({ onboardingTourSeen: true }),
+      ),
+    );
+  const closed = () =>
+    waitFor(() =>
+      expect(screen.queryByTestId("onboarding-tour")).not.toBeInTheDocument(),
+    );
+
+  it("lets new users choose along the way and saves once at the end", async () => {
+    await goToAppChoices();
+    // 选择就在原来那几步里，不多出一步
+    expect(dots()).toHaveLength(TOUR_STEPS.length);
+    expect(app(/^Claude Code/)).toBeChecked();
+    expect(app(/^Codex/)).toBeChecked();
+    // 没检测到的收起来了
+    expect(
+      screen.queryByRole("checkbox", { name: /^Gemini CLI/ }),
+    ).not.toBeInTheDocument();
+    // 应用没选完，后面的步骤去不了
+    expect(dots()[1]).toHaveAttribute("aria-current", "step");
+    expect(dots()[2]).toBeDisabled();
+
+    fireEvent.click(app(/^Codex/));
+    next();
+    fireEvent.click(app(/^MCP/));
+    // 路由和聚合在讲连接模式的那一步选
+    expect(
+      screen.queryByRole("checkbox", { name: /^mode\.names/ }),
+    ).not.toBeInTheDocument();
+    goToModeChoices();
+    fireEvent.click(stack());
+    goToEnd();
+    expect(
+      screen.getByText("tutorial.setup.finishCallout"),
+    ).toBeInTheDocument();
+    // 到这里什么都还没写；方向键不替用户保存
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(mocks.completeInitialSetup).not.toHaveBeenCalled();
+    expect(screen.getByText("tutorial.more.title")).toBeInTheDocument();
+
+    click("tutorial.setup.finish");
+    await finished();
+    expect(mocks.completeInitialSetup.mock.calls).toEqual([
+      [["claude"], ["mcp", "stack"]],
+    ]);
+    // 服务端一次写下，不再逐项改
+    expect(mocks.setAppManaged).not.toHaveBeenCalled();
+    expect(mocks.setFeatureEnabled).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("onboarding-tour")).not.toBeInTheDocument();
+  });
+
+  it("keeps the choices while moving back and forth before saving", async () => {
+    await goToFeatureChoices();
+    fireEvent.click(app(/^MCP/));
+    next();
+    expect(screen.getByText("tutorial.providers.title")).toBeInTheDocument();
+    click("tutorial.back");
+    expect(app(/^MCP/)).not.toBeChecked();
+    // 选好往下走过了，「在这一步跳过会怎样」就不适用了
+    expect(
+      screen.queryByText("tutorial.setup.featuresCallout"),
+    ).not.toBeInTheDocument();
+    fireEvent.click(app(/^MCP/));
+    click("tutorial.back");
+    fireEvent.click(app(/^Codex/));
+    goToEnd();
+    click("tutorial.setup.finish");
+    await finished();
+    expect(mocks.completeInitialSetup.mock.calls).toEqual([[["claude"], []]]);
+  });
+
+  it("skips the steps about features that were just unchecked", async () => {
+    await goToFeatureChoices();
+    fireEvent.click(app(/^nav\.usage/));
+    // 步数跟着变
+    expect(dots()).toHaveLength(TOUR_STEPS.length - 1);
+    expect(dots()[2]).toHaveAttribute("aria-current", "step");
+    fireEvent.click(app(/^nav\.usage/));
+    expect(dots()).toHaveLength(TOUR_STEPS.length);
+  });
+
+  it("does not move the focus when a choice changes", async () => {
+    await goToFeatureChoices();
+    const usage = app(/^nav\.usage/);
+    usage.focus();
+    fireEvent.click(usage);
+    expect(app(/^nav\.usage/)).toHaveFocus();
+  });
+
+  it("tells fresh installs that their setup is imported once they save", async () => {
+    addAnchor("provider-empty", {
+      top: 200,
+      left: 220,
+      right: 720,
+      bottom: 400,
+      width: 500,
+      height: 200,
+    });
+    const first = render(withClient(<FirstRunNoticeDialog />));
+    next();
+    await nextReady();
+    next();
+    next();
+    expect(
+      screen.getByText("tutorial.setup.providersPending"),
+    ).toBeInTheDocument();
+    first.unmount();
+
+    // 重看时的空列表就是真的空，照旧说怎么添加
+    await replayToAppChoices({ onboardingTourSeen: true });
+    next();
+    next();
+    expect(screen.getByText("tutorial.providers.empty")).toBeInTheDocument();
+  });
+
+  it("changes only what differs once the server has stopped waiting", async () => {
+    // 等太久，服务端已经按默认导入过了：选的照样生效，改成逐项保存
+    mocks.settings = { initialSetup: "released" };
+    mocks.completeInitialSetup.mockResolvedValue("useSwitches");
+    await goToFeatureChoices();
+    fireEvent.click(app(/^MCP/));
+    goToModeChoices();
+    fireEvent.click(routing());
+    goToEnd();
+    click("tutorial.setup.finish");
+    await finished();
+    expect(mocks.setFeatureEnabled.mock.calls).toEqual([
+      ["mcp", false],
+      ["routing", false],
+    ]);
+    expect(mocks.setAppManaged.mock.calls).toEqual(
+      APP_IDS.filter((id) => id !== "claude" && id !== "codex").map((id) => [
+        id,
+        false,
+      ]),
+    );
+  });
+
+  it("goes straight to the switches when retrying after the server let go", async () => {
+    // 再提交一次会被当成「别处已经选过」，剩下的选择就丢了
+    mocks.settings = { initialSetup: "released" };
+    mocks.completeInitialSetup.mockResolvedValueOnce("useSwitches");
+    mocks.setFeatureEnabled.mockRejectedValueOnce(new Error("busy"));
+    await goToFeatureChoices();
+    fireEvent.click(app(/^MCP/));
+    goToEnd();
+    click("tutorial.setup.finish");
+    await waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledWith(
+        "tutorial.setup.failed",
+        expect.anything(),
+      ),
+    );
+    const retry = await screen.findByRole("button", {
+      name: "tutorial.setup.finish",
+    });
+    await waitFor(() => expect(retry).toBeEnabled());
+    fireEvent.click(retry);
+    await finished();
+    expect(mocks.completeInitialSetup).toHaveBeenCalledTimes(1);
+    expect(mocks.setFeatureEnabled.mock.calls).toEqual([
+      ["mcp", false],
+      ["mcp", false],
+    ]);
+  });
+
+  it("leaves everything as another browser chose it", async () => {
+    mocks.completeInitialSetup.mockResolvedValue("alreadyCompleted");
+    await goToFeatureChoices();
+    fireEvent.click(app(/^MCP/));
+    goToEnd();
+    click("tutorial.setup.finish");
+    await finished();
+    expect(mocks.toastInfo).toHaveBeenCalledWith(
+      "tutorial.setup.alreadyChosen",
+    );
+    expect(mocks.setAppManaged).not.toHaveBeenCalled();
+    expect(mocks.setFeatureEnabled).not.toHaveBeenCalled();
+  });
+
+  it("keeps apps in use checked even when they were not detected", async () => {
+    mocks.getAppsInUse.mockResolvedValue(["claude", "gemini", "opencode"]);
+    await goToAppChoices();
+    // 没检测到，但正在用（比如服务跑在 Docker 里）：勾着，也不收进折叠里
+    expect(app(/^Gemini CLI/)).toBeChecked();
+    expect(app(/^OpenCode/)).toBeChecked();
+    next();
+    goToEnd();
+    click("tutorial.setup.finish");
+    await finished();
+    const kept = ["claude", "codex", "gemini", "opencode"];
+    expect(mocks.completeInitialSetup.mock.calls).toEqual([
+      [APP_IDS.filter((id) => kept.includes(id)), []],
+    ]);
+  });
+
+  it("falls back to the detected apps when the apps in use cannot be read", async () => {
+    mocks.getAppsInUse.mockRejectedValue(new Error("db"));
+    await goToAppChoices();
+    expect(
+      await screen.findByRole("checkbox", { name: /^Codex/ }),
+    ).toBeChecked();
+    expect(
+      screen.queryByRole("checkbox", { name: /^Gemini CLI/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("stays on the last step when saving fails, and can be retried", async () => {
+    mocks.completeInitialSetup.mockRejectedValueOnce(new Error("disk full"));
+    await goToFeatureChoices();
+    goToEnd();
+    click("tutorial.setup.finish");
+    await waitFor(() =>
+      expect(mocks.completeInitialSetup).toHaveBeenCalledTimes(1),
+    );
+    const retry = await screen.findByRole("button", {
+      name: "tutorial.setup.finish",
+    });
+    await waitFor(() => expect(retry).toBeEnabled());
+    expect(screen.getByText("tutorial.more.title")).toBeInTheDocument();
+    expect(mocks.save).not.toHaveBeenCalled();
+    fireEvent.click(retry);
+    await finished();
+    expect(mocks.completeInitialSetup).toHaveBeenCalledTimes(2);
+  });
+
+  it("cannot be closed or paged while saving", async () => {
+    let finish = () => {};
+    mocks.completeInitialSetup.mockImplementation(async () => {
+      await new Promise<void>((resolve) => (finish = resolve));
+      return "completed";
+    });
+    await goToFeatureChoices();
+    goToEnd();
+    click("tutorial.setup.finish");
+    await screen.findByText("common.saving");
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    expect(screen.getByText("tutorial.more.title")).toBeInTheDocument();
+    expect(mocks.completeInitialSetup).toHaveBeenCalledTimes(1);
+    finish();
+    await finished();
+  });
+
+  it("keeps aggregation's own choice while routing is unchecked", async () => {
+    await goToFeatureChoices();
+    goToModeChoices();
+    fireEvent.click(routing());
+    expect(stack()).not.toBeChecked();
+    expect(stack()).toBeDisabled();
+    fireEvent.click(routing());
+    expect(stack()).toBeChecked();
+
+    // 路由没勾，这一步还在，可以退回来重新勾上
+    fireEvent.click(routing());
+    next();
+    click("tutorial.back");
+    expect(routing()).not.toBeChecked();
+    goToEnd();
+    click("tutorial.setup.finish");
+    await finished();
+    expect(mocks.completeInitialSetup).toHaveBeenCalledWith(
+      ["claude", "codex"],
+      ["routing"],
+    );
+  });
+
+  it("carries only switching providers over to the connection modes", async () => {
+    await goToFeatureChoices();
+    click("tutorial.setup.providersOnly");
+    // 官方账号也是供应商，授权中心留着
+    expect(app(/^nav\.auth/)).toBeChecked();
+    goToModeChoices();
+    expect(routing()).not.toBeChecked();
+    fireEvent.click(routing());
+    expect(stack()).not.toBeChecked();
+    expect(stack()).toBeEnabled();
+    fireEvent.click(routing());
+    goToEnd();
+    click("tutorial.setup.finish");
+    await finished();
+    expect(mocks.completeInitialSetup).toHaveBeenCalledWith(
+      ["claude", "codex"],
+      [
+        "mcp",
+        "skills",
+        "prompts",
+        "plugins",
+        "sessions",
+        "usage",
+        "routing",
+        "stack",
+      ],
+    );
+  });
+
+  it("says apps go back to direct, on both steps that can turn routing off", async () => {
+    await goToFeatureChoices();
+    screen.getByText("tutorial.setup.providersOnlyLeaves");
+    goToModeChoices();
+    // 路由、聚合两行都写着，勾不勾都不变：卡片高度不能跟着点击变
+    const notes = () =>
+      screen.queryAllByText("settings.features.willLeaveRoute");
+    expect(notes()).toHaveLength(2);
+    fireEvent.click(routing());
+    expect(notes()).toHaveLength(2);
+  });
+
+  it("requires at least one app", async () => {
+    await goToAppChoices();
+    fireEvent.click(app(/^Claude Code/));
+    fireEvent.click(app(/^Codex/));
+    const nextButton = screen.getByRole("button", { name: "tutorial.next" });
+    expect(nextButton).toBeDisabled();
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(screen.getByText("tutorial.setup.appsTitle")).toBeInTheDocument();
+
+    // 展开没检测到的应用，手动勾一个
+    fireEvent.click(
+      screen.getByRole("button", { name: /tutorial\.setup\.showOthers/ }),
+    );
+    fireEvent.click(app(/^Gemini CLI/));
+    expect(nextButton).toBeEnabled();
+  });
+
+  it("needs an app that is not hidden from the sidebar", async () => {
+    await replayToAppChoices({
+      onboardingTourSeen: true,
+      managedApps: ["claude", "codex"],
+      visibleApps: { codex: false },
+    });
+    fireEvent.click(app(/^Claude Code/));
+    // 只剩从侧栏隐藏了的 Codex：侧栏会是空的
+    expect(
+      screen.getByRole("button", { name: "tutorial.next" }),
+    ).toBeDisabled();
+  });
+
+  it("turns everything on when skipped before the apps are chosen", async () => {
+    await goToAppChoices();
+    fireEvent.click(app(/^Codex/));
+    click("tutorial.skip");
+    await finished();
+    expect(mocks.completeInitialSetup.mock.calls).toEqual([[[...APP_IDS], []]]);
+  });
+
+  it("keeps the chosen apps when skipped on the features step", async () => {
+    await goToAppChoices();
+    fireEvent.click(app(/^Codex/));
+    next();
+    fireEvent.click(app(/^MCP/));
+    click("tutorial.skip");
+    await finished();
+    expect(mocks.completeInitialSetup.mock.calls).toEqual([[["claude"], []]]);
+  });
+
+  it("keeps every choice already passed when skipped later on", async () => {
+    await goToFeatureChoices();
+    fireEvent.click(app(/^MCP/));
+    goToModeChoices();
+    // 这一步还没往下走，刚取消的不算
+    fireEvent.click(routing());
+    click("tutorial.skip");
+    await finished();
+    expect(mocks.completeInitialSetup.mock.calls).toEqual([
+      [["claude", "codex"], ["mcp"]],
+    ]);
+  });
+
+  it("previews the choices for the sidebar until they are saved", async () => {
+    const onSetupPreview = vi.fn();
+    let finish = () => {};
+    mocks.completeInitialSetup.mockImplementation(async () => {
+      await new Promise<void>((resolve) => (finish = resolve));
+      return "completed";
+    });
+    await goToAppChoices({ onSetupPreview });
+    expect(onSetupPreview).toHaveBeenLastCalledWith({
+      apps: ["claude", "codex"],
+      disabledFeatures: [],
+    });
+    fireEvent.click(app(/^Codex/));
+    next();
+    fireEvent.click(app(/^MCP/));
+    next();
+    const chosen = { apps: ["claude"], disabledFeatures: ["mcp"] };
+    expect(onSetupPreview).toHaveBeenLastCalledWith(chosen);
+    // 跳过：教程先关掉，侧栏等保存完再换成设置里的
+    click("tutorial.skip");
+    expect(screen.queryByTestId("onboarding-tour")).not.toBeInTheDocument();
+    expect(onSetupPreview).toHaveBeenLastCalledWith(chosen);
+    finish();
+    await finished();
+    expect(onSetupPreview).toHaveBeenLastCalledWith(null);
+  });
+
+  describe("replayed by an existing user", () => {
+    const existing = {
+      onboardingTourSeen: true,
+      managedApps: ["claude", "gemini"],
+      disabledFeatures: ["usage"],
+    };
+
+    it("starts from the current settings, not from what was detected", async () => {
+      await replayToAppChoices(existing);
+      expect(app(/^Claude Code/)).toBeChecked();
+      expect(app(/^Gemini CLI/)).toBeChecked();
+      // 检测到了，但用户停用着
+      expect(app(/^Codex/)).not.toBeChecked();
+      expect(mocks.getAppsInUse).not.toHaveBeenCalled();
+      expect(
+        screen.getByText("tutorial.setup.replayCallout"),
+      ).toBeInTheDocument();
+      next();
+      expect(app(/^nav\.usage/)).not.toBeChecked();
+    });
+
+    it("keeps every app when settings never listed any", async () => {
+      // 老用户没有名单＝全部启用：一路点到底不能停用任何应用
+      await replayToAppChoices({ onboardingTourSeen: true });
+      next();
+      goToEnd();
+      click("common.save");
+      await closed();
+      expect(mocks.setAppManaged).not.toHaveBeenCalled();
+      expect(mocks.setFeatureEnabled).not.toHaveBeenCalled();
+      expect(mocks.completeInitialSetup).not.toHaveBeenCalled();
+      expect(mocks.save).not.toHaveBeenCalled();
+    });
+
+    it("saves only what was changed, one switch at a time", async () => {
+      await replayToAppChoices(existing);
+      fireEvent.click(app(/^Codex/));
+      fireEvent.click(app(/^Gemini CLI/));
+      next();
+      fireEvent.click(app(/^MCP/));
+      fireEvent.click(app(/^nav\.usage/));
+      goToEnd();
+      click("common.save");
+      await closed();
+      // 先启用再停用，中途也至少留着一个
+      expect(mocks.setAppManaged.mock.calls).toEqual([
+        ["codex", true],
+        ["gemini", false],
+      ]);
+      expect(mocks.setFeatureEnabled.mock.calls).toEqual([
+        ["mcp", false],
+        ["usage", true],
+      ]);
+      expect(mocks.completeInitialSetup).not.toHaveBeenCalled();
+    });
+
+    it("changes nothing when closed halfway", async () => {
+      await replayToAppChoices(existing);
+      fireEvent.click(app(/^Codex/));
+      next();
+      fireEvent.click(app(/^MCP/));
+      next();
+      click("tutorial.skip");
+      await closed();
+      expect(mocks.setAppManaged).not.toHaveBeenCalled();
+      expect(mocks.setFeatureEnabled).not.toHaveBeenCalled();
+      expect(mocks.completeInitialSetup).not.toHaveBeenCalled();
+      expect(mocks.save).not.toHaveBeenCalled();
+
+      // 再打开从设置重新开始，不带着上次丢掉的勾选
+      act(() => startOnboardingTour());
+      next();
+      await nextReady();
+      expect(app(/^Codex/)).not.toBeChecked();
+    });
   });
 });

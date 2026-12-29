@@ -1286,6 +1286,46 @@ fn migrate_storage_reports_skills_an_app_could_not_relink() {
     );
 }
 
+/// 停用的应用、以及覆盖前要核对归属的应用，搬家后链接都要指向新位置；停用的不补新的。
+#[test]
+#[serial]
+fn migrate_storage_relinks_disabled_and_ownership_checked_apps() {
+    let _home = temp_home();
+    let db = create_test_db();
+    let mut skill = poisoned_skill("owner/repo:skill", "test-skill");
+    for app in [AppType::Claude, AppType::Kimi, AppType::Gemini] {
+        skill.apps.set_enabled_for(&app, true);
+    }
+    db.save_skill(&skill).expect("save skill");
+    let old_dir = SkillService::get_ssot_dir().unwrap();
+    write_skill(&old_dir.join("test-skill"), "managed");
+    let link = |app: &AppType| {
+        SkillService::get_app_skills_dir(app)
+            .unwrap()
+            .join("test-skill")
+    };
+    for app in [AppType::Claude, AppType::Kimi] {
+        fs::create_dir_all(link(&app).parent().unwrap()).unwrap();
+        SkillService::create_symlink(&old_dir.join("test-skill"), &link(&app)).unwrap();
+    }
+
+    let _scope = crate::scope::enable_only_for_test(&[AppType::Kimi]);
+    let result = SkillService::migrate_storage(&db, SkillStorageLocation::Unified).unwrap();
+
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    assert!(!old_dir.join("test-skill").exists());
+    let new_dir = SkillService::get_ssot_dir().unwrap();
+    assert_ne!(new_dir, old_dir);
+    for app in [AppType::Claude, AppType::Kimi] {
+        assert!(link(&app).join("SKILL.md").exists(), "{app:?}");
+        assert!(
+            SkillService::is_symlink_to_ssot(&link(&app), &new_dir),
+            "{app:?}"
+        );
+    }
+    assert!(!link(&AppType::Gemini).exists());
+}
+
 #[test]
 #[serial]
 fn migrate_storage_reports_an_app_whose_skills_dir_cannot_be_read() {

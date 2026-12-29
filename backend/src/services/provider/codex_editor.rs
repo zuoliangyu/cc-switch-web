@@ -67,6 +67,7 @@ impl ProviderService {
         editor: Option<EditorSave>,
         add: bool,
     ) -> Result<bool, AppError> {
+        crate::scope::require_enabled(&AppType::Codex)?;
         let _service = futures::executor::block_on(crate::mode::controller::lock_service());
         let _guard = futures::executor::block_on(state.proxy_service.lock_switch_for_app("codex"));
         crate::mode::operation::settle(&state.db, "codex")?;

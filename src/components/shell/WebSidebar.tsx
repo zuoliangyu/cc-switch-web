@@ -1,4 +1,5 @@
 import { SkillsIcon } from "@/components/BrandIcons";
+import { isFeatureEnabled, isViewListed } from "@/config/features";
 import { memo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -63,6 +64,7 @@ export const WebSidebar = memo(function WebSidebar({
   activeApp,
   currentView,
   visibleApps,
+  previewDisabledFeatures,
   settingsHasUpdate = false,
   onApp,
   onView,
@@ -70,6 +72,8 @@ export const WebSidebar = memo(function WebSidebar({
   activeApp: AppId;
   currentView: string;
   visibleApps: VisibleApps;
+  /** 教程里正在勾选的功能：先照这份显示，不给就按设置 */
+  previewDisabledFeatures?: string[];
   /** CC Switch Web 有新版本：「设置」上挂绿点，点进去直达「关于」 */
   settingsHasUpdate?: boolean;
   onApp: (app: AppId) => void;
@@ -80,8 +84,25 @@ export const WebSidebar = memo(function WebSidebar({
   // 与「应用」页、设置「应用配置」同一个顺序：已安装的排前，各自内部按拖出来的顺序
   const { orderedApps } = useAppDisplayOrder(settings, i18n?.language);
   const { moneyShort } = useMoneyFormat();
-  const { todayCost, todayTokens, todayRequests, todayHitRate } =
-    useSidebarStatus();
+  const featureSettings = previewDisabledFeatures
+    ? { disabledFeatures: previewDisabledFeatures }
+    : settings;
+  const authListed = isViewListed(featureSettings, "accounts");
+  const {
+    todayCost,
+    todayTokens,
+    todayRequests,
+    todayHitRate,
+    authNeedsAttention,
+  } = useSidebarStatus({
+    usage: isFeatureEnabled(settings, "usage"),
+    authHidden: !authListed && previewDisabledFeatures === undefined,
+  });
+  // 关掉的功能没有入口。授权中心例外：有账号要重新登录，或者正停在这一页上，入口照样在
+  const isListed = (view: GlobalView) =>
+    view === "accounts"
+      ? authListed || authNeedsAttention || currentView === "accounts"
+      : isViewListed(featureSettings, view);
   // 选了的项里是 0 的不写（没配定价时金额总是 0）；命中率在今天还没有请求时不写；
   // 全都没有就整个不显示。两项都有时只写数、上下两行（「今日」放进悬停和读屏）
   const locale = getLocaleFromLanguage(getResolvedLang(i18n));
@@ -137,6 +158,7 @@ export const WebSidebar = memo(function WebSidebar({
       trailingLabel?: string;
     } = {},
   ) => {
+    if (!isListed(id)) return null;
     const trailingLines =
       options.trailing == null
         ? []

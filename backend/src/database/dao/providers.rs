@@ -171,6 +171,15 @@ impl Database {
         .map_err(|e| AppError::Database(e.to_string()))
     }
 
+    /// 任何一个应用有没有供应商。只数行，不解析它存的 JSON。
+    pub fn has_any_provider(&self) -> Result<bool, AppError> {
+        let conn = lock_conn!(self.conn);
+        conn.query_row("SELECT EXISTS(SELECT 1 FROM providers)", [], |row| {
+            row.get(0)
+        })
+        .map_err(|e| AppError::Database(e.to_string()))
+    }
+
     /// 库里有没有这一行，不解析它存的 JSON：只问「在不在」的地方（指针校验、种子、
     /// 起名查重）不该因为这一行读不出来就失败。
     pub fn provider_exists(&self, id: &str, app_type: &AppType) -> Result<bool, AppError> {

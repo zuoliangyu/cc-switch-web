@@ -936,8 +936,12 @@ pub(crate) fn app_children(
     let mut children = Vec::new();
 
     let header = match snapshot.mode {
-        // 没有路由模式的应用只有直连，写出来没有信息量
-        TrayMode::Direct if !snapshot.app.spec().route_mode => None,
+        // 没有路由模式的应用、或者路由功能关着时只有直连，写出来没有信息量
+        TrayMode::Direct
+            if !snapshot.app.spec().route_mode || !crate::scope::Feature::Routing.enabled() =>
+        {
+            None
+        }
         TrayMode::Direct => Some(texts.header_direct.to_string()),
         TrayMode::Route => Some(texts.header_route.to_string()),
         TrayMode::Failover => Some(texts.header_failover.to_string()),

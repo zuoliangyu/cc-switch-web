@@ -51,7 +51,7 @@ pub enum WorkBuddyEdition {
 }
 
 /// 主页面显示的应用配置。缺省值与前端 `DEFAULT_VISIBLE_APPS` 一致（全部显示）。
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct VisibleApps {
     #[serde(default = "default_true")]
@@ -126,6 +126,34 @@ impl Default for VisibleApps {
             zcode: true,
             qoder: true,
             stepcode: true,
+        }
+    }
+}
+
+impl VisibleApps {
+    /// 这个应用有没有显示在侧栏。
+    pub fn is_visible(&self, app: &AppType) -> bool {
+        match app {
+            AppType::Claude => self.claude,
+            AppType::ClaudeDesktop => self.claude_desktop,
+            AppType::Codex => self.codex,
+            AppType::Gemini => self.gemini,
+            AppType::GrokBuild => self.grokbuild,
+            AppType::OpenCode => self.opencode,
+            AppType::OpenClaw => self.openclaw,
+            AppType::Hermes => self.hermes,
+            AppType::Pi => self.pi,
+            AppType::Mcode => self.mcode,
+            AppType::Kimi => self.kimi,
+            AppType::Dsh => self.dsh,
+            AppType::Agy => self.agy,
+            AppType::Omp => self.omp,
+            AppType::Copilot => self.copilot,
+            AppType::WorkBuddy => self.workbuddy,
+            AppType::Codebuddy => self.codebuddy,
+            AppType::ZCode => self.zcode,
+            AppType::Qoder => self.qoder,
+            AppType::StepCode => self.stepcode,
         }
     }
 }
@@ -595,6 +623,20 @@ pub struct AppSettings {
     /// 应用页和侧栏的应用顺序（应用 ID）。缺的应用由前端按默认顺序插回，不认识的忽略
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_order: Option<Vec<String>>,
+    /// CC Switch 管理哪些应用（应用 ID 的名单）。没有这个字段＝全部管理，老用户升级后不变。
+    /// 写过名单后，不在名单里的应用界面不显示，后端也不读写它的客户端文件；以后新增的应用
+    /// 默认不在名单里，不会去碰用户没选过的客户端。判断一律经 [`crate::scope`]。
+    ///
+    /// 只经 [`set_app_managed`] / [`apply_initial_setup`] 改：整份保存带来的是前端缓存里的旧值。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub managed_apps: Option<Vec<String>>,
+    /// 关掉的功能（[`crate::scope::Feature`] 的 ID）。黑名单：没有这个字段＝全部开着，以后新增的
+    /// 功能默认可见。关掉的功能入口从界面消失，后端不为它读写任何应用的文件。判断一律经
+    /// [`crate::scope::Feature`]。
+    ///
+    /// 只经 [`set_feature_enabled`] / [`apply_initial_setup`] 改，理由同 `managed_apps`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disabled_features: Option<Vec<String>>,
     /// 授权中心里用户自己隐藏的服务
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hidden_auth_sections: Option<Vec<String>>,
@@ -773,6 +815,8 @@ impl Default for AppSettings {
             official_quota_manual_only: false,
             visible_apps: None,
             app_order: None,
+            managed_apps: None,
+            disabled_features: None,
             hidden_auth_sections: None,
             auth_section_order: None,
             preferred_cli_paths: Default::default(),
@@ -822,7 +866,134 @@ impl Default for AppSettings {
     }
 }
 
+/// 首启写下的 `(managedApps, disabledFeatures)`，`None`＝不写这个字段。
+pub(crate) type InitialSetupLists = (Option<Vec<String>>, Option<Vec<String>>);
+
 impl AppSettings {
+    /// 这个应用归不归 CC Switch 管。没有名单时全部都管。
+    pub fn manages(&self, app: &AppType) -> bool {
+        self.managed_apps
+            .as_ref()
+            .is_none_or(|apps| apps.iter().any(|id| id == app.as_str()))
+    }
+
+    /// 这项功能是不是关着。不认识的 ID（新版本写的）不影响别的功能。
+    pub fn feature_disabled(&self, feature: crate::scope::Feature) -> bool {
+        self.disabled_features
+            .as_ref()
+            .is_some_and(|ids| ids.iter().any(|id| id == feature.as_str()))
+    }
+
+    /// 打开或关掉一项功能之后的黑名单；没变化返回 `None`。名单按固定顺序排，不认识的 ID
+    /// 原样留在后面（降级再升级不丢），空了就整个字段去掉。
+    pub(crate) fn disabled_features_after(
+        &self,
+        feature: crate::scope::Feature,
+        enabled: bool,
+    ) -> Option<Option<Vec<String>>> {
+        use crate::scope::Feature;
+        if self.feature_disabled(feature) != enabled {
+            return None;
+        }
+        let mut next: Vec<String> = Feature::ALL
+            .into_iter()
+            .filter(|candidate| {
+                if *candidate == feature {
+                    !enabled
+                } else {
+                    self.feature_disabled(*candidate)
+                }
+            })
+            .map(|candidate| candidate.as_str().to_string())
+            .collect();
+        let unknown = self.disabled_features.iter().flatten().filter(|id| {
+            !Feature::ALL
+                .iter()
+                .any(|feature| feature.as_str() == id.as_str())
+        });
+        next.extend(unknown.cloned());
+        Some((!next.is_empty()).then_some(next))
+    }
+
+    /// 启用或停用一个应用之后的名单，按默认顺序排好；没变化返回 `None`。
+    ///
+    /// 停用后必须还剩一个既启用、又没从侧栏隐藏的应用，否则侧栏是空的，界面无处可去。
+    pub(crate) fn managed_apps_after(
+        &self,
+        app: &AppType,
+        managed: bool,
+    ) -> Result<Option<Vec<String>>, AppError> {
+        if self.manages(app) == managed {
+            return Ok(None);
+        }
+        // 不看启用：这里在算新的启用名单
+        let next: Vec<AppType> = AppType::ALL
+            .into_iter()
+            .filter(|candidate| {
+                if candidate == app {
+                    managed
+                } else {
+                    self.manages(candidate)
+                }
+            })
+            .collect();
+        let visible = self.visible_apps.clone().unwrap_or_default();
+        if !managed && !next.iter().any(|candidate| visible.is_visible(candidate)) {
+            return Err(AppError::localized(
+                "apps.keep_one_enabled",
+                "至少要保留一个显示在侧栏的应用",
+                "Keep at least one app that is shown in the sidebar",
+            ));
+        }
+        Ok(Some(
+            next.iter().map(|app| app.as_str().to_string()).collect(),
+        ))
+    }
+
+    /// 这台设备还没走过首启：没看过教程（也没关过旧版欢迎框），也没动过应用、功能名单。
+    /// 只是全新安装的条件之一，启动时还要看数据库和设置文件是不是这次才建的。
+    pub fn awaits_initial_setup(&self) -> bool {
+        self.onboarding_tour_seen != Some(true)
+            && self.first_run_notice_confirmed != Some(true)
+            && self.managed_apps.is_none()
+            && self.disabled_features.is_none()
+    }
+
+    /// 首启选好的应用和关掉的功能，换算成两个名单字段（`managedApps`、`disabledFeatures`）。
+    /// 应用全选＝不写名单（和老用户一样，以后新增的应用默认启用）；一个都没选报错。
+    pub(crate) fn initial_setup_lists(
+        apps: Option<&[AppType]>,
+        disabled: &[crate::scope::Feature],
+    ) -> Result<InitialSetupLists, AppError> {
+        use crate::scope::Feature;
+        let managed = match apps {
+            None => None,
+            Some([]) => {
+                return Err(AppError::localized(
+                    "apps.choose_one",
+                    "至少要选一个应用",
+                    "Choose at least one app",
+                ))
+            }
+            Some(apps) => {
+                // 不看启用：这里在算新的启用名单
+                let picked: Vec<String> = AppType::ALL
+                    .iter()
+                    .filter(|candidate| apps.contains(candidate))
+                    .map(|app| app.as_str().to_string())
+                    .collect();
+                // 不看启用：全选时不写名单，要和全部应用比
+                (picked.len() < AppType::ALL.len()).then_some(picked)
+            }
+        };
+        let disabled: Vec<String> = Feature::ALL
+            .into_iter()
+            .filter(|feature| disabled.contains(feature))
+            .map(|feature| feature.as_str().to_string())
+            .collect();
+        Ok((managed, (!disabled.is_empty()).then_some(disabled)))
+    }
+
     fn settings_path() -> Option<PathBuf> {
         // settings.json 保留用于旧版本迁移和无数据库场景
         Some(crate::config::get_app_config_dir().join("settings.json"))
@@ -1181,6 +1352,9 @@ fn update_settings_inner(
     // 必须在写锁内取现值：合并快照之后、落盘之前也可能切换。
     if from_frontend {
         keep_current_providers(&mut new_settings, &guard);
+        // 启用名单和功能名单同理：只经各自的接口改，这期间也可能变了。
+        new_settings.managed_apps = guard.managed_apps.clone();
+        new_settings.disabled_features = guard.disabled_features.clone();
     }
     // CLI 首选 / 停用只能经自己的接口改（路径要先对上后端扫描到的安装），整份保存不接受传来的值。
     new_settings.preferred_cli_paths = guard.preferred_cli_paths.clone();
@@ -1201,6 +1375,66 @@ where
     save_settings_file(&next)?;
     *guard = next;
     Ok(())
+}
+
+/// 这个应用归不归 CC Switch 管。门控点一律调 [`crate::scope::app_enabled`]，不要直接调这里。
+pub(crate) fn manages_app(app: &AppType) -> bool {
+    read_settings().manages(app)
+}
+
+/// 当前的启用名单；`None`＝全部启用。
+pub(crate) fn managed_apps() -> Option<Vec<String>> {
+    read_settings().managed_apps.clone()
+}
+
+/// 启用或停用一个应用。返回名单有没有变。读名单和写名单在同一把写锁里，并发的两次开关
+/// 不会互相冲掉。
+pub fn set_app_managed(app: &AppType, managed: bool) -> Result<bool, AppError> {
+    let mut guard = write_settings();
+    let Some(next_apps) = guard.managed_apps_after(app, managed)? else {
+        return Ok(false);
+    };
+    let mut next = guard.clone();
+    next.managed_apps = Some(next_apps);
+    save_settings_file(&next)?;
+    *guard = next;
+    Ok(true)
+}
+
+/// 首启选好之后一次写下应用名单和功能名单（见 [`AppSettings::initial_setup_lists`]）。
+pub fn apply_initial_setup(
+    apps: Option<&[AppType]>,
+    disabled: &[crate::scope::Feature],
+) -> Result<(), AppError> {
+    let (managed_apps, disabled_features) = AppSettings::initial_setup_lists(apps, disabled)?;
+    let mut guard = write_settings();
+    let mut next = guard.clone();
+    next.managed_apps = managed_apps;
+    next.disabled_features = disabled_features;
+    save_settings_file(&next)?;
+    *guard = next;
+    Ok(())
+}
+
+/// 这项功能是不是关着。门控点一律经 [`crate::scope::Feature`]，不要直接调这里。
+pub(crate) fn feature_disabled(feature: crate::scope::Feature) -> bool {
+    read_settings().feature_disabled(feature)
+}
+
+/// 打开或关掉一项功能。返回名单有没有变。
+pub fn set_feature_enabled(
+    feature: crate::scope::Feature,
+    enabled: bool,
+) -> Result<bool, AppError> {
+    let mut guard = write_settings();
+    let Some(next_features) = guard.disabled_features_after(feature, enabled) else {
+        return Ok(false);
+    };
+    let mut next = guard.clone();
+    next.disabled_features = next_features;
+    save_settings_file(&next)?;
+    *guard = next;
+    Ok(true)
 }
 
 /// 启动时把 WorkBuddy 版本固定下来（见 `workbuddy_config::init_edition_from_installed`）。写锁内再看
@@ -2247,6 +2481,266 @@ mod tests {
         }))
         .expect("parse settings");
         assert!(old.visible_apps.expect("visible apps kept").claude_desktop);
+    }
+
+    #[test]
+    fn visible_apps_defaults_show_every_app_like_the_frontend() {
+        // 没保存过 / 旧设置缺字段时按显示；字段接错应用也会在这里露出来
+        let missing: VisibleApps =
+            serde_json::from_value(serde_json::json!({})).expect("visible apps");
+        assert_eq!(missing, VisibleApps::default());
+        for app in AppType::ALL {
+            assert!(missing.is_visible(&app));
+            let hidden: VisibleApps =
+                serde_json::from_value(serde_json::json!({ app.as_str(): false }))
+                    .expect("visible apps");
+            for other in AppType::ALL {
+                assert_eq!(hidden.is_visible(&other), other != app, "{app} / {other}");
+            }
+        }
+    }
+
+    #[test]
+    fn disabled_features_is_a_blocklist_that_disappears_when_empty() {
+        use crate::scope::Feature;
+
+        let settings: AppSettings = serde_json::from_str("{}").expect("empty settings");
+        assert!(Feature::ALL
+            .into_iter()
+            .all(|feature| !settings.feature_disabled(feature)));
+        assert!(serde_json::to_value(&settings)
+            .expect("serialize")
+            .get("disabledFeatures")
+            .is_none());
+        // 本来就开着：没变化
+        assert_eq!(settings.disabled_features_after(Feature::Mcp, true), None);
+
+        // 按固定顺序排，和点的先后无关
+        let mut settings = settings;
+        for feature in [Feature::Usage, Feature::Mcp] {
+            settings.disabled_features = settings
+                .disabled_features_after(feature, false)
+                .expect("changed");
+        }
+        assert_eq!(
+            settings.disabled_features,
+            Some(vec!["mcp".to_string(), "usage".to_string()])
+        );
+        assert!(settings.feature_disabled(Feature::Mcp));
+        assert!(!settings.feature_disabled(Feature::Skills));
+        assert_eq!(settings.disabled_features_after(Feature::Mcp, false), None);
+        let saved = serde_json::to_value(&settings).expect("serialize");
+        assert_eq!(
+            saved["disabledFeatures"],
+            serde_json::json!(["mcp", "usage"])
+        );
+
+        // 全部打开后字段整个去掉，settings.json 回到没用过这个功能的样子
+        for feature in [Feature::Mcp, Feature::Usage] {
+            settings.disabled_features = settings
+                .disabled_features_after(feature, true)
+                .expect("changed");
+        }
+        assert_eq!(settings.disabled_features, None);
+    }
+
+    /// 空的黑名单＝全部开着，和没有这个字段一样。
+    #[test]
+    fn an_empty_disabled_features_list_keeps_everything_on() {
+        let settings: AppSettings =
+            serde_json::from_str(r#"{"disabledFeatures":[]}"#).expect("parse");
+        assert!(crate::scope::Feature::ALL
+            .into_iter()
+            .all(|feature| !settings.feature_disabled(feature)));
+    }
+
+    #[test]
+    fn disabled_features_keeps_ids_this_version_does_not_know() {
+        use crate::scope::Feature;
+
+        // 新版本写的 ID：不影响已知功能，改名单时原样留着
+        let settings: AppSettings =
+            serde_json::from_str(r#"{"disabledFeatures":["someday","skills"]}"#).expect("parse");
+        assert!(settings.feature_disabled(Feature::Skills));
+        assert!(!settings.feature_disabled(Feature::Mcp));
+        assert_eq!(
+            settings.disabled_features_after(Feature::Skills, true),
+            Some(Some(vec!["someday".to_string()]))
+        );
+        assert_eq!(
+            settings.disabled_features_after(Feature::Mcp, false),
+            Some(Some(vec![
+                "mcp".to_string(),
+                "skills".to_string(),
+                "someday".to_string()
+            ]))
+        );
+    }
+
+    #[test]
+    fn managed_apps_missing_means_every_app_is_managed() {
+        let settings: AppSettings = serde_json::from_str("{}").expect("empty settings");
+        assert!(settings.managed_apps.is_none());
+        assert!(AppType::ALL.iter().all(|app| settings.manages(app)));
+        // 没写过名单就不落盘：老用户的 settings.json 不多出字段
+        let saved = serde_json::to_value(&settings).expect("serialize");
+        assert!(saved.get("managedApps").is_none());
+    }
+
+    /// 空名单＝一个都不管（和字段缺失不同）。界面写不出空名单，只会是手改出来的；重新启用一个
+    /// 就能恢复。
+    #[test]
+    fn an_empty_managed_apps_list_manages_nothing_until_one_is_enabled() {
+        let settings: AppSettings = serde_json::from_str(r#"{"managedApps":[]}"#).expect("parse");
+        assert!(AppType::ALL.iter().all(|app| !settings.manages(app)));
+        assert_eq!(
+            settings
+                .managed_apps_after(&AppType::Codex, true)
+                .expect("can enable"),
+            Some(vec!["codex".to_string()])
+        );
+    }
+
+    #[test]
+    fn only_untouched_devices_await_initial_setup() {
+        let fresh: AppSettings = serde_json::from_str("{}").expect("empty settings");
+        assert!(fresh.awaits_initial_setup());
+        for marked in [
+            r#"{"onboardingTourSeen":true}"#,
+            r#"{"firstRunNoticeConfirmed":true}"#,
+            r#"{"managedApps":["claude"]}"#,
+            r#"{"disabledFeatures":["mcp"]}"#,
+        ] {
+            let settings: AppSettings = serde_json::from_str(marked).expect("settings");
+            assert!(!settings.awaits_initial_setup(), "{marked}");
+        }
+    }
+
+    #[test]
+    fn initial_setup_lists_drop_fields_that_mean_everything() {
+        use crate::scope::Feature;
+        assert_eq!(
+            AppSettings::initial_setup_lists(Some(&AppType::ALL), &[]).expect("all"),
+            (None, None)
+        );
+        assert_eq!(
+            AppSettings::initial_setup_lists(None, &[]).expect("skip"),
+            (None, None)
+        );
+        // 名单按默认顺序，不按传进来的顺序
+        let (managed, disabled) = AppSettings::initial_setup_lists(
+            Some(&[AppType::Codex, AppType::Claude]),
+            &[Feature::Usage, Feature::Mcp],
+        )
+        .expect("subset");
+        assert_eq!(managed, Some(vec!["claude".into(), "codex".into()]));
+        assert_eq!(disabled, Some(vec!["mcp".into(), "usage".into()]));
+        assert!(AppSettings::initial_setup_lists(Some(&[]), &[]).is_err());
+    }
+
+    #[test]
+    fn managed_apps_list_only_manages_listed_apps() {
+        let settings: AppSettings =
+            serde_json::from_str(r#"{"managedApps":["claude","codex","not-an-app"]}"#)
+                .expect("settings with list");
+        assert!(settings.manages(&AppType::Claude));
+        assert!(settings.manages(&AppType::Codex));
+        // 名单里没有的应用（包括以后新增的）不管
+        assert!(!settings.manages(&AppType::Gemini));
+        assert!(!settings.manages(&AppType::Qoder));
+    }
+
+    #[test]
+    fn disabling_an_app_materializes_the_list_in_default_order() {
+        let settings = AppSettings::default();
+        let next = settings
+            .managed_apps_after(&AppType::Codex, false)
+            .expect("can disable")
+            .expect("list changes");
+        // 名单含 Claude Desktop：停用别的应用不能把它一起停掉
+        let expected: Vec<String> = AppType::ALL
+            .iter()
+            .filter(|app| **app != AppType::Codex)
+            .map(|app| app.as_str().to_string())
+            .collect();
+        assert_eq!(next, expected);
+
+        // 状态没变就不写
+        assert!(settings
+            .managed_apps_after(&AppType::Codex, true)
+            .expect("no-op")
+            .is_none());
+    }
+
+    #[test]
+    fn enabling_an_app_adds_it_back_in_default_order() {
+        let settings = AppSettings {
+            managed_apps: Some(vec!["gemini".into(), "claude".into()]),
+            ..AppSettings::default()
+        };
+        let next = settings
+            .managed_apps_after(&AppType::Codex, true)
+            .expect("can enable")
+            .expect("list changes");
+        assert_eq!(next, vec!["claude", "codex", "gemini"]);
+    }
+
+    #[test]
+    fn the_last_app_shown_in_the_sidebar_cannot_be_disabled() {
+        let only_claude = AppSettings {
+            managed_apps: Some(vec!["claude".into()]),
+            ..AppSettings::default()
+        };
+        let error = only_claude
+            .managed_apps_after(&AppType::Claude, false)
+            .expect_err("last app stays");
+        assert!(
+            matches!(error, AppError::Localized { key, .. } if key == "apps.keep_one_enabled"),
+            "{error}"
+        );
+
+        // 剩下的那个启用着、但从侧栏隐藏了，也不行：侧栏会是空的
+        let hidden_rest = AppSettings {
+            managed_apps: Some(vec!["claude".into(), "codex".into()]),
+            visible_apps: Some(VisibleApps {
+                codex: false,
+                ..VisibleApps::default()
+            }),
+            ..AppSettings::default()
+        };
+        assert!(hidden_rest
+            .managed_apps_after(&AppType::Claude, false)
+            .is_err());
+        // 停用那个隐藏着的没问题
+        assert!(hidden_rest
+            .managed_apps_after(&AppType::Codex, false)
+            .expect("can disable")
+            .is_some());
+    }
+
+    /// 设置页整份保存带的是前端缓存：不能把期间改过的两个名单冲掉。
+    #[test]
+    #[serial]
+    fn saving_all_settings_keeps_the_current_lists() {
+        use crate::scope::Feature;
+
+        let _home = crate::test_support::TestHome::new();
+        let stale = get_settings();
+        assert!(set_app_managed(&AppType::Codex, false).unwrap());
+        assert!(set_feature_enabled(Feature::Mcp, false).unwrap());
+
+        update_settings_from_frontend(AppSettings {
+            show_profile_switcher: true,
+            ..stale
+        })
+        .unwrap();
+
+        reload_settings().unwrap();
+        let saved = get_settings();
+        assert!(saved.show_profile_switcher);
+        assert!(!saved.manages(&AppType::Codex));
+        assert!(saved.manages(&AppType::Claude));
+        assert!(saved.feature_disabled(Feature::Mcp));
     }
 
     #[test]

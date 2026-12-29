@@ -1,6 +1,6 @@
 # Web 跟进 cc-switch v4.0.51–v4.0.64 差异清单
 
-> 状态：进行中（2026-12-27 建立台账；443 项：已迁移 323、待迁移 27、已有 6、不适用 87。建账时：待迁移 350、已有 6、不适用 87）。
+> 状态：进行中（2026-12-27 建立台账；443 项：已迁移 340、待迁移 10、已有 6、不适用 87。建账时：待迁移 350、已有 6、不适用 87）。
 > 上游：`upstream` = `git@github.com:farion1231/cc-switch.git`，只读（push URL 为 `DISABLED_READ_ONLY`）。
 > 起点：`b0950d3d`（上一轮冻结目标）；目标：`a26b7be87`（v4.0.64 发行说明，2026-12-27）。
 > 范围：443 个提交（无合并提交），1134 个文件变化（+156993/−29586）。Web 起点为 `e7634ccc2`（3.7.0）。
@@ -78,7 +78,7 @@
 | D2 | agy 后续修正 | 10 | `4badb5c2e` `25fba4ff8` `55d00f76c` `82d89314f` `5a0af9f22` `e8b20d36e` `fc26151cb` `b4d66c4f1` `7b9dc3c5f` `6182d5519` | 7 | 已合入：10 项全部已迁移 |
 | J | Step Code 新应用（按终态整体移植） | 3 | `26cc203eb` `819948434` `81da150fe`（另含 `ae7cc91ee` 的 Step Code 部分） | 8 | 已合入：3 项全部已迁移 |
 | G4 | 一键重启桌面版（只限本机访问） | 1 | `d510f7652` | 8 | 已合入：1 项已迁移 |
-| I | 应用 / 功能开关与引导（按 `3ee13f8ff` 终态一次迁） | 17 | `61868129c` `e09654c6c` `200e2d12e` `1e0b2aea6` `f512ded92` `ed9ba3326` `dbea42aa4` `704b6ef43` `6002ea0e3` `6e89f6310` `9e3c0cdf3` `13e4ac42e` `ed90c6391` `44e31ce24` `fc1db2db1` `0b3053eeb` `3ee13f8ff` | 9 | 待执行 |
+| I | 应用 / 功能开关与引导（按 `3ee13f8ff` 终态一次迁） | 17 | `61868129c` `e09654c6c` `200e2d12e` `1e0b2aea6` `f512ded92` `ed9ba3326` `dbea42aa4` `704b6ef43` `6002ea0e3` `6e89f6310` `9e3c0cdf3` `13e4ac42e` `ed90c6391` `44e31ce24` `fc1db2db1` `0b3053eeb` `3ee13f8ff` | 9 | 已合入：17 项全部已迁移（`6002ea0e3` 只迁选择部分，不自动弹） |
 | Z | 清理与测试 | 10 | `2cc9b262f` `1acd9133d` `c50eb5b97` `7e0c4ed70` `ad85d850c` `1c2b2c4e0` `1e523155c` `c940f09cb` `42f9e7cc3` `ccb3eba1c` | 10 | 待执行 |
 | 合计 | | 350 | | | |
 
@@ -505,21 +505,21 @@
 | `6738a51ed` | v4.0.64 | fix(database): 分批回收 SQLite 空闲页，避免启动时长时间阻塞供应商列表 (#11040) | E | 空闲页按每批 512 页回收，批次之间放开数据库连接，让列表读写能插进来。Web `database/mod.rs` 的 `incremental_vacuum_on_conn` 仍一次收完，`backup.rs` 的定期维护调用它，期间会占住连接。改这两个文件与 `tests.rs`；`7946f7e8d` 也改 `backup.rs`。规模小 | 已迁移 |
 | `26cc203eb` | v4.0.64 | feat(stepcode): add Step Code CLI support (#10279) | J | 第 20 个应用，166 个文件约 1 万行：供应商、MCP、Skills、提示词、会话、用量、深链、托盘、安装升级、Step Plan 账号与额度。Web 完全没有，需整体移植并加 HTTP 路由、运行时客户端、原生托盘；深链走 `src/lib/deeplink/`。MCP / Skills 加 `enabled_stepcode` 列（上游 31→32，Web 从 29 起按合入顺序编号）。依赖 `e34b91cfc`、`4da6f08a5`、`f9cd0c736`，终态含 `819948434`。README 不适用。规模大 | 已迁移 |
 | `ac35fdabc` | v4.0.64 | feat(codex): add a 500K context window preset (#11054) | C | Codex 表单在 1M 旁加 500K 勾选（窗口 500000、自动压缩 450000），两者互斥；取消勾选时一并撤掉未提交的压缩上限。Web `CodexConfigSections.tsx` 只有 1M；同文件另有 `019dfc0e9` 在前。加三语文案与用例。规模小 | 已迁移 |
-| `61868129c` | v4.0.64 | feat(apps): let users disable apps they don't use | I | 应用页开关由「侧栏隐藏」变成「停用」：`managedApps` 白名单，停用后后端不读写该应用文件、不导入用量。Web 需新增 `scope.rs` 与 `set_app_managed` 接口，改 MCP / Skills / 提示词 / 会话 / 用量 / 供应商、`web_server.rs` 启动导入、`tray/collect.rs`、`App.tsx`、`AppsPage.tsx`、`WebSidebar.tsx`。整组的基础，终态到 `3ee13f8ff`。规模大 | 待迁移 |
-| `e09654c6c` | v4.0.64 | feat(features): let users turn off features they don't use | I | 设置 → 通用加「功能」开关（`disabledFeatures`），关掉后入口消失、后端不为它读写文件。Web 新增 `config/features.ts`、`FeatureToggles.tsx`，扩 `scope.rs` 与 `commands/settings.rs`，改 MCP / Skills / 提示词 / 会话 / 用量 / 项目切换；侧栏是 `WebSidebar.tsx`，深链门控放前端与接口两侧。托盘面板不适用。依赖 `61868129c`。规模大 | 待迁移 |
-| `200e2d12e` | v4.0.64 | feat(onboarding): let new users choose apps and features before import | I | 全新安装先选应用与功能，选完才做启动导入（`complete_initial_setup`）。Web 启动导入写在 `web_server.rs`（6 个累加式应用），需抽成可推迟的函数，等待状态放服务进程里，并考虑多个浏览器同时打开。界面被 `ed9ba3326`、`9e3c0cdf3` 重写，只迁终态。规模中 | 待迁移 |
-| `1e0b2aea6` | v4.0.64 | fix(apps): don't read client files when listing a disabled app | I | 列出已停用应用的供应商时只返回库里的行，不读客户端文件、不导入。Web 改 `services/provider/mod.rs` 的 `list` / `current`；Web 的累加式列表可能走自己的接口，也要一并挡住。并入 `61868129c` 一次做。规模小 | 待迁移 |
-| `f512ded92` | v4.0.64 | fix(prompts): keep hand edits when an app is enabled again | I | 重新启用应用时以磁盘上的提示词文件为准，读回启用中的那条；只有文件不存在时才从库里写。Web `services/prompt.rs` 没有 `resume_for_app`，需新增；`26cc203eb` 也重构了同文件，排在它之后更省事。并入本组。规模小 | 待迁移 |
-| `ed9ba3326` | v4.0.64 | feat(onboarding): choose apps and features inside the existing tour steps | I | 把选择放进原有的「应用」「功能」两步，侧栏实时预览，按步骤 id 而不是序号定位。中间形态，保存时机后来被 `9e3c0cdf3` 改掉，只按终态迁 `OnboardingTour.tsx`、`FirstRunNoticeDialog.tsx`、`InitialSetupChoices.tsx`；预览接到 `WebSidebar.tsx`。规模中 | 待迁移 |
-| `dbea42aa4` | v4.0.64 | fix(onboarding): stop the tour card from jittering between steps | I | 去掉教程卡片的位置过渡，绘制前先量目标，切页时最多隐藏 400 毫秒。Web `OnboardingTour.tsx` 是同源写法，有同样的抖动，可直接迁，也可脱离本组单独做。规模小 | 待迁移 |
-| `704b6ef43` | v4.0.64 | feat(features): let users hide the auth center | I | 功能开关加「授权中心」，只隐藏侧栏入口，后端不门控；页面仍可从表单打开，有账号要重新登录时入口会回来。Web 的页面名是 `accounts`（锚点 `nav-auth`），映射要改；动 `scope.rs`、`features.ts`、`WebSidebar.tsx`、`App.tsx`。依赖 `e09654c6c`。规模小 | 待迁移 |
-| `6002ea0e3` | v4.0.64 | feat(onboarding): let existing users choose apps and features in the tour | I | 新增 `setupTourSeen`，让所有老用户升级后再看一次教程并可选择；老用户按差异逐项调用 `set_app_managed` / `set_feature_enabled`。Web 新增 `lib/initialSetup.ts` 与设置字段；更新摘要、新布局弹窗不适用。要不要让 Web 老用户再弹一次需用户定。规模中 | 待迁移 |
-| `6e89f6310` | v4.0.64 | feat(features): let users turn off routing and aggregation | I | 路由、聚合也可关：先改开关再让在用的应用退回直连，退不出就恢复；聚合依赖路由。Web 改 `mode/controller.rs`、`commands/proxy.rs`、`scope.rs`、`SwitchModePanel.tsx`、`ModeDialog.tsx`、`lib/query/proxy.ts`、设置里的路由分组与原生托盘菜单。涉及客户端接管，要重点回归。规模大 | 待迁移 |
-| `9e3c0cdf3` | v4.0.64 | feat(onboarding): save the tour's choices once, on the last step | I | 教程保存时机的终态：全部选择在最后一步一次保存，路由 / 聚合移到连接模式那步，失败留在原步可重试，保存成功才记为看过。Web 直接按这一版写教程三件套与 `initialSetup.ts`，不必重做中间形态。规模中 | 待迁移 |
-| `13e4ac42e` | v4.0.64 | style(onboarding): label found apps "Installed" and align the labels right | I | 教程里探测到的应用标「已安装」并右对齐。只改 `InitialSetupChoices.tsx` 与三语文案，并入教程终态。规模小 | 待迁移 |
-| `ed90c6391` | v4.0.64 | refactor(features): describe turning routing off without naming apps | I | 关闭路由的说明改成固定一句，不再列出正在用的应用，去掉 `6e89f6310` 为此加的查询；关闭后的提示仍列出要重启的应用。按终态迁 `FeatureToggles.tsx`、`InitialSetupChoices.tsx` 与三语文案。规模小 | 待迁移 |
-| `44e31ce24` | v4.0.64 | fix(onboarding): return to the providers page when the tour opens | I | 自动打开教程时也先回供应商页。Web `FirstRunNoticeDialog.tsx` 目前只在手动重看时才切回，注释写明首启不切；本组会让老用户再看一次，需改成终态，并与托盘带 `?section=` 打开页面的情况协调。规模小 | 待迁移 |
-| `fc1db2db1` | v4.0.64 | fix(apps): keep an app's own setup when it is enabled later | I | 启用应用或重开 MCP 时，先认领应用里已有的同名 MCP 再同步，免得被删；没有当前供应商就导入现有配置。改 `services/mcp.rs`、`provider/live.rs`、`commands/settings.rs`。另有独立小修：Codex MCP 遇到未知类型应继续读后面的，Web `mcp/codex.rs:128` 仍直接返回，可先单独迁。规模中 | 待迁移 |
+| `61868129c` | v4.0.64 | feat(apps): let users disable apps they don't use | I | 应用页开关由「侧栏隐藏」变成「停用」：`managedApps` 白名单，停用后后端不读写该应用文件、不导入用量。Web 需新增 `scope.rs` 与 `set_app_managed` 接口，改 MCP / Skills / 提示词 / 会话 / 用量 / 供应商、`web_server.rs` 启动导入、`tray/collect.rs`、`App.tsx`、`AppsPage.tsx`、`WebSidebar.tsx`。整组的基础，终态到 `3ee13f8ff`。规模大 | 已迁移 |
+| `e09654c6c` | v4.0.64 | feat(features): let users turn off features they don't use | I | 设置 → 通用加「功能」开关（`disabledFeatures`），关掉后入口消失、后端不为它读写文件。Web 新增 `config/features.ts`、`FeatureToggles.tsx`，扩 `scope.rs` 与 `commands/settings.rs`，改 MCP / Skills / 提示词 / 会话 / 用量 / 项目切换；侧栏是 `WebSidebar.tsx`，深链门控放前端与接口两侧。托盘面板不适用。依赖 `61868129c`。规模大 | 已迁移 |
+| `200e2d12e` | v4.0.64 | feat(onboarding): let new users choose apps and features before import | I | 全新安装先选应用与功能，选完才做启动导入（`complete_initial_setup`）。Web 启动导入写在 `web_server.rs`（6 个累加式应用），需抽成可推迟的函数，等待状态放服务进程里，并考虑多个浏览器同时打开。界面被 `ed9ba3326`、`9e3c0cdf3` 重写，只迁终态。规模中 | 已迁移 |
+| `1e0b2aea6` | v4.0.64 | fix(apps): don't read client files when listing a disabled app | I | 列出已停用应用的供应商时只返回库里的行，不读客户端文件、不导入。Web 改 `services/provider/mod.rs` 的 `list` / `current`；Web 的累加式列表可能走自己的接口，也要一并挡住。并入 `61868129c` 一次做。规模小 | 已迁移 |
+| `f512ded92` | v4.0.64 | fix(prompts): keep hand edits when an app is enabled again | I | 重新启用应用时以磁盘上的提示词文件为准，读回启用中的那条；只有文件不存在时才从库里写。Web `services/prompt.rs` 没有 `resume_for_app`，需新增；`26cc203eb` 也重构了同文件，排在它之后更省事。并入本组。规模小 | 已迁移 |
+| `ed9ba3326` | v4.0.64 | feat(onboarding): choose apps and features inside the existing tour steps | I | 把选择放进原有的「应用」「功能」两步，侧栏实时预览，按步骤 id 而不是序号定位。中间形态，保存时机后来被 `9e3c0cdf3` 改掉，只按终态迁 `OnboardingTour.tsx`、`FirstRunNoticeDialog.tsx`、`InitialSetupChoices.tsx`；预览接到 `WebSidebar.tsx`。规模中 | 已迁移 |
+| `dbea42aa4` | v4.0.64 | fix(onboarding): stop the tour card from jittering between steps | I | 去掉教程卡片的位置过渡，绘制前先量目标，切页时最多隐藏 400 毫秒。Web `OnboardingTour.tsx` 是同源写法，有同样的抖动，可直接迁，也可脱离本组单独做。规模小 | 已迁移 |
+| `704b6ef43` | v4.0.64 | feat(features): let users hide the auth center | I | 功能开关加「授权中心」，只隐藏侧栏入口，后端不门控；页面仍可从表单打开，有账号要重新登录时入口会回来。Web 的页面名是 `accounts`（锚点 `nav-auth`），映射要改；动 `scope.rs`、`features.ts`、`WebSidebar.tsx`、`App.tsx`。依赖 `e09654c6c`。规模小 | 已迁移 |
+| `6002ea0e3` | v4.0.64 | feat(onboarding): let existing users choose apps and features in the tour | I | 新增 `setupTourSeen`，让所有老用户升级后再看一次教程并可选择；老用户按差异逐项调用 `set_app_managed` / `set_feature_enabled`。Web 新增 `lib/initialSetup.ts` 与设置字段；更新摘要、新布局弹窗不适用。要不要让 Web 老用户再弹一次需用户定。规模中 | 已迁移 |
+| `6e89f6310` | v4.0.64 | feat(features): let users turn off routing and aggregation | I | 路由、聚合也可关：先改开关再让在用的应用退回直连，退不出就恢复；聚合依赖路由。Web 改 `mode/controller.rs`、`commands/proxy.rs`、`scope.rs`、`SwitchModePanel.tsx`、`ModeDialog.tsx`、`lib/query/proxy.ts`、设置里的路由分组与原生托盘菜单。涉及客户端接管，要重点回归。规模大 | 已迁移 |
+| `9e3c0cdf3` | v4.0.64 | feat(onboarding): save the tour's choices once, on the last step | I | 教程保存时机的终态：全部选择在最后一步一次保存，路由 / 聚合移到连接模式那步，失败留在原步可重试，保存成功才记为看过。Web 直接按这一版写教程三件套与 `initialSetup.ts`，不必重做中间形态。规模中 | 已迁移 |
+| `13e4ac42e` | v4.0.64 | style(onboarding): label found apps "Installed" and align the labels right | I | 教程里探测到的应用标「已安装」并右对齐。只改 `InitialSetupChoices.tsx` 与三语文案，并入教程终态。规模小 | 已迁移 |
+| `ed90c6391` | v4.0.64 | refactor(features): describe turning routing off without naming apps | I | 关闭路由的说明改成固定一句，不再列出正在用的应用，去掉 `6e89f6310` 为此加的查询；关闭后的提示仍列出要重启的应用。按终态迁 `FeatureToggles.tsx`、`InitialSetupChoices.tsx` 与三语文案。规模小 | 已迁移 |
+| `44e31ce24` | v4.0.64 | fix(onboarding): return to the providers page when the tour opens | I | 自动打开教程时也先回供应商页。Web `FirstRunNoticeDialog.tsx` 目前只在手动重看时才切回，注释写明首启不切；本组会让老用户再看一次，需改成终态，并与托盘带 `?section=` 打开页面的情况协调。规模小 | 已迁移 |
+| `fc1db2db1` | v4.0.64 | fix(apps): keep an app's own setup when it is enabled later | I | 启用应用或重开 MCP 时，先认领应用里已有的同名 MCP 再同步，免得被删；没有当前供应商就导入现有配置。改 `services/mcp.rs`、`provider/live.rs`、`commands/settings.rs`。另有独立小修：Codex MCP 遇到未知类型应继续读后面的，Web `mcp/codex.rs:128` 仍直接返回，可先单独迁。规模中 | 已迁移 |
 | `b12abb081` | v4.0.64 | build: optimize the main crate for size and strip unused plugin commands | — | 主 crate 改 `opt-level = "z"` 与 Tauri 插件命令裁剪。后者 Web 没有；前者属构建 profile，沿用前几轮另定的判断。可选：Web 目前是 `"s"`，照做可减小体积，但代理转换会略慢，上游也只测过 macOS | 不适用 |
 | `605d1fcbe` | v4.0.64 | ci: skip the redundant python3 install and stop running WSL2 checks for lib.rs-only PRs | — | 只改上游 `ci.yml` | 不适用 |
 | `c940f09cb` | v4.0.64 | refactor(ui): drop the status heartbeat timer nothing displays | R | 删掉窗口聚焦时每 3 秒改一次根元素属性的定时器。Web `lib/windowActivity.ts`、`index.css` 还有；唯一使用 `.status-heartbeat` 的 `ProxyToggle.tsx` 只剩用例引用，页面没用到，可一并清掉。聚焦监听保留。规模小 | 待迁移 |
@@ -545,8 +545,8 @@
 | `2db68c25c` | v4.0.64 | fix(codex): show the reset time of a started window that reads 0% used | H | Codex 额度窗口显示已用 0% 但实际已开始时，用 `reset_after_seconds` 判断并保留重置时间。Web `services/subscription.rs` 没有读这个字段，直接迁，托盘额度文字也会随之正确。规模小 | 已迁移 |
 | `213427cc5` | v4.0.64 | fix(updater): remove leftover update installers from the Windows temp folder | — | 清理 Tauri 更新器留在临时目录的安装包；Web 没有内置更新器，也不发 MSI | 不适用 |
 | `f34d55b77` | v4.0.64 | fix(skills): keep an app's own skill of the same name | E | 同步或卸载时只删 CC Switch 自己放的链接或内容一致的副本。Web `skill/sync.rs:442` 仍会直接删掉未勾选应用里的同名目录，`uninstall` 也对所有应用执行删除；九个 Pi 类应用已有归属检查，Codex / Claude 等没有。会删用户自己的 Skill，建议最先迁，不依赖停用功能。规模小 | 已迁移 |
-| `0b3053eeb` | v4.0.64 | fix(profiles): leave turned-off features out of project snapshots | I | 切换项目保存快照时，跳过已关闭的功能，保留该项目原有的 MCP / Skills / 提示词选择。Web 改 `services/profile.rs`，依赖 `e09654c6c`，并入本组。规模小 | 待迁移 |
-| `3ee13f8ff` | v4.0.64 | fix(onboarding): keep apps in use checked when they are not detected | I | 教程默认勾选也包含在路由中、有当前供应商或添加过供应商的应用（`get_apps_in_use`）。对 Web 尤其重要：Docker 里探测不到客户端，缺了它老用户一路点下去会停用在用的应用。改 `commands/settings.rs`、`InitialSetupChoices.tsx`、`lib/api/settings.ts`，必须与 `6002ea0e3` 同批。规模小 | 待迁移 |
+| `0b3053eeb` | v4.0.64 | fix(profiles): leave turned-off features out of project snapshots | I | 切换项目保存快照时，跳过已关闭的功能，保留该项目原有的 MCP / Skills / 提示词选择。Web 改 `services/profile.rs`，依赖 `e09654c6c`，并入本组。规模小 | 已迁移 |
+| `3ee13f8ff` | v4.0.64 | fix(onboarding): keep apps in use checked when they are not detected | I | 教程默认勾选也包含在路由中、有当前供应商或添加过供应商的应用（`get_apps_in_use`）。对 Web 尤其重要：Docker 里探测不到客户端，缺了它老用户一路点下去会停用在用的应用。改 `commands/settings.rs`、`InitialSetupChoices.tsx`、`lib/api/settings.ts`，必须与 `6002ea0e3` 同批。规模小 | 已迁移 |
 | `819948434` | v4.0.64 | feat(apps): add Step Code download links and restore its install button (#11051) | J | 没装 Step Code 时恢复安装按钮（命令名 `step` 可能属于 Smallstep，后端报为不受管），并加桌面版下载与源码安装链接。Web 改 `AppsPage.tsx`；`InstallCommandsDialog.tsx`、`installCommands.ts` 来自 `4da6f08a5`。随 `26cc203eb` 迁终态。规模小 | 已迁移 |
 | `81da150fe` | v4.0.64 | test(apps): pin the platform in the Step Code install test | J | 纯用例，固定 Step Code 安装用例的平台，随 `819948434` 带入 `tests/components/AppsPage.test.tsx`。规模小 | 已迁移 |
 | `4190e2475` | v4.0.64 | chore(release): v4.0.64 | — | 上游版本号与 CHANGELOG | 不适用 |
@@ -966,3 +966,26 @@
   - 本次全量另把进程的 `LOCALAPPDATA`、`APPDATA` 指到临时目录；跑前跑后对比真实配置文件的修改时间，没有变化。
 - 验证（Windows）：前端 398 个文件 4997 项通过；Rust 5805 项通过、0 失败、13 忽略；类型检查、rustfmt、prettier 通过。合并前改坏后端 5 处、前端 2 处，分别有 9 项、4 项用例如期失败。Linux / macOS 交叉 `cargo check` 在合并前通过，之后改的 AppImage 判断和测试隔离没有再跑。
 - 未做：没有真的重启过桌面版；AppImage 判断没有在 Linux 上跑过；只在 macOS / Linux 编译的用例没有跑；没有在浏览器里看界面。
+
+### 2026-12-30 第八波 I（应用 / 功能开关与引导，17 项）
+
+- 17 个提交按 `3ee13f8ff` 的终态一次迁入。`6002ea0e3` 只迁教程里的选择：老用户不自动弹（用户决定），不带更新摘要和新布局弹窗。Schema 不变。
+- 新接口：`PUT /api/settings/apps/:app/managed`、`GET /api/settings/apps-in-use`、`PUT /api/settings/features/:feature`、`POST /api/settings/initial-setup`。设置多了 `managedApps`、`disabledFeatures`、`initialSetup`，只属本机，不随 WebDAV 同步。
+- 与上游不同：
+  - 停用的应用，各自的专用接口返回 409；修改、删除供应商和套用项目快照也拒绝。
+  - 自动弹教程只看后端的 `initialSetup`。几个页面同时选时，先提交的算数，后提交的提示已经选过。
+  - 全新安装没人打开页面时：满 10 分钟，或有脚本直接写接口，就按全部启用继续并补做导入。之后打开页面仍弹教程。
+  - 重新启用应用时导入它已有的供应商，不自动导入应用里独有的 MCP 和提示词。
+  - 应用开关、功能开关和初次选择放在独立任务里做完，浏览器中途断开也不会停在一半。
+  - 切页时教程卡片最多等 600 毫秒（上游 400）：Web 旧页面先淡出 200 毫秒。
+- 合并时修的问题：迁移 Skills 存储位置时，停用的应用没有重链，Kimi、MiniMax Code、Step Code 等覆盖前要核对归属的应用会报「拒绝覆盖」，链接都断在旧目录。现在先把指向旧位置的链接改指新位置；停用的应用只改已有的链接，不补新的。以复制方式部署的副本不受影响。
+- 有意不限制：只读写自己数据库的接口、Skills 的卸载与清理、CodeBuddy 登出标记清理、重启桌面版。
+- 发布说明要写：
+  - 「应用」页的开关由「在侧栏显示」改为「启用」。停用后 CC Switch 不读写它的配置、不导入它的用量，已有数据和配置文件原样保留；重新启用时以磁盘上的文件为准。侧栏里最后一个应用不能停用。
+  - 设置 → 通用可以关掉 MCP、Skills、提示词、插件、会话、授权中心、用量统计、路由、聚合。关路由或聚合、停用在路由里的应用时，先退回直连；退不出来就报错，开关不变。
+  - 全新安装先选应用和功能，再导入已有配置。无界面部署等 10 分钟后按全部启用继续。
+  - 老用户默认全部启用，不自动弹教程，可以从「重看教程」进入。以前从侧栏隐藏的应用仍只是隐藏。
+  - 从桌面版迁移时会带上停用名单。
+- 验证（Windows）：前端 400 个文件 5072 项通过；Rust 5859 项通过、0 失败、13 忽略；类型检查、rustfmt、prettier 通过。对照：后端改坏 4 处（停用后仍能切换、重新启用覆盖手改的提示词、退不出路由不恢复开关、搬家不重链），4 条用例如期失败；前端改坏 4 处，12 条如期失败；都已还原。跑前跑后对比真实配置文件的修改时间，没有变化。
+- 用例改动：`a_disabled_app_is_left_alone_and_comes_back_as_it_was` 原来断言切走时把手改的 `model` 收回卡片。Web 的 Claude 直连切换本来就不回填，改为断言手改的 `theme` 留在文件里。
+- 未做：没有在浏览器里走过教程；没有在 Docker 里试过全新安装；Linux / macOS 没有编译和运行。

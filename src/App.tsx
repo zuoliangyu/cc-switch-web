@@ -52,7 +52,21 @@ import {
 } from "@/lib/api/env";
 import { useProviderActions } from "@/hooks/useProviderActions";
 import { useCopilotVscodeSyncNotifications } from "@/hooks/useCopilotVscodeSyncStatus";
-import { orderAppIds } from "@/config/appConfig";
+import {
+  isAppManaged,
+  orderAppIds,
+  resolveFeatureApp,
+  resolveVisibleApps,
+} from "@/config/appConfig";
+import {
+  featureLabel,
+  featureOfView,
+  isFeatureEnabled,
+  isSettingsSectionListed,
+  isViewAvailable,
+} from "@/config/features";
+import type { SetupChoices } from "@/lib/initialSetup";
+import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import { APP_IDS, APP_IDS_WITH, appHas } from "@/config/appSpecs";
 import { OpenTerminalDialog } from "@/components/providers/OpenTerminalDialog";
 import {
@@ -65,7 +79,7 @@ import { openclawKeys, useOpenClawHealth } from "@/hooks/useOpenClaw";
 import { refreshAdditiveLiveState as refreshAdditiveLiveStateFor } from "@/lib/query/additiveLiveState";
 import { useProxyStatus } from "@/hooks/useProxyStatus";
 import { useAppServerEvents } from "@/hooks/useAppServerEvents";
-import { useUrlNavigation } from "@/hooks/useUrlNavigation";
+import { useUrlNavigation, type UrlNavigation } from "@/hooks/useUrlNavigation";
 import { useLastValidValue } from "@/hooks/useLastValidValue";
 import {
   extractErrorMessage,
@@ -345,8 +359,9 @@ function App() {
   // 只有应用页上的「会话」入口带当前应用
   const [sessionsAppFilter, setSessionsAppFilter] = useState<string>("all");
   const openAppSessions = () => {
-    // Claude Desktop 没有单独的会话记录，看 Claude Code 的
-    setSessionsAppFilter(activeApp === "claude-desktop" ? "claude" : activeApp);
+    // Claude Desktop 没有单独的会话记录，看 Claude Code 的（它停用了就看全部）
+    const app = activeApp === "claude-desktop" ? "claude" : activeApp;
+    setSessionsAppFilter(isAppManaged(settingsData, app) ? app : "all");
     handleViewChange("sessions");
   };
 
@@ -361,32 +376,62 @@ function App() {
 
   // 托盘在浏览器里打开 `/?app=…&intent=…`：选中应用的供应商页，再按意图开添加 / 弹「需要路由」；
   // `/?section=…`（问题区「路由服务没在运行」）：打开设置的对应分组
+  // 要等设置读到才知道那个应用、那项功能停没停用，先记下来
+  const [pendingLink, setPendingLink] = useState<UrlNavigation | null>(null);
+  // 这次是从链接直接打开的设置：停在设置页期间不自动弹教程，免得把页面切走
+  const [settingsFromLink, setSettingsFromLink] = useState(false);
   useUrlNavigation((navigation) => {
-    const navigate = () => {
-      if ("section" in navigation) {
+    if ("section" in navigation) {
+      const navigate = () => {
+        setSettingsFromLink(true);
         openSettings(navigation.section);
-        return;
+      };
+      if (!confirmLeaveRef.current(navigate)) navigate();
+    }
+    setPendingLink(navigation);
+  });
+  const followLink = (navigation: UrlNavigation) => {
+    if ("section" in navigation) {
+      if (!isSettingsSectionListed(settingsData, navigation.section)) {
+        toast.info(
+          t("nav.featureNotEnabled", { name: featureLabel(t, "routing") }),
+          { description: t("nav.featureNotEnabledDesc") },
+        );
       }
-      setActiveApp(navigation.app);
+      return;
+    }
+    const { app, intent, providerId } = navigation;
+    if (!isAppManaged(settingsData, app)) {
+      toast.info(t("nav.appNotEnabled", { name: APP_DISPLAY_NAME[app] }), {
+        description: t("nav.appNotEnabledDesc"),
+      });
+      return;
+    }
+    const navigate = () => {
+      setActiveApp(app);
       setCurrentView("providers");
+      // 还在等初次选择：先把教程走完，这时什么都存不进去
+      if (settingsData?.initialSetup) return;
       // 换了应用、新面板还没报上来：表单按它实际生效的模式
-      if (navigation.intent === "add") openAddProvider(undefined);
-      if (navigation.intent === "needsRoute" && navigation.providerId) {
-        setTrayNeedsRoute({
-          app: navigation.app,
-          providerId: navigation.providerId,
-          nonce: Date.now(),
-        });
+      if (intent === "add") openAddProvider(undefined);
+      if (intent === "needsRoute" && providerId) {
+        setTrayNeedsRoute({ app, providerId, nonce: Date.now() });
       }
     };
     if (!confirmLeaveRef.current(navigate)) navigate();
-  });
+  };
 
   useEffect(() => {
     localStorage.setItem(VIEW_STORAGE_KEY, currentView);
   }, [currentView]);
 
-  const { data: settingsData } = useSettingsQuery();
+  const { data: settingsData, isError: settingsFailed } = useSettingsQuery();
+  useEffect(() => {
+    if (!pendingLink || (!settingsData && !settingsFailed)) return;
+    setPendingLink(null);
+    followLink(pendingLink);
+    // followLink 每次渲染都是新函数，只在链接和设置就绪时处理一次
+  }, [pendingLink, settingsData, settingsFailed]);
   useCopilotVscodeSyncNotifications(settingsData?.copilotVscode);
   // 首屏语言来自 localStorage 缓存；拿到后端保存的语言后再校正一次
   useEffect(() => {
@@ -394,39 +439,78 @@ function App() {
       console.warn("[i18n] Failed to load the saved language", error),
     );
   }, [settingsData?.language]);
-  const visibleApps: VisibleApps = settingsData?.visibleApps ?? {
-    claude: true,
-    "claude-desktop": true,
-    codex: true,
-    gemini: true,
-    grokbuild: true,
-    opencode: true,
-    openclaw: true,
-    hermes: true,
-    pi: true,
-    mcode: true,
-    kimi: true,
-    dsh: true,
-    agy: true,
-    omp: true,
-    copilot: true,
-    workbuddy: true,
-    codebuddy: true,
-    zcode: true,
-    qoder: true,
-    stepcode: true,
-  };
+  // 启用着、也没从侧栏隐藏的应用；停用的应用界面上哪儿都不出现
+  const visibleApps = useMemo<VisibleApps>(
+    () =>
+      resolveVisibleApps({
+        visibleApps: settingsData?.visibleApps,
+        managedApps: settingsData?.managedApps,
+      }),
+    [settingsData?.visibleApps, settingsData?.managedApps],
+  );
+
+  // 在教程里勾选时，侧栏先照勾选显示；只影响侧栏，其他地方等保存后按设置来
+  const [setupPreview, setSetupPreview] = useState<SetupChoices | null>(null);
+  const sidebarApps = useMemo<VisibleApps>(
+    () =>
+      setupPreview
+        ? resolveVisibleApps({
+            visibleApps: settingsData?.visibleApps,
+            managedApps: setupPreview.apps,
+          })
+        : visibleApps,
+    [setupPreview, settingsData?.visibleApps, visibleApps],
+  );
 
   // 默认打开的应用跟应用页拖出来的顺序走
   const getFirstVisibleApp = (): AppId =>
     orderAppIds(settingsData?.appOrder).find((app) => visibleApps[app]) ??
     "claude";
 
+  // 正看着的应用在别的页面被停用了：换走之前说明一声。教程里刚取消勾选的不用说
+  const previousManagedRef = useRef(settingsData);
+  useEffect(() => {
+    const previous = previousManagedRef.current;
+    previousManagedRef.current = settingsData;
+    if (
+      previous &&
+      setupPreview === null &&
+      currentView === "providers" &&
+      isAppManaged(previous, activeApp) &&
+      !isAppManaged(settingsData, activeApp)
+    ) {
+      toast.info(
+        t("nav.appNotEnabled", { name: APP_DISPLAY_NAME[activeApp] }),
+        { description: t("nav.appNotEnabledDesc") },
+      );
+    }
+  }, [settingsData]);
+
   useEffect(() => {
     if (!visibleApps[activeApp]) {
       setActiveApp(getFirstVisibleApp());
     }
   }, [visibleApps, activeApp]);
+
+  // 当前页面的功能被关掉了（别的页面关的，或者上次停在这一页）：回到供应商页
+  useEffect(() => {
+    if (isViewAvailable(settingsData, currentView)) return;
+    const feature = featureOfView(currentView);
+    if (feature) {
+      toast.info(
+        t("nav.featureNotEnabled", { name: featureLabel(t, feature) }),
+        { description: t("nav.featureNotEnabledDesc") },
+      );
+    }
+    setCurrentView("providers");
+  }, [settingsData, currentView]);
+  // 设置里的这一节属于关掉的功能（「本地路由」）：停在有功能开关的「通用」
+  const shownSettingsSection = isSettingsSectionListed(
+    settingsData,
+    settingsSection,
+  )
+    ? settingsSection
+    : "general";
 
   useEffect(() => {
     if (currentView === "hermesMemory" && activeApp !== "hermes") {
@@ -578,19 +662,25 @@ function App() {
     activeApp === "hermes" &&
     (currentView === "providers" || currentView === "hermesMemory");
   const { data: hermesHealthWarnings = [] } = useHermesHealth(isHermesView);
-  const hasSkillsSupport = true;
+  // 功能关着时，页头和「更多」菜单里也没有它的入口
+  const mcpEnabled = isFeatureEnabled(settingsData, "mcp");
+  const promptsEnabled = isFeatureEnabled(settingsData, "prompts");
+  const usageEnabled = isFeatureEnabled(settingsData, "usage");
+  const sessionsEnabled = isFeatureEnabled(settingsData, "sessions");
+  const hasSkillsSupport = isFeatureEnabled(settingsData, "skills");
   const hasSessionSupport =
-    activeApp === "claude" ||
-    activeApp === "codex" ||
-    activeApp === "grokbuild" ||
-    activeApp === "opencode" ||
-    activeApp === "openclaw" ||
-    activeApp === "gemini" ||
-    activeApp === "pi" ||
-    activeApp === "omp" ||
-    activeApp === "stepcode" ||
-    activeApp === "mcode" ||
-    activeApp === "dsh";
+    sessionsEnabled &&
+    (activeApp === "claude" ||
+      activeApp === "codex" ||
+      activeApp === "grokbuild" ||
+      activeApp === "opencode" ||
+      activeApp === "openclaw" ||
+      activeApp === "gemini" ||
+      activeApp === "pi" ||
+      activeApp === "omp" ||
+      activeApp === "stepcode" ||
+      activeApp === "mcode" ||
+      activeApp === "dsh");
 
   const {
     addProvider,
@@ -992,6 +1082,8 @@ function App() {
   };
 
   const renderContent = () => {
+    // 功能关着：上面的 effect 马上会切回供应商页，这一帧不挂载它的页面（不发它的请求）
+    if (!isViewAvailable(settingsData, currentView)) return null;
     const content = (() => {
       switch (currentView) {
         case "accounts":
@@ -1014,7 +1106,7 @@ function App() {
         case "settings":
           return (
             <SettingsPage
-              section={settingsSection}
+              section={shownSettingsSection}
               onSectionChange={(section) => {
                 setSettingsSection(section);
                 setAppConfigScrollTarget(undefined);
@@ -1055,7 +1147,13 @@ function App() {
           return (
             <PluginsPage
               apps={APP_IDS_WITH.plugins.filter((app) => visibleApps[app])}
-              initialApp={appHas(activeApp, "plugins") ? activeApp : "claude"}
+              initialApp={
+                resolveFeatureApp(
+                  settingsData,
+                  [activeApp, "claude"],
+                  APP_IDS_WITH.plugins,
+                ) ?? "claude"
+              }
             />
           );
         case "universal":
@@ -1340,7 +1438,7 @@ function App() {
                   <Settings className="w-4 h-4" />
                 </Button>
                 <UpdateBadge onClick={() => openSettings("about")} />
-                {isCurrentAppTakeoverActive && (
+                {isCurrentAppTakeoverActive && usageEnabled && (
                   <Button
                     variant="ghost"
                     size="icon"
@@ -1453,10 +1551,12 @@ function App() {
                               <FolderOpen className="h-4 w-4" />
                               {t("workspace.manage")}
                             </DropdownMenuItem>
-                            <DropdownMenuItem onSelect={openAppSessions}>
-                              <History className="h-4 w-4" />
-                              {t("sessionManager.title")}
-                            </DropdownMenuItem>
+                            {sessionsEnabled && (
+                              <DropdownMenuItem onSelect={openAppSessions}>
+                                <History className="h-4 w-4" />
+                                {t("sessionManager.title")}
+                              </DropdownMenuItem>
+                            )}
                             <DropdownMenuItem
                               onSelect={() => handleViewChange("openclawEnv")}
                             >
@@ -1480,12 +1580,14 @@ function App() {
                           </>
                         ) : activeApp === "hermes" ? (
                           <>
-                            <DropdownMenuItem
-                              onSelect={() => handleViewChange("skills")}
-                            >
-                              <Wrench className="h-4 w-4" />
-                              {t("skills.manage")}
-                            </DropdownMenuItem>
+                            {hasSkillsSupport && (
+                              <DropdownMenuItem
+                                onSelect={() => handleViewChange("skills")}
+                              >
+                                <Wrench className="h-4 w-4" />
+                                {t("skills.manage")}
+                              </DropdownMenuItem>
+                            )}
                             <DropdownMenuItem
                               onSelect={() => handleViewChange("hermesMemory")}
                             >
@@ -1498,12 +1600,14 @@ function App() {
                               <LayoutDashboard className="h-4 w-4" />
                               {t("hermes.webui.open")}
                             </DropdownMenuItem>
-                            <DropdownMenuItem
-                              onSelect={() => handleViewChange("mcp")}
-                            >
-                              <McpIcon size={16} />
-                              {t("mcp.title")}
-                            </DropdownMenuItem>
+                            {mcpEnabled && (
+                              <DropdownMenuItem
+                                onSelect={() => handleViewChange("mcp")}
+                              >
+                                <McpIcon size={16} />
+                                {t("mcp.title")}
+                              </DropdownMenuItem>
+                            )}
                           </>
                         ) : (
                           <>
@@ -1515,24 +1619,28 @@ function App() {
                                 {t("skills.manage")}
                               </DropdownMenuItem>
                             )}
-                            <DropdownMenuItem
-                              onSelect={() => handleViewChange("prompts")}
-                            >
-                              <Book className="h-4 w-4" />
-                              {t("prompts.manage")}
-                            </DropdownMenuItem>
+                            {promptsEnabled && (
+                              <DropdownMenuItem
+                                onSelect={() => handleViewChange("prompts")}
+                              >
+                                <Book className="h-4 w-4" />
+                                {t("prompts.manage")}
+                              </DropdownMenuItem>
+                            )}
                             {hasSessionSupport && (
                               <DropdownMenuItem onSelect={openAppSessions}>
                                 <History className="h-4 w-4" />
                                 {t("sessionManager.title")}
                               </DropdownMenuItem>
                             )}
-                            <DropdownMenuItem
-                              onSelect={() => handleViewChange("mcp")}
-                            >
-                              <McpIcon size={16} />
-                              {t("mcp.title")}
-                            </DropdownMenuItem>
+                            {mcpEnabled && (
+                              <DropdownMenuItem
+                                onSelect={() => handleViewChange("mcp")}
+                              >
+                                <McpIcon size={16} />
+                                {t("mcp.title")}
+                              </DropdownMenuItem>
+                            )}
                           </>
                         )}
                         <DropdownMenuSeparator />
@@ -1572,15 +1680,17 @@ function App() {
                               >
                                 <FolderOpen className="w-4 h-4" />
                               </Button>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={openAppSessions}
-                                className="text-muted-foreground hover:text-foreground hover:bg-black/5 dark:hover:bg-white/5 w-8 px-2"
-                                title={t("sessionManager.title")}
-                              >
-                                <History className="w-4 h-4" />
-                              </Button>
+                              {sessionsEnabled && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={openAppSessions}
+                                  className="text-muted-foreground hover:text-foreground hover:bg-black/5 dark:hover:bg-white/5 w-8 px-2"
+                                  title={t("sessionManager.title")}
+                                >
+                                  <History className="w-4 h-4" />
+                                </Button>
+                              )}
                               <Button
                                 variant="ghost"
                                 size="sm"
@@ -1615,15 +1725,17 @@ function App() {
                             </>
                           ) : activeApp === "hermes" ? (
                             <>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => handleViewChange("skills")}
-                                className="text-muted-foreground hover:text-foreground hover:bg-black/5 dark:hover:bg-white/5 w-8 px-2"
-                                title={t("skills.manage")}
-                              >
-                                <Wrench className="w-4 h-4" />
-                              </Button>
+                              {hasSkillsSupport && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => handleViewChange("skills")}
+                                  className="text-muted-foreground hover:text-foreground hover:bg-black/5 dark:hover:bg-white/5 w-8 px-2"
+                                  title={t("skills.manage")}
+                                >
+                                  <Wrench className="w-4 h-4" />
+                                </Button>
+                              )}
                               <Button
                                 variant="ghost"
                                 size="sm"
@@ -1642,15 +1754,17 @@ function App() {
                               >
                                 <LayoutDashboard className="w-4 h-4" />
                               </Button>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => handleViewChange("mcp")}
-                                className="text-muted-foreground hover:text-foreground hover:bg-black/5 dark:hover:bg-white/5 w-8 px-2"
-                                title={t("mcp.title")}
-                              >
-                                <McpIcon size={16} />
-                              </Button>
+                              {mcpEnabled && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => handleViewChange("mcp")}
+                                  className="text-muted-foreground hover:text-foreground hover:bg-black/5 dark:hover:bg-white/5 w-8 px-2"
+                                  title={t("mcp.title")}
+                                >
+                                  <McpIcon size={16} />
+                                </Button>
+                              )}
                             </>
                           ) : (
                             <>
@@ -1669,15 +1783,17 @@ function App() {
                               >
                                 <Wrench className="flex-shrink-0 w-4 h-4" />
                               </Button>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => handleViewChange("prompts")}
-                                className="text-muted-foreground hover:text-foreground hover:bg-black/5 dark:hover:bg-white/5 w-8 px-2"
-                                title={t("prompts.manage")}
-                              >
-                                <Book className="w-4 h-4" />
-                              </Button>
+                              {promptsEnabled && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => handleViewChange("prompts")}
+                                  className="text-muted-foreground hover:text-foreground hover:bg-black/5 dark:hover:bg-white/5 w-8 px-2"
+                                  title={t("prompts.manage")}
+                                >
+                                  <Book className="w-4 h-4" />
+                                </Button>
+                              )}
                               <Button
                                 variant="ghost"
                                 size="sm"
@@ -1693,15 +1809,17 @@ function App() {
                               >
                                 <History className="flex-shrink-0 w-4 h-4" />
                               </Button>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => handleViewChange("mcp")}
-                                className="text-muted-foreground hover:text-foreground hover:bg-black/5 dark:hover:bg-white/5 w-8 px-2"
-                                title={t("mcp.title")}
-                              >
-                                <McpIcon size={16} />
-                              </Button>
+                              {mcpEnabled && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => handleViewChange("mcp")}
+                                  className="text-muted-foreground hover:text-foreground hover:bg-black/5 dark:hover:bg-white/5 w-8 px-2"
+                                  title={t("mcp.title")}
+                                >
+                                  <McpIcon size={16} />
+                                </Button>
+                              )}
                             </>
                           )}
                         </motion.div>
@@ -1729,7 +1847,8 @@ function App() {
       <WebSidebar
         activeApp={activeApp}
         currentView={currentView}
-        visibleApps={visibleApps}
+        visibleApps={sidebarApps}
+        previewDisabledFeatures={setupPreview?.disabledFeatures}
         settingsHasUpdate={hasUpdate}
         onApp={(app) => {
           setActiveApp(app);
@@ -1738,7 +1857,7 @@ function App() {
         onView={(view) => {
           // 「设置」上的绿点说的是 CC Switch Web 有新版本，点进去直接到「关于」
           if (view === "settings") {
-            openSettings(hasUpdate ? "about" : settingsSection);
+            openSettings(hasUpdate ? "about" : shownSettingsSection);
             return;
           }
           if (view === "sessions") setSessionsAppFilter("all");
@@ -1862,6 +1981,8 @@ function App() {
         onCancel={() => setLaunchDashboardOpen(false)}
       />
       <FirstRunNoticeDialog
+        autoOpenPaused={settingsFromLink && currentView === "settings"}
+        onSetupPreview={setSetupPreview}
         onBeforeOpen={() => {
           // 教程要圈的元素都在供应商页上：从设置 → 关于重新打开时先回到这一页
           setIsAddOpen(false);

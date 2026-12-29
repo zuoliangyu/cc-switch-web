@@ -6,6 +6,7 @@ use crate::config::write_text_file;
 use crate::error::AppError;
 use crate::prompt::Prompt;
 use crate::prompt_files::{prompt_file_path, validate_prompt_content, warn_if_prompt_shadowed};
+use crate::scope::Feature;
 use crate::services::pi_prompt_files::PiAgentsFileGuard;
 use crate::store::AppState;
 
@@ -24,6 +25,10 @@ impl PromptService {
         state: &AppState,
         app: AppType,
     ) -> Result<IndexMap<String, Prompt>, AppError> {
+        // 功能关着或应用停用着不读应用的文件；重新打开后第一次读列表时再回填。
+        if !Feature::Prompts.enabled_for(&app) {
+            return state.db.get_prompts(&app);
+        }
         if app == AppType::Pi {
             return get_pi_prompts(state);
         }
@@ -58,6 +63,7 @@ impl PromptService {
         id: &str,
         prompt: Prompt,
     ) -> Result<(), AppError> {
+        Feature::Prompts.require_for(&app)?;
         if app == AppType::Pi {
             return upsert_pi_prompt(state, id, prompt);
         }
@@ -89,6 +95,7 @@ impl PromptService {
     }
 
     pub fn delete_prompt(state: &AppState, app: AppType, id: &str) -> Result<(), AppError> {
+        Feature::Prompts.require_for(&app)?;
         if app == AppType::Pi {
             return delete_pi_prompt(state, id);
         }
@@ -106,6 +113,7 @@ impl PromptService {
     }
 
     pub fn enable_prompt(state: &AppState, app: AppType, id: &str) -> Result<(), AppError> {
+        Feature::Prompts.require_for(&app)?;
         if app == AppType::Pi {
             return enable_pi_prompt(state, id);
         }
@@ -186,6 +194,7 @@ impl PromptService {
     }
 
     pub fn import_from_file(state: &AppState, app: AppType) -> Result<String, AppError> {
+        Feature::Prompts.require_for(&app)?;
         let content = if app == AppType::Pi {
             PiAgentsFileGuard::acquire()?
                 .read()?
@@ -232,6 +241,40 @@ impl PromptService {
         Ok(Some(content))
     }
 
+    /// 把库里启用的那条写进应用的提示词文件；没有启用的不动文件。不回填磁盘上的内容。
+    /// Pi 的启用状态以自己的 AGENTS.md 为准，不从这里投影。停用的应用不写，重新启用时走
+    /// [`Self::resume_for_app`]。
+    pub fn sync_to_live(state: &AppState, app: AppType) -> Result<(), AppError> {
+        if matches!(app, AppType::ClaudeDesktop | AppType::Pi)
+            || !Feature::Prompts.enabled_for(&app)
+        {
+            return Ok(());
+        }
+        let _guard = prompt_write_lock(&app).map(crate::sync_utils::lock_file_operation);
+        let prompts = state.db.get_prompts(&app)?;
+        let Some(enabled) = prompts.values().find(|prompt| prompt.enabled) else {
+            return Ok(());
+        };
+        let target_path = prompt_file_path(&app)?;
+        validate_prompt_content(&app, &enabled.content)?;
+        warn_if_prompt_shadowed(&app, &target_path);
+        write_text_file(&target_path, &enabled.content)
+    }
+
+    /// 重新启用一个应用（或重新打开提示词功能）之后接回提示词文件：停用期间文件归用户自己，
+    /// 文件在就以它为准，读回启用的那条；不在才把库里启用的写出去。
+    pub fn resume_for_app(state: &AppState, app: AppType) -> Result<(), AppError> {
+        if matches!(app, AppType::ClaudeDesktop | AppType::Pi)
+            || !Feature::Prompts.enabled_for(&app)
+        {
+            return Ok(());
+        }
+        if prompt_file_path(&app)?.exists() {
+            return Self::get_prompts(state, app).map(|_| ());
+        }
+        Self::sync_to_live(state, app)
+    }
+
     /// 换了客户端版本后把启用的提示词写进新版本的目录（上游 06984b52）。目标文件里有内容、库里
     /// 又没有同样内容的提示词时，先存成一条未启用的备份；不回填、不改启用的那一条。没有启用的
     /// 提示词时不动文件。
@@ -239,6 +282,9 @@ impl PromptService {
         state: &AppState,
         app: AppType,
     ) -> Result<(), AppError> {
+        if !Feature::Prompts.enabled_for(&app) {
+            return Ok(());
+        }
         let prompts = state.db.get_prompts(&app)?;
         let Some(enabled) = prompts.values().find(|prompt| prompt.enabled) else {
             return Ok(());
@@ -540,6 +586,96 @@ mod tests {
             enabled,
             created_at: Some(1),
             updated_at: Some(1),
+        }
+    }
+
+    /// 上游 fc1db2db 的同名用例：功能关着时读列表不回填，重新打开后以磁盘为准。
+    #[test]
+    #[serial]
+    fn prompt_list_leaves_the_file_alone_while_the_prompts_feature_is_off() {
+        let _home = crate::test_support::TestHome::new();
+        let state = memory_state();
+        state
+            .db
+            .save_prompt(&AppType::Claude, &workbuddy_prompt("active", "saved", true))
+            .unwrap();
+        let path = prompt_file_path(&AppType::Claude).unwrap();
+        write_text_file(&path, "edited by hand").unwrap();
+
+        {
+            let _off = crate::scope::disable_features_for_test(&[Feature::Prompts]);
+            let listed = PromptService::get_prompts(&state, AppType::Claude).unwrap();
+            assert_eq!(listed["active"].content, "saved");
+            let stored = state.db.get_prompts(&AppType::Claude).unwrap();
+            assert_eq!(stored["active"].content, "saved");
+        }
+
+        let listed = PromptService::get_prompts(&state, AppType::Claude).unwrap();
+        assert_eq!(listed["active"].content, "edited by hand");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "edited by hand");
+    }
+
+    /// 停用的应用：增删改、启用、导入都拒绝，文件和库都不变。
+    #[test]
+    #[serial]
+    fn a_disabled_app_keeps_its_prompt_file_and_rows() {
+        let _home = crate::test_support::TestHome::new();
+        let state = memory_state();
+        let active = workbuddy_prompt("active", "saved", true);
+        state.db.save_prompt(&AppType::Claude, &active).unwrap();
+        state
+            .db
+            .save_prompt(&AppType::Claude, &workbuddy_prompt("other", "other", false))
+            .unwrap();
+        let path = prompt_file_path(&AppType::Claude).unwrap();
+        write_text_file(&path, "edited by hand").unwrap();
+
+        let _scope = crate::scope::enable_only_for_test(&[AppType::Codex]);
+        let app = || AppType::Claude;
+        let off = workbuddy_prompt("active", "saved", false);
+        assert!(PromptService::upsert_prompt(&state, app(), "active", off).is_err());
+        assert!(PromptService::enable_prompt(&state, app(), "other").is_err());
+        assert!(PromptService::delete_prompt(&state, app(), "other").is_err());
+        assert!(PromptService::import_from_file(&state, app()).is_err());
+        PromptService::sync_to_live(&state, app()).unwrap();
+        PromptService::sync_to_live_preserving_existing(&state, app()).unwrap();
+        PromptService::resume_for_app(&state, app()).unwrap();
+
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "edited by hand");
+        let stored = state.db.get_prompts(&AppType::Claude).unwrap();
+        assert_eq!(stored.len(), 2);
+        assert!(stored["active"].enabled);
+        assert_eq!(stored["active"].content, "saved");
+    }
+
+    /// 上游 ed90c639 的同名用例：重新启用以磁盘为准，文件不在才写出去。
+    #[test]
+    #[serial]
+    fn resuming_an_app_keeps_a_hand_edited_file_and_only_creates_a_missing_one() {
+        let _home = crate::test_support::TestHome::new();
+        for app in [AppType::Claude, AppType::StepCode] {
+            let state = memory_state();
+            state
+                .db
+                .save_prompt(&app, &workbuddy_prompt("active", "saved", true))
+                .unwrap();
+            let path = prompt_file_path(&app).unwrap();
+            assert!(!path.exists());
+
+            PromptService::resume_for_app(&state, app.clone()).unwrap();
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "saved", "{app:?}");
+
+            std::fs::write(&path, "edited by hand").unwrap();
+            PromptService::resume_for_app(&state, app.clone()).unwrap();
+            assert_eq!(
+                std::fs::read_to_string(&path).unwrap(),
+                "edited by hand",
+                "{app:?}"
+            );
+            // 读回启用的那条，也不另存备份
+            let stored = state.db.get_prompts(&app).unwrap();
+            assert_eq!(stored.len(), 1, "{app:?}");
+            assert_eq!(stored["active"].content, "edited by hand", "{app:?}");
         }
     }
 

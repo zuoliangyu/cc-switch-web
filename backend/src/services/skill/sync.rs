@@ -286,6 +286,10 @@ impl SkillService {
     }
 
     pub fn sync_to_app_dir(directory: &str, app: &AppType) -> Result<()> {
+        // 安装、更新、从备份恢复都会走到这里：应用停用着只记库里的勾选，重新启用时再写过去
+        if !Feature::Skills.enabled_for(app) {
+            return Ok(());
+        }
         let directory = Self::require_valid_directory(directory)?;
         let ssot_dir = Self::get_ssot_dir()?;
         let source = ssot_dir.join(&directory);
@@ -390,6 +394,38 @@ impl SkillService {
         canonical_target.starts_with(&canonical_ssot)
     }
 
+    /// 主副本目录搬家后，把应用目录里指向旧位置的链接改指新位置。只动这种链接，复制的
+    /// 副本和用户自己的条目不碰。返回没改成的。
+    pub(super) fn relink_moved_skills<'a>(
+        skills: impl Iterator<Item = &'a InstalledSkill>,
+        old_dir: &Path,
+        new_dir: &Path,
+        app: &AppType,
+    ) -> Vec<String> {
+        let Ok(app_dir) = Self::get_app_skills_dir(app) else {
+            return Vec::new();
+        };
+        let mut errors = Vec::new();
+        for skill in skills {
+            let Ok(directory) = Self::require_valid_directory(&skill.directory) else {
+                continue;
+            };
+            let link = app_dir.join(&directory);
+            let source = new_dir.join(&directory);
+            if !source.exists() || !Self::is_symlink_to_ssot(&link, old_dir) {
+                continue;
+            }
+            let relinked = Self::remove_path(&link).and_then(|()| {
+                Self::create_symlink(&source, &link)
+                    .or_else(|_| Self::copy_dir_recursive(&source, &link))
+            });
+            if let Err(error) = relinked {
+                errors.push(format!("{}/{directory}: {error:#}", app.as_str()));
+            }
+        }
+        errors
+    }
+
     /// 从应用目录删除 Skill（支持 symlink 和真实目录）
     pub fn remove_from_app(directory: &str, app: &AppType) -> Result<()> {
         let directory = Self::require_valid_directory(directory)?;
@@ -408,8 +444,11 @@ impl SkillService {
         Ok(())
     }
 
-    /// 同步所有已启用的 Skills 到指定应用
+    /// 同步所有已启用的 Skills 到指定应用。应用停用着（[`crate::scope`]）就什么都不做。
     pub fn sync_to_app(db: &Arc<Database>, app: &AppType) -> Result<()> {
+        if !Feature::Skills.enabled_for(app) {
+            return Ok(());
+        }
         let _state_guard = skill_state_read_guard();
         Self::sync_to_app_unlocked(db, app).map(|_| ())
     }
@@ -423,7 +462,8 @@ impl SkillService {
 
     pub fn resync_all_apps(db: &Arc<Database>) -> Vec<SkillAppSyncOutcome> {
         let _state_guard = skill_state_read_guard();
-        AppType::all()
+        Feature::Skills
+            .apps()
             .filter(Self::is_sync_managed_app)
             .map(|app| {
                 let (error, failed_skills) = match Self::sync_to_app_unlocked(db, &app) {
@@ -547,6 +587,9 @@ impl SkillService {
     /// 原因见 `app_requires_copy_sync`；用户选了「只用软链接」时链接就是想要的结果，不动。
     /// 指向外部目录的链接（用户自己建的）会被 `ensure_pi_skill_destination_matches` 拒绝，保留。
     pub fn repair_agy_skill_links(db: &Arc<Database>) -> Result<usize> {
+        if !Feature::Skills.enabled_for(&AppType::Agy) {
+            return Ok(0);
+        }
         let _state_guard = skill_state_write_guard();
         if !Self::app_requires_copy_sync(&AppType::Agy) {
             return Ok(0);

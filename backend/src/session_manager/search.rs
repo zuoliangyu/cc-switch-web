@@ -1032,7 +1032,11 @@ pub fn search(
         providers,
         limit,
         &request.task,
-        |provider_id, source_path| content::validate_source(provider_id, source_path).is_ok(),
+        // 停用的应用：索引里的旧行留着，结果里不给（点开也会被拒绝）
+        |provider_id, source_path| {
+            super::provider_enabled(provider_id)
+                && content::validate_source(provider_id, source_path).is_ok()
+        },
     )
 }
 

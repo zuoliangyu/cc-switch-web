@@ -10,6 +10,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeAll, describe, it, expect, vi } from "vitest";
 import { http, HttpResponse } from "msw";
 import { server } from "../msw/server";
+import { setSettings } from "../msw/state";
 import { SwitchModePanel } from "@/components/providers/mode/SwitchModePanel";
 import { useAppMode } from "@/hooks/useAppMode";
 import type { Provider } from "@/types";
@@ -490,6 +491,134 @@ describe("模式页签与确认框", () => {
     const dialog = await screen.findByRole("dialog");
     expect(dialog).toHaveTextContent("mode.dialog.needsRouteTitle");
     expect(onHandled).toHaveBeenCalled();
+    client.clear();
+  });
+});
+
+describe("关掉路由或聚合之后", () => {
+  const useMode = (mode: string, extra: Record<string, unknown> = {}) =>
+    server.use(
+      http.post("http://runtime.local/get_app_mode", () =>
+        HttpResponse.json({
+          mode,
+          attached: mode !== "direct",
+          directProviderId: "a",
+          routeProviderId: mode === "direct" ? null : "z",
+          eligibleProviderIds: ["z", "a", "o"],
+          aggregation: { active: mode === "aggregation", members: [] },
+          ...extra,
+        }),
+      ),
+    );
+  const tabNames = () =>
+    screen
+      .queryAllByRole("button")
+      .map((button) => button.textContent ?? "")
+      .filter((text) => /^mode\.names\./.test(text));
+
+  it("路由关着时没有页签，只留供应商列表", async () => {
+    setSettings({ disabledFeatures: ["routing"] });
+    useMode("direct");
+    renderPanel();
+    expect(await screen.findByText("Zulu")).toBeInTheDocument();
+    await waitFor(() => expect(tabNames()).toEqual([]));
+  });
+
+  it("只关聚合时留直连和路由", async () => {
+    setSettings({ disabledFeatures: ["stack"] });
+    useMode("direct");
+    renderPanel();
+    await tab("mode.names.route");
+    await waitFor(() =>
+      expect(tabNames().some((name) => name.includes("stack"))).toBe(false),
+    );
+  });
+
+  it("还没退出来的那种模式照样显示，界面不和实际对不上", async () => {
+    setSettings({ disabledFeatures: ["routing"] });
+    useMode("routing");
+    renderPanel();
+    await tab("mode.names.route");
+    await waitFor(() =>
+      expect(tabNames().some((name) => name.includes("stack"))).toBe(false),
+    );
+    expect(tabNames().some((name) => name.includes("route"))).toBe(true);
+  });
+
+  it("需要路由的卡：写明路由功能关着，确认后先打开它再切过去", async () => {
+    setSettings({ disabledFeatures: ["routing"] });
+    useMode("direct");
+    const calls: string[] = [];
+    server.use(
+      http.post(
+        "http://runtime.local/set_feature_enabled",
+        async ({ request }) => {
+          const { feature, enabled } = (await request.json()) as {
+            feature: string;
+            enabled: boolean;
+          };
+          calls.push(`${feature}:${enabled}`);
+          setSettings({ disabledFeatures: undefined });
+          return HttpResponse.json(true);
+        },
+      ),
+      http.post("http://runtime.local/set_app_mode", async ({ request }) => {
+        const { mode } = (await request.json()) as { mode: string };
+        calls.push(`mode:${mode}`);
+        return HttpResponse.json({
+          mode,
+          attached: true,
+          directProviderId: "a",
+          routeProviderId: "c",
+          eligibleProviderIds: ["c"],
+          aggregation: { active: false, members: [] },
+        });
+      }),
+    );
+    const converted: Provider = {
+      id: "c",
+      name: "Converted",
+      settingsConfig: {},
+      meta: { apiFormat: "openai_chat" },
+    };
+    const client = createTestQueryClient();
+    function Panel() {
+      const state = useAppMode("claude");
+      return (
+        <SwitchModePanel
+          app="claude"
+          providers={{ ...providers, c: converted }}
+          currentProviderId="a"
+          isLoading={false}
+          state={state}
+          serviceRunning={false}
+          onSwitch={vi.fn()}
+          onEdit={vi.fn()}
+          onDelete={vi.fn()}
+          onDuplicate={vi.fn()}
+          onOpenWebsite={vi.fn()}
+          needsRouteRequest={{ providerId: "c", nonce: 1 }}
+          onNeedsRouteHandled={vi.fn()}
+        />
+      );
+    }
+    render(
+      <QueryClientProvider client={client}>
+        <Panel />
+      </QueryClientProvider>,
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      await within(dialog).findByText("mode.dialog.needsRouteFeatureOff"),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      within(dialog).getByRole("button", {
+        name: "mode.dialog.turnOnRouteAndUse",
+      }),
+    );
+    await waitFor(() =>
+      expect(calls).toEqual(["routing:true", "mode:routing"]),
+    );
     client.clear();
   });
 });

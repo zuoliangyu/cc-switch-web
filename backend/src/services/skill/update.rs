@@ -482,7 +482,8 @@ impl SkillService {
             AppType::Codebuddy,
             AppType::StepCode,
         ] {
-            if skill.apps.is_enabled_for(&app) {
+            // 停用的应用不碰它的目录，重新启用时 `sync_to_app` 再补
+            if skill.apps.is_enabled_for(&app) && Feature::Skills.enabled_for(&app) {
                 let destination = Self::get_app_skills_dir(&app)?.join(&skill.directory);
                 if let Some(deployment) =
                     Self::inspect_update_destination(&app, &dest, &destination, &skill.directory)?

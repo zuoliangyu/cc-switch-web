@@ -20,6 +20,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { TerminalSelect } from "@/components/settings/TerminalSettings";
 import { ThemePaletteControl } from "@/components/settings/ThemeSettings";
+import { FeatureToggles } from "@/components/settings/FeatureToggles";
 import { ModelTestConfigPanel } from "@/components/usage/ModelTestConfigPanel";
 import {
   SettingsBlock,
@@ -258,6 +259,8 @@ export function GeneralSection({
           />
         </SettingsCard>
       </SettingsBlock>
+
+      <FeatureToggles />
 
       <SettingsBlock title={t("settings.general.startupAndTerminal")}>
         <SettingsCard>

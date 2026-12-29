@@ -37,7 +37,8 @@ pub(crate) async fn sync_saved_accounts(
     }
     let guard = state.proxy_service.lock_switch_for_app(app.as_str()).await;
     let accounts = collect_saved_accounts(state, app).await;
-    let agy_current = (*app == AppType::Agy)
+    // Antigravity 停用着就不对齐直连指针：对齐要读它的客户端文件
+    let agy_current = (*app == AppType::Agy && crate::scope::app_enabled(app))
         .then(|| crate::commands::agy_account_manager().last_known_current())
         .flatten();
     let db = state.db.clone();
@@ -171,9 +172,12 @@ pub(crate) async fn collect_saved_accounts(state: &AppState, app: &AppType) -> S
 
 /// 启动后给本机账号补缺的卡。已有的卡、名字和绑定都不动。
 pub(crate) async fn sync_all_official_account_cards_on_startup(state: AppState) {
-    // Antigravity 当前登的是哪个号要读一次钥匙串才知道；没有收录过账号就不读
+    // Antigravity 当前登的是哪个号要读一次钥匙串才知道；没有收录过账号、或它停用着就不读
     let agy = crate::commands::agy_account_manager();
-    if agy.last_known_current().is_none() && !agy.list().await.is_empty() {
+    if crate::scope::app_enabled(&AppType::Agy)
+        && agy.last_known_current().is_none()
+        && !agy.list().await.is_empty()
+    {
         let _ = agy.current_login_snapshot().await;
     }
     for (app, _) in OFFICIAL_CARD_APPS {

@@ -10,7 +10,7 @@ use crate::app_config::AppType;
 use crate::error::AppError;
 use crate::provider::Provider;
 use crate::provider_kind::ProviderKind;
-use crate::settings::{AppSettings, VisibleApps};
+use crate::settings::AppSettings;
 use crate::store::AppState;
 
 use super::model::{
@@ -26,19 +26,20 @@ use super::usage::{
 /// 应用页 / 侧栏的顺序（同前端 `orderAppIds`、上游 `AppType::ordered`）：存过的顺序在前，
 /// 没排过的应用跟在默认顺序里它前一个应用之后。
 fn ordered_apps(saved: Option<&[String]>) -> Vec<AppType> {
-    let mut ordered: Vec<AppType> = Vec::with_capacity(AppType::ALL.len());
+    let all = AppType::ALL; // 不看启用：先排好全部应用，停用的由 shown_tray_apps 去掉
+    let mut ordered: Vec<AppType> = Vec::with_capacity(all.len());
     for id in saved.unwrap_or_default() {
-        if let Some(app) = AppType::ALL.iter().find(|app| app.as_str() == id) {
+        if let Some(app) = all.iter().find(|app| app.as_str() == id) {
             if !ordered.contains(app) {
                 ordered.push(app.clone());
             }
         }
     }
-    for (index, app) in AppType::ALL.iter().enumerate() {
+    for (index, app) in all.iter().enumerate() {
         if ordered.contains(app) {
             continue;
         }
-        let at = AppType::ALL[..index]
+        let at = all[..index]
             .iter()
             .rev()
             .find_map(|prev| ordered.iter().position(|o| o == prev))
@@ -48,38 +49,16 @@ fn ordered_apps(saved: Option<&[String]>) -> Vec<AppType> {
     ordered
 }
 
-fn is_visible(visible: &VisibleApps, app: &AppType) -> bool {
-    match app {
-        AppType::Claude => visible.claude,
-        AppType::ClaudeDesktop => visible.claude_desktop,
-        AppType::Codex => visible.codex,
-        AppType::Gemini => visible.gemini,
-        AppType::GrokBuild => visible.grokbuild,
-        AppType::OpenCode => visible.opencode,
-        AppType::OpenClaw => visible.openclaw,
-        AppType::Hermes => visible.hermes,
-        AppType::Pi => visible.pi,
-        AppType::Mcode => visible.mcode,
-        AppType::Kimi => visible.kimi,
-        AppType::Dsh => visible.dsh,
-        AppType::Agy => visible.agy,
-        AppType::Omp => visible.omp,
-        AppType::Copilot => visible.copilot,
-        AppType::WorkBuddy => visible.workbuddy,
-        AppType::Codebuddy => visible.codebuddy,
-        AppType::ZCode => visible.zcode,
-        AppType::Qoder => visible.qoder,
-        AppType::StepCode => visible.stepcode,
-    }
-}
-
-/// 托盘实际显示的应用：应用页里没隐藏的，按应用页排的顺序（上游 `shown_tray_apps`）。
-/// Web 独有的「统一供应商」不是应用，不进托盘。
+/// 托盘实际显示的应用：启用着、应用页里没隐藏的，按应用页排的顺序（上游 `shown_tray_apps`）。
+/// 全新安装还没选好应用时一个都不列。Web 独有的「统一供应商」不是应用，不进托盘。
 pub(crate) fn shown_tray_apps(settings: &AppSettings) -> Vec<AppType> {
+    if crate::scope::initial_setup_pending() {
+        return Vec::new();
+    }
     let visible = settings.visible_apps.clone().unwrap_or_default();
     ordered_apps(settings.app_order.as_deref())
         .into_iter()
-        .filter(|app| is_visible(&visible, app))
+        .filter(|app| settings.manages(app) && visible.is_visible(app))
         .collect()
 }
 
@@ -606,9 +585,8 @@ pub(crate) fn collect_app_snapshot(
 /// 退出会让它们断开的情况：路由服务在跑，且有应用在路由 / 聚合模式（含 Claude Desktop，
 /// 隐藏的应用也算）。
 fn any_app_routing() -> bool {
-    AppType::ALL
-        .iter()
-        .any(|app| app.spec().route_mode && crate::mode::current::is_proxy(app))
+    crate::scope::enabled_apps()
+        .any(|app| app.spec().route_mode && crate::mode::current::is_proxy(&app))
 }
 
 /// 建模型要的、得在异步侧先取好的状态。

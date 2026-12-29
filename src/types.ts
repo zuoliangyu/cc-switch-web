@@ -498,8 +498,16 @@ export interface Settings {
   // 官方账号额度只在手动刷新时查询（授权中心「自动查询额度」开关；默认自动查询）
   officialQuotaManualOnly?: boolean;
 
+  // 只读：全新安装要自动打开教程时才有（没有＝不弹）。waiting：选完才从各应用导入；
+  // released：已经按全部启用工作了，选的按差异保存。由后端给出，保存时忽略
+  initialSetup?: "waiting" | "released";
+
   // 主页面显示的应用（默认全部显示）
   visibleApps?: VisibleApps;
+  // 只读：启用的应用（没有这个字段＝全部启用）。只能经 set_app_managed 修改，保存设置时后端忽略
+  managedApps?: string[];
+  // 只读：关掉的功能（没有这个字段＝全部开着）。只能经 set_feature_enabled 修改，保存时后端忽略
+  disabledFeatures?: string[];
   // 应用页和侧栏的应用顺序（应用 ID，拖动排序后写入；缺的应用按默认顺序插回）
   appOrder?: string[];
   // 授权中心里用户自己隐藏的服务（AuthCenterTarget）

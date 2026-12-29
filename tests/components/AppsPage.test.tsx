@@ -2344,12 +2344,12 @@ describe("AppsPage concurrent CLI upgrades", () => {
   });
 });
 
-describe("AppsPage visibility column", () => {
-  it("renders accessible visibility switches for every app", async () => {
+describe("AppsPage enable column", () => {
+  it("renders accessible enable switches for every app, all on without a list", async () => {
     vi.resetModules();
     await renderApps();
     const switches = screen.getAllByRole("switch", {
-      name: /appsPage\.showInSidebar/,
+      name: /appsPage\.enableApp/,
     });
     expect(switches.length).toBeGreaterThan(0);
     for (const element of switches) {
@@ -2437,23 +2437,99 @@ describe("AppsPage visibility column", () => {
     ).toBeInTheDocument();
   });
 
-  // 上游 e6fd4acc
-  it("hides CodeBuddy from the sidebar with its own switch", async () => {
+  // 上游 e6fd4acc；开关改成启用 / 停用（上游 61868129）
+  it("disables CodeBuddy with its own switch and leaves the sidebar setting alone", async () => {
     vi.resetModules();
     mocks.updateSettings.mockReset();
     mocks.autoSaveSettings.mockReset().mockResolvedValue(null);
+    mocks.setAppManaged.mockClear();
+    mocks.success.mockReset();
     await renderApps();
     const toggle = card("CodeBuddy CLI").getByRole("switch", {
-      name: /appsPage\.showInSidebar/,
+      name: /appsPage\.enableApp/,
     });
     expect(toggle).toBeChecked();
     fireEvent.click(toggle);
     expect(mocks.updateSettings).toHaveBeenCalledWith({
-      visibleApps: expect.objectContaining({ codebuddy: false, kimi: true }),
+      managedApps: APP_IDS.filter((app) => app !== "codebuddy"),
     });
-    expect(mocks.autoSaveSettings).toHaveBeenCalledWith({
-      visibleApps: expect.objectContaining({ codebuddy: false }),
+    await waitFor(() =>
+      expect(mocks.success).toHaveBeenCalledWith("appsPage.appDisabled", {
+        description: "appsPage.appDisabledDesc",
+      }),
+    );
+    expect(mocks.setAppManaged).toHaveBeenCalledWith("codebuddy", false);
+    expect(mocks.autoSaveSettings).not.toHaveBeenCalled();
+  });
+
+  it("says the app left routing first", async () => {
+    vi.resetModules();
+    mocks.success.mockReset();
+    mocks.setAppManaged.mockResolvedValueOnce({
+      changed: true,
+      exitedRouteMode: true,
     });
+    await renderApps();
+    fireEvent.click(card("CodeBuddy CLI").getByRole("switch"));
+    await waitFor(() =>
+      expect(mocks.success).toHaveBeenCalledWith("appsPage.appDisabled", {
+        description: "appsPage.appDisabledRouteDesc",
+      }),
+    );
+  });
+
+  it("puts the switch back and shows the reason when disabling fails", async () => {
+    vi.resetModules();
+    mocks.updateSettings.mockReset();
+    mocks.error.mockReset();
+    mocks.setAppManaged.mockRejectedValueOnce(new Error("config is broken"));
+    await renderApps();
+    fireEvent.click(card("CodeBuddy CLI").getByRole("switch"));
+    await waitFor(() =>
+      expect(mocks.error).toHaveBeenCalledWith("settings.saveFailedGeneric", {
+        description: "config is broken",
+      }),
+    );
+    expect(mocks.updateSettings).toHaveBeenLastCalledWith({
+      managedApps: undefined,
+    });
+  });
+
+  it("enables a disabled app again", async () => {
+    vi.resetModules();
+    mocks.setAppManaged.mockClear();
+    mocks.settings = { managedApps: ["claude"] };
+    try {
+      await renderApps();
+      const toggle = card("CodeBuddy CLI").getByRole("switch");
+      expect(toggle).not.toBeChecked();
+      fireEvent.click(toggle);
+      await waitFor(() =>
+        expect(mocks.setAppManaged).toHaveBeenCalledWith("codebuddy", true),
+      );
+    } finally {
+      mocks.settings = {};
+    }
+  });
+
+  it("keeps an app hidden earlier enabled and offers to show it again", async () => {
+    vi.resetModules();
+    mocks.updateSettings.mockReset();
+    mocks.autoSaveSettings.mockReset().mockResolvedValue(null);
+    mocks.settings = { visibleApps: { codebuddy: false, kimi: false } };
+    try {
+      await renderApps();
+      const row = card("CodeBuddy CLI");
+      expect(row.getByRole("switch")).toBeChecked();
+      fireEvent.click(
+        row.getByRole("button", { name: /appsPage\.showInSidebar/ }),
+      );
+      expect(mocks.autoSaveSettings).toHaveBeenCalledWith({
+        visibleApps: expect.objectContaining({ codebuddy: true, kimi: false }),
+      });
+    } finally {
+      mocks.settings = {};
+    }
   });
 
   it("keeps CodeBuddy on when it is the last visible app", async () => {
@@ -2467,7 +2543,7 @@ describe("AppsPage visibility column", () => {
     try {
       await renderApps();
       const toggle = card("CodeBuddy CLI").getByRole("switch", {
-        name: /appsPage\.showInSidebar/,
+        name: /appsPage\.enableApp/,
       });
       expect(toggle).toBeChecked();
       expect(toggle).toBeDisabled();
@@ -2527,7 +2603,7 @@ describe("AppsPage visibility column", () => {
     ).toBeNull();
 
     const agyRow = card("Antigravity CLI");
-    // 整行只有一个侧栏显示开关，控制 visibleApps.agy
+    // 整行只有一个启用开关，管的是 agy
     const switches = agyRow.getAllByRole("switch");
     expect(switches).toHaveLength(1);
     // CLI 未安装仍保留安装入口，下方挂载 Antigravity Desktop 本机探测结果
@@ -2558,11 +2634,7 @@ describe("AppsPage visibility column", () => {
 
     const user = userEvent.setup();
     await user.click(switches[0]);
-    expect(mocks.updateSettings).toHaveBeenCalledWith(
-      expect.objectContaining({
-        visibleApps: expect.objectContaining({ agy: false }),
-      }),
-    );
+    expect(mocks.setAppManaged).toHaveBeenLastCalledWith("agy", false);
   });
 
   it("groups Antigravity under not-installed when neither CLI nor Desktop is present and refreshes Desktop status on check", async () => {
@@ -2749,11 +2821,7 @@ describe("AppsPage DeepSeek Harness Desktop", () => {
 
     const user = userEvent.setup();
     await user.click(switches[0]);
-    expect(mocks.updateSettings).toHaveBeenCalledWith(
-      expect.objectContaining({
-        visibleApps: expect.objectContaining({ dsh: false }),
-      }),
-    );
+    expect(mocks.setAppManaged).toHaveBeenLastCalledWith("dsh", false);
   });
 
   it("groups DeepSeek Harness under not-installed when neither CLI nor Desktop is present and refreshes Desktop status on check", async () => {

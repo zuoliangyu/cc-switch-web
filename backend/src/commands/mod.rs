@@ -1,4 +1,5 @@
 mod agy_account;
+mod app_scope;
 mod auth;
 mod claude_account;
 mod codebuddy_account;
@@ -44,6 +45,7 @@ mod workspace;
 mod xai_oauth;
 
 pub(crate) use agy_account::*;
+pub(crate) use app_scope::*;
 pub(crate) use auth::*;
 pub(crate) use claude_account::*;
 pub(crate) use codebuddy_account::*;

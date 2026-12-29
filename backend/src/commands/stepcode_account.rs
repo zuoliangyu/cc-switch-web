@@ -65,6 +65,7 @@ pub(crate) async fn stepcode_account_switch_provider_internal(
     app_state: &AppState,
     provider_id: &str,
 ) -> Result<String, String> {
+    crate::scope::require_enabled(&AppType::StepCode).map_err(|e| e.to_string())?;
     let _guard = app_state
         .proxy_service
         .lock_switch_for_app(AppType::StepCode.as_str())

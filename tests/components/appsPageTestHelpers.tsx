@@ -47,12 +47,17 @@ const mocks = vi.hoisted(() => ({
   error: vi.fn(),
   settings: {} as {
     visibleApps?: Record<string, boolean>;
+    managedApps?: string[];
     appOrder?: string[];
     qoderEdition?: "global" | "cn";
     workbuddyEdition?: "global" | "cn";
     preferredTerminal?: string;
   },
   updateSettings: vi.fn(),
+  setAppManaged: vi.fn(async (_app: string, _managed: boolean) => ({
+    changed: true,
+    exitedRouteMode: false,
+  })),
   autoSaveSettings: vi.fn(async () => null),
   dragEndHandlers: [] as ((event: DragEndEvent) => void)[],
   getWorkBuddyConfigStatus: vi.fn(),

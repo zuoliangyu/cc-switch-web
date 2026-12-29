@@ -1,4 +1,10 @@
 import { http, HttpResponse } from "msw";
+import { APP_IDS } from "@/config/appSpecs";
+import {
+  disabledFeaturesAfter,
+  isFeatureSwitchedOn,
+  type FeatureId,
+} from "@/config/features";
 import type { AppId } from "@/lib/api/types";
 import type { Provider, Settings } from "@/types";
 import {
@@ -356,9 +362,41 @@ export const handlers = [
 
   http.post(`${RUNTIME_ENDPOINT}/save_settings`, async ({ request }) => {
     const { settings } = await withJson<{ settings: Settings }>(request);
-    setSettings(settings);
+    // 同后端：启用名单、关掉的功能、初次选择都不经这个接口改
+    const { managedApps, disabledFeatures, initialSetup } = getSettings();
+    setSettings({ ...settings, managedApps, disabledFeatures, initialSetup });
     return success(true);
   }),
+  http.post(`${RUNTIME_ENDPOINT}/set_app_managed`, async ({ request }) => {
+    const { app, managed } = await withJson<{ app: AppId; managed: boolean }>(
+      request,
+    );
+    const current = getSettings().managedApps ?? [...APP_IDS];
+    const changed = current.includes(app) !== managed;
+    if (changed) {
+      setSettings({
+        managedApps: APP_IDS.filter((id) =>
+          id === app ? managed : current.includes(id),
+        ),
+      });
+    }
+    return success({ changed, exitedRouteMode: false });
+  }),
+  http.post(`${RUNTIME_ENDPOINT}/set_feature_enabled`, async ({ request }) => {
+    const { feature, enabled } = await withJson<{
+      feature: FeatureId;
+      enabled: boolean;
+    }>(request);
+    const changed = isFeatureSwitchedOn(getSettings(), feature) !== enabled;
+    setSettings({
+      disabledFeatures: disabledFeaturesAfter(getSettings(), feature, enabled),
+    });
+    return success(changed);
+  }),
+  http.post(`${RUNTIME_ENDPOINT}/get_apps_in_use`, () => success([])),
+  http.post(`${RUNTIME_ENDPOINT}/complete_initial_setup`, () =>
+    success("useSwitches"),
+  ),
 
   http.post(
     `${RUNTIME_ENDPOINT}/set_app_config_dir_override`,

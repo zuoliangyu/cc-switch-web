@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use super::*;
+use crate::settings::VisibleApps;
 use crate::test_support::TestHome;
 use crate::tray::model::TrayEntry;
 

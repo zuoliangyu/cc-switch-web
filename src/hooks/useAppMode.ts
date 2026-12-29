@@ -1,10 +1,16 @@
 import { useEffect } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import type { AppId } from "@/lib/api";
 import type {
   AppMode,
+  AppModeView,
   RouteSwitchResult,
   StackRoleBindings,
 } from "@/types/proxy";
@@ -13,9 +19,45 @@ import { extractErrorMessage } from "@/utils/errorUtils";
 import { appModeQueryKey } from "@/lib/query/appModeKeys";
 import { subscribeWindowFocus } from "@/lib/windowActivity";
 import { invalidateClaudeOfficialLoginCaches } from "@/lib/query/subscription";
-import { appHas } from "@/config/appSpecs";
+import { appHas, ROUTE_MODE_APP_IDS } from "@/config/appSpecs";
+import type { FeatureId } from "@/config/features";
 
 export const supportsAppMode = (app: AppId) => appHas(app, "routeMode");
+
+/** 应用现在的模式（直连 / 路由 / 聚合），还没读到的不在里面。和 {@link useAppMode} 同一份缓存。 */
+export function useAppModes(): Partial<Record<AppId, AppMode>> {
+  return useQueries({
+    queries: ROUTE_MODE_APP_IDS.map((app) => ({
+      queryKey: appModeQueryKey(app),
+      queryFn: () => proxyApi.getAppMode(app),
+      staleTime: 30_000,
+    })),
+    combine: combineAppModes,
+  });
+}
+
+function combineAppModes(
+  results: { data?: AppModeView }[],
+): Partial<Record<AppId, AppMode>> {
+  return Object.fromEntries(
+    results.flatMap((result, index) =>
+      result.data ? [[ROUTE_MODE_APP_IDS[index], result.data.mode]] : [],
+    ),
+  );
+}
+
+/** 关掉这项功能时会退回直连的应用；和路由、聚合无关的功能没有。 */
+export function appsLeavingMode(
+  modes: Partial<Record<AppId, AppMode>>,
+  feature: FeatureId,
+): AppId[] {
+  return ROUTE_MODE_APP_IDS.filter((app) => {
+    const mode = modes[app] ?? "direct";
+    return feature === "routing"
+      ? mode !== "direct"
+      : feature === "stack" && mode === "aggregation";
+  });
+}
 
 type Action =
   | { kind: "restartDaemon" }

@@ -31,6 +31,9 @@ fn merge_settings_for_save(
     // 版本由启动时固定或在页面上选，没有「清空」这个操作。没带这一项的是升级前打开的旧标签页，
     // 透传会清掉它，让 WorkBuddy 按界面语言换到另一版。
     incoming.workbuddy_edition = incoming.workbuddy_edition.or(existing.workbuddy_edition);
+    // 启用名单和功能名单只经各自的接口改：它们还要导入、重投影或退出路由。
+    incoming.managed_apps = existing.managed_apps.clone();
+    incoming.disabled_features = existing.disabled_features.clone();
     incoming
 }
 
@@ -39,32 +42,20 @@ pub fn get_settings_internal() -> crate::settings::AppSettings {
 }
 
 /// Qoder 只写选中的那个版本：换了版本就把 MCP、Skills、提示词重新写进新版本的目录（上游
-/// 04f13831）。尽力而为：某一项写不进去只记日志，下次开关或编辑时还会再写。
-///
-/// Web 没有上游的 `PromptService::sync_to_live`，这里直接把库里启用的 Qoder 提示词写进
-/// 新版本的 AGENTS.md（没有启用的提示词时不动文件）。
+/// 04f13831）。尽力而为：某一项写不进去只记日志，下次开关或编辑时还会再写。应用停用着、或
+/// 对应的功能关着时不写，重新启用时再接上。
 fn reproject_qoder_edition(state: &crate::store::AppState) {
     use crate::app_config::AppType;
-    if let Err(err) = crate::mcp::qoder::sync_enabled(state) {
-        log::warn!("切换 Qoder 版本后写入 MCP 失败: {err}");
+    if crate::scope::Feature::Mcp.enabled_for(&AppType::Qoder) {
+        if let Err(err) = crate::mcp::qoder::sync_enabled(state) {
+            log::warn!("切换 Qoder 版本后写入 MCP 失败: {err}");
+        }
     }
     if let Err(err) = crate::services::skill::SkillService::sync_to_app(&state.db, &AppType::Qoder)
     {
         log::warn!("切换 Qoder 版本后写入 Skills 失败: {err:#}");
     }
-    let prompt = (|| -> Result<(), crate::error::AppError> {
-        if let Some(prompt) = state
-            .db
-            .get_prompts(&AppType::Qoder)?
-            .into_values()
-            .find(|prompt| prompt.enabled)
-        {
-            let path = crate::prompt_files::prompt_file_path(&AppType::Qoder)?;
-            crate::config::write_text_file(&path, &prompt.content)?;
-        }
-        Ok(())
-    })();
-    if let Err(err) = prompt {
+    if let Err(err) = crate::services::prompt::PromptService::sync_to_live(state, AppType::Qoder) {
         log::warn!("切换 Qoder 版本后写入提示词失败: {err}");
     }
 }
@@ -72,8 +63,10 @@ fn reproject_qoder_edition(state: &crate::store::AppState) {
 /// WorkBuddy 同样只写选中的那个版本（上游 06984b52）。目标目录里没进过库的提示词先存成备份再写。
 fn reproject_workbuddy_edition(state: &crate::store::AppState) {
     use crate::app_config::AppType;
-    if let Err(err) = crate::mcp::workbuddy::sync_enabled(state) {
-        log::warn!("切换 WorkBuddy 版本后写入 MCP 失败: {err}");
+    if crate::scope::Feature::Mcp.enabled_for(&AppType::WorkBuddy) {
+        if let Err(err) = crate::mcp::workbuddy::sync_enabled(state) {
+            log::warn!("切换 WorkBuddy 版本后写入 MCP 失败: {err}");
+        }
     }
     if let Err(err) =
         crate::services::skill::SkillService::sync_to_app(&state.db, &AppType::WorkBuddy)
@@ -127,6 +120,11 @@ pub fn save_settings_internal(
     // chatLanguageModels.json，投影成功才保存设置（上游 0d7f6e37）。
     let next_copilot_vscode = merged.copilot_vscode.clone();
     let previous_copilot_vscode = existing.copilot_vscode.clone();
+    // 改这组选项就要写 VS Code 的文件。Copilot 停用后设置页不再显示它，这里挡住旧页面和脚本
+    if next_copilot_vscode != previous_copilot_vscode {
+        crate::scope::require_enabled(&crate::app_config::AppType::Copilot)
+            .map_err(|e| e.to_string())?;
+    }
     crate::copilot_config::save_vscode_settings(
         &previous_copilot_vscode,
         &next_copilot_vscode,
@@ -186,6 +184,10 @@ const CODEX_UNIFY_MIGRATION_FINISHED_EVENT: &str = "codex-unify-migration-finish
 /// 跑一轮统一迁移，迁完（或失败）经事件推送告诉前端：开启时前端只说了「后台迁入中」，
 /// 用户要等到这一刻再重启 Codex，旧会话才会解锁。跳过（没东西可迁等）时不发。
 fn run_codex_unify_migration_and_notify() {
+    // Codex 停用着不动它的会话，重新启用后下次启动再迁
+    if !crate::scope::app_enabled(&crate::app_config::AppType::Codex) {
+        return;
+    }
     let result = crate::codex_history_migration::maybe_migrate_codex_official_history();
     match &result {
         Ok(outcome) => match &outcome.skipped_reason {

@@ -129,7 +129,7 @@ pub fn import_from_codex(servers: &mut ImportedMcpServers) -> Result<usize, AppE
                 }
                 _ => {
                     log::warn!("跳过未知类型 '{typ}' 的 Codex MCP 项 '{id}'");
-                    return changed;
+                    continue;
                 }
             }
 

@@ -688,9 +688,14 @@ async fn server_events() -> Response {
     use axum::response::sse::{Event, KeepAlive, Sse};
     use futures::StreamExt;
 
-    let stream = crate::events::subscription_stream(crate::events::subscribe()).map(|event| {
-        let data = serde_json::to_string(&event.payload).unwrap_or_else(|_| "null".to_string());
-        Ok::<_, std::convert::Infallible>(Event::default().event(event.name).data(data))
+    let stream = crate::events::subscription_stream(crate::events::subscribe()).map({
+        // 全新安装时靠它知道有没有页面开着；连接断开、流被丢弃时跟着减掉
+        let page = crate::initial_setup::OpenPage::new();
+        move |event| {
+            let _page = &page;
+            let data = serde_json::to_string(&event.payload).unwrap_or_else(|_| "null".to_string());
+            Ok::<_, std::convert::Infallible>(Event::default().event(event.name).data(data))
+        }
     });
     let mut response = Sse::new(stream)
         .keep_alive(
@@ -1421,6 +1426,10 @@ async fn get_pi_session_discovery(
 }
 
 async fn get_live_provider_ids(Path(app): Path<String>) -> Result<Json<Vec<String>>, ApiError> {
+    // 停用的应用不读它的文件
+    if AppType::from_str(&app).is_ok_and(|app| !crate::scope::app_enabled(&app)) {
+        return Ok(Json(Vec::new()));
+    }
     let provider_ids = match AppType::from_str(&app) {
         Ok(AppType::OpenCode) => crate::opencode_config::get_providers()
             .map(|providers| providers.keys().cloned().collect()),
@@ -3699,6 +3708,9 @@ struct SettingsResponse {
     settings: crate::settings::AppSettings,
     effective_qoder_edition: crate::settings::QoderEdition,
     effective_workbuddy_edition: crate::settings::WorkBuddyEdition,
+    /// 全新安装要自动打开教程时才有：`waiting` 选完才导入，`released` 已经按全部启用工作了
+    #[serde(skip_serializing_if = "Option::is_none")]
+    initial_setup: Option<crate::initial_setup::TourOffer>,
 }
 
 fn settings_response(settings: crate::settings::AppSettings) -> SettingsResponse {
@@ -3708,7 +3720,98 @@ fn settings_response(settings: crate::settings::AppSettings) -> SettingsResponse
         settings,
         effective_qoder_edition,
         effective_workbuddy_edition,
+        initial_setup: crate::initial_setup::tour_offer(),
     }
+}
+
+/// 应用页的「启用 / 停用」。
+async fn set_app_managed(
+    State(state): State<WebApiState>,
+    Path(app): Path<String>,
+    Json(payload): Json<EnabledRequest>,
+) -> Result<Json<crate::commands::AppManagedChange>, ApiError> {
+    let app = AppType::from_str(&app).map_err(|e| ApiError::bad_request(e.to_string()))?;
+    run_to_completion(async move {
+        crate::commands::set_app_managed_internal(&state.app_state, app, payload.enabled).await
+    })
+    .await
+}
+
+/// 设置里的功能开关。
+async fn set_feature_enabled(
+    State(state): State<WebApiState>,
+    Path(feature): Path<String>,
+    Json(payload): Json<EnabledRequest>,
+) -> Result<Json<bool>, ApiError> {
+    let feature = crate::scope::Feature::from_str(&feature)
+        .map_err(|e| ApiError::bad_request(e.to_string()))?;
+    run_to_completion(async move {
+        crate::commands::set_feature_enabled_internal(&state.app_state, feature, payload.enabled)
+            .await
+    })
+    .await
+}
+
+async fn get_apps_in_use(State(state): State<WebApiState>) -> Result<Json<Vec<String>>, ApiError> {
+    blocking_json(move || crate::commands::apps_in_use_internal(&state.app_state.db)).await
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InitialSetupRequest {
+    /// 没有这一项＝跳过教程，全部启用
+    #[serde(default)]
+    apps: Option<Vec<String>>,
+    #[serde(default)]
+    disabled_features: Vec<String>,
+}
+
+/// 全新安装的初次选择，可以重复提交，只有第一次生效（见 [`crate::initial_setup::complete`]）。
+async fn complete_initial_setup(
+    State(state): State<WebApiState>,
+    Json(payload): Json<InitialSetupRequest>,
+) -> Result<Json<crate::initial_setup::SetupOutcome>, ApiError> {
+    let apps = payload
+        .apps
+        .map(|ids| {
+            ids.iter()
+                .map(|id| AppType::from_str(id))
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .transpose()
+        .map_err(|e| ApiError::bad_request(e.to_string()))?;
+    let disabled = payload
+        .disabled_features
+        .iter()
+        .map(|id| crate::scope::Feature::from_str(id))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| ApiError::bad_request(e.to_string()))?;
+    run_to_completion(async move {
+        crate::initial_setup::complete(&state.app_state, apps, disabled).await
+    })
+    .await
+}
+
+/// 全新安装还在等用户选时，脚本直接调用写接口：按全部启用放行后再处理，不让自动化部署卡住。
+async fn release_initial_setup_for_scripts(
+    State(state): State<WebApiState>,
+    request: axum::extract::Request,
+    next: Next,
+) -> Response {
+    if request.uri().path() != "/api/settings/initial-setup"
+        && crate::scope::initial_setup_pending()
+        && crate::initial_setup::is_script_write(request.method(), request.headers())
+    {
+        let released = run_to_completion(async move {
+            crate::initial_setup::release(&state.app_state, "有脚本直接调用接口").await;
+            Ok::<_, std::convert::Infallible>(())
+        })
+        .await;
+        if let Err(error) = released {
+            return error.into_response();
+        }
+    }
+    next.run(request).await
 }
 
 async fn get_settings() -> Json<SettingsResponse> {
@@ -4950,6 +5053,47 @@ struct GeminiEditorViewRequest {
     /// Codex 草稿的 meta（GitHub Copilot 托管身份）；给了就优先于已存卡片的 meta
     #[serde(default)]
     meta: Option<crate::provider::ProviderMeta>,
+}
+
+/// 分好几步、停在中间会留下半成品的操作：放到独立任务里做完。浏览器断开（点完就关页面）时
+/// axum 会丢掉处理函数，直接在里面 await 的话，后面的导入、退回直连就没人做了。
+async fn run_to_completion<T: Send + 'static, E: std::fmt::Display + Send + 'static>(
+    work: impl std::future::Future<Output = Result<T, E>> + Send + 'static,
+) -> Result<Json<T>, ApiError> {
+    tokio::spawn(work)
+        .await
+        .map_err(|e| ApiError::internal(format!("后台任务失败: {e}")))?
+        .map(Json)
+        .map_err(|e| ApiError::internal(e.to_string()))
+}
+
+#[cfg(test)]
+mod run_to_completion_tests {
+    use super::run_to_completion;
+    use std::time::Duration;
+
+    /// 请求被丢掉后，已经开始的操作照样做完。
+    #[tokio::test]
+    async fn work_finishes_after_the_browser_disconnects() {
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (go_tx, go_rx) = tokio::sync::oneshot::channel::<()>();
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+        let request = tokio::spawn(run_to_completion(async move {
+            started_tx.send(()).unwrap();
+            go_rx.await.unwrap();
+            done_tx.send(()).unwrap();
+            Ok::<_, std::convert::Infallible>(())
+        }));
+        started_rx.await.unwrap();
+        request.abort();
+        assert!(request.await.is_err_and(|error| error.is_cancelled()));
+
+        go_tx.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), done_rx)
+            .await
+            .expect("work was dropped with the request")
+            .unwrap();
+    }
 }
 
 /// 同步供应商服务会等待模式锁、后台模型读取或服务停止；保持 Tokio 调度线程可运行。
@@ -6277,49 +6421,11 @@ fn open_database() -> Result<Database, String> {
     })
 }
 
-pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<(), String> {
-    #[cfg(unix)]
-    raise_open_file_limit();
-    let access_key = WebAccessKey::from_env()?;
-    let origin_guard = crate::web_origin::WebOriginGuard::from_env(access_key.is_required())?;
-    let db = Arc::new(open_database()?);
-    crate::mode::operation::recover_on_startup(db.as_ref());
-    // 没选过 WorkBuddy 版本时先按这台机器的情况固定下来：已经在用国内版的机器不会因为界面是英文
-    // 被换到国际版。放在用量同步、账号同步和写客户端配置之前。
-    if let Some(edition) = crate::workbuddy_config::init_edition_from_installed() {
-        log::info!(
-            "startup pinned WorkBuddy edition: {}",
-            edition.display_name()
-        );
+/// Codex 会话历史的几段迁移，放后台跑。Codex 停用着（或全新安装还没选好应用）时不动它的会话。
+fn spawn_codex_history_migrations(db: Arc<Database>) {
+    if !crate::scope::app_enabled(&AppType::Codex) {
+        return;
     }
-    // 上次退出或崩溃前没来得及删的 Claude 空值墓碑（切换时给开着的会话写的）接着删
-    crate::services::provider::claude_direct::resume_tombstone_sweep();
-    match db.init_default_skill_repos() {
-        Ok(count) if count > 0 => {
-            log::info!("startup initialized {count} default skill repositories");
-        }
-        Ok(_) => {}
-        Err(err) => {
-            log::warn!("startup default skill repository init failed: {err}");
-        }
-    }
-    let app_state = Arc::new(AppState::new(db));
-    init_global_outbound_proxy(app_state.db.as_ref());
-    crate::events::init();
-    spawn_periodic_maintenance(app_state.db.clone());
-    spawn_agy_skill_link_repair(app_state.db.clone());
-    if let Err(err) = crate::services::provider::ProviderService::scrub_leaked_gemini_common_config(
-        app_state.as_ref(),
-    )
-    .await
-    {
-        log::warn!("startup Gemini common-config credential scrub failed: {err}");
-    }
-    crate::services::webdav_auto_sync::start_worker(app_state.db.clone());
-    crate::services::session_usage::start_background_sync_worker(app_state.db.clone());
-    // CodeBuddy 官方账号：上次退出时终端登录没登完，恢复原来的登录（上游在 Tauri setup 里做）
-    crate::commands::init_codebuddy_account_manager();
-    let db_for_codex_history_migration = app_state.db.clone();
     tokio::task::spawn_blocking(move || {
         match crate::codex_history_migration::maybe_migrate_codex_third_party_history_provider_bucket() {
             Ok(outcome) if outcome.skipped_reason.is_none() => log::info!(
@@ -6331,9 +6437,7 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
             Ok(_) => {}
             Err(error) => log::warn!("Codex 第三方历史归桶迁移失败: {error}"),
         }
-        match crate::codex_history_migration::maybe_migrate_codex_provider_template_bucket(
-            &db_for_codex_history_migration,
-        ) {
+        match crate::codex_history_migration::maybe_migrate_codex_provider_template_bucket(&db) {
             Ok(outcome)
                 if outcome.skipped_reason.is_none()
                     && !outcome.migrated_provider_ids.is_empty() =>
@@ -6373,6 +6477,96 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
             Err(error) => log::warn!("Codex 官方历史启动迁移失败: {error}"),
         }
     });
+}
+
+/// 把累加式应用的原生供应商同步进数据库（照上游启动步骤 1.6；用户 2026-12-04 定下）。
+/// 导入按 id 幂等：新 id 导入，已有 id 更新配置与显示名，所以每次启动都跑是安全的；
+/// 没有原生配置文件时走 Ok(0)。失败只记警告，不挡启动。列表上的导入按钮保留。
+fn import_live_providers(state: &AppState) {
+    for app in crate::scope::enabled_apps() {
+        let label = app.display_name();
+        match crate::services::provider::import_additive_providers_from_live(state, &app) {
+            None => {}
+            Some(Ok(count)) if count > 0 => {
+                log::info!("✓ Synced {count} {label} provider(s) from live config")
+            }
+            Some(Ok(_)) => log::debug!("○ No {label} provider changes from live config"),
+            Some(Err(e)) => log::warn!("✗ Failed to import {label} providers: {e}"),
+        }
+    }
+}
+
+/// 全新安装时推迟的启动任务：选好应用（或没人来选、按全部启用放行）之后补做。
+pub(crate) async fn run_deferred_startup(state: &AppState) {
+    crate::mode::controller::startup(state).await;
+    let task_state = state.clone();
+    let imported = tokio::task::spawn_blocking(move || import_live_providers(&task_state)).await;
+    if let Err(error) = imported {
+        log::warn!("初次选择：导入任务失败: {error}");
+    }
+    // 下面这些不影响界面，放后台。用例里不跑：它们会在用例结束、临时用户目录还原之后继续读写
+    #[cfg(not(test))]
+    {
+        spawn_agy_skill_link_repair(state.db.clone());
+        spawn_codex_history_migrations(state.db.clone());
+        crate::commands::claude_account_startup(state.db.clone());
+        crate::services::provider::codex_official_models::recheck_bundled();
+        tokio::spawn(crate::commands::sync_all_official_account_cards_on_startup(
+            state.clone(),
+        ));
+    }
+}
+
+pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<(), String> {
+    #[cfg(unix)]
+    raise_open_file_limit();
+    let access_key = WebAccessKey::from_env()?;
+    let origin_guard = crate::web_origin::WebOriginGuard::from_env(access_key.is_required())?;
+    let before_open = crate::initial_setup::BeforeOpen::observe();
+    let db = Arc::new(open_database()?);
+    crate::mode::operation::recover_on_startup(db.as_ref());
+    // 没选过 WorkBuddy 版本时先按这台机器的情况固定下来：已经在用国内版的机器不会因为界面是英文
+    // 被换到国际版。放在用量同步、账号同步和写客户端配置之前。
+    if let Some(edition) = crate::workbuddy_config::init_edition_from_installed() {
+        log::info!(
+            "startup pinned WorkBuddy edition: {}",
+            edition.display_name()
+        );
+    }
+    // 上次退出或崩溃前没来得及删的 Claude 空值墓碑（切换时给开着的会话写的）接着删
+    crate::services::provider::claude_direct::resume_tombstone_sweep();
+    match db.init_default_skill_repos() {
+        Ok(count) if count > 0 => {
+            log::info!("startup initialized {count} default skill repositories");
+        }
+        Ok(_) => {}
+        Err(err) => {
+            log::warn!("startup default skill repository init failed: {err}");
+        }
+    }
+    let app_state = Arc::new(AppState::new(db));
+    init_global_outbound_proxy(app_state.db.as_ref());
+    crate::events::init();
+    // 全新安装：下面经启用名单门控的启动任务都先不做，选完或没人来选时由 `run_deferred_startup` 补上
+    match crate::initial_setup::begin_if_fresh(app_state.as_ref(), before_open) {
+        Ok(true) => crate::initial_setup::watch_for_idle(app_state.as_ref().clone()),
+        Ok(false) => {}
+        Err(err) => log::warn!("判断是不是全新安装失败，按已有用户处理: {err}"),
+    }
+    spawn_periodic_maintenance(app_state.db.clone());
+    spawn_agy_skill_link_repair(app_state.db.clone());
+    if let Err(err) = crate::services::provider::ProviderService::scrub_leaked_gemini_common_config(
+        app_state.as_ref(),
+    )
+    .await
+    {
+        log::warn!("startup Gemini common-config credential scrub failed: {err}");
+    }
+    crate::services::webdav_auto_sync::start_worker(app_state.db.clone());
+    crate::services::session_usage::start_background_sync_worker(app_state.db.clone());
+    // CodeBuddy 官方账号：上次退出时终端登录没登完，恢复原来的登录（上游在 Tauri setup 里做）
+    crate::commands::init_codebuddy_account_manager();
+    spawn_codex_history_migrations(app_state.db.clone());
     let state = WebApiState {
         copilot_auth_state: app_state.copilot_auth_state.clone(),
         codex_oauth_state: app_state.codex_oauth_state.clone(),
@@ -6395,6 +6589,10 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
             post(migrate_from_cc_switch),
         )
         .route("/api/settings", get(get_settings).put(save_settings))
+        .route("/api/settings/apps/:app/managed", put(set_app_managed))
+        .route("/api/settings/apps-in-use", get(get_apps_in_use))
+        .route("/api/settings/features/:feature", put(set_feature_enabled))
+        .route("/api/settings/initial-setup", post(complete_initial_setup))
         .route(
             "/api/settings/codex-unify-history-backup",
             get(has_codex_unify_history_backup),
@@ -7161,6 +7359,11 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
             "/api/failover/apps/:app/providers/:provider_id/reset-circuit-breaker",
             post(reset_circuit_breaker),
         )
+        .layer(middleware::from_fn(crate::web_scope::reject_disabled))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            release_initial_setup_for_scripts,
+        ))
         .layer(middleware::from_fn(api_request_logger))
         .layer(middleware::from_fn_with_state(
             state.clone(),
@@ -7207,56 +7410,8 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
     crate::services::provider::codex_official_models::start_background_checks(
         app_state.as_ref().clone(),
     );
-    // 启动时把累加式应用的原生供应商同步进数据库（照上游启动步骤 1.6；用户 2026-12-04 定下）。
-    // 导入按 id 幂等：新 id 导入，已有 id 更新配置与显示名，所以每次启动都跑是安全的；
-    // 没有原生配置文件时走 Ok(0)。失败只记警告，不挡启动。列表上的导入按钮保留。
-    type LiveImport = fn(&crate::store::AppState) -> Result<usize, crate::error::AppError>;
-    let live_imports: [(&str, &str, LiveImport); 7] = [
-        (
-            "OpenCode",
-            "live",
-            crate::services::provider::import_opencode_providers_from_live,
-        ),
-        (
-            "OpenClaw",
-            "live",
-            crate::services::provider::import_openclaw_providers_from_live,
-        ),
-        (
-            "Hermes",
-            "live",
-            crate::services::provider::import_hermes_providers_from_live,
-        ),
-        (
-            "Pi",
-            "native",
-            crate::services::provider::import_pi_providers_from_live,
-        ),
-        (
-            "Oh My Pi",
-            "native",
-            crate::services::provider::import_omp_providers_from_live,
-        ),
-        (
-            "Step Code",
-            "native",
-            crate::services::provider::import_stepcode_providers_from_live,
-        ),
-        (
-            "ZCode",
-            "live",
-            crate::services::provider::import_zcode_providers_from_live,
-        ),
-    ];
-    for (label, source, import) in live_imports {
-        match import(app_state.as_ref()) {
-            Ok(count) if count > 0 => {
-                log::info!("✓ Synced {count} {label} provider(s) from {source} config")
-            }
-            Ok(_) => log::debug!("○ No {label} provider changes from {source} config"),
-            Err(e) => log::warn!("✗ Failed to import {label} providers: {e}"),
-        }
-    }
+    // 启动时把累加式应用的原生供应商同步进数据库
+    import_live_providers(app_state.as_ref());
     // 启动收尾做完（模式接管、累加式导入）：托盘按当前状态建菜单（没开托盘时什么都不做）
     #[cfg(any(windows, target_os = "macos"))]
     crate::tray::server_ready(app_state.as_ref());

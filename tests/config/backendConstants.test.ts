@@ -4,6 +4,7 @@ import { peakPricingOnByDefault } from "@/components/providers/forms/PeakPricing
 import { detectBalanceProvider } from "@/config/balanceProviders";
 import { detectCodingPlanProvider } from "@/config/codingPlanProviders";
 import { COPILOT_REASONING_EFFORTS } from "@/config/copilotConfig";
+import { FEATURE_IDS } from "@/config/features";
 import {
   HERMES_PROVIDER_SOURCE_CUSTOM_LIST,
   HERMES_PROVIDER_SOURCE_DICT,
@@ -90,6 +91,10 @@ describe("frontend copies of backend constants", () => {
       expect(peakPricingOnByDefault(url)).toBe(on);
     },
   );
+
+  it("lists the same switchable features as the backend", () => {
+    expect([...FEATURE_IDS]).toEqual(backend.features);
+  });
 
   it("displays both Kimi monthly tiers emitted by the backend", () => {
     expect(

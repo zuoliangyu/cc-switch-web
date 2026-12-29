@@ -147,6 +147,18 @@ describe("authSectionOrder helpers", () => {
     );
   });
 
+  it("leaves out sections whose apps are disabled, even if still marked visible", () => {
+    const targets = (managedApps?: string[]) =>
+      resolveAuthSections({
+        visibleApps: onlyVisibleApps("claude", "kimi"),
+        managedApps,
+        agySupported: true,
+      }).orderedEligible.map((section) => section.target);
+    expect(targets()).toContain("kimi_oauth");
+    expect(targets(["claude"])).not.toContain("kimi_oauth");
+    expect(targets(["claude"])).toContain("claude_official");
+  });
+
   it("leaves Antigravity out where the server cannot switch its login", () => {
     const targets = (agySupported: boolean) =>
       resolveAuthSections({

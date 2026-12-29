@@ -93,10 +93,10 @@ pub(crate) struct SessionScan {
     pub complete_providers: HashSet<String>,
 }
 
-pub(crate) fn scan_sessions_with_status() -> SessionScan {
-    use providers::utils::ScanStatus;
-    type Scanner = fn(&mut ScanStatus) -> Vec<SessionMeta>;
-    let scanners: [(&str, Scanner); 19] = [
+type Scanner = fn(&mut providers::utils::ScanStatus) -> Vec<SessionMeta>;
+
+fn scanners() -> [(&'static str, Scanner); 19] {
+    [
         ("codex", codex::scan_sessions_with_status),
         ("claude", claude::scan_sessions_with_status),
         ("opencode", opencode::scan_sessions_with_status),
@@ -118,14 +118,28 @@ pub(crate) fn scan_sessions_with_status() -> SessionScan {
         ("workbuddy", |_| workbuddy::scan_sessions()),
         ("codebuddy", |_| codebuddy::scan_sessions()),
         ("zcode", |_| zcode::scan_sessions()),
-    ];
+    ]
+}
+
+/// 停用的应用不读它的会话文件，会话功能关着时一个都不读。它们也不进 `complete_providers`：
+/// 没扫不等于会话都删了，已有的正文索引留着。
+fn provider_enabled(provider: &str) -> bool {
+    provider
+        .parse::<crate::app_config::AppType>()
+        .map(|app| crate::scope::Feature::Sessions.enabled_for(&app))
+        .unwrap_or(true)
+}
+
+pub(crate) fn scan_sessions_with_status() -> SessionScan {
+    use providers::utils::ScanStatus;
     let mut scan = SessionScan {
         sessions: Vec::new(),
         complete_providers: HashSet::new(),
     };
     std::thread::scope(|scope| {
-        let handles: Vec<_> = scanners
+        let handles: Vec<_> = scanners()
             .into_iter()
+            .filter(|(provider, _)| provider_enabled(provider))
             .map(|(provider, scanner)| {
                 (
                     provider,
@@ -207,6 +221,7 @@ pub struct LoadedTranscript {
 /// 校验 `source_path` 归属后读取会话，未变化的源直接用 [`cache::TranscriptCache`]。
 /// 解析仍走上面的 [`load_messages`] 分发。
 pub fn load_transcript(provider_id: &str, source_path: &str) -> Result<LoadedTranscript, String> {
+    require_provider_enabled(provider_id)?;
     let started = Instant::now();
     let source = content::validate_source(provider_id, source_path)?;
     let fingerprint = cache::source_fingerprint(&source)
@@ -222,12 +237,23 @@ pub fn load_transcript(provider_id: &str, source_path: &str) -> Result<LoadedTra
     })
 }
 
+/// 停用的应用（或会话功能关着时）拒绝读写它的会话：旧标签页里可能还列着。
+fn require_provider_enabled(provider_id: &str) -> Result<(), String> {
+    match provider_id.parse::<crate::app_config::AppType>() {
+        Ok(app) => crate::scope::Feature::Sessions
+            .require_for(&app)
+            .map_err(|e| e.to_string()),
+        Err(_) => Ok(()),
+    }
+}
+
 /// 删除成功后同时移除该会话的解析缓存（§5.2）
 pub fn delete_session(
     provider_id: &str,
     session_id: &str,
     source_path: &str,
 ) -> Result<bool, String> {
+    require_provider_enabled(provider_id)?;
     let deleted = delete_session_source(provider_id, session_id, source_path)?;
     if deleted {
         cache::global().remove(provider_id, source_path);
@@ -409,6 +435,40 @@ where
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    #[serial_test::serial]
+    fn nothing_is_scanned_read_or_deleted_while_the_sessions_feature_is_off() {
+        let _home = crate::test_support::TestHome::new();
+        let _features = crate::scope::disable_features_for_test(&[crate::scope::Feature::Sessions]);
+        assert!(scanners()
+            .into_iter()
+            .all(|(provider, _)| !provider_enabled(provider)));
+        let scan = scan_sessions_with_status();
+        assert!(scan.sessions.is_empty());
+        // 没扫过的不算「读全了」，否则会把已有的正文索引清掉
+        assert!(scan.complete_providers.is_empty());
+        let error = delete_session("claude", "s1", "/nonexistent/session.jsonl").unwrap_err();
+        assert!(error.contains("功能已关闭"), "{error}");
+        let error = load_transcript("claude", "/nonexistent/session.jsonl")
+            .err()
+            .unwrap();
+        assert!(error.contains("功能已关闭"), "{error}");
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn a_disabled_app_is_left_out_of_the_session_scan() {
+        let _home = crate::test_support::TestHome::new();
+        let _features = crate::scope::disable_features_for_test(&[]);
+        let _scope = crate::scope::enable_only_for_test(&[crate::app_config::AppType::Claude]);
+        let enabled: Vec<&str> = scanners()
+            .into_iter()
+            .map(|(provider, _)| provider)
+            .filter(|provider| provider_enabled(provider))
+            .collect();
+        assert_eq!(enabled, vec!["claude"]);
+    }
 
     #[test]
     fn index_reuses_a_fresh_scan_once_and_preserves_incomplete_providers() {

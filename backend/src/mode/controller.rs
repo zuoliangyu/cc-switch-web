@@ -41,8 +41,11 @@ pub(crate) enum EditorEdits<'a> {
 
 /// 有路由模式的应用（[`AppSpec::route_mode`](crate::app_config::AppSpec::route_mode)）：本地路由的
 /// 在前，Claude Desktop、Antigravity 在后（它们经同一个路由服务转发，只是没有故障转移）。
+///
+/// 只列启用的应用：停用的应用一定在直连（停用前先退出路由，见 [`stop_managing`]；进入路由前
+/// 检查启用），启动接上、退出分离、重写契约都不该碰它的文件。
 pub(crate) fn route_mode_apps() -> impl Iterator<Item = AppType> {
-    let apps = || AppType::ALL.into_iter().filter(|app| app.spec().route_mode);
+    let apps = || crate::scope::enabled_apps().filter(|app| app.spec().route_mode);
     apps()
         .filter(|app| app.spec().local_proxy)
         .chain(apps().filter(|app| !app.spec().local_proxy))
@@ -770,6 +773,14 @@ pub async fn enter_mode(
     }
     require_app(app)?;
     let _service = SERVICE_LOCK.lock().await;
+    // 拿到锁再看：停用应用、关掉功能时都是先改名单再放锁（或先改开关再等锁），排在后面的
+    // 进入请求不会把刚退回直连的应用又接上。
+    crate::scope::require_enabled(app)?;
+    if aggregation {
+        crate::scope::Feature::Stack.require()?;
+    } else {
+        crate::scope::Feature::Routing.require()?;
+    }
     let _app = state.proxy_service.lock_switch_for_app(app.as_str()).await;
     operation::settle(&state.db, app.as_str())?;
     let previous = stored_mode(app)?;
@@ -876,6 +887,96 @@ pub async fn exit(state: &AppState, app: &AppType) -> Result<(), AppError> {
     let _app = state.proxy_service.lock_switch_for_app(app.as_str()).await;
     operation::settle(&state.db, app.as_str())?;
     exit_locked(state, app).await
+}
+
+/// 停用一个应用：在路由 / 聚合里的先退回直连，再从启用名单里去掉。退不出来就报错、名单不变。
+/// 两步在同一次锁里做，中间插不进「又进入路由」。返回 `(名单有没有变, 有没有退出路由)`。
+pub(crate) async fn stop_managing(
+    state: &AppState,
+    app: &AppType,
+) -> Result<(bool, bool), AppError> {
+    let _service = SERVICE_LOCK.lock().await;
+    let _app = state.proxy_service.lock_switch_for_app(app.as_str()).await;
+    // 先确认停得掉（侧栏至少留一个应用），再动客户端文件。
+    if crate::settings::get_settings()
+        .managed_apps_after(app, false)?
+        .is_none()
+    {
+        return Ok((false, false));
+    }
+    let mut exited = false;
+    if app.spec().route_mode {
+        operation::settle(&state.db, app.as_str())?;
+        let mode = stored_mode(app)?;
+        if mode.is_proxy() || mode.attached {
+            exit_locked(state, app).await?;
+            exited = true;
+        }
+    }
+    Ok((crate::settings::set_app_managed(app, false)?, exited))
+}
+
+/// 关掉「路由」或「聚合」功能：正在用的应用先退回直连。返回开关有没有变。
+///
+/// 先改开关再退出：退出途中别处进不了这两种模式，中途崩了下次启动也会接着退（见
+/// [`startup_app`]）。有应用退不出来就把开关改回去，不留下「功能关着、应用还在路由」；没退
+/// 出来的应用还指着路由服务，[`exit_locked`] 见还有应用接着就不会停它。
+pub async fn turn_off_feature(
+    state: &AppState,
+    feature: crate::scope::Feature,
+) -> Result<bool, AppError> {
+    use crate::scope::Feature;
+
+    if !crate::settings::set_feature_enabled(feature, false)? {
+        return Ok(false);
+    }
+    let left = match feature {
+        Feature::Routing | Feature::Stack => {
+            leave_routing(state, matches!(feature, Feature::Stack)).await
+        }
+        _ => Ok(()),
+    };
+    if let Err(error) = left {
+        crate::settings::set_feature_enabled(feature, true)?;
+        return Err(error);
+    }
+    Ok(true)
+}
+
+/// 在路由里的应用退回直连，已经是直连的不碰文件。`stack_only`：只退聚合的，单纯路由的不动；
+/// 否则全部退出，并停掉路由服务。一个退不出来不影响其余的，最后一起报。
+async fn leave_routing(state: &AppState, stack_only: bool) -> Result<(), AppError> {
+    let _service = SERVICE_LOCK.lock().await;
+    let mut errors = Vec::new();
+    for app in route_mode_apps() {
+        let _app = state.proxy_service.lock_switch_for_app(app.as_str()).await;
+        let result = async {
+            operation::settle(&state.db, app.as_str())?;
+            let mode = stored_mode(&app)?;
+            if !mode.is_proxy() && !mode.attached {
+                return Ok(());
+            }
+            if stack_only && !state::stack(&DeviceStore::for_device(), app.as_str())?.enabled {
+                return Ok(());
+            }
+            exit_locked(state, &app).await
+        }
+        .await;
+        if let Err(error) = result {
+            errors.push(format!("{}: {error}", app.as_str()));
+        }
+    }
+    if !errors.is_empty() {
+        return Err(AppError::Message(errors.join("; ")));
+    }
+    if !stack_only && state.proxy_service.is_running().await {
+        state
+            .proxy_service
+            .stop()
+            .await
+            .map_err(AppError::Message)?;
+    }
+    Ok(())
 }
 
 /// [`exit`] 的后半段：调用方拿着模式服务锁和这个应用的切换锁，并补完了上一次的写入。
@@ -1037,7 +1138,8 @@ pub(crate) mod tests;
 /// 失败时标记放回去，下一个检查点再试。
 pub async fn resync_codex_if_behind(state: &AppState) {
     use crate::services::provider::codex_official_models as models;
-    if !models::take_client_behind() {
+    // Codex 停用着：标记留着，重新启用后再补写
+    if !crate::scope::app_enabled(&AppType::Codex) || !models::take_client_behind() {
         return;
     }
     let result = async {
@@ -1655,6 +1757,12 @@ async fn startup_app(state: &AppState, app: &AppType) -> Result<(), AppError> {
     } else {
         mode.mode.map_or(legacy_enabled, |mode| mode == Mode::Proxy)
     };
+    // 功能关着就退回直连：关到一半退出了，或者 settings.json 是从别处拿来的
+    let want_proxy = want_proxy
+        && crate::scope::Feature::Routing.enabled()
+        && (crate::scope::Feature::Stack.enabled()
+            || !app.spec().stack
+            || !state::stack(&store, app.as_str()).is_ok_and(|stack| stack.enabled));
     if placeholder {
         mode.attached = true;
         operation::commit_target(
@@ -1857,6 +1965,7 @@ pub async fn start_service(
     state: &AppState,
 ) -> Result<crate::proxy::types::ProxyServerInfo, AppError> {
     let _service = SERVICE_LOCK.lock().await;
+    crate::scope::Feature::Routing.require()?;
     let previous = state.db.get_global_proxy_config().await?;
     match state.proxy_service.start().await {
         Ok(info) => Ok(info),
@@ -1877,6 +1986,10 @@ pub async fn configure_service(
     let _service = SERVICE_LOCK.lock().await;
     let previous = state.db.get_global_proxy_config().await?;
     let running = state.proxy_service.is_running().await;
+    if restart && !running {
+        // 「重启服务」会把没在跑的服务启动起来
+        crate::scope::Feature::Routing.require()?;
+    }
     config.proxy_enabled = previous.proxy_enabled;
     let old_status = state
         .proxy_service

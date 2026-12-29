@@ -152,5 +152,16 @@
   "kimiMonthlyTiers": [
     "kimi_monthly_total",
     "kimi_monthly_code"
+  ],
+  "features": [
+    "mcp",
+    "skills",
+    "prompts",
+    "plugins",
+    "sessions",
+    "auth",
+    "usage",
+    "routing",
+    "stack"
   ]
 }

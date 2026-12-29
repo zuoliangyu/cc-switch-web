@@ -19,7 +19,11 @@ pub(crate) fn claude_account_manager() -> Arc<ClaudeAccountManager> {
 }
 
 /// 启动时：上次切换登录时崩溃、断电先补完；默认目录的设置、MCP 可能在 CC Switch 没运行时改过。
+/// Claude Code 停用着（或全新安装还没选好应用）时都不做：两步都会写它的文件。
 pub(crate) fn claude_account_startup(db: Arc<crate::database::Database>) {
+    if !crate::scope::app_enabled(&crate::app_config::AppType::Claude) {
+        return;
+    }
     let data_dir = crate::config::get_app_config_dir();
     std::thread::spawn(move || {
         crate::services::provider::claude_official::recover_login_switch(&db);

@@ -88,12 +88,28 @@ pub fn import_stepcode_providers_from_live(state: &AppState) -> Result<usize, Ap
     stepcode::import_from_live(state)
 }
 
+/// 从客户端文件导入这个累加式应用已有的供应商；没有这种导入的应用返回 `None`。
+pub fn import_additive_providers_from_live(
+    state: &AppState,
+    app: &AppType,
+) -> Option<Result<usize, AppError>> {
+    Some(match app {
+        AppType::OpenCode => import_opencode_providers_from_live(state),
+        AppType::OpenClaw => import_openclaw_providers_from_live(state),
+        AppType::Hermes => import_hermes_providers_from_live(state),
+        AppType::Pi => import_pi_providers_from_live(state),
+        AppType::Omp => import_omp_providers_from_live(state),
+        AppType::StepCode => import_stepcode_providers_from_live(state),
+        AppType::ZCode => import_zcode_providers_from_live(state),
+        _ => return None,
+    })
+}
+
 // Internal re-exports (pub(crate))
-#[cfg(test)]
-pub(crate) use live::initialize_dsh_profiles;
 pub(crate) use live::{
-    build_effective_settings_with_common_config, normalize_provider_common_config_for_storage,
-    provider_exists_in_live_config, strip_common_config_from_live_settings,
+    build_effective_settings_with_common_config, initialize_dsh_profiles,
+    normalize_provider_common_config_for_storage, provider_exists_in_live_config,
+    should_import_default_config_on_enable, strip_common_config_from_live_settings,
     sync_current_provider_for_app_to_live, write_live_with_common_config, write_live_with_login,
 };
 
@@ -169,6 +185,10 @@ pub fn official_provider_supports_proxy_takeover(app_type: &AppType, provider: &
 
 /// 统一会话开关变化后，立即刷新当前官方 Codex 的 live 或代理恢复备份。
 pub fn reapply_current_codex_official_live(state: &AppState) -> Result<bool, AppError> {
+    // Codex 停用着：不碰它的文件，重新启用后下一次切换按新开关写。
+    if !crate::scope::app_enabled(&AppType::Codex) {
+        return Ok(false);
+    }
     let _service = futures::executor::block_on(crate::mode::controller::lock_service());
     let _app = futures::executor::block_on(state.proxy_service.lock_switch_for_app("codex"));
     crate::mode::operation::settle(&state.db, "codex")?;
@@ -219,6 +239,9 @@ pub fn reapply_current_codex_official_live(state: &AppState) -> Result<bool, App
 /// 一次一样，不必先切回官方卡再切回来（上游 f6423b5d，#9367）。开关只管直连切到第三方：
 /// 代理模式、当前是官方卡或没有当前供应商时为 no-op。
 pub fn reapply_current_codex_third_party_live(state: &AppState) -> Result<bool, AppError> {
+    if !crate::scope::app_enabled(&AppType::Codex) {
+        return Ok(false);
+    }
     let _service = futures::executor::block_on(crate::mode::controller::lock_service());
     let _app = futures::executor::block_on(state.proxy_service.lock_switch_for_app("codex"));
     crate::mode::operation::settle(&state.db, "codex")?;
@@ -1955,6 +1978,11 @@ impl ProviderService {
         state: &AppState,
         app_type: AppType,
     ) -> Result<IndexMap<String, Provider>, AppError> {
+        // 停用的应用（含首次设置还没选完时）只显示库里已有的：下面不少分支会现读客户端
+        // 文件并存进库，而前端会给没打开过的应用也查一次列表。
+        if !crate::scope::app_enabled(&app_type) {
+            return Ok(state.db.get_provider_rows(&app_type)?.readable);
+        }
         if app_type == AppType::Qoder {
             return qoder::list(state);
         }
@@ -2259,6 +2287,10 @@ impl ProviderService {
     ///
     /// 对于累加模式应用（OpenCode, OpenClaw），不存在"当前供应商"概念，直接返回空字符串。
     pub fn current(state: &AppState, app_type: AppType) -> Result<String, AppError> {
+        // 累加式应用的「当前」要现读客户端文件，停用时不读。
+        if app_type.spec().additive && !crate::scope::app_enabled(&app_type) {
+            return Ok(String::new());
+        }
         if app_type == AppType::Qoder {
             return qoder::current();
         }
@@ -2430,6 +2462,7 @@ impl ProviderService {
         app_type: AppType,
         provider: Provider,
     ) -> Result<bool, AppError> {
+        crate::scope::require_enabled(&app_type)?;
         if app_type.spec().additive {
             return Self::add(state, app_type, provider, false);
         }
@@ -2470,6 +2503,7 @@ impl ProviderService {
         provider: Provider,
         add_to_live: bool,
     ) -> Result<bool, AppError> {
+        crate::scope::require_enabled(&app_type)?;
         if app_type == AppType::ClaudeDesktop {
             return Self::save_desktop(state, provider, true);
         }
@@ -2785,6 +2819,8 @@ impl ProviderService {
         original_id: Option<&str>,
         provider: Provider,
     ) -> Result<bool, AppError> {
+        // 停用后仍可能从已打开的页面、旧链接保存：编辑当前那张会写客户端文件
+        crate::scope::require_enabled(&app_type)?;
         let mut provider = provider;
         let _dsh_guard = (app_type == AppType::Dsh).then(|| {
             futures::executor::block_on(state.proxy_service.lock_switch_for_app(app_type.as_str()))
@@ -3169,6 +3205,7 @@ impl ProviderService {
         id: &str,
         model: Option<&str>,
     ) -> Result<(), AppError> {
+        crate::scope::require_enabled(&AppType::Qoder)?;
         qoder::set_default(state, id, model)
     }
 
@@ -3178,6 +3215,7 @@ impl ProviderService {
         provider_id: &str,
         model_id: Option<&str>,
     ) -> Result<(), AppError> {
+        crate::scope::require_enabled(&AppType::StepCode)?;
         stepcode::set_default_model(state, provider_id, model_id)
     }
 
@@ -3188,6 +3226,7 @@ impl ProviderService {
         provider: Provider,
         base: &Value,
     ) -> Result<bool, AppError> {
+        crate::scope::require_enabled(&AppType::StepCode)?;
         stepcode::update(state, None, provider, Some(base))
     }
 
@@ -3203,6 +3242,8 @@ impl ProviderService {
     /// 直连指针或代理路由指着的供应商不能删（见 `mode::current::is_referenced`）。
     /// 对于累加模式应用（OpenCode, OpenClaw），可以随时删除任意供应商，同时从 live 配置中移除。
     pub fn delete(state: &AppState, app_type: AppType, id: &str) -> Result<(), AppError> {
+        // 累加式应用删卡会同时改客户端文件
+        crate::scope::require_enabled(&app_type)?;
         if state.db.get_unreadable_provider(&app_type, id)?.is_some() {
             return Self::delete_unreadable(state, &app_type, id);
         }
@@ -3367,6 +3408,7 @@ impl ProviderService {
         app_type: AppType,
         id: &str,
     ) -> Result<(), AppError> {
+        crate::scope::require_enabled(&app_type)?;
         if app_type == AppType::Copilot {
             let _guard =
                 futures::executor::block_on(state.proxy_service.lock_switch_for_app("copilot"));
@@ -3404,6 +3446,7 @@ impl ProviderService {
         app_type: AppType,
         id: &str,
     ) -> Result<(), AppError> {
+        crate::scope::require_enabled(&app_type)?;
         if app_type == AppType::Pi {
             return pi::remove(state, id);
         }
@@ -3555,6 +3598,7 @@ impl ProviderService {
             Err(error @ AppError::Localized { key, .. })
                 if *key == "provider.switch.official_blocked_by_proxy"
                     || *key == "switch.desktop_needs_routing"
+                    || *key == "apps.not_enabled"
                     || *key == "copilot.switch.unsupported" =>
             {
                 log::info!("[SWITCH] {app} 拒绝切到 {id}: {error}");
@@ -3572,6 +3616,7 @@ impl ProviderService {
         app_type: AppType,
         id: &str,
     ) -> Result<SwitchResult, AppError> {
+        crate::scope::require_enabled(&app_type)?;
         if app_type == AppType::Pi {
             return pi::enable(state, id);
         }
@@ -4183,6 +4228,10 @@ impl ProviderService {
         state: &AppState,
         app_type: AppType,
     ) -> Result<(), AppError> {
+        // 停用的应用不重投影，重新启用时再写。
+        if !crate::scope::app_enabled(&app_type) {
+            return Ok(());
+        }
         if app_type.spec().additive {
             return sync_current_provider_for_app_to_live(state, &app_type);
         }
@@ -4856,7 +4905,10 @@ impl ProviderService {
                     .collect()
             })
             .unwrap_or_default();
-        crate::gemini_config::remove_gemini_env_entries(&leaked_env)?;
+        // 停用着的 Gemini 只清自己库里的，不动它的 .env
+        if crate::scope::app_enabled(&app) {
+            crate::gemini_config::remove_gemini_env_entries(&leaked_env)?;
+        }
 
         if clean.is_empty() {
             state.db.set_config_snippet(&app, None)?;
@@ -5447,6 +5499,10 @@ impl ProviderService {
         child_id: &str,
         failures: &mut Vec<String>,
     ) {
+        // 子供应商照常入库；应用停用着就不写它的客户端文件。
+        if !crate::scope::app_enabled(&app_type) {
+            return;
+        }
         let is_current = match crate::settings::get_effective_current_provider(&state.db, &app_type)
         {
             Ok(current) => current.as_deref() == Some(child_id),

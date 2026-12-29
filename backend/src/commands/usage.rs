@@ -1,7 +1,10 @@
 //! 使用统计相关命令
 
 use crate::error::AppError;
-use crate::services::model_pricing::{ModelPricingInfo, ModelsDevSyncConfig, ModelsDevSyncState};
+use crate::services::model_pricing::{
+    ModelCatalogSource, ModelPricingInfo, ModelsDevSyncConfig, ModelsDevSyncResult,
+    ModelsDevSyncState,
+};
 use crate::services::session_usage::SessionSyncResult;
 use crate::services::usage_stats::*;
 use crate::store::AppState;
@@ -182,7 +185,8 @@ pub fn get_model_pricing_internal(state: &AppState) -> Result<Vec<ModelPricingIn
         "SELECT model_id, display_name, input_cost_per_million, output_cost_per_million,
                 cache_read_cost_per_million, cache_creation_cost_per_million
          FROM model_pricing
-         ORDER BY display_name",
+         ORDER BY COALESCE(NULLIF(display_name, ''), model_id) COLLATE NOCASE,
+                  model_id COLLATE NOCASE, model_id",
     )?;
 
     let rows = stmt.query_map([], |row| {
@@ -229,13 +233,6 @@ pub fn update_model_pricing_internal(
     Ok(())
 }
 
-pub fn update_model_pricing_batch_internal(
-    state: &AppState,
-    entries: Vec<ModelPricingInfo>,
-) -> Result<usize, AppError> {
-    crate::services::model_pricing::update_model_pricing_batch(&state.db, entries)
-}
-
 pub fn get_models_dev_sync_config_internal(
     state: &AppState,
 ) -> Result<ModelsDevSyncState, AppError> {
@@ -251,10 +248,16 @@ pub fn save_models_dev_sync_config_internal(
 
 pub fn record_models_dev_sync_result_internal(
     state: &AppState,
-    synced_at: Option<i64>,
-    error: Option<String>,
-) -> Result<(), AppError> {
-    crate::services::model_pricing::record_models_dev_sync_result(&state.db, synced_at, error)
+    expected_source: ModelCatalogSource,
+    force: bool,
+    result: ModelsDevSyncResult,
+) -> Result<Option<usize>, AppError> {
+    crate::services::model_pricing::record_models_dev_sync_result(
+        &state.db,
+        expected_source,
+        force,
+        result,
+    )
 }
 
 pub fn delete_model_pricing_internal(state: &AppState, model_id: String) -> Result<(), AppError> {
@@ -267,6 +270,64 @@ pub fn delete_model_pricing_internal(state: &AppState, model_id: String) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[serial_test::serial]
+    fn model_pricing_orders_display_names_case_insensitively_with_stable_fallbacks() {
+        let _home = crate::test_support::TestHome::new();
+        let state = AppState::new(std::sync::Arc::new(
+            crate::database::Database::memory().unwrap(),
+        ));
+        let fixtures = [
+            ("pricing-sort-b", "Same"),
+            ("pricing-sort-z", "Zed"),
+            ("pricing-sort-gpt", "GPT"),
+            ("pricing-sort-B", "same"),
+            ("middle-empty-pricing-sort", ""),
+            ("pricing-sort-a", "Same"),
+            ("pricing-sort-deepseek", "deepseek-ai/DeepSeek-V4.1-Flash"),
+        ];
+        {
+            let conn = state.db.conn.lock().unwrap();
+            for (model_id, display_name) in fixtures {
+                // 直接写库，才能覆盖显示名为空的旧行
+                conn.execute(
+                    "INSERT INTO model_pricing (
+                        model_id, display_name, input_cost_per_million, output_cost_per_million,
+                        cache_read_cost_per_million, cache_creation_cost_per_million
+                     ) VALUES (?1, ?2, '1.25', '5', '0.1', '1.5')",
+                    rusqlite::params![model_id, display_name],
+                )
+                .unwrap();
+            }
+        }
+
+        let pricing = get_model_pricing_internal(&state).unwrap();
+        let custom: Vec<_> = pricing
+            .iter()
+            .filter(|row| fixtures.iter().any(|(id, _)| *id == row.model_id))
+            .collect();
+        assert_eq!(
+            custom
+                .iter()
+                .map(|row| row.model_id.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "pricing-sort-deepseek",
+                "pricing-sort-gpt",
+                "middle-empty-pricing-sort",
+                "pricing-sort-a",
+                "pricing-sort-B",
+                "pricing-sort-b",
+                "pricing-sort-z",
+            ]
+        );
+        for row in custom {
+            let (_, display_name) = fixtures.iter().find(|(id, _)| *id == row.model_id).unwrap();
+            assert_eq!(row.display_name, *display_name);
+            assert_eq!(row.input_cost_per_million, "1.25");
+        }
+    }
 
     #[test]
     fn codex_rebuild_notifies_on_empty_or_failed_reimport() {

@@ -572,8 +572,9 @@ struct UpdateModelPricingPayload {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RecordModelsDevSyncResultPayload {
-    synced_at: Option<i64>,
-    error: Option<String>,
+    expected_source: crate::services::model_pricing::ModelCatalogSource,
+    force: bool,
+    result: crate::services::model_pricing::ModelsDevSyncResult,
 }
 
 #[derive(Debug, Serialize)]
@@ -1791,6 +1792,15 @@ async fn get_agy_models(
 async fn fetch_models_dev() -> Result<String, ApiError> {
     crate::services::model_pricing::fetch_models_dev()
         .await
+        .map_err(ApiError::internal)
+}
+
+/// modelinfo.dev 数据（模型与厂商两份 JSON 原文），同样走后端的全局代理客户端
+async fn fetch_modelinfo_dev(
+) -> Result<Json<crate::services::model_pricing::ModelInfoDevPayload>, ApiError> {
+    crate::services::model_pricing::fetch_modelinfo_dev()
+        .await
+        .map(Json)
         .map_err(ApiError::internal)
 }
 
@@ -3235,18 +3245,6 @@ async fn update_usage_model_pricing(
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn update_usage_model_pricing_batch(
-    State(state): State<WebApiState>,
-    Json(entries): Json<Vec<crate::services::model_pricing::ModelPricingInfo>>,
-) -> Result<Json<usize>, ApiError> {
-    let changed =
-        crate::commands::update_model_pricing_batch_internal(state.app_state.as_ref(), entries)
-            .map_err(|e| {
-                ApiError::internal(format!("failed to update model pricing batch: {e}"))
-            })?;
-    Ok(Json(changed))
-}
-
 async fn get_models_dev_sync_config(
     State(state): State<WebApiState>,
 ) -> Result<Json<crate::services::model_pricing::ModelsDevSyncState>, ApiError> {
@@ -3267,14 +3265,15 @@ async fn save_models_dev_sync_config(
 async fn record_models_dev_sync_result(
     State(state): State<WebApiState>,
     Json(payload): Json<RecordModelsDevSyncResultPayload>,
-) -> Result<StatusCode, ApiError> {
+) -> Result<Json<Option<usize>>, ApiError> {
     crate::commands::record_models_dev_sync_result_internal(
         state.app_state.as_ref(),
-        payload.synced_at,
-        payload.error,
+        payload.expected_source,
+        payload.force,
+        payload.result,
     )
-    .map_err(|e| ApiError::internal(format!("failed to record models.dev sync result: {e}")))?;
-    Ok(StatusCode::NO_CONTENT)
+    .map(Json)
+    .map_err(|e| ApiError::internal(format!("failed to record models.dev sync result: {e}")))
 }
 
 async fn delete_usage_model_pricing(
@@ -6135,6 +6134,7 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
         .route("/api/auth/logout", post(auth_logout))
         .route("/api/auth/xai_oauth/models", get(fetch_xai_oauth_models))
         .route("/api/usage/models-dev", get(fetch_models_dev))
+        .route("/api/usage/modelinfo-dev", get(fetch_modelinfo_dev))
         .route("/api/auth/agy/quota", get(agy_account_quota))
         .route("/api/auth/agy/last-quota", get(agy_account_last_quota))
         .route(
@@ -6537,10 +6537,6 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
             get(get_usage_request_detail),
         )
         .route("/api/usage/model-pricing", get(get_usage_model_pricing))
-        .route(
-            "/api/usage/model-pricing/batch",
-            put(update_usage_model_pricing_batch),
-        )
         .route(
             "/api/usage/model-pricing/:model_id",
             put(update_usage_model_pricing).delete(delete_usage_model_pricing),

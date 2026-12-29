@@ -11,12 +11,16 @@ import { useTranslation } from "react-i18next";
 import { useRequestLogs } from "@/lib/query/usage";
 import { TablePagination } from "./TablePagination";
 import { HelpTip } from "@/components/ui/help-tip";
+import { HoverTip } from "@/components/ui/hover-tip";
+import { PricingMark } from "./PricingMark";
 import { AppGlyph, APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import type { AppId } from "@/lib/api";
 import {
   isAgyUsagePending,
   isUnpricedUsage,
   omitsCacheWrites,
+  pricingTiers,
+  providerMultiplier,
   type LogFilters,
   type RequestLog,
   type UsageRangeSelection,
@@ -410,7 +414,24 @@ export function RequestLogTable({
             : estimatedTps != null
               ? t("usage.estimatedTimingTip", timing)
               : undefined;
-    const multiplier = parseFiniteNumber(log.costMultiplier);
+    const tiers = pricingTiers(log);
+    // 速度档的加价单独标出来，成本倍率只剩供应商自己的那部分
+    const multiplier = providerMultiplier(
+      parseFiniteNumber(log.costMultiplier),
+      tiers.speed?.rate,
+    );
+    const costUsd = unpriced ? undefined : usdHint(log.totalCostUsd);
+    // 费用为什么和标价不一样：悬停时逐行列出
+    const costNotes = [
+      tiers.speed &&
+        `${t(`usage.${tiers.speed.kind}Mode`)} ×${tiers.speed.rate}`,
+      tiers.longContext &&
+        `${t("usage.longContext")}: ${t("usage.longContextRate")}`,
+      tiers.period && t(`usage.${tiers.period}Price`),
+      multiplier != null &&
+        multiplier !== 1 &&
+        `${t("usage.costMultiplier")} ×${multiplier.toFixed(2)}`,
+    ].filter((note): note is string => Boolean(note));
     const modelTitle =
       log.requestModel && log.requestModel !== log.model
         ? `${log.requestModel} → ${log.model}`
@@ -474,7 +495,26 @@ export function RequestLogTable({
       ),
       model: (
         <td className={cn(usageTable.td, usageTable.mono)}>
-          <span title={modelTitle}>{log.model}</span>
+          <HoverTip
+            content={
+              tiers.speed ? (
+                <>
+                  <div>{modelTitle}</div>
+                  <div>{t(`usage.${tiers.speed.kind}Mode`)}</div>
+                </>
+              ) : undefined
+            }
+            side="right"
+            disableHoverableContent
+          >
+            <span
+              className="inline-flex items-center gap-1"
+              title={tiers.speed ? undefined : modelTitle}
+            >
+              {log.model}
+              {tiers.speed && <PricingMark kind={tiers.speed.kind} />}
+            </span>
+          </HoverTip>
         </td>
       ),
       freshInput: (
@@ -545,18 +585,29 @@ export function RequestLogTable({
             "font-medium",
             unpriced && "font-normal text-muted-foreground/70",
           )}
-          title={
-            [
-              unpriced ? undefined : usdHint(log.totalCostUsd),
-              multiplier != null && multiplier !== 1
-                ? `${t("usage.costMultiplier")} ×${multiplier.toFixed(2)}`
-                : undefined,
-            ]
-              .filter(Boolean)
-              .join(" · ") || undefined
-          }
         >
-          {unpriced ? t("usage.unpriced") : money(log.totalCostUsd, 4)}
+          <HoverTip
+            content={
+              costNotes.length > 0 ? (
+                <>
+                  {[costUsd, ...costNotes].filter(Boolean).map((line) => (
+                    <div key={line}>{line}</div>
+                  ))}
+                </>
+              ) : undefined
+            }
+            side="right"
+            disableHoverableContent
+          >
+            <span
+              className="inline-flex items-center gap-1"
+              title={costNotes.length > 0 ? undefined : costUsd}
+            >
+              {unpriced ? t("usage.unpriced") : money(log.totalCostUsd, 4)}
+              {tiers.longContext && <PricingMark kind="longContext" />}
+              {tiers.period && <PricingMark kind={tiers.period} />}
+            </span>
+          </HoverTip>
         </td>
       ),
       speed: (

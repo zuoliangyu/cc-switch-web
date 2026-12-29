@@ -1,5 +1,6 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
@@ -17,8 +18,12 @@ const {
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
-    t: (key: string, options?: { count?: number }) =>
-      options?.count == null ? key : `${key}:${options.count}`,
+    t: (key: string, options?: { count?: number; source?: string }) =>
+      options?.count != null
+        ? `${key}:${options.count}`
+        : options?.source != null
+          ? `${key}:${options.source}`
+          : key,
     i18n: { resolvedLanguage: "en" },
   }),
 }));
@@ -37,6 +42,11 @@ vi.mock("@/lib/api/usage", () => ({
 
 vi.mock("@/lib/modelsDevAutoSync", () => ({
   MODELS_DEV_SYNC_CONFIG_QUERY_KEY: ["models-dev-sync-config"],
+  pricingSyncConfigQueryOptions: {
+    queryKey: ["models-dev-sync-config"],
+    queryFn: getModelsDevSyncConfig,
+    staleTime: Number.POSITIVE_INFINITY,
+  },
   syncModelsDevPricing,
 }));
 
@@ -49,8 +59,9 @@ vi.mock("@/lib/runtime/client/core", () => ({
 import { ModelsDevAutoSyncPanel } from "@/components/usage/ModelsDevAutoSyncPanel";
 
 const state = {
-  configPath: "C:/Users/test/.cc-switch/model-pricing.json",
+  configPath: "/home/test/.cc-switch/model-pricing.json",
   config: {
+    source: "models.dev" as const,
     autoSyncEnabled: false,
     includeCommonModels: true,
     selectedModelKeys: [],
@@ -72,6 +83,8 @@ function renderPanel() {
 describe("ModelsDevAutoSyncPanel", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // jsdom 没有 scrollIntoView，展开的 Radix Select 会调用它
+    Element.prototype.scrollIntoView = vi.fn();
     getModelsDevSyncConfig.mockResolvedValue(state);
     saveModelsDevSyncConfig.mockResolvedValue(undefined);
     getModelPricing.mockResolvedValue([]);
@@ -115,7 +128,7 @@ describe("ModelsDevAutoSyncPanel", () => {
     renderPanel();
 
     expect(
-      await screen.findByText("usage.modelsDevAutoSync.title"),
+      await screen.findByText("usage.modelsDevAutoSync.title:models.dev"),
     ).toBeInTheDocument();
     expect(screen.getByText(state.configPath)).toBeInTheDocument();
     expect(screen.getByRole("switch")).not.toBeChecked();
@@ -219,5 +232,153 @@ describe("ModelsDevAutoSyncPanel", () => {
     expect(
       screen.getAllByText("usage.modelsDevAutoSync.commonBadge"),
     ).toHaveLength(2);
+  });
+
+  const modelInfoPayload = {
+    vendors: JSON.stringify({
+      object: "list",
+      data: [{ id: "zhipu", name: "Zhipu AI" }],
+    }),
+    models: JSON.stringify({
+      object: "list",
+      data: [
+        {
+          id: "glm-5",
+          owned_by: "zhipu",
+          name: "GLM-5",
+          api: { types: ["chat"] },
+          modalities: { output: ["text"] },
+          info: { status: "active", release_date: "2026-02-12" },
+          prices: [
+            { currency: "USD", unit: "1M_tokens", input: 1, output: 3.2 },
+          ],
+        },
+      ],
+    }),
+  };
+  const serveModelInfoOnly = () =>
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command !== "fetch_modelinfo_dev") {
+        throw new Error(`Unexpected command: ${command}`);
+      }
+      return modelInfoPayload;
+    });
+
+  it("switches pricing source via dropdown and loads modelinfo.dev exclusively", async () => {
+    const user = userEvent.setup();
+    serveModelInfoOnly();
+    renderPanel();
+
+    await user.click(
+      await screen.findByRole("combobox", {
+        name: "usage.pricing.sourceLabel",
+      }),
+    );
+    await user.click(
+      await screen.findByRole("option", { name: "modelinfo.dev" }),
+    );
+
+    await waitFor(() =>
+      expect(saveModelsDevSyncConfig).toHaveBeenCalledWith({
+        ...state.config,
+        source: "modelinfo.dev",
+        lastSyncAt: null,
+        lastSyncError: null,
+      }),
+    );
+    expect(
+      await screen.findByText("usage.modelsDevAutoSync.title:modelinfo.dev"),
+    ).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", { name: "usage.modelsDevAutoSync.configure" }),
+    );
+    expect(await screen.findByText("GLM-5")).toBeInTheDocument();
+    expect(invokeMock).toHaveBeenCalledWith("fetch_modelinfo_dev");
+    expect(invokeMock).not.toHaveBeenCalledWith("fetch_models_dev");
+  });
+
+  it("preserves the other source's saved selections when configuring the active source", async () => {
+    const user = userEvent.setup();
+    getModelsDevSyncConfig.mockResolvedValue({
+      ...state,
+      config: {
+        ...state.config,
+        source: "modelinfo.dev",
+        includeCommonModels: false,
+        selectedModelKeys: ["openai/gpt-5", "modelinfo:zhipu/glm-5"],
+        excludedCommonModelKeys: ["openai/gpt-4o"],
+      },
+    });
+    serveModelInfoOnly();
+
+    renderPanel();
+    await user.click(
+      await screen.findByRole("button", {
+        name: "usage.modelsDevAutoSync.configure",
+      }),
+    );
+    expect(await screen.findByText("GLM-5")).toBeInTheDocument();
+    expect(
+      screen.getByText("usage.modelsDevAutoSync.selectedCount:1"),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "common.save" }));
+    await waitFor(() =>
+      expect(saveModelsDevSyncConfig).toHaveBeenCalledWith(
+        expect.objectContaining({
+          source: "modelinfo.dev",
+          selectedModelKeys: ["modelinfo:zhipu/glm-5", "openai/gpt-5"],
+          excludedCommonModelKeys: ["openai/gpt-4o"],
+        }),
+      ),
+    );
+  });
+
+  it("shows a model excluded under the other source as not selected", async () => {
+    const user = userEvent.setup();
+    getModelsDevSyncConfig.mockResolvedValue({
+      ...state,
+      config: {
+        ...state.config,
+        excludedCommonModelKeys: ["modelinfo:deepseek/deepseek-chat"],
+      },
+    });
+    renderPanel();
+    await user.click(
+      await screen.findByRole("button", {
+        name: "usage.modelsDevAutoSync.configure",
+      }),
+    );
+    const row = await screen.findByRole("button", { name: /DeepSeek Chat/ });
+    expect(row).toHaveAttribute("aria-pressed", "false");
+
+    // 重新勾选只作用于当前数据源，另一家的排除记录保留
+    await user.click(row);
+    expect(row).toHaveAttribute("aria-pressed", "true");
+    await user.click(screen.getByRole("button", { name: "common.save" }));
+    await waitFor(() =>
+      expect(saveModelsDevSyncConfig).toHaveBeenCalledWith(
+        expect.objectContaining({
+          selectedModelKeys: ["deepseek/deepseek-chat"],
+          excludedCommonModelKeys: ["modelinfo:deepseek/deepseek-chat"],
+        }),
+      ),
+    );
+  });
+
+  it.each([
+    ["models.dev", 0],
+    ["modelinfo.dev", 1],
+  ])("credits ModelInfo only when %s is active", async (source, count) => {
+    getModelsDevSyncConfig.mockResolvedValue({
+      ...state,
+      config: { ...state.config, source },
+    });
+    renderPanel();
+    await screen.findByRole("switch");
+    expect(
+      screen.queryAllByText("usage.pricing.modelInfoAttribution"),
+    ).toHaveLength(count);
   });
 });

@@ -11,6 +11,7 @@ import { UpdateProvider } from "@/contexts/UpdateContext";
 import { AccessKeyGate } from "@/components/AccessKeyGate";
 import {
   MODELS_DEV_SYNC_CONFIG_QUERY_KEY,
+  getLastPricingSyncSource,
   syncModelsDevPricingOnStartup,
 } from "@/lib/modelsDevAutoSync";
 import { notifyBackgroundTaskFailed } from "@/lib/backgroundTaskNotice";
@@ -63,9 +64,10 @@ function syncModelsDevPricing() {
       }
     })
     .catch((error) => {
-      // 离线或 models.dev 暂时不可用不应阻塞页面启动，但要说清楚是哪个请求失败了。
-      console.warn("[models.dev] startup sync failed", error);
-      notifyBackgroundTaskFailed("modelsDevSync", error);
+      // 离线或数据源暂时不可用不应阻塞页面启动，但要说清楚是哪个请求失败了。
+      const source = getLastPricingSyncSource();
+      console.warn(`[${source}] startup sync failed`, error);
+      notifyBackgroundTaskFailed("modelsDevSync", error, { source });
       void queryClient.invalidateQueries({
         queryKey: MODELS_DEV_SYNC_CONFIG_QUERY_KEY,
       });

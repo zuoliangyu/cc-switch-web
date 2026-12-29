@@ -318,6 +318,28 @@ fn test_hydrogen_orchestrator_backfills_without_transcripts() -> Result<(), AppE
 }
 
 #[test]
+fn test_helium_tiered_subagent_ids_use_base_price() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let conn = lock_conn!(db.conn);
+    let base = find_model_pricing_row(&conn, "gemini-helium")?;
+    assert!(base.is_some());
+    for model in [
+        "gemini-helium-tiered",
+        "gemini-helium-tiered-xhigh",
+        "google/gemini-helium-tiered-high",
+    ] {
+        assert_eq!(find_model_pricing_row(&conn, model)?, base, "{model}");
+    }
+    // 只有完整的 tiered 型号回落到基础价，其他后缀不算
+    assert!(find_model_pricing_row(&conn, "gemini-helium-tiered-preview")?.is_none());
+    assert_eq!(
+        reasoning_tier_merge_targets("gemini-helium-tiered-xhigh"),
+        vec!["gemini-helium", "gemini-helium-tiered"]
+    );
+    Ok(())
+}
+
+#[test]
 fn test_hydrogen_tiered_pricing_preserves_exact_overrides() -> Result<(), AppError> {
     let db = Database::memory()?;
     let conn = lock_conn!(db.conn);
@@ -3623,19 +3645,31 @@ fn test_backfill_new_model_pricing_after_upgrade() -> Result<(), AppError> {
             "OpenAI/GPT-6-SOL@HIGH",
             "codex",
             3_000_000,
-            ["2.000000", "10.000000", "0.200000", "2.500000", "14.700000"],
+            ["4.000000", "15.000000", "0.400000", "5.000000", "24.400000"],
         ),
         (
             "OpenAI/GPT-6.1-SOL@HIGH",
             "codex",
             3_000_000,
-            ["2.000000", "10.000000", "0.100000", "2.500000", "14.600000"],
+            ["4.000000", "15.000000", "0.200000", "5.000000", "24.200000"],
+        ),
+        (
+            "gpt-6.3-astra",
+            "codex",
+            3_000_000,
+            [
+                "16.000000",
+                "60.000000",
+                "0.800000",
+                "20.000000",
+                "96.800000",
+            ],
         ),
         (
             "gpt-6-luna",
             "codex",
             3_000_000,
-            ["0.100000", "0.500000", "0.010000", "0.125000", "0.735000"],
+            ["0.200000", "0.750000", "0.020000", "0.250000", "1.220000"],
         ),
         (
             "gpt-5.6-cyber",
@@ -3682,7 +3716,7 @@ fn test_backfill_new_model_pricing_after_upgrade() -> Result<(), AppError> {
         conn.execute(
             "DELETE FROM model_pricing WHERE model_id IN
                  ('claude-opus-5-5', 'gpt-6-sol', 'gpt-6.1-sol', 'gpt-6-luna', 'gpt-5.6-cyber',
-                  'gpt-5.5-pro', 'gpt-4o-mini', 'qwen4-max')",
+                  'gpt-5.5-pro', 'gpt-4o-mini', 'qwen4-max', 'gpt-6.3-astra')",
             [],
         )?;
         for (model, app, input, _) in &cases {
@@ -4554,6 +4588,124 @@ fn app_and_pricing_filters_use_matching_indexes() -> Result<(), AppError> {
     );
     let plan: String = conn.query_row("EXPLAIN QUERY PLAN SELECT input_cost_per_million FROM model_pricing WHERE model_id = ? COLLATE NOCASE", ["GPT-5"], |row| row.get(3))?;
     assert!(plan.contains("idx_model_pricing_nocase"), "{plan}");
+    Ok(())
+}
+
+#[test]
+fn dotted_claude_pricing_rows_answer_to_dashed_models_without_overriding_matches(
+) -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let conn = lock_conn!(db.conn);
+    // 上游 #10433：models.dev 的聚合商导入的 Claude 行带点号版本
+    conn.execute(
+        "DELETE FROM model_pricing WHERE model_id = 'claude-mythos-5-2'",
+        [],
+    )?;
+    conn.execute(
+        "INSERT INTO model_pricing (model_id, display_name, input_cost_per_million, output_cost_per_million)
+         VALUES ('claude-mythos-5.2', 'kilo', '1', '2'),
+                ('claude-dual-5.2', 'dotted', '3', '4'),
+                ('claude-dual-5-2', 'dashed', '5', '6'),
+                ('claude-pref-5.2', 'dotted', '7', '8'),
+                ('claude-pref-5-2-fast', 'prefix', '9', '10'),
+                ('claude-pref-5-2-high', 'same as dotted', '7', '8'),
+                ('Claude-Case-5.2', 'dotted', '11', '12'),
+                ('claude-case-5.2', 'later dup', '13', '14'),
+                ('gpt-novel-9.1', 'dotted', '15', '16'),
+                ('claude-gpt-9.1', 'desktop', '17', '18')",
+        [],
+    )?;
+    let catalog = PricingCatalog::load(&conn)?;
+    let input_price = |model: &str| -> Result<Option<String>, AppError> {
+        let sql = find_model_pricing_row(&conn, model)?;
+        assert_eq!(lookup_model_pricing(&catalog, model)?, sql, "{model}");
+        Ok(sql.map(|row| row.0))
+    };
+
+    for (model, expected) in [
+        ("claude-mythos-5-2", Some("1")),
+        ("CLAUDE-MYTHOS-5-2", Some("1")),
+        ("claude-mythos-5-2-20261201", Some("1")),
+        ("anthropic/claude-mythos-5-2", Some("1")),
+        ("claude-mythos-5.2", Some("1")),
+        // 同时有短横线行时用短横线行
+        ("claude-dual-5-2", Some("5")),
+        // 已有前缀匹配时也不用别名
+        ("claude-pref-5-2", Some("9")),
+        // 大小写重复的行按 rowid 取第一条
+        ("claude-case-5-2", Some("11")),
+        // Anthropic 以外的模型点号有意义，不互认
+        ("gpt-novel-9-1", None),
+        ("claude-gpt-9-1", None),
+    ] {
+        assert_eq!(input_price(model)?.as_deref(), expected, "{model}");
+    }
+    // 基础型号按前缀行计费，点号行的价格不能把推理档位并进来
+    assert_eq!(
+        statistics_model(&conn, "claude-pref-5-2-high")?,
+        "claude-pref-5-2-high"
+    );
+    Ok(())
+}
+
+#[test]
+fn preset_gateway_model_ids_resolve_to_seeded_pricing() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let conn = lock_conn!(db.conn);
+
+    for (preset_id, base) in [
+        ("deepseek-v4.1-flash-1017", "deepseek-v4.1-flash"),
+        ("deepseek/deepseek-v4.1-flash-1017", "deepseek-v4.1-flash"),
+        (
+            "deepseek-ai/DeepSeek-V4.1-Flash-1017[1m]",
+            "deepseek-v4.1-flash",
+        ),
+        ("deepseek/deepseek-v4.1-flash-1214", "deepseek-v4.1-flash"),
+        (
+            "accounts/fireworks/models/deepseek-v4p1-flash-1214",
+            "deepseek-v4.1-flash",
+        ),
+        ("mistral-large-4[1m]", "mistral-large-4"),
+        ("MiniMax-M4-Highspeed", "minimax-m4-highspeed"),
+        ("accounts/fireworks/models/glm-5p3", "glm-5.3"),
+        ("accounts/fireworks/models/glm-5p3[1m]", "glm-5.3"),
+        ("accounts/fireworks/models/glm-5p3-flash", "glm-5.3-flash"),
+        (
+            "accounts/fireworks/models/deepseek-v4p1-flash",
+            "deepseek-v4.1-flash",
+        ),
+        ("minimax/m3.1-flash", "minimax-m3.1-flash"),
+    ] {
+        let expected = find_model_pricing_row(&conn, base)?;
+        assert!(expected.is_some(), "{base} should be seeded");
+        assert_eq!(
+            find_model_pricing_row(&conn, preset_id)?,
+            expected,
+            "{preset_id} should price like {base}"
+        );
+    }
+
+    // 名字里已有厂商名的不再拼一次；不在名单里的厂商不处理
+    assert_eq!(rejoin_vendor_shorthand("minimax/minimax-m3"), None);
+    assert_eq!(rejoin_vendor_shorthand("openai/m3.1-flash"), None);
+    // 点号回落只做精确匹配：缺基础行时不能借用更长的同系列价格
+    conn.execute(
+        "INSERT INTO model_pricing (
+            model_id, display_name, input_cost_per_million, output_cost_per_million,
+            cache_read_cost_per_million, cache_creation_cost_per_million
+        ) VALUES ('zz-9.1-flash-lite', 'ZZ', '1', '2', '0', '0')",
+        [],
+    )?;
+    assert_eq!(
+        find_model_pricing_row(&conn, "accounts/fireworks/models/zz-9p1-flash")?,
+        None
+    );
+    // 只有夹在两个数字之间的 `p` 才是 Fireworks 的版本点号
+    assert_eq!(fireworks_version_dots("gpt-4o-mini"), None);
+    assert_eq!(
+        fireworks_version_dots("llama-v3p1-405b").as_deref(),
+        Some("llama-v3.1-405b")
+    );
     Ok(())
 }
 

@@ -3,6 +3,10 @@ import i18n from "@/i18n";
 import { usageApi } from "@/lib/api/usage";
 import { queryClient } from "@/lib/query/queryClient";
 import { MODELS_DEV_SYNC_CONFIG_QUERY_KEY } from "@/lib/modelsDevAutoSync";
+import {
+  DEFAULT_MODEL_CATALOG_SOURCE,
+  type ModelCatalogSource,
+} from "@/types/usage";
 import { extractErrorMessage } from "@/utils/errorUtils";
 
 /**
@@ -80,6 +84,7 @@ const ACCESS_KEY_REQUIRED = "invalid or missing access key";
 export function notifyBackgroundTaskFailed(
   task: BackgroundTask,
   error: unknown,
+  options?: { source?: ModelCatalogSource },
 ) {
   if (shownThisLaunch.has(task) || isMuted(task)) return;
   if (extractErrorMessage(error).includes(ACCESS_KEY_REQUIRED)) return;
@@ -106,6 +111,7 @@ export function notifyBackgroundTaskFailed(
   toast.warning(i18n.t("backgroundTask.modelsDevSyncFailed.title"), {
     ...common,
     description: i18n.t("backgroundTask.modelsDevSyncFailed.description", {
+      source: options?.source ?? DEFAULT_MODEL_CATALOG_SOURCE,
       detail,
     }),
     action: {

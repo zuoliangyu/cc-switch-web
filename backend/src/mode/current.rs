@@ -91,6 +91,16 @@ pub fn local_direct_pointer(app: &AppType) -> Option<String> {
     crate::settings::get_current_provider(app)
 }
 
+/// 正在用的那家的 id（同 [`provider_for`] 的 `InUse`），只看本机记录、不查数据库：给已经
+/// 拿着连接锁的会话导入用，再取锁会死锁。
+pub(crate) fn id_in_use(app: &AppType) -> Option<String> {
+    let mode = mode_state(app);
+    if mode.is_proxy() && mode.proxy_route.is_some() {
+        return mode.proxy_route;
+    }
+    local_direct_pointer(app)
+}
+
 /// 代理模式下代理路由那一家的 id；不在代理模式、或者路由那家在库里不存在（按直连处理）
 /// 时为 `None`。只看在不在、不解析那一行：它读不出来时指针照样指着它。
 fn proxy_route_id(db: &Database, app: &AppType) -> Result<Option<String>, AppError> {

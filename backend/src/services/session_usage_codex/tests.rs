@@ -2529,6 +2529,486 @@ fn test_thread_settings_model_switch_imports_correct_usage_and_cost() -> Result<
     Ok(())
 }
 
+fn assert_codex_costs(db: &Database, expected: &[(&str, i64, &str)]) -> Result<(), AppError> {
+    let conn = lock_conn!(db.conn);
+    let mut stmt = conn.prepare(
+        "SELECT model, cost_multiplier, total_cost_usd FROM proxy_request_logs ORDER BY created_at",
+    )?;
+    let mut rows = stmt.query([])?;
+    for &(model, multiplier, cost) in expected {
+        let row = rows.next()?.unwrap();
+        assert_eq!(row.get::<_, String>(0)?, model);
+        assert_eq!(
+            row.get::<_, String>(1)?.parse::<Decimal>().unwrap(),
+            Decimal::from(multiplier)
+        );
+        assert_eq!(
+            row.get::<_, String>(2)?.parse::<Decimal>().unwrap(),
+            cost.parse::<Decimal>().unwrap()
+        );
+    }
+    assert!(rows.next()?.is_none());
+    Ok(())
+}
+
+fn assert_codex_tiers(db: &Database, expected: &[Option<&str>]) -> Result<(), AppError> {
+    let conn = lock_conn!(db.conn);
+    let tiers = conn
+        .prepare("SELECT pricing_tier FROM proxy_request_logs ORDER BY created_at")?
+        .query_map([], |row| row.get::<_, Option<String>>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(
+        tiers,
+        expected
+            .iter()
+            .map(|t| t.map(str::to_string))
+            .collect::<Vec<_>>()
+    );
+    Ok(())
+}
+
+#[test]
+fn codex_fast_pricing_follows_each_request_and_survives_backfill() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let dir = tempdir().unwrap();
+    let file = rollout_path(dir.path(), PARENT_ID);
+    let model = "gpt-6.3-astra";
+    let mut fast = thread_settings_at(serde_json::json!(model), "2026-07-10T03:00:03Z");
+    fast["payload"]["thread_settings"]["service_tier"] = serde_json::json!("priority");
+    let mut reset = turn_context_for_model_at(model, "2026-07-10T03:00:06Z");
+    reset["payload"]["service_tier"] = serde_json::Value::Null;
+    write_jsonl(
+        &file,
+        &[
+            session_meta(PARENT_ID),
+            turn_context_for_model_at(model, "2026-07-10T03:00:01Z"),
+            token_count(100, 50, 10),
+            fast,
+            // 桌面版写 turn_context 时不重复线程的 service_tier
+            turn_context_for_model_at(model, "2026-07-10T03:00:04Z"),
+            token_count_at(200, 100, 20, "2026-07-10T03:00:05Z"),
+            reset,
+            token_count_at(300, 150, 30, "2026-07-10T03:00:07Z"),
+        ],
+    );
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 3);
+    assert_unchanged_codex_file_is_skipped(&db, &file)?;
+
+    // 新输入 50、缓存读 50、输出 10 个 token，标准档 $0.00082
+    let expected = [
+        (model, 1, "0.00082"),
+        (model, 2, "0.00164"),
+        (model, 1, "0.00082"),
+    ];
+    assert_codex_costs(&db, &expected)?;
+    assert_codex_tiers(&db, &[None, Some("fast"), None])?;
+    lock_conn!(db.conn).execute("UPDATE proxy_request_logs SET total_cost_usd = '0'", [])?;
+    assert_eq!(db.backfill_missing_usage_costs()?, 3);
+    assert_codex_costs(&db, &expected)
+}
+
+#[test]
+fn codex_ultrafast_is_priced_and_labelled_apart_from_fast() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let dir = tempdir().unwrap();
+    let file = rollout_path(dir.path(), PARENT_ID);
+    let model = "gpt-6.2-sol";
+    let ultrafast = |timestamp: &str| {
+        let mut settings = thread_settings_at(serde_json::json!(model), timestamp);
+        settings["payload"]["thread_settings"]["service_tier"] = serde_json::json!("ultrafast");
+        settings
+    };
+    write_jsonl(
+        &file,
+        &[
+            session_meta(PARENT_ID),
+            turn_context_for_model_at(model, "2026-12-25T03:00:01Z"),
+            token_count_at(100, 50, 10, "2026-12-25T03:00:02Z"),
+            ultrafast("2026-12-25T03:00:03Z"),
+            token_count_at(200, 100, 20, "2026-12-25T03:00:05Z"),
+            // 优惠价已经结束
+            token_count_at(300, 150, 30, "2027-03-02T03:00:05Z"),
+        ],
+    );
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 3);
+
+    // 新输入 50、缓存读 50、输出 10 个 token，标准档 $0.000205
+    let expected = [
+        (model, 1, "0.000205"),
+        (model, 3, "0.000615"),
+        (model, 6, "0.00123"),
+    ];
+    assert_codex_costs(&db, &expected)?;
+    assert_codex_tiers(&db, &[None, Some("ultrafast_x3"), Some("ultrafast_x6")])?;
+    lock_conn!(db.conn).execute("UPDATE proxy_request_logs SET total_cost_usd = '0'", [])?;
+    assert_eq!(db.backfill_missing_usage_costs()?, 3);
+    assert_codex_costs(&db, &expected)
+}
+
+#[test]
+fn codex_long_context_uses_total_input_and_does_not_mutate_cached_prices() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let dir = tempdir().unwrap();
+    let file = rollout_path(dir.path(), PARENT_ID);
+    let model = "gpt-6.3-astra";
+    let mut fast = turn_context_for_model_at(model, "2026-07-10T03:00:01Z");
+    fast["payload"]["service_tier"] = serde_json::json!("priority");
+    write_jsonl(
+        &file,
+        &[
+            session_meta(PARENT_ID),
+            fast,
+            token_count(272_000, 272_000, 10),
+            token_count_at(544_001, 544_000, 20, "2026-07-10T03:00:03Z"),
+            token_count_at(544_101, 544_050, 30, "2026-07-10T03:00:04Z"),
+        ],
+    );
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 3);
+    let expected = [
+        (model, 2, "0.2184"),
+        (model, 2, "0.436432"),
+        (model, 2, "0.00164"),
+    ];
+    assert_codex_costs(&db, &expected)?;
+    // 272,000 正好是门槛，只有第二次请求超过它
+    assert_codex_tiers(
+        &db,
+        &[Some("fast"), Some("fast,long_context"), Some("fast")],
+    )?;
+    lock_conn!(db.conn).execute("UPDATE proxy_request_logs SET total_cost_usd='0'", [])?;
+    assert_eq!(db.backfill_missing_usage_costs()?, 3);
+    assert_codex_costs(&db, &expected)
+}
+
+#[test]
+fn legacy_codex_cursor_repairs_only_matching_retained_requests_once() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let dir = tempdir().unwrap();
+    let file = rollout_path(dir.path(), PARENT_ID);
+    let model = "gpt-6.3-astra";
+    let mut fast = turn_context_for_model_at(model, "2026-07-10T03:00:01Z");
+    fast["payload"]["service_tier"] = serde_json::json!("priority");
+    write_jsonl(
+        &file,
+        &[
+            session_meta(PARENT_ID),
+            fast,
+            token_count(100, 50, 10),
+            token_count_at(200, 100, 20, "2026-07-10T03:00:03Z"),
+            token_count_at(300, 150, 30, "2026-07-10T03:00:04Z"),
+            token_count_at(400, 200, 40, "2026-07-10T03:00:05Z"),
+            token_count_at(272_401, 272_200, 50, "2026-07-10T03:00:06Z"),
+        ],
+    );
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 5);
+    lock_conn!(db.conn).execute_batch(
+        "UPDATE session_log_sync SET parser_state=NULL;
+         UPDATE proxy_request_logs SET cost_multiplier='1.0', total_cost_usd='0.00082', pricing_tier=NULL;
+         UPDATE proxy_request_logs SET total_cost_usd='0.109208' WHERE input_tokens=272001;
+         UPDATE proxy_request_logs SET output_tokens=11 WHERE created_at=strftime('%s','2026-07-10T03:00:03Z');
+         UPDATE proxy_request_logs SET total_cost_usd='77' WHERE created_at=strftime('%s','2026-07-10T03:00:04Z');
+         DELETE FROM proxy_request_logs WHERE created_at=strftime('%s','2026-07-10T03:00:05Z');"
+    )?;
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 0);
+    assert_codex_costs(
+        &db,
+        &[
+            (model, 2, "0.00164"),
+            (model, 1, "0.00082"),
+            (model, 1, "77"),
+            (model, 2, "0.436432"),
+        ],
+    )?;
+    // 标签跟着重算后的价格走：费用没动的行也不加标签
+    assert_codex_tiers(&db, &[Some("fast"), None, None, Some("fast,long_context")])?;
+    assert_unchanged_codex_file_is_skipped(&db, &file)
+}
+
+/// 每行的倍率、总费用和档位，按时间排序。
+fn codex_price_rows(db: &Database) -> Result<Vec<(String, String, Option<String>)>, AppError> {
+    let conn = lock_conn!(db.conn);
+    let rows = conn
+        .prepare(
+            "SELECT cost_multiplier, total_cost_usd, pricing_tier
+             FROM proxy_request_logs ORDER BY created_at",
+        )?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+/// 全程 Fast 的会话，每次请求都是新输入 50、缓存读 50、输出 10（标准档 $0.00082）。
+fn write_fast_rollout(file: &Path, requests: u64) {
+    let model = "gpt-6.3-astra";
+    let mut fast = turn_context_for_model_at(model, "2026-07-10T03:00:01Z");
+    fast["payload"]["service_tier"] = serde_json::json!("priority");
+    let mut lines = vec![session_meta(PARENT_ID), fast];
+    for n in 1..=requests {
+        lines.push(token_count_at(
+            100 * n,
+            50 * n,
+            10 * n,
+            &format!("2026-07-10T03:00:{:02}Z", n + 1),
+        ));
+    }
+    write_jsonl(file, &lines);
+}
+
+/// 把库里的行和游标改回分档计价之前的样子。
+fn mark_as_imported_before_tiers(db: &Database, total: &str) -> Result<(), AppError> {
+    let conn = lock_conn!(db.conn);
+    conn.execute(
+        "UPDATE proxy_request_logs
+         SET cost_multiplier='1.0', total_cost_usd=?1, pricing_tier=NULL",
+        [total],
+    )?;
+    conn.execute("UPDATE session_log_sync SET parser_state=NULL", [])?;
+    Ok(())
+}
+
+#[test]
+fn codex_reprice_leaves_other_sources_and_custom_rows_alone() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let dir = tempdir().unwrap();
+    let file = rollout_path(dir.path(), PARENT_ID);
+    write_fast_rollout(&file, 5);
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 5);
+    mark_as_imported_before_tiers(&db, "0.00082")?;
+    // 依次是：代理记的行、带自定义倍率的行、按指定模型计价的行、手改过费用的行
+    lock_conn!(db.conn).execute_batch(
+        "UPDATE proxy_request_logs SET data_source='proxy'
+           WHERE created_at=strftime('%s','2026-07-10T03:00:03Z');
+         UPDATE proxy_request_logs SET cost_multiplier='0.5', total_cost_usd='0.00041'
+           WHERE created_at=strftime('%s','2026-07-10T03:00:04Z');
+         UPDATE proxy_request_logs SET pricing_model='gpt-6.3-astra'
+           WHERE created_at=strftime('%s','2026-07-10T03:00:05Z');
+         UPDATE proxy_request_logs SET total_cost_usd='5'
+           WHERE created_at=strftime('%s','2026-07-10T03:00:06Z');",
+    )?;
+    let before = codex_price_rows(&db)?;
+
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 0);
+
+    let after = codex_price_rows(&db)?;
+    assert_eq!(after[0].0, "2");
+    assert_eq!(
+        after[0].1.parse::<Decimal>().unwrap(),
+        "0.00164".parse::<Decimal>().unwrap()
+    );
+    assert_eq!(after[0].2.as_deref(), Some("fast"));
+    assert_eq!(after[1..], before[1..]);
+    Ok(())
+}
+
+#[test]
+fn codex_reprice_uses_the_price_the_user_set() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let dir = tempdir().unwrap();
+    let file = rollout_path(dir.path(), PARENT_ID);
+    write_fast_rollout(&file, 2);
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 2);
+    lock_conn!(db.conn).execute(
+        "UPDATE model_pricing SET input_cost_per_million='4', output_cost_per_million='20',
+            cache_read_cost_per_million='1' WHERE model_id='gpt-6.3-astra'",
+        [],
+    )?;
+    // 手动价下标准档 $0.00045。第二行是改价之前按内置价算的，历史费用不跟着新价变。
+    mark_as_imported_before_tiers(&db, "0.00045")?;
+    lock_conn!(db.conn).execute(
+        "UPDATE proxy_request_logs SET total_cost_usd='0.00082'
+         WHERE created_at=strftime('%s','2026-07-10T03:00:03Z')",
+        [],
+    )?;
+
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 0);
+    assert_codex_costs(
+        &db,
+        &[
+            ("gpt-6.3-astra", 2, "0.0009"),
+            ("gpt-6.3-astra", 1, "0.00082"),
+        ],
+    )?;
+    let price: (String, String, String) = lock_conn!(db.conn).query_row(
+        "SELECT input_cost_per_million, output_cost_per_million, cache_read_cost_per_million
+         FROM model_pricing WHERE model_id='gpt-6.3-astra'",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    assert_eq!(price, ("4".into(), "20".into(), "1".into()));
+    Ok(())
+}
+
+#[test]
+fn codex_reprice_result_is_stable_across_repeats_appends_and_moves() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let dir = tempdir().unwrap();
+    let file = rollout_path(dir.path(), PARENT_ID);
+    write_fast_rollout(&file, 2);
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 2);
+    mark_as_imported_before_tiers(&db, "0.00082")?;
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 0);
+    let repaired = codex_price_rows(&db)?;
+    assert!(repaired.iter().all(|row| row.0 == "2"));
+    assert_unchanged_codex_file_is_skipped(&db, &file)?;
+
+    // 标记丢了再走一遍，结果不变
+    lock_conn!(db.conn).execute("UPDATE session_log_sync SET parser_state=NULL", [])?;
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 0);
+    assert_eq!(codex_price_rows(&db)?, repaired);
+
+    // 继续写会话只导入新请求
+    write_fast_rollout(&file, 3);
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 1);
+    let appended = codex_price_rows(&db)?;
+    assert_eq!(appended[..2], repaired[..]);
+
+    // 归档换了目录：新路径继承游标但没有标记，也不会再翻倍或重复导入
+    let archived_dir = dir.path().join("archived");
+    fs::create_dir_all(&archived_dir).unwrap();
+    let archived = archived_dir.join(file.file_name().unwrap());
+    fs::rename(&file, &archived).unwrap();
+    assert_eq!(
+        sync_test_file(&db, &archived, &[archived.as_path()])?.imported,
+        0
+    );
+    assert_eq!(codex_price_rows(&db)?, appended);
+    Ok(())
+}
+
+#[test]
+fn codex_fast_pricing_keeps_the_tier_of_pending_compaction() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let dir = tempdir().unwrap();
+    let file = rollout_path(dir.path(), PARENT_ID);
+    let model = "gpt-6.2-astra";
+    let mut fast = turn_context_for_model_at(model, "2026-07-10T03:00:01Z");
+    fast["payload"]["service_tier"] = serde_json::json!("fast");
+    let mut reset = thread_settings_at(serde_json::json!(model), "2026-07-10T03:00:03Z");
+    reset["payload"]["thread_settings"]["service_tier"] = serde_json::json!("default");
+    write_jsonl(
+        &file,
+        &[
+            session_meta(PARENT_ID),
+            fast,
+            token_usage_record_at("resp_compact", 100, 50, 10, "2026-07-10T03:00:02Z"),
+            reset,
+            token_count_with_last_at(0, 0, 0, 0, 0, 0, "default", "2026-07-10T03:00:04Z"),
+            token_count_at(100, 50, 10, "2026-07-10T03:00:05Z"),
+        ],
+    );
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 2);
+    assert_codex_costs(&db, &[(model, 2, "0.00164"), (model, 1, "0.00082")])
+}
+
+#[test]
+fn codex_fast_pricing_matches_request_before_tier_change_and_skips_other_models(
+) -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let dir = tempdir().unwrap();
+    let file = rollout_path(dir.path(), PARENT_ID);
+    let model = "gpt-6.3-astra";
+    let mut fast = turn_context_for_model_at(model, "2026-07-10T03:00:01Z");
+    fast["payload"]["service_tier"] = serde_json::json!("priority");
+    let mut usage = token_usage_record_at("resp_turn", 100, 50, 10, "2026-07-10T03:00:02Z");
+    usage["payload"]["usage"]["cache_write_input_tokens"] = serde_json::json!(20);
+    let mut count =
+        token_count_with_last_at(100, 50, 10, 100, 50, 10, "default", "2026-07-10T03:00:04Z");
+    count["payload"]["info"]["last_token_usage"] = usage["payload"]["usage"].clone();
+    let next_model = "gpt-6.2-sol";
+    let mut reset = thread_settings_at(serde_json::json!(next_model), "2026-07-10T03:00:03Z");
+    reset["payload"]["thread_settings"]["service_tier"] = serde_json::json!("auto");
+    let mut custom = turn_context_for_model_at("gpt-6-custom", "2026-07-10T03:00:06Z");
+    custom["payload"]["service_tier"] = serde_json::json!("priority");
+    write_jsonl(
+        &file,
+        &[
+            session_meta(PARENT_ID),
+            fast,
+            usage,
+            reset,
+            count,
+            token_count_at(200, 100, 20, "2026-07-10T03:00:05Z"),
+            custom,
+            token_count_at(300, 150, 30, "2026-07-10T03:00:07Z"),
+        ],
+    );
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 3);
+    assert_codex_costs(
+        &db,
+        &[
+            (model, 2, "0.00172"),
+            (next_model, 1, "0.000205"),
+            ("gpt-6-custom", 1, "0"),
+        ],
+    )
+}
+
+#[test]
+fn codex_fast_pricing_ends_when_a_snapshot_omits_the_tier() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let dir = tempdir().unwrap();
+    let file = rollout_path(dir.path(), PARENT_ID);
+    let model = "gpt-6.3-astra";
+    let mut fast = thread_settings_at(serde_json::json!(model), "2026-07-10T03:00:01Z");
+    fast["payload"]["thread_settings"]["service_tier"] = serde_json::json!("priority");
+    // ThreadSettingsSnapshot 是完整快照，清掉档位后就不写 `service_tier`
+    let cleared = thread_settings_at(serde_json::json!(model), "2026-07-10T03:00:03Z");
+    write_jsonl(
+        &file,
+        &[
+            session_meta(PARENT_ID),
+            fast,
+            token_count_at(100, 50, 10, "2026-07-10T03:00:02Z"),
+            cleared,
+            token_count_at(200, 100, 20, "2026-07-10T03:00:04Z"),
+        ],
+    );
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 2);
+    assert_codex_costs(&db, &[(model, 2, "0.00164"), (model, 1, "0.00082")])
+}
+
+#[test]
+#[serial_test::serial]
+fn codex_continuation_page_inherits_the_previous_page_tier() -> Result<(), AppError> {
+    clear_codex_replay_caches();
+    let db = Database::memory()?;
+    let dir = tempdir().unwrap();
+    let model = "gpt-6.3-astra";
+    let first = rollout_path(dir.path(), PARENT_ID);
+    let page = dir.path().join(format!(
+        "rollout-2026-07-10T03-00-20-{PARENT_ID}_{PARENT_PAGE_ID}.jsonl"
+    ));
+    let mut fast = thread_settings_at(serde_json::json!(model), "2026-07-10T03:00:01Z");
+    fast["payload"]["thread_settings"]["service_tier"] = serde_json::json!("priority");
+    write_jsonl(
+        &first,
+        &[
+            session_meta(PARENT_ID),
+            fast,
+            token_count_at(100, 50, 10, "2026-07-10T03:00:02Z"),
+        ],
+    );
+    write_jsonl(
+        &page,
+        &[
+            paginated_session_meta_at(
+                PARENT_ID,
+                None,
+                None,
+                Some(PARENT_ID),
+                "2026-07-10T03:00:20Z",
+            ),
+            // turn_context 不带档位，这一页自己没有档位信息
+            turn_context_for_model_at(model, "2026-07-10T03:00:21Z"),
+            token_count_at(200, 100, 20, "2026-07-10T03:00:22Z"),
+        ],
+    );
+    let files = [first.as_path(), page.as_path()];
+    assert_eq!(sync_test_file(&db, &first, &files)?.imported, 1);
+    assert_eq!(sync_test_file(&db, &page, &files)?.imported, 1);
+    assert_codex_costs(&db, &[(model, 2, "0.00164"), (model, 2, "0.00164")])
+}
+
 #[test]
 fn test_thread_settings_model_without_turn_context() -> Result<(), AppError> {
     let dir = tempdir().unwrap();

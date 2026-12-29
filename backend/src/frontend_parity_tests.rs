@@ -6,6 +6,31 @@
 //! and update the frontend copy.
 use serde_json::{json, Map, Value};
 
+/// 两边判断「DeepSeek 峰谷计价开关默认开不开」必须一致的地址。
+const PEAK_PRICING_URLS: &[&str] = &[
+    "https://api.deepseek.com/anthropic",
+    "HTTPS://API.DEEPSEEK.COM",
+    "https://dashscope.aliyuncs.com/apps/anthropic",
+    "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+    "https://api.minimax.cn/v1",
+    "https://api.minimaxi.com/anthropic",
+    "https://api.minimax.io/anthropic",
+    "https://api.cline.bot/api/v1",
+    "https://ollama.com",
+    "https://api.commandcode.ai/provider/v1",
+    "https://opencode.ai/zen/go",
+    "https://opencode.ai/inference/go/anthropic",
+    // Zen 和 Go 同域名，但 Zen 是固定价
+    "https://opencode.ai/zen/v1",
+    "https://opencode.ai/inference/v1",
+    "https://aihubmix.com/v1",
+    "https://ark.cn-beijing.volces.com/api/v3",
+    "https://api.lkeap.cloud.tencent.com/plan/anthropic",
+    "http://localhost:11434",
+    "https://ollama.com.example.com/v1",
+    "https://relay.example.com/api.deepseek.com",
+];
+
 /// Base URLs whose coding-plan detection both sides must agree on.
 /// Web 的 Token Plan 没有 ZenMux / 火山方舟，上游这几条样本不收。
 const CODING_PLAN_URLS: &[&str] = &[
@@ -102,6 +127,13 @@ fn backend_constants_match_shared_fixture() {
             (url.to_string(), json!(id))
         })
         .collect();
+    let peak_pricing: Map<String, Value> = PEAK_PRICING_URLS
+        .iter()
+        .map(|url| {
+            let on = crate::proxy::usage::peak_pricing::on_by_default(url);
+            (url.to_string(), json!(on))
+        })
+        .collect();
     let constants = json!({
         "copilotReasoningEfforts": crate::copilot_config::REASONING_EFFORTS,
         "codexReservedModelProviderIds": crate::codex_config::CODEX_RESERVED_MODEL_PROVIDER_IDS,
@@ -117,6 +149,7 @@ fn backend_constants_match_shared_fixture() {
         },
         "codingPlanProviderByUrl": coding_plan,
         "balanceProviderByUrl": balance,
+        "peakPricingByUrl": peak_pricing,
         "kimiMonthlyTiers": [
             crate::services::subscription::TIER_KIMI_MONTHLY_TOTAL,
             crate::services::subscription::TIER_KIMI_MONTHLY_CODE,

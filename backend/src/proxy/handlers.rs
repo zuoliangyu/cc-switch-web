@@ -43,6 +43,7 @@ use super::{
     },
     server::ProxyState,
     types::*,
+    usage::codex_pricing::{response_speed, SpeedTier},
     usage::parser::TokenUsage,
     ProxyError,
 };
@@ -483,7 +484,7 @@ async fn handle_claude_transform(
         let usage_collector = {
             let state = state.clone();
             let provider_id = ctx.provider.id.clone();
-            let multiplier = crate::provider::billing_multiplier(&ctx.provider);
+            let rates = crate::provider::billing_rates(&ctx.provider);
             let model = ctx.request_model.clone();
             let status_code = status.as_u16();
             let start_time = ctx.start_time;
@@ -509,7 +510,8 @@ async fn handle_claude_transform(
                             log_usage(
                                 &state,
                                 &provider_id,
-                                multiplier,
+                                rates,
+                                SpeedTier::Standard,
                                 "claude",
                                 &model,
                                 &model,
@@ -666,13 +668,14 @@ async fn handle_claude_transform(
         tokio::spawn({
             let state = state.clone();
             let provider_id = ctx.provider.id.clone();
-            let multiplier = crate::provider::billing_multiplier(&ctx.provider);
+            let rates = crate::provider::billing_rates(&ctx.provider);
             let model = model.to_string();
             async move {
                 log_usage(
                     &state,
                     &provider_id,
-                    multiplier,
+                    rates,
+                    SpeedTier::Standard,
                     "claude",
                     &model,
                     &request_model,
@@ -2157,6 +2160,8 @@ async fn handle_codex_chat_to_responses_transform(
             "usage": transform_codex_chat::chat_usage_to_responses_usage(Some(usage)),
         }))
     });
+    // 转换会消费 chat_response，先取上游回报的速度档
+    let speed = response_speed(&chat_response).unwrap_or(ctx.requested_speed);
     let converted = transform_codex_chat::chat_completion_to_response_with_context(
         chat_response,
         &codex_tool_context,
@@ -2174,13 +2179,14 @@ async fn handle_codex_chat_to_responses_transform(
         let write = {
             let state = state.clone();
             let provider_id = ctx.provider.id.clone();
-            let multiplier = crate::provider::billing_multiplier(&ctx.provider);
+            let rates = crate::provider::billing_rates(&ctx.provider);
             let latency_ms = ctx.latency_ms();
             async move {
                 log_usage(
                     &state,
                     &provider_id,
-                    multiplier,
+                    rates,
+                    speed,
                     app_type_str,
                     &model,
                     &request_model,
@@ -2652,13 +2658,14 @@ async fn handle_codex_gemini_to_responses_transform(
         let write = {
             let state = state.clone();
             let provider_id = ctx.provider.id.clone();
-            let multiplier = crate::provider::billing_multiplier(&ctx.provider);
+            let rates = crate::provider::billing_rates(&ctx.provider);
             let latency_ms = ctx.latency_ms();
             async move {
                 log_usage(
                     &state,
                     &provider_id,
-                    multiplier,
+                    rates,
+                    SpeedTier::Standard,
                     app_type_str,
                     &model,
                     &request_model,
@@ -2771,7 +2778,7 @@ fn build_codex_gemini_sse_response(
     let usage_collector = logging_enabled.then(|| {
         let state = state.clone();
         let provider_id = ctx.provider.id.clone();
-        let multiplier = crate::provider::billing_multiplier(&ctx.provider);
+        let rates = crate::provider::billing_rates(&ctx.provider);
         let request_model = ctx.request_model.clone();
         let fallback_model = ctx
             .outbound_model
@@ -2802,7 +2809,8 @@ fn build_codex_gemini_sse_response(
                     log_usage(
                         &state,
                         &provider_id,
-                        multiplier,
+                        rates,
+                        SpeedTier::Standard,
                         app_type_str,
                         &model,
                         &request_model,
@@ -3277,7 +3285,8 @@ async fn log_forward_error(
 async fn log_usage(
     state: &ProxyState,
     provider_id: &str,
-    multiplier: rust_decimal::Decimal,
+    rates: crate::provider::BillingRates,
+    speed: SpeedTier,
     app_type: &str,
     model: &str,
     request_model: &str,
@@ -3300,7 +3309,7 @@ async fn log_usage(
     let model = model.to_string();
     let request_model = request_model.to_string();
     let write = tokio::task::spawn_blocking(move || {
-        let logger = UsageLogger::new(&db);
+        let logger = UsageLogger::new(&db).with_speed(speed);
         let pricing_model_source = logger.resolve_pricing_config(&app_type);
         let pricing_model = if pricing_model_source == "request" {
             request_model.clone()
@@ -3310,7 +3319,7 @@ async fn log_usage(
         logger.log_with_calculation(
             request_id,
             provider_id,
-            multiplier,
+            rates,
             app_type,
             model,
             request_model,

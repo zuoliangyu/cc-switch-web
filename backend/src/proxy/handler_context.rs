@@ -50,6 +50,8 @@ pub struct RequestContext {
     pub request_model: String,
     /// 本次实际发往上游的模型（转发成功后由转发结果填入；未知时为 None）
     pub outbound_model: Option<String>,
+    /// 请求里要的 Codex 速度档；响应没说明实际档位时按它计价
+    pub(crate) requested_speed: super::usage::codex_pricing::SpeedTier,
     /// 日志标签（如 "Claude"、"Codex"、"Gemini"）
     pub tag: &'static str,
     /// 应用类型字符串（如 "claude"、"codex"、"gemini"）
@@ -215,6 +217,10 @@ impl RequestContext {
             current_provider_id,
             request_model,
             outbound_model: None,
+            requested_speed: (app_type_str == "codex")
+                .then(|| super::usage::codex_pricing::speed_tier(body))
+                .flatten()
+                .unwrap_or_default(),
             tag,
             app_type_str,
             app_type,

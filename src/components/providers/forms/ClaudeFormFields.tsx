@@ -77,6 +77,7 @@ import {
   type UpstreamStreamModeChoice,
 } from "./UpstreamStreamModeField";
 import { BillingMultiplierField } from "./BillingMultiplierField";
+import { PeakPricingField } from "./PeakPricingField";
 import {
   ClaudeReasoningEffortField,
   type ClaudeReasoningEffortChoice,
@@ -203,6 +204,9 @@ interface ClaudeFormFieldsProps {
   /** 供应商费用倍率；不传 onBillingMultiplierChange 时不显示（官方卡等）。 */
   billingMultiplier?: string;
   onBillingMultiplierChange?: (value: string) => void;
+  /** DeepSeek 峰谷计价；不传 onPeakPricingChange 就不显示 */
+  peakPricing?: boolean;
+  onPeakPricingChange?: (value: boolean | undefined) => void;
   localProxyHeadersOverride: string;
   onLocalProxyHeadersOverrideChange: (value: string) => void;
   localProxyBodyOverride: string;
@@ -279,6 +283,8 @@ export function ClaudeFormFields({
   onCustomUserAgentChange,
   billingMultiplier = "",
   onBillingMultiplierChange,
+  peakPricing,
+  onPeakPricingChange,
   localProxyHeadersOverride,
   onLocalProxyHeadersOverrideChange,
   localProxyBodyOverride,
@@ -302,6 +308,7 @@ export function ClaudeFormFields({
     apiKeyField !== "ANTHROPIC_AUTH_TOKEN" ||
     customUserAgent ||
     billingMultiplier ||
+    peakPricing !== undefined ||
     hasRequestOverrides ||
     isFullUrl
   );
@@ -313,6 +320,7 @@ export function ClaudeFormFields({
     isFullUrl ||
       !!customUserAgent ||
       !!billingMultiplier ||
+      peakPricing !== undefined ||
       hasRequestOverrides,
   );
 
@@ -945,6 +953,15 @@ export function ClaudeFormFields({
         )
       ) : (
         <div className="space-y-4 border-t border-border-default pt-4">
+          {/* 峰谷计价直连也生效，放在「只在路由、聚合模式下生效」的说明前面 */}
+          {onPeakPricingChange && (
+            <PeakPricingField
+              id="claude-peak-pricing"
+              value={peakPricing}
+              baseUrl={baseUrl}
+              onChange={onPeakPricingChange}
+            />
+          )}
           <p className="text-xs leading-relaxed text-muted-foreground">
             {t("codexConfig.routeOnlySettingsHint")}
           </p>

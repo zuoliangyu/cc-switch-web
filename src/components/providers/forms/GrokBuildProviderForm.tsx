@@ -160,6 +160,9 @@ export function GrokBuildProviderForm({
   const [billingMultiplier, setBillingMultiplier] = useState(
     initialData?.meta?.billingMultiplier ?? "",
   );
+  const [peakPricing, setPeakPricing] = useState(
+    initialData?.meta?.peakPricing,
+  );
   const [headersOverride, setHeadersOverride] = useState(
     formatRequestOverrideObject(
       initialData?.meta?.localProxyRequestOverrides?.headers,
@@ -450,6 +453,7 @@ export function GrokBuildProviderForm({
       codexChatReasoning,
       customUserAgent: customUserAgent.trim() || undefined,
       billingMultiplier: billingMultiplier.trim() || undefined,
+      peakPricing,
       localProxyRequestOverrides: requestOverrides.overrides,
       upstreamStreamMode: upstreamStreamModeMeta(upstreamStreamMode),
     };
@@ -568,6 +572,8 @@ export function GrokBuildProviderForm({
                 onCustomUserAgentChange={setCustomUserAgent}
                 billingMultiplier={billingMultiplier}
                 onBillingMultiplierChange={setBillingMultiplier}
+                peakPricing={peakPricing}
+                onPeakPricingChange={setPeakPricing}
                 localProxyHeadersOverride={headersOverride}
                 onLocalProxyHeadersOverrideChange={setHeadersOverride}
                 localProxyBodyOverride={bodyOverride}

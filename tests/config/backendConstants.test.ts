@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { TIER_I18N_KEYS } from "@/components/SubscriptionQuotaFooter";
+import { peakPricingOnByDefault } from "@/components/providers/forms/PeakPricingField";
 import { detectBalanceProvider } from "@/config/balanceProviders";
 import { detectCodingPlanProvider } from "@/config/codingPlanProviders";
 import { COPILOT_REASONING_EFFORTS } from "@/config/copilotConfig";
@@ -80,6 +81,13 @@ describe("frontend copies of backend constants", () => {
     "detects the same balance provider for %s",
     (url, id) => {
       expect(detectBalanceProvider(url)?.id ?? null).toBe(id);
+    },
+  );
+
+  it.each(Object.entries(backend.peakPricingByUrl))(
+    "uses the same DeepSeek peak pricing default for %s",
+    (url, on) => {
+      expect(peakPricingOnByDefault(url)).toBe(on);
     },
   );
 

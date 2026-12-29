@@ -154,3 +154,60 @@ describe("RequestDetailPanel 速度", () => {
     expect(screen.getByText("usage.detail.speedBurst")).toBeInTheDocument();
   });
 });
+
+// 上游 RequestDetailPanel.test.tsx 的同名用例（c38262344、f49d5a221、212616944）
+describe("RequestDetailPanel 计价档位", () => {
+  const show = (overrides: Partial<RequestLog>) => {
+    detail.current = makeLog(overrides);
+    render(<RequestDetailPanel requestId="req-1" onClose={() => {}} />);
+  };
+  const value = (label: string) => screen.getByText(label).nextElementSibling;
+
+  it("splits Fast and long context out of the provider multiplier", () => {
+    show({
+      appType: "codex",
+      costMultiplier: "3",
+      pricingTier: "fast,long_context",
+    });
+
+    expect(value("usage.fastMode")).toHaveTextContent("×2");
+    expect(value("usage.longContext")).toHaveTextContent(
+      "usage.longContextRate",
+    );
+    expect(value("usage.costMultiplier")).toHaveTextContent("×1.5");
+  });
+
+  it("shows Ultrafast with the rate it was priced at", () => {
+    show({
+      appType: "codex",
+      costMultiplier: "2.4",
+      pricingTier: "ultrafast_x3,long_context",
+    });
+
+    expect(value("usage.ultrafastMode")).toHaveTextContent("×3");
+    expect(value("usage.costMultiplier")).toHaveTextContent(/^×0\.8$/);
+    expect(value("usage.longContext")).toBeInTheDocument();
+    expect(screen.queryByText("usage.fastMode")).toBeNull();
+    expect(
+      screen.getByRole("img", { name: "usage.ultrafastMode" }),
+    ).toBeInTheDocument();
+  });
+
+  it("shows Fast alone without a multiplier row when the provider adds none", () => {
+    show({ appType: "codex", costMultiplier: "2", pricingTier: "fast" });
+
+    expect(screen.getByText("usage.fastMode")).toBeInTheDocument();
+    expect(screen.queryByText("usage.costMultiplier")).toBeNull();
+    expect(screen.queryByText("usage.longContext")).toBeNull();
+  });
+
+  it.each([
+    ["peak", "usage.peakPrice"],
+    ["off_peak", "usage.offPeakPrice"],
+  ])("names the DeepSeek price period (%s)", (pricingTier, expected) => {
+    show({ model: "deepseek-v4.1-flash", pricingTier });
+
+    expect(value("usage.pricePeriod")).toHaveTextContent(expected);
+    expect(screen.queryByText("usage.longContext")).toBeNull();
+  });
+});

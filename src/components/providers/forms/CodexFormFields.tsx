@@ -111,6 +111,7 @@ import {
   type UpstreamStreamModeChoice,
 } from "./UpstreamStreamModeField";
 import { BillingMultiplierField } from "./BillingMultiplierField";
+import { PeakPricingField } from "./PeakPricingField";
 import type {
   CodexApiFormat,
   CodexCopilotApiFormat,
@@ -239,6 +240,9 @@ interface CodexFormFieldsProps {
   /** 供应商费用倍率；不传 onBillingMultiplierChange 时不显示（官方卡等）。 */
   billingMultiplier?: string;
   onBillingMultiplierChange?: (value: string) => void;
+  /** DeepSeek 峰谷计价；不传 onPeakPricingChange 就不显示 */
+  peakPricing?: boolean;
+  onPeakPricingChange?: (value: boolean | undefined) => void;
   localProxyHeadersOverride: string;
   onLocalProxyHeadersOverrideChange: (value: string) => void;
   localProxyBodyOverride: string;
@@ -465,6 +469,8 @@ export function CodexFormFields({
   onCustomUserAgentChange,
   billingMultiplier = "",
   onBillingMultiplierChange,
+  peakPricing,
+  onPeakPricingChange,
   localProxyHeadersOverride,
   onLocalProxyHeadersOverrideChange,
   localProxyBodyOverride,
@@ -521,6 +527,7 @@ export function CodexFormFields({
     !!isCopilotPreset ||
     !!customUserAgent ||
     !!billingMultiplier ||
+    peakPricing !== undefined ||
     hasRequestOverrides ||
     (isGrokBuild && takeoverEnabled) ||
     (!isGrokBuild && isChatFormat) ||
@@ -533,6 +540,7 @@ export function CodexFormFields({
     isFullUrl ||
       !!customUserAgent ||
       !!billingMultiplier ||
+      peakPricing !== undefined ||
       hasRequestOverrides,
   );
 
@@ -1438,10 +1446,18 @@ export function CodexFormFields({
     </div>
   );
 
-  // 这一组都只在路由模式下生效：在分组开头说一次，各自的作用收进字段名后的「?」。
+  // 峰谷计价之后的几项只在路由模式下生效：在它们前面说一次，各自的作用收进字段名后的「?」。
   // Copilot 的请求由转发层按 Copilot 客户端的样子发，UA 和请求覆盖都会被跳过，不显示。
   const userAgentAndOverrides = isCopilotPreset ? null : (
     <>
+      {onPeakPricingChange && (
+        <PeakPricingField
+          id="codex-peak-pricing"
+          value={peakPricing}
+          baseUrl={codexBaseUrl}
+          onChange={onPeakPricingChange}
+        />
+      )}
       <p className="text-xs leading-relaxed text-muted-foreground">
         {t(
           isGrokBuild

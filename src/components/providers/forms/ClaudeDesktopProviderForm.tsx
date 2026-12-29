@@ -1561,7 +1561,10 @@ export function ClaudeDesktopProviderForm({
             </div>
 
             {supportsRequestOverrides && (
-              <ClaudeDesktopAdvancedOptions options={advancedOptions} />
+              <ClaudeDesktopAdvancedOptions
+                options={advancedOptions}
+                baseUrl={baseUrl}
+              />
             )}
 
             <FormField

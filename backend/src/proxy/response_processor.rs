@@ -10,6 +10,7 @@ use super::{
     hyper_client::{ProxyResponse, MAX_RESPONSE_BODY_BYTES},
     server::ProxyState,
     sse::{strip_sse_field, SseBuffer},
+    usage::codex_pricing::{response_speed, stream_speed, SpeedTier},
     usage::parser::TokenUsage,
     ProxyError,
 };
@@ -274,6 +275,7 @@ pub async fn handle_non_streaming(
                 state,
                 ctx,
                 usage,
+                response_speed(&json_value).unwrap_or(ctx.requested_speed),
                 &model,
                 &ctx.request_model,
                 status.as_u16(),
@@ -289,6 +291,7 @@ pub async fn handle_non_streaming(
                 state,
                 ctx,
                 TokenUsage::default(),
+                SpeedTier::Standard,
                 &model,
                 &ctx.request_model,
                 status.as_u16(),
@@ -309,6 +312,7 @@ pub async fn handle_non_streaming(
             state,
             ctx,
             TokenUsage::default(),
+            SpeedTier::Standard,
             &ctx.request_model,
             &ctx.request_model,
             status.as_u16(),
@@ -786,7 +790,8 @@ pub(crate) fn create_usage_collector(
         .unwrap_or(true);
     let state = state.clone();
     let provider_id = ctx.provider.id.clone();
-    let multiplier = crate::provider::billing_multiplier(&ctx.provider);
+    let rates = crate::provider::billing_rates(&ctx.provider);
+    let requested_speed = ctx.requested_speed;
     let request_model = ctx.request_model.clone();
     let start_time = ctx.start_time;
     let stream_parser = parser_config.stream_parser;
@@ -831,6 +836,7 @@ pub(crate) fn create_usage_collector(
             let stream_error =
                 stream_error.filter(|_| app_type_str == "agy" || !usage.has_billable_tokens());
             let model = model_extractor(&events, &request_model);
+            let speed = stream_speed(&events, requested_speed);
             let latency_ms = start_time.elapsed().as_millis() as u64;
             let state = state.clone();
             let provider_id = provider_id.clone();
@@ -842,7 +848,8 @@ pub(crate) fn create_usage_collector(
                 log_usage_internal(
                     &state,
                     &provider_id,
-                    multiplier,
+                    rates,
+                    speed,
                     app_type_str,
                     &model,
                     &request_model,
@@ -863,10 +870,12 @@ pub(crate) fn create_usage_collector(
 }
 
 /// 异步记录使用量
+#[allow(clippy::too_many_arguments)]
 fn spawn_log_usage(
     state: &ProxyState,
     ctx: &RequestContext,
     usage: TokenUsage,
+    speed: SpeedTier,
     model: &str,
     request_model: &str,
     status_code: u16,
@@ -881,7 +890,7 @@ fn spawn_log_usage(
 
     let state = state.clone();
     let provider_id = ctx.provider.id.clone();
-    let multiplier = crate::provider::billing_multiplier(&ctx.provider);
+    let rates = crate::provider::billing_rates(&ctx.provider);
     let app_type_str = ctx.app_type_str.to_string();
     let model = model.to_string();
     let request_model = request_model.to_string();
@@ -893,7 +902,8 @@ fn spawn_log_usage(
         log_usage_internal(
             &state,
             &provider_id,
-            multiplier,
+            rates,
+            speed,
             &app_type_str,
             &model,
             &request_model,
@@ -915,7 +925,8 @@ fn spawn_log_usage(
 async fn log_usage_internal(
     state: &ProxyState,
     provider_id: &str,
-    multiplier: rust_decimal::Decimal,
+    rates: crate::provider::BillingRates,
+    speed: SpeedTier,
     app_type: &str,
     model: &str,
     request_model: &str,
@@ -966,7 +977,9 @@ async fn log_usage_internal(
     let model = model.to_string();
     let request_model = request_model.to_string();
     let write = tokio::task::spawn_blocking(move || {
-        let logger = UsageLogger::new(&db).with_stream_error(stream_error);
+        let logger = UsageLogger::new(&db)
+            .with_stream_error(stream_error)
+            .with_speed(speed);
         let pricing_model_source = logger.resolve_pricing_config(&app_type);
         let pricing_model = if pricing_model_source == "request" {
             request_model.clone()
@@ -976,7 +989,7 @@ async fn log_usage_internal(
         logger.log_with_calculation(
             request_id,
             provider_id,
-            multiplier,
+            rates,
             app_type,
             model,
             request_model,
@@ -1608,7 +1621,7 @@ mod tests {
         let selected = db
             .get_provider_by_id("snapshot", &AppType::Claude)?
             .unwrap();
-        let multiplier = crate::provider::billing_multiplier(&selected);
+        let rates = crate::provider::billing_rates(&selected);
         let state = build_state(db.clone());
         for (index, mutation) in [
             "UPDATE providers SET meta='{}' WHERE id='snapshot'",
@@ -1624,7 +1637,8 @@ mod tests {
             log_usage_internal(
                 &state,
                 "snapshot",
-                multiplier,
+                rates,
+                SpeedTier::Standard,
                 "claude",
                 "resp-model",
                 "resp-model",
@@ -2222,7 +2236,8 @@ mod tests {
         log_usage_internal(
             &state,
             "provider-1",
-            Decimal::ONE,
+            Decimal::ONE.into(),
+            SpeedTier::Standard,
             app_type,
             "resp-model",
             "req-model",
@@ -2274,7 +2289,8 @@ mod tests {
             log_usage_internal(
                 &state,
                 "packy",
-                rust_decimal::Decimal::ONE,
+                rust_decimal::Decimal::ONE.into(),
+                SpeedTier::Standard,
                 "agy",
                 "gemini-4-argon",
                 "gemini-4-argon",
@@ -2335,7 +2351,8 @@ mod tests {
         log_usage_internal(
             &state,
             "provider-2",
-            Decimal::ONE,
+            Decimal::ONE.into(),
+            SpeedTier::Standard,
             app_type,
             "resp-model",
             "req-model",
@@ -2409,7 +2426,8 @@ mod tests {
             log_usage_internal(
                 &state,
                 "provider-busy",
-                Decimal::ONE,
+                Decimal::ONE.into(),
+                SpeedTier::Standard,
                 app_type,
                 "resp-model",
                 "req-model",
@@ -2828,6 +2846,91 @@ mod tests {
         assert_eq!(usage.model.as_deref(), Some("grok-4.5-build-free"));
         assert_eq!(usage.input_tokens, 100);
         assert_eq!(usage.output_tokens, 25);
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn codex_proxy_bills_reported_tier_before_request_for_json_and_sse() {
+        use crate::mode::stack::StackTarget;
+        use crate::provider::Provider;
+        use crate::proxy::handler_config::CODEX_PARSER_CONFIG;
+        use http_body_util::BodyExt;
+        use serde_json::json;
+
+        let _home = crate::test_support::TestHome::new();
+        let model = "gpt-6.3-astra";
+        for (stream, requested, reported, factor) in [
+            (false, "priority", Some("default"), 1.0),
+            (true, "default", Some("priority"), 2.0),
+            (true, "priority", None, 2.0),
+        ] {
+            let db = Arc::new(Database::memory().unwrap());
+            let state = build_state(db.clone());
+            state.config.write().await.enable_logging = true;
+            let request = json!({"model":model,"stream":stream,"service_tier":requested});
+            let ctx = RequestContext::new_with_stack(
+                &state,
+                &request,
+                &HeaderMap::new(),
+                AppType::Codex,
+                "Codex",
+                "codex",
+                Some(StackTarget {
+                    provider: Provider::with_id("p1".into(), "P1".into(), json!({}), None),
+                    upstream_model: model.into(),
+                    original_model: model.into(),
+                }),
+            )
+            .await
+            .unwrap();
+            let mut response = json!({"model":model,"usage":{"input_tokens":272001,
+                "input_tokens_details":{"cached_tokens":272000},"output_tokens":10,"total_tokens":272011}});
+            if let Some(tier) = reported {
+                response["service_tier"] = json!(tier);
+            }
+            let mut headers = HeaderMap::new();
+            if stream {
+                let event = json!({"type":"response.completed","response":response});
+                headers.insert("content-type", "text/event-stream".parse().unwrap());
+                let upstream = ProxyResponse::buffered(
+                    http::StatusCode::OK,
+                    headers,
+                    Bytes::from(format!("data: {event}\n\ndata: [DONE]\n\n")),
+                );
+                let result =
+                    handle_streaming(upstream, &ctx, &state, &CODEX_PARSER_CONFIG, None).await;
+                result.into_body().collect().await.unwrap();
+            } else {
+                headers.insert("content-type", "application/json".parse().unwrap());
+                let upstream = ProxyResponse::buffered(
+                    http::StatusCode::OK,
+                    headers,
+                    Bytes::from(response.to_string()),
+                );
+                handle_non_streaming(upstream, &ctx, &state, &CODEX_PARSER_CONFIG, None)
+                    .await
+                    .unwrap();
+            }
+            let (multiplier, cost): (f64, f64) =
+                tokio::time::timeout(Duration::from_secs(5), async {
+                    loop {
+                        let row = db.conn.lock().unwrap().query_row(
+                            "SELECT CAST(cost_multiplier AS REAL), CAST(total_cost_usd AS REAL)
+                             FROM proxy_request_logs",
+                            [],
+                            |row| Ok((row.get(0)?, row.get(1)?)),
+                        );
+                        if let Ok(row) = row {
+                            break row;
+                        }
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                })
+                .await
+                .unwrap();
+            assert_eq!(multiplier, factor);
+            assert!((cost - 0.218216 * factor).abs() < 1e-9, "{cost}");
+        }
     }
 
     #[tokio::test]

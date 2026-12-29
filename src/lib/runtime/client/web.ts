@@ -105,6 +105,7 @@ import type {
 import type {
   DailyStats,
   LogFilters,
+  ModelCatalogSource,
   ModelPricing,
   ModelsDevSyncConfig,
   ModelsDevSyncState,
@@ -1080,6 +1081,10 @@ export async function addWebProviderToLiveConfig(
 /** models.dev 的 api.json，由后端代理拉取 */
 export async function fetchWebModelsDev(): Promise<unknown> {
   return requestJson<unknown>("/api/usage/models-dev");
+}
+
+export async function fetchWebModelInfoDev(): Promise<unknown> {
+  return requestJson<unknown>("/api/usage/modelinfo-dev");
 }
 
 /** Antigravity 官方账号（只有服务端是 macOS 时能用）与模型列表 */
@@ -2853,16 +2858,6 @@ export async function updateWebModelPricing(
   );
 }
 
-export async function updateWebModelPricingBatch(
-  entries: ModelPricing[],
-): Promise<number> {
-  return requestWithBody<number>(
-    "/api/usage/model-pricing/batch",
-    "PUT",
-    entries,
-  );
-}
-
 export async function getWebModelsDevSyncConfig(): Promise<ModelsDevSyncState> {
   return requestJson<ModelsDevSyncState>("/api/usage/models-dev-sync");
 }
@@ -2874,13 +2869,17 @@ export async function saveWebModelsDevSyncConfig(
 }
 
 export async function recordWebModelsDevSyncResult(
-  syncedAt: number | null,
-  error: string | null,
-): Promise<void> {
-  return requestWithBody<void>("/api/usage/models-dev-sync/result", "POST", {
-    syncedAt,
-    error,
-  });
+  expectedSource: ModelCatalogSource,
+  force: boolean,
+  result:
+    | { status: "success"; syncedAt: number; entries: ModelPricing[] }
+    | { status: "failure"; error: string },
+): Promise<number | null> {
+  return requestWithBody<number | null>(
+    "/api/usage/models-dev-sync/result",
+    "POST",
+    { expectedSource, force, result },
+  );
 }
 
 export async function deleteWebModelPricing(modelId: string): Promise<void> {

@@ -8,13 +8,15 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useUpdateModelPricing } from "@/lib/query/usage";
-import type { ModelPricing } from "@/types/usage";
+import type { ModelCatalogSource, ModelPricing } from "@/types/usage";
 import { ModelsDevPickerDialog } from "./ModelsDevPickerDialog";
 
 interface PricingEditModalProps {
   open: boolean;
   model: ModelPricing;
   isNew?: boolean;
+  /** 当前数据源；还没读到配置或正在切换时不传，不显示导入入口 */
+  source?: ModelCatalogSource;
   onClose: () => void;
 }
 
@@ -26,6 +28,7 @@ export function PricingEditModal({
   open,
   model,
   isNew = false,
+  source,
   onClose,
 }: PricingEditModalProps) {
   const { t } = useTranslation();
@@ -118,7 +121,7 @@ export function PricingEditModal({
         </Button>
       }
     >
-      {isNew && (
+      {isNew && source && (
         <div className="mb-6 flex items-center gap-2 rounded-md border border-border/50 bg-muted/20 px-3 py-2.5">
           <Button
             type="button"
@@ -128,13 +131,21 @@ export function PricingEditModal({
             className="shrink-0"
           >
             <Globe className="mr-1.5 h-4 w-4" />
-            {t("usage.importFromModelsDev", "从 models.dev 导入")}
+            {t("usage.importFromModelsDev", {
+              source,
+              defaultValue: `从 ${source} 导入`,
+            })}
           </Button>
-          <HelpTip title={t("usage.importFromModelsDev", "从 models.dev 导入")}>
-            {t(
-              "usage.modelsDevHint",
-              "无需手动填写，可从 models.dev 选择模型定价",
-            )}
+          <HelpTip
+            title={t("usage.importFromModelsDev", {
+              source,
+              defaultValue: `从 ${source} 导入`,
+            })}
+          >
+            {t("usage.modelsDevHint", {
+              source,
+              defaultValue: `无需手动填写，可从 ${source} 选择模型定价`,
+            })}
           </HelpTip>
         </div>
       )}
@@ -251,9 +262,10 @@ export function PricingEditModal({
         </div>
       </form>
 
-      {isNew && isPickerOpen && (
+      {isNew && source && isPickerOpen && (
         <ModelsDevPickerDialog
           open={isPickerOpen}
+          source={source}
           onClose={() => setIsPickerOpen(false)}
           onImported={() => {
             setIsPickerOpen(false);

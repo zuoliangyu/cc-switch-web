@@ -42,8 +42,11 @@ const ROWS: ModelPricing[] = [
   pricing("gpt-5", "GPT-5"),
 ];
 
+const syncConfig = vi.hoisted(() => vi.fn());
+
 vi.mock("@/lib/query/usage", () => ({
   useModelPricing: () => ({ data: ROWS, isLoading: false, error: null }),
+  usePricingSyncConfig: () => ({ data: syncConfig() }),
   useDeleteModelPricing: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
@@ -66,11 +69,13 @@ vi.mock("@/components/usage/PricingEditModal", () => ({
   PricingEditModal: ({
     model,
     isNew,
+    source,
   }: {
     model: ModelPricing;
     isNew?: boolean;
+    source?: string;
   }) => (
-    <div data-testid="pricing-edit-modal">
+    <div data-testid="pricing-edit-modal" data-source={source}>
       {isNew ? "new" : "edit"}:{model.modelId}
     </div>
   ),
@@ -121,6 +126,26 @@ describe("filterPricingByPrefix", () => {
       "gpt-5-mini",
     ]);
   });
+});
+
+// Web 的导入入口在新增定价页里，列表页只负责把当前数据源传进去。
+it("passes the selected catalog to the edit page only once it is known", async () => {
+  const user = userEvent.setup();
+  const { rerender } = render(<PricingConfigPanel />);
+  await user.click(screen.getByRole("button", { name: "common.add" }));
+  expect(screen.getByTestId("pricing-edit-modal")).not.toHaveAttribute(
+    "data-source",
+  );
+  syncConfig.mockReturnValue({ config: { source: "modelinfo.dev" } });
+  try {
+    rerender(<PricingConfigPanel />);
+    expect(screen.getByTestId("pricing-edit-modal")).toHaveAttribute(
+      "data-source",
+      "modelinfo.dev",
+    );
+  } finally {
+    syncConfig.mockReset();
+  }
 });
 
 describe("PricingConfigPanel search", () => {

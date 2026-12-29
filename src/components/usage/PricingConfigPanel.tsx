@@ -27,9 +27,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { useModelPricing, useDeleteModelPricing } from "@/lib/query/usage";
+import {
+  useModelPricing,
+  useDeleteModelPricing,
+  usePricingSyncConfig,
+} from "@/lib/query/usage";
 import { PricingEditModal } from "./PricingEditModal";
-import type { ModelPricing } from "@/types/usage";
+import { normalizeModelCatalogSource, type ModelPricing } from "@/types/usage";
 import { Plus, Pencil, Trash2, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { proxyApi } from "@/lib/api/proxy";
@@ -86,6 +90,13 @@ export function filterPricingByPrefix(
 export function PricingConfigPanel() {
   const { t } = useTranslation();
   const { data: pricing, isLoading, error } = useModelPricing();
+  const { data: syncState } = usePricingSyncConfig();
+  const [isSwitchingSource, setIsSwitchingSource] = useState(false);
+  // 没读到配置或正在切换时不知道该用哪家，先不给导入入口
+  const catalogSource =
+    syncState && !isSwitchingSource
+      ? normalizeModelCatalogSource(syncState.config.source)
+      : undefined;
   const deleteMutation = useDeleteModelPricing();
   const [editingModel, setEditingModel] = useState<ModelPricing | null>(null);
   const [isAddingNew, setIsAddingNew] = useState(false);
@@ -349,7 +360,7 @@ export function PricingConfigPanel() {
 
       {/* 模型定价配置 */}
       <div className="space-y-4">
-        <ModelsDevAutoSyncPanel />
+        <ModelsDevAutoSyncPanel onSourceSavingChange={setIsSwitchingSource} />
 
         <div className="flex flex-wrap items-center gap-2">
           <h4 className="text-sm font-medium text-muted-foreground">
@@ -487,6 +498,7 @@ export function PricingConfigPanel() {
           open={!!editingModel}
           model={editingModel}
           isNew={isAddingNew}
+          source={catalogSource}
           onClose={() => {
             setEditingModel(null);
             setIsAddingNew(false);

@@ -157,6 +157,29 @@ export const handlers = [
   http.post(`${RUNTIME_ENDPOINT}/fetch_models_dev`, () =>
     HttpResponse.json({}),
   ),
+  http.post(`${RUNTIME_ENDPOINT}/fetch_modelinfo_dev`, () =>
+    success({
+      models: JSON.stringify({ object: "list", data: [] }),
+      vendors: JSON.stringify({ object: "list", data: [] }),
+    }),
+  ),
+  http.post(`${RUNTIME_ENDPOINT}/record_models_dev_sync_result`, () =>
+    success(0),
+  ),
+  http.post(`${RUNTIME_ENDPOINT}/get_models_dev_sync_config`, () =>
+    success({
+      configPath: "/home/test/.cc-switch/model-pricing.json",
+      config: {
+        source: "models.dev",
+        autoSyncEnabled: true,
+        includeCommonModels: true,
+        selectedModelKeys: [],
+        excludedCommonModelKeys: [],
+        lastSyncAt: null,
+        lastSyncError: null,
+      },
+    }),
+  ),
   http.post(`${RUNTIME_ENDPOINT}/get_providers`, async ({ request }) => {
     const { app } = await withJson<{ app: AppId }>(request);
     return success(getProviders(app));

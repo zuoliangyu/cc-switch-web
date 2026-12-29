@@ -14,6 +14,7 @@ import {
 } from "@/lib/requestOverrides";
 import type { ProviderMeta } from "@/types";
 import { BillingMultiplierField } from "./BillingMultiplierField";
+import { PeakPricingField } from "./PeakPricingField";
 import { CustomUserAgentField } from "./CustomUserAgentField";
 import { LocalProxyRequestOverridesField } from "./LocalProxyRequestOverridesField";
 import {
@@ -26,7 +27,7 @@ import {
 /** 费用倍率输入框的元素 id，保存校验靠它跳过去 */
 export const BILLING_MULTIPLIER_FIELD = "claude-desktop-billing-multiplier";
 
-/** Claude Desktop 表单「高级选项」的状态：费用倍率、自定义 User-Agent、上游流式、请求覆盖。 */
+/** Claude Desktop 表单「高级选项」的状态：峰谷计价、费用倍率、自定义 User-Agent、上游流式、请求覆盖。 */
 export function useClaudeDesktopAdvancedOptions(
   initialMeta: ProviderMeta | undefined,
 ) {
@@ -34,6 +35,7 @@ export function useClaudeDesktopAdvancedOptions(
   const [billingMultiplier, setBillingMultiplier] = useState(
     initialMeta?.billingMultiplier ?? "",
   );
+  const [peakPricing, setPeakPricing] = useState(initialMeta?.peakPricing);
   const [customUserAgent, setCustomUserAgent] = useState(
     initialMeta?.customUserAgent ?? "",
   );
@@ -53,6 +55,7 @@ export function useClaudeDesktopAdvancedOptions(
   const [expanded, setExpanded] = useState(
     Boolean(
       billingMultiplier ||
+      peakPricing !== undefined ||
       customUserAgent ||
       headersOverride ||
       bodyOverride ||
@@ -63,6 +66,8 @@ export function useClaudeDesktopAdvancedOptions(
   return {
     billingMultiplier,
     setBillingMultiplier,
+    peakPricing,
+    setPeakPricing,
     customUserAgent,
     setCustomUserAgent,
     headersOverride,
@@ -75,7 +80,7 @@ export function useClaudeDesktopAdvancedOptions(
     setExpanded,
     /**
      * 预设不带这几项：换预设时清空，避免上一个供应商的设置留给下一家。
-     * 费用倍率保留（同上游）。
+     * 费用倍率和峰谷计价保留（同上游）。
      */
     reset: () => {
       setCustomUserAgent("");
@@ -88,6 +93,7 @@ export function useClaudeDesktopAdvancedOptions(
     /** 要存进 meta 的几项；格式不对的已由表单的保存校验（`routeOptionIssues`）拦下。 */
     buildMeta: (): Partial<ProviderMeta> => ({
       billingMultiplier: billingMultiplier.trim() || undefined,
+      peakPricing,
       customUserAgent: customUserAgent.trim() || undefined,
       localProxyRequestOverrides: buildLocalProxyRequestOverrides(
         headersOverride,
@@ -100,11 +106,14 @@ export function useClaudeDesktopAdvancedOptions(
 
 interface ClaudeDesktopAdvancedOptionsProps {
   options: ReturnType<typeof useClaudeDesktopAdvancedOptions>;
+  /** 峰谷计价没动过时按地址决定默认值 */
+  baseUrl: string;
 }
 
 /** Claude Desktop 表单的「高级选项」，字段与 Claude Code 表单相同（#10358）。 */
 export function ClaudeDesktopAdvancedOptions({
   options,
+  baseUrl,
 }: ClaudeDesktopAdvancedOptionsProps) {
   const { t } = useTranslation();
 
@@ -130,6 +139,12 @@ export function ClaudeDesktopAdvancedOptions({
         </Button>
       </CollapsibleTrigger>
       <CollapsibleContent className="space-y-4 pt-2">
+        <PeakPricingField
+          id="claude-desktop-peak-pricing"
+          value={options.peakPricing}
+          baseUrl={baseUrl}
+          onChange={options.setPeakPricing}
+        />
         <p className="text-xs leading-relaxed text-muted-foreground">
           {t("codexConfig.routeOnlySettingsHint")}
         </p>

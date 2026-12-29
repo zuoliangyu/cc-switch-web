@@ -6,6 +6,9 @@ use std::collections::HashMap;
 #[derive(Debug, Default)]
 pub(crate) struct RequestInfo {
     pub model: Option<String>,
+    /// `config.toml` 里的供应商 key，和 CC Switch 的供应商 id 相同。取自 `modelAlias`
+    /// （`<key>/<模型>`）：`provider` 字段只写接口协议。
+    pub provider: Option<String>,
     pub latency_ms: i64,
     pub first_token_ms: Option<i64>,
     /// When the final `llm.request` attempt for this step started. Committed messages carry
@@ -18,6 +21,7 @@ struct Step {
     uuid: String,
     turn_step: Option<String>,
     model: Option<String>,
+    provider: Option<String>,
     request_ms: Option<i64>,
     response_ms: Option<i64>,
     has_tools: bool,
@@ -46,6 +50,10 @@ fn model_name(value: &Value) -> Option<&str> {
     value
         .as_str()
         .filter(|name| !name.trim().is_empty() && !matches!(*name, "agent-loop" | "unknown"))
+}
+
+fn provider_key(alias: &str) -> Option<&str> {
+    alias.split_once('/').map(|(provider, _)| provider)
 }
 
 fn duration_ms(value: &Value) -> Option<i64> {
@@ -84,6 +92,10 @@ impl RequestIndex {
                     }
                     // Retries replace the failed attempt; native timing belongs to the final one.
                     step.model = model_name(&record["model"]).map(str::to_owned);
+                    step.provider = record["modelAlias"]
+                        .as_str()
+                        .and_then(provider_key)
+                        .map(str::to_owned);
                     step.request_ms = timestamp_ms(&record["time"]);
                     step.response_ms = None;
                     step.has_tools = false;
@@ -146,6 +158,7 @@ impl RequestIndex {
                         // A fork can repeat a step without the original request events.
                         let info = self.messages.entry(id.into()).or_default();
                         info.model = step.model.or_else(|| info.model.take());
+                        info.provider = step.provider.or_else(|| info.provider.take());
                         info.request_ms = step.request_ms.or(info.request_ms);
                         if latency_ms > 0 {
                             info.latency_ms = latency_ms;
@@ -169,6 +182,14 @@ impl RequestIndex {
         self.get(meta)
             .and_then(|info| info.model.as_deref())
             .or_else(|| model_name(&meta["model"]["model"]))
+    }
+
+    /// 这次请求的供应商 key，见 [`RequestInfo::provider`]。没有请求事件的日志，记下的模型名
+    /// 前缀里也有它。
+    pub fn provider<'a>(&'a self, meta: &'a Value) -> Option<&'a str> {
+        self.get(meta)
+            .and_then(|info| info.provider.as_deref())
+            .or_else(|| provider_key(self.model(meta)?))
     }
 }
 

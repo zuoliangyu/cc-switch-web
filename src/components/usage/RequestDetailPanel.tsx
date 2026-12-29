@@ -17,6 +17,8 @@ import { copyText } from "@/lib/clipboard";
 import {
   isAgyUsagePending,
   isUnpricedUsage,
+  pricingTiers,
+  providerMultiplier,
   type RequestLog,
 } from "@/types/usage";
 import { cn } from "@/lib/utils";
@@ -33,6 +35,7 @@ import {
   isSpeedBurstExcluded,
   parseFiniteNumber,
 } from "./format";
+import { PricingMark } from "./PricingMark";
 import { appDisplayName } from "./RequestLogTable";
 import { getUsageProviderLabel } from "./providerLabel";
 
@@ -127,6 +130,8 @@ function useDetailSections(request: RequestLog) {
   const isCacheInclusive = request.inputTokens !== freshInput;
   const unpriced = isUnpricedUsage(request);
   const multiplier = parseFiniteNumber(request.costMultiplier);
+  const tiers = pricingTiers(request);
+  const providerRate = providerMultiplier(multiplier, tiers.speed?.rate);
   const isProxy = !request.dataSource || request.dataSource === "proxy";
   const tps = formatOutputTokensPerSecond(request);
   const estimatedTps = formatEstimatedTokensPerSecond(request);
@@ -149,7 +154,19 @@ function useDetailSections(request: RequestLog) {
       label: t("usage.provider"),
       value: getUsageProviderLabel(request.providerName, t).shortLabel,
     },
-    { key: "model", label: t("usage.model"), value: request.model, mono: true },
+    {
+      key: "model",
+      label: t("usage.model"),
+      value: tiers.speed ? (
+        <span className="inline-flex items-center gap-1">
+          {request.model}
+          <PricingMark kind={tiers.speed.kind} />
+        </span>
+      ) : (
+        request.model
+      ),
+      mono: true,
+    },
   ];
   // 会话日志的供应商就叫「会话日志」，ID 是内部的 _session：不再重复列「供应商 ID」和「来源」
   if (isProxy) {
@@ -244,11 +261,34 @@ function useDetailSections(request: RequestLog) {
       value: usd(request.cacheCreationCostUsd),
     },
   ];
-  if (multiplier != null && multiplier !== 1) {
+  if (tiers.longContext) {
+    cost.push({
+      key: "longContext",
+      label: t("usage.longContext"),
+      value: t("usage.longContextRate"),
+      title: t("usage.longContextHint"),
+    });
+  }
+  if (tiers.period) {
+    cost.push({
+      key: "period",
+      label: t("usage.pricePeriod"),
+      value: t(`usage.${tiers.period}Price`),
+      title: t("usage.peakPriceHint"),
+    });
+  }
+  if (tiers.speed) {
+    cost.push({
+      key: "speed",
+      label: t(`usage.${tiers.speed.kind}Mode`),
+      value: `×${tiers.speed.rate}`,
+    });
+  }
+  if (providerRate != null && providerRate !== 1) {
     cost.push({
       key: "multiplier",
       label: t("usage.costMultiplier"),
-      value: `×${request.costMultiplier}`,
+      value: `×${tiers.speed ? providerRate : request.costMultiplier}`,
     });
   }
   cost.push({

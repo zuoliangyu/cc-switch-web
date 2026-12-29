@@ -243,6 +243,7 @@ import {
   qoderWeb,
   claudeAccountWeb,
   dshWeb,
+  fetchWebModelInfoDev,
   fetchWebModelsDev,
   saveWebDailyMemoryFile,
   setWebHermesMemory,
@@ -271,7 +272,6 @@ import {
   clearWebCurrentProfile,
   uploadWebdavSync,
   updateWebModelPricing,
-  updateWebModelPricingBatch,
   saveWebModelsDevSyncConfig,
   updateWebProfile,
   updateWebProvider,
@@ -1241,18 +1241,19 @@ export async function invoke<T>(
         args?.cacheReadCost as string,
         args?.cacheCreationCost as string,
       )) as T;
-    case "update_model_pricing_batch":
-      return (await updateWebModelPricingBatch(args?.entries as any)) as T;
     case "fetch_models_dev":
       return (await fetchWebModelsDev()) as T;
+    case "fetch_modelinfo_dev":
+      return (await fetchWebModelInfoDev()) as T;
     case "get_models_dev_sync_config":
       return (await getWebModelsDevSyncConfig()) as T;
     case "save_models_dev_sync_config":
       return (await saveWebModelsDevSyncConfig(args?.config as any)) as T;
     case "record_models_dev_sync_result":
       return (await recordWebModelsDevSyncResult(
-        args?.syncedAt as number | null,
-        args?.error as string | null,
+        args?.expectedSource as any,
+        args?.force as boolean,
+        args?.result as any,
       )) as T;
     case "delete_model_pricing":
       return (await deleteWebModelPricing(args?.modelId as string)) as T;

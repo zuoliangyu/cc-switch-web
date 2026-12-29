@@ -1261,7 +1261,9 @@ fn insert_pi_record(
         model: Some(record.model.clone()),
         message_id: None,
     };
-    let costs = record.costs.reported().or_else(|| {
+    let reported = record.costs.reported();
+    let self_priced = reported.is_none();
+    let costs = reported.or_else(|| {
         find_model_pricing(conn, &record.model).map(|pricing| {
             let calculated =
                 CostCalculator::calculate_for_app(flavor.app_type, &usage, &pricing, Decimal::ONE);
@@ -1283,7 +1285,7 @@ fn insert_pi_record(
             Decimal::ZERO,
         ));
 
-    conn.execute(
+    let result = conn.execute(
         "INSERT OR IGNORE INTO proxy_request_logs (
             request_id, provider_id, app_type, model, request_model, pricing_model,
             input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
@@ -1324,9 +1326,14 @@ fn insert_pi_record(
             record.created_at,
             flavor.data_source,
         ],
-    )
-    .map(|changed| changed > 0)
-    .map_err(|error| AppError::Database(format!("插入 {} 会话用量失败: {error}", flavor.label)))
+    );
+    let inserted = result.map_err(|error| {
+        AppError::Database(format!("插入 {} 会话用量失败: {error}", flavor.label))
+    })? > 0;
+    if inserted && self_priced {
+        Database::apply_session_peak_pricing(conn, &record.request_id, &record.model, None, None)?;
+    }
+    Ok(inserted)
 }
 
 #[cfg(test)]

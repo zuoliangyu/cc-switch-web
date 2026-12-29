@@ -3,7 +3,14 @@ import {
   ClaudeStackModelsField,
   type ClaudeStackModelRow,
 } from "./ClaudeStackModelsField";
-import { useCallback, useEffect, useState, useRef } from "react";
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useState,
+  useRef,
+  type Ref,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import {
@@ -31,6 +38,7 @@ import {
   Loader2,
   Wand2,
 } from "lucide-react";
+import { REQUIRED_LABEL } from "./BasicFormFields";
 import EndpointSpeedTest from "./EndpointSpeedTest";
 import {
   ApiKeySection,
@@ -94,7 +102,13 @@ interface EndpointCandidate {
   url: string;
 }
 
+export interface ClaudeFormFieldsActions {
+  /** 展开「高级选项」：保存时里面有格式错误，先让用户看到 */
+  expandAdvanced: () => void;
+}
+
 interface ClaudeFormFieldsProps {
+  actionsRef?: Ref<ClaudeFormFieldsActions>;
   /** 聚合布局的模型列表（第一行是这家的默认模型）；没存过列表时是从模型映射生成的行。 */
   stackModelRows?: ClaudeStackModelRow[];
   onStackModelRowsChange?: (rows: ClaudeStackModelRow[]) => void;
@@ -204,6 +218,7 @@ function keepEmpty<T>(prev: T[]): T[] {
 }
 
 export function ClaudeFormFields({
+  actionsRef,
   stackModelRows = [],
   onStackModelRowsChange,
   providerId,
@@ -299,6 +314,17 @@ export function ClaudeFormFields({
       !!customUserAgent ||
       !!billingMultiplier ||
       hasRequestOverrides,
+  );
+
+  useImperativeHandle(
+    actionsRef,
+    () => ({
+      expandAdvanced: () => {
+        setAdvancedExpanded(true);
+        setStackAdvancedExpanded(true);
+      },
+    }),
+    [],
   );
 
   // 预设填充高级值后自动展开（仅从折叠→展开，不会自动折叠）
@@ -710,13 +736,16 @@ export function ClaudeFormFields({
           <div className="space-y-4">
             {templateValueEntries.map(([key, config]) => (
               <div key={key} className="space-y-2">
-                <FormLabel htmlFor={`template-${key}`}>
+                <FormLabel
+                  htmlFor={`template-${key}`}
+                  className={REQUIRED_LABEL}
+                >
                   {config.label}
                 </FormLabel>
                 <ImeSafeInput
                   id={`template-${key}`}
                   type="text"
-                  required
+                  aria-required
                   value={
                     templateValues[key]?.editorValue ??
                     config.editorValue ??
@@ -1175,7 +1204,7 @@ export function ClaudeFormFields({
                         placeholder={
                           modelBase ||
                           t("providerForm.modelDisplayNamePlaceholder", {
-                            defaultValue: "例如 DeepSeek V4 Pro",
+                            defaultValue: "例如 DeepSeek V4.1 Flash",
                           })
                         }
                         autoComplete="off"

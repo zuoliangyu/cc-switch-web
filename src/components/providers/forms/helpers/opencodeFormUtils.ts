@@ -112,9 +112,22 @@ export function hasOpencodeDefinition(
   );
 }
 
-/** The native form's check: a pasted full config holds the declaration under
- * `providers.<id>`, where the backend also takes it from.
+/** V1 表单的校验，按将要保存的 JSON 判断（JSON 编辑框直接写 settingsConfig，
+ * 结构化字段可能落后于粘贴的声明）。粘贴的完整配置把声明放在 `provider.<id>` 下，
+ * 后端也从那里取。
  */
+export function hasLegacyOpencodeDefinition(
+  json: string,
+  providerId: string,
+): boolean {
+  const value = parseJson(json);
+  const provider = isPlainObject(value) ? value.provider : undefined;
+  const declaration = isPlainObject(provider)
+    ? (provider[providerId] ?? value)
+    : value;
+  return hasOpencodeDefinition(declaration, "npm");
+}
+
 /** Models a stored provider declares, read from the fragment the backend
  * writes: settings may hold a full config with the declaration under
  * `providers.<id>` / `provider.<id>`.
@@ -153,6 +166,9 @@ export function getOpencodeDeclaredModels(
   );
 }
 
+/** The native form's check: a pasted full config holds the declaration under
+ * `providers.<id>`, where the backend also takes it from.
+ */
 export function hasNativeOpencodeDefinition(
   json: string,
   providerId: string,

@@ -397,6 +397,13 @@ export const handlers = [
     success(getLiveProviderIds("hermes")),
   ),
 
+  // 编辑 Pi / omp 的卡时要看它还在不在实际配置里，默认都不在
+  ...["pi", "omp"].map((app) =>
+    http.post(`${RUNTIME_ENDPOINT}/get_${app}_current_state`, () =>
+      success({ enabledProviderIds: [], defaultProviderId: null }),
+    ),
+  ),
+
   http.post(`${RUNTIME_ENDPOINT}/get_unreadable_providers`, () => success([])),
   http.post(`${RUNTIME_ENDPOINT}/get_unreadable_mcp_servers`, () =>
     success([]),

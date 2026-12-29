@@ -14,7 +14,7 @@ import { settingsApi } from "@/lib/api/settings";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { extractProviderBaseUrl } from "@/utils/codexConfigUtils";
 import { isOfficialAccount } from "@/utils/providerCapabilities";
-import { isTextEditableTarget } from "@/utils/domUtils";
+import { hasOpenFullScreenPanel, isTextEditableTarget } from "@/utils/domUtils";
 import { sortProvidersByName } from "@/utils/providerSort";
 import { getOpencodeDeclaredModels } from "@/components/providers/forms/helpers/opencodeFormUtils";
 import {
@@ -351,7 +351,9 @@ export function ProviderList({
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented) return;
+      // 编辑、添加供应商等全屏面板盖住列表时，列表仍在 DOM 里。此时打开搜索，
+      // 后面的输入会写进看不见的搜索框。
+      if (event.defaultPrevented || hasOpenFullScreenPanel()) return;
 
       const key = event.key.toLowerCase();
       if ((event.metaKey || event.ctrlKey) && key === "f") {

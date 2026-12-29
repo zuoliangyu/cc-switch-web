@@ -3,9 +3,10 @@ import { parse as parseToml } from "smol-toml";
 import {
   buildGrokBuildConfig,
   extractGrokBuildBaseUrl,
+  hasDefaultGrokModelTable,
   parseGrokBuildConfig,
   updateGrokBuildConfig,
-  validateGrokBuildConfig,
+  validateGrokBuildConfigSyntax,
 } from "@/utils/grokBuildConfig";
 
 describe("Grok Build config", () => {
@@ -33,7 +34,7 @@ describe("Grok Build config", () => {
     expect(extractGrokBuildBaseUrl(config)).toBe(
       "https://relay.example.com/v1",
     );
-    expect(validateGrokBuildConfig(config)).toBeNull();
+    expect(hasDefaultGrokModelTable(config)).toBe(true);
   });
 
   it("更新时保留 env_key 与无关配置，并移除旧档位", () => {
@@ -64,29 +65,31 @@ command = "demo"
     expect(parsed.mcp.servers.demo.command).toBe("demo");
   });
 
-  it("拒绝缺字段、缺凭据和非法上下文窗口", () => {
-    expect(validateGrokBuildConfig("")).toBe("config.toml must not be empty");
-    expect(validateGrokBuildConfig('[models]\ndefault = "missing"\n')).toBe(
-      "Missing [models] default model table",
-    );
-
-    const missingCredential = buildGrokBuildConfig({
-      model: "grok-4.5",
-      baseUrl: "https://api.example.com/v1",
-      name: "Relay",
-      apiKey: "",
-      apiBackend: "responses",
-      contextWindow: 500000,
-    });
-    expect(validateGrokBuildConfig(missingCredential)).toBe(
-      "Missing api_key or env_key",
+  it("默认模型表真的存在时才算找到", () => {
+    expect(hasDefaultGrokModelTable("")).toBe(false);
+    expect(hasDefaultGrokModelTable("[models")).toBe(false);
+    expect(hasDefaultGrokModelTable('[models]\ndefault = "missing"\n')).toBe(
+      false,
     );
     expect(
-      validateGrokBuildConfig(
-        missingCredential
-          .replace('name = "Relay"', 'name = "Relay"\napi_key = "secret"')
-          .replace("context_window = 500000", "context_window = 0"),
-      ),
-    ).toBe("context_window must be a positive integer");
+      hasDefaultGrokModelTable('[models]\ndefault = "a"\n\n[model.a]\n'),
+    ).toBe(true);
+  });
+
+  it("解析不了的配置原样返回，不从空文档重写", () => {
+    const broken = '[ui]\ntheme = "dark"\n[models';
+    expect(
+      updateGrokBuildConfig(broken, {
+        ...parseGrokBuildConfig(undefined),
+        baseUrl: "https://api.example.com/v1",
+      }),
+    ).toBe(broken);
+  });
+
+  it("官方条目只校验 TOML 语法", () => {
+    expect(validateGrokBuildConfigSyntax("")).toBeNull();
+    expect(validateGrokBuildConfigSyntax('[ui]\ntheme = "dark"\n')).toBeNull();
+    expect(validateGrokBuildConfigSyntax("[models")).not.toBeNull();
+    expect(validateGrokBuildConfigSyntax("not = [valid")).not.toBeNull();
   });
 });

@@ -10,6 +10,16 @@ import { Input } from "@/components/ui/input";
 import JsonEditor from "@/components/JsonEditor";
 import { ModelDropdown } from "./shared/ModelDropdown";
 import { GptContextWindowHint } from "./shared/GptContextWindowHint";
+import { FieldError, fieldErrorProps } from "./shared/FieldError";
+import { NoModels } from "./shared/NoModels";
+import { TokenLimitInput } from "./shared/TokenLimitInput";
+import {
+  PI_ADD_MODEL,
+  PI_MODELS_JSON,
+  parsePiModels,
+  piModelField,
+  type PiModelRow,
+} from "./helpers/piModelIssues";
 import { REQUIRED_LABEL } from "./BasicFormFields";
 import {
   FetchedModelPicker,
@@ -32,7 +42,7 @@ import {
   type PiProviderProtocol,
 } from "./modelMetadataFill";
 
-type Model = Record<string, unknown>;
+type Model = PiModelRow;
 const object = (value: unknown): Model =>
   value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as Model)
@@ -94,6 +104,7 @@ export function PiModelsEditor({
   apiKey,
   headers = {},
   locked = false,
+  errorFor = () => undefined,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -101,21 +112,11 @@ export function PiModelsEditor({
   apiKey: string;
   headers?: Record<string, string>;
   locked?: boolean;
+  /** 保存校验的红字，字段 id 见 `helpers/piModelIssues.ts` */
+  errorFor?: (field: string) => string | undefined;
 }) {
   const { t } = useTranslation();
-  const models = useMemo(() => {
-    try {
-      const parsed: unknown = JSON.parse(value);
-      return Array.isArray(parsed) &&
-        parsed.every(
-          (item) => item && typeof item === "object" && !Array.isArray(item),
-        )
-        ? (parsed as Model[])
-        : null;
-    } catch {
-      return null;
-    }
-  }, [value]);
+  const models = useMemo(() => parsePiModels(value), [value]);
   const latest = useLatestRef(models);
   const valueRef = useLatestRef(value);
   const protocolRef = useLatestRef(protocol);
@@ -271,6 +272,7 @@ export function PiModelsEditor({
     <div className="space-y-3">
       <div className="flex flex-wrap gap-2">
         <Button
+          id={PI_ADD_MODEL}
           type="button"
           variant="outline"
           disabled={locked || !models}
@@ -307,6 +309,9 @@ export function PiModelsEditor({
           {t("pi.provider.invalidJson")}
         </p>
       )}
+      {models?.length === 0 && (
+        <NoModels addButton={PI_ADD_MODEL} error={errorFor(PI_ADD_MODEL)} />
+      )}
       {models?.map((model, index) => (
         <fieldset
           key={index}
@@ -323,9 +328,14 @@ export function PiModelsEditor({
               <span className={REQUIRED_LABEL}>ID</span>
               <div className="flex gap-1">
                 <Input
+                  id={piModelField(index, "id")}
                   aria-label={`ID ${index + 1}`}
                   value={text(model.id)}
                   onChange={(event) => edit(index, { id: event.target.value })}
+                  {...fieldErrorProps(
+                    piModelField(index, "id"),
+                    errorFor(piModelField(index, "id")),
+                  )}
                 />
                 {fetched.length > 0 && (
                   <ModelDropdown
@@ -334,31 +344,44 @@ export function PiModelsEditor({
                   />
                 )}
               </div>
+              <FieldError
+                field={piModelField(index, "id")}
+                message={errorFor(piModelField(index, "id"))}
+              />
             </label>
             <label className="space-y-1 text-sm">
               <span className={REQUIRED_LABEL}>
                 {t("pi.modelsEditor.name")}
               </span>
               <Input
+                id={piModelField(index, "name")}
                 value={text(model.name)}
                 onChange={(event) => edit(index, { name: event.target.value })}
+                {...fieldErrorProps(
+                  piModelField(index, "name"),
+                  errorFor(piModelField(index, "name")),
+                )}
+              />
+              <FieldError
+                field={piModelField(index, "name")}
+                message={errorFor(piModelField(index, "name"))}
               />
             </label>
             {(["contextWindow", "maxTokens"] as const).map((field) => (
               <label key={field} className="space-y-1 text-sm">
                 <span className={REQUIRED_LABEL}>
-                  {t(`pi.modelsEditor.${field}`)}
+                  {field === "contextWindow"
+                    ? t("providerForm.tokenLimits.contextWindow")
+                    : t("providerForm.tokenLimits.maxOutputTokens")}
                 </span>
-                <Input
-                  type="number"
-                  min={1}
+                <TokenLimitInput
+                  kind={field === "contextWindow" ? "context" : "output"}
+                  id={piModelField(index, field)}
                   value={typeof model[field] === "number" ? model[field] : ""}
-                  onChange={(event) =>
+                  error={errorFor(piModelField(index, field))}
+                  onChange={(next) =>
                     edit(index, {
-                      [field]:
-                        event.target.value === ""
-                          ? undefined
-                          : Number(event.target.value),
+                      [field]: next === "" ? undefined : Number(next),
                     })
                   }
                 />
@@ -404,7 +427,15 @@ export function PiModelsEditor({
             <summary className="cursor-pointer text-sm">
               {t("pi.modelsEditor.thinking")}
             </summary>
-            <div className="mt-3 grid gap-2 sm:grid-cols-2">
+            <FieldError
+              field={piModelField(index, "thinking")}
+              message={errorFor(piModelField(index, "thinking"))}
+              className="mt-3"
+            />
+            <div
+              id={piModelField(index, "thinking")}
+              className="mt-3 grid gap-2 sm:grid-cols-2"
+            >
               {PI_THINKING_LEVELS.map((level) => {
                 const map = object(model.thinkingLevelMap);
                 const mode =
@@ -480,6 +511,7 @@ export function PiModelsEditor({
         </summary>
         <div className="mt-2">
           <JsonEditor
+            id={PI_MODELS_JSON}
             value={value}
             onChange={(next) => {
               revision.current++;

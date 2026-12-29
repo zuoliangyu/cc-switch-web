@@ -3,6 +3,7 @@ import { FormLabel } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { HelpTip } from "@/components/ui/help-tip";
 import { Zap } from "lucide-react";
+import { FieldError, fieldErrorProps } from "./FieldError";
 
 interface EndpointFieldProps {
   id: string;
@@ -15,6 +16,8 @@ interface EndpointFieldProps {
   /** 标签旁「?」里的说明 */
   help?: string;
   hint?: string;
+  /** 输入框下方的红字 */
+  error?: string;
   showManageButton?: boolean;
   onManageClick?: () => void;
   manageButtonLabel?: string;
@@ -29,6 +32,7 @@ export function EndpointField({
   required = true,
   help,
   hint,
+  error,
   showManageButton = true,
   onManageClick,
   manageButtonLabel,
@@ -66,7 +70,9 @@ export function EndpointField({
         placeholder={placeholder}
         autoComplete="off"
         aria-required={required}
+        {...fieldErrorProps(id, error)}
       />
+      <FieldError field={id} message={error} />
       {hint ? (
         <div className="p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-700 rounded-lg">
           <p className="text-xs text-amber-600 dark:text-amber-400">{hint}</p>

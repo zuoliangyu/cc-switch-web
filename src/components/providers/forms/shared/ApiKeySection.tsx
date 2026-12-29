@@ -16,6 +16,8 @@ interface ApiKeySectionProps {
     thirdParty: string;
   };
   disabled?: boolean;
+  /** 输入框下方的红字 */
+  error?: string;
   /** 仅在保存时校验 Key 非空的表单启用。 */
   required?: boolean;
   /** 输入框下方的说明（WorkBuddy 表单用） */
@@ -34,6 +36,7 @@ export function ApiKeySection({
   disabled,
   required = false,
   hint,
+  error,
 }: ApiKeySectionProps) {
   const { t } = useTranslation();
 
@@ -68,6 +71,7 @@ export function ApiKeySection({
         }
         disabled={isDisabled}
         required={isRequired}
+        error={error}
       />
       {hint && <p className="pl-1 text-xs text-muted-foreground">{hint}</p>}
       {/* API Key 获取链接 */}

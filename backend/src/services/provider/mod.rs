@@ -45,6 +45,7 @@ mod omp;
 #[cfg(test)]
 mod opencode_tests;
 mod pi;
+mod pi_family;
 pub(crate) mod qoder;
 #[cfg(test)]
 mod qoder_tests;

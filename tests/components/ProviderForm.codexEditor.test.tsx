@@ -89,7 +89,9 @@ describe("Codex editor global baseline", () => {
       target: { value: "mimo-v2.5-pro" },
     });
     fireEvent.change(
-      screen.getByLabelText("codexConfig.catalogColumnContext"),
+      screen.getByLabelText(
+        /providerForm\.tokenLimits\.contextWindow|上下文窗口/,
+      ),
       { target: { value: "262144" } },
     );
     fireEvent.click(screen.getByRole("button", { name: "save-provider" }));

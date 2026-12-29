@@ -2,10 +2,12 @@ import type { AuthCenterTarget } from "@/lib/api";
 import {
   useCallback,
   useEffect,
+  useImperativeHandle,
   useMemo,
   useRef,
   useState,
   type ReactNode,
+  type Ref,
 } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -63,6 +65,7 @@ import {
   FullUrlToggle,
   GptContextWindowHint,
   ModelDropdown,
+  TokenLimitInput,
   type DirectModeFormatNotice,
 } from "./shared";
 import {
@@ -243,6 +246,17 @@ interface CodexFormFieldsProps {
   /** 不传则不显示「上游流式」（官方卡等不走这层的场景）。 */
   upstreamStreamMode?: UpstreamStreamModeChoice;
   onUpstreamStreamModeChange?: (value: UpstreamStreamModeChoice) => void;
+
+  /** 保存校验（`useFormIssues`）：字段现在该显示的红字 */
+  errorFor?: (field: string) => string | undefined;
+  /** 凭据写在别处（Grok Build 的 `env_key`）时传 false，不标必填 */
+  apiKeyRequired?: boolean;
+  actionsRef?: Ref<CodexFormFieldsActions>;
+}
+
+export interface CodexFormFieldsActions {
+  /** 展开「高级选项」，好聚焦里面出错的字段 */
+  expandAdvanced: () => void;
 }
 
 type CodexCatalogRow = CodexCatalogModel & { rowId: string };
@@ -457,6 +471,9 @@ export function CodexFormFields({
   onLocalProxyBodyOverrideChange,
   upstreamStreamMode = "auto",
   onUpstreamStreamModeChange,
+  errorFor,
+  apiKeyRequired = true,
+  actionsRef,
 }: CodexFormFieldsProps) {
   const { t } = useTranslation();
   const [fetchedModels, setFetchedModels] = useState<FetchedModel[]>([]);
@@ -515,6 +532,17 @@ export function CodexFormFields({
       !!customUserAgent ||
       !!billingMultiplier ||
       hasRequestOverrides,
+  );
+
+  useImperativeHandle(
+    actionsRef,
+    () => ({
+      expandAdvanced: () => {
+        setAdvancedExpanded(true);
+        setStackAdvancedExpanded(true);
+      },
+    }),
+    [],
   );
 
   useEffect(() => {
@@ -1272,17 +1300,12 @@ export function CodexFormFields({
                     />
                   )}
                 </div>
-                <Input
-                  type="number"
-                  min={1}
-                  value={row.contextWindow ?? ""}
-                  onChange={(event) =>
-                    handleUpdateCatalogRow(index, {
-                      contextWindow: event.target.value.replace(/[^\d]/g, ""),
-                    })
+                <TokenLimitInput
+                  kind="context"
+                  value={row.contextWindow}
+                  onChange={(contextWindow) =>
+                    handleUpdateCatalogRow(index, { contextWindow })
                   }
-                  placeholder={t("codexConfig.contextWindowPlaceholder")}
-                  aria-label={t("codexConfig.catalogColumnContext")}
                 />
                 <ReasoningLevelsPicker
                   levels={row.reasoningLevels}
@@ -1478,7 +1501,8 @@ export function CodexFormFields({
       {/* Codex API Key 输入框（托管账号预设无需 Key） */}
       {!isCopilotPreset && !isXaiOauthPreset && (
         <ApiKeySection
-          required
+          required={apiKeyRequired}
+          error={errorFor?.("codexApiKey")}
           id="codexApiKey"
           label="API Key"
           value={codexApiKey}
@@ -1506,6 +1530,7 @@ export function CodexFormFields({
           onChange={onBaseUrlChange}
           placeholder={t("providerForm.codexApiEndpointPlaceholder")}
           help={t("providerForm.codexApiHint")}
+          error={errorFor?.("codexBaseUrl")}
           onManageClick={() => onEndpointModalToggle(true)}
         />
       )}

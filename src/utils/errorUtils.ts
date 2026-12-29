@@ -60,7 +60,7 @@ export const translatePiProviderMutationError = (
   }
 
   if (message.includes("Pi provider") && message.includes("already exists")) {
-    return t("pi.form.providerKeyDuplicate");
+    return t("opencode.providerKeyDuplicate");
   }
 
   return "";

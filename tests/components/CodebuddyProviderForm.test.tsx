@@ -19,6 +19,7 @@ import { fetchModelsForConfig } from "@/lib/api/model-fetch";
 import { server } from "../msw/server";
 import { setProviders } from "../msw/state";
 import { createTestQueryClient } from "../utils/testQueryClient";
+import { expectSaveBlocked } from "../utils/saveBlocked";
 
 vi.mock("@/lib/api/model-fetch", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api/model-fetch")>()),
@@ -155,8 +156,16 @@ describe("CodebuddyProviderForm", () => {
     fireEvent.change(screen.getByLabelText("opencode.modelId"), {
       target: { value: "new-model" },
     });
-    expect(save).toBeDisabled();
-    expect(screen.getByText("codebuddy.urlInvalid")).toBeInTheDocument();
+    // 地址格式不对，输入当下就提示
+    expect(
+      screen.getByText("providerForm.validation.urlInvalid"),
+    ).toBeInTheDocument();
+    await expectSaveBlocked(
+      save,
+      submit,
+      "codebuddy-url",
+      "providerForm.validation.urlInvalid",
+    );
 
     fireEvent.change(screen.getByLabelText("providerForm.apiEndpoint"), {
       target: { value: "https://api.example.com/v1/chat/completions" },
@@ -169,12 +178,11 @@ describe("CodebuddyProviderForm", () => {
         screen.getByText("codebuddy.modelIdDuplicate"),
       ).toBeInTheDocument(),
     );
-    expect(save).toBeDisabled();
+    await expectSaveBlocked(save, submit, "codebuddy-model-id");
 
     fireEvent.change(screen.getByLabelText("opencode.modelId"), {
       target: { value: "new-model" },
     });
-    await waitFor(() => expect(save).toBeEnabled());
     fireEvent.click(save);
     await waitFor(() => expect(submit).toHaveBeenCalledOnce());
     const values = submit.mock.calls[0][0];
@@ -484,7 +492,10 @@ describe("CodebuddyProviderForm", () => {
       await waitFor(() =>
         expect(alice).toHaveAttribute("aria-checked", "true"),
       );
-      expect(screen.getByLabelText("provider.name")).toHaveValue("alice");
+      // 名字框（ImeSafeInput）在 effect 里同步外部值，比选中状态晚一次渲染
+      await waitFor(() =>
+        expect(screen.getByLabelText("provider.name")).toHaveValue("alice"),
+      );
       expect(screen.getByText("CodeBuddy 在用")).toBeInTheDocument();
 
       // 换成 bob，名字跟着换

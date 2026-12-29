@@ -3,6 +3,9 @@ import { Copy, Eye, EyeOff } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { copyText } from "@/lib/clipboard";
+import { cn } from "@/lib/utils";
+import { REQUIRED_LABEL } from "./BasicFormFields";
+import { FieldError, fieldErrorProps } from "./shared/FieldError";
 
 interface ApiKeyInputProps {
   value: string;
@@ -12,6 +15,8 @@ interface ApiKeyInputProps {
   required?: boolean;
   label?: string;
   id?: string;
+  /** 输入框下方的红字 */
+  error?: string;
 }
 
 const ApiKeyInput: React.FC<ApiKeyInputProps> = ({
@@ -22,6 +27,7 @@ const ApiKeyInput: React.FC<ApiKeyInputProps> = ({
   required = false,
   label = "API Key",
   id = "apiKey",
+  error,
 }) => {
   const { t } = useTranslation();
   const [showKey, setShowKey] = useState(false);
@@ -46,7 +52,7 @@ const ApiKeyInput: React.FC<ApiKeyInputProps> = ({
   const inputClass = `w-full px-3 py-2 pr-10 border rounded-lg text-sm transition-colors ${
     disabled
       ? "bg-muted border-border-default text-muted-foreground cursor-not-allowed"
-      : "border-border-default bg-background text-foreground focus:outline-none focus:border-border-active focus:ring-2 focus:ring-ring/20"
+      : "border-border-default bg-background text-foreground focus:outline-none focus:border-border-active focus:ring-2 focus:ring-ring/20 aria-[invalid=true]:border-destructive"
   }`;
 
   return (
@@ -54,9 +60,12 @@ const ApiKeyInput: React.FC<ApiKeyInputProps> = ({
       <div className="flex items-center justify-between gap-3">
         <label
           htmlFor={id}
-          className="block text-sm font-medium text-foreground"
+          className={cn(
+            "block text-sm font-medium text-foreground",
+            required && REQUIRED_LABEL,
+          )}
         >
-          {label} {required && "*"}
+          {label}
         </label>
         {!disabled && trimmedValue && (
           <button
@@ -79,6 +88,7 @@ const ApiKeyInput: React.FC<ApiKeyInputProps> = ({
           disabled={disabled}
           // 由保存流程处理空 Key 确认，避免浏览器原生校验提前阻止提交。
           aria-required={required || undefined}
+          {...fieldErrorProps(id, error)}
           autoComplete="off"
           // 切成明文后手打 Key，macOS 会把首字母改成大写（上游 9be88e3e）
           autoCorrect="off"
@@ -97,6 +107,7 @@ const ApiKeyInput: React.FC<ApiKeyInputProps> = ({
           </button>
         )}
       </div>
+      <FieldError field={id} message={error} />
     </div>
   );
 };

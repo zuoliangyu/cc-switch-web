@@ -1,8 +1,10 @@
 import { useState, useCallback } from "react";
 import type { OpenCodeModel, OpenCodeProviderConfig } from "@/types";
+import { isPlainObject } from "@/lib/requestOverrides";
 import {
   OPENCODE_DEFAULT_NPM,
   OPENCODE_DEFAULT_CONFIG,
+  OPENCODE_EXTRA_OPTION_DRAFT_PREFIX,
   OPENCODE_HEADER_DRAFT_PREFIX,
   mergeOpencodeExtraOptionRows,
   parseOpencodeConfig,
@@ -35,6 +37,7 @@ export interface OpencodeFormState {
   handleOpencodeModelsChange: (models: Record<string, OpenCodeModel>) => void;
   handleOpencodeExtraOptionsChange: (options: Record<string, string>) => void;
   resetOpencodeState: (config?: OpenCodeProviderConfig) => void;
+  syncOpencodeStateFromConfig: (json: string) => void;
 }
 
 export function useOpencodeFormState({
@@ -86,7 +89,7 @@ export function useOpencodeFormState({
     Record<string, OpenCodeModel>
   >(() => {
     if (appId !== "opencode") return {};
-    return initialOpencodeConfig?.models || {};
+    return renderableModels(initialOpencodeConfig?.models);
   });
 
   const [opencodeExtraOptions, setOpencodeExtraOptions] = useState<
@@ -194,6 +197,43 @@ export function useOpencodeFormState({
     setOpencodeExtraOptions(toOpencodeExtraOptions(config?.options || {}));
   }, []);
 
+  // JSON 编辑框直接写 settingsConfig。把手改或粘贴的声明同步回结构化字段，否则它们
+  // 一直显示旧值，下一次结构化编辑（比如加模型）会把粘贴的内容盖掉。
+  // 完整配置（`provider.<id>`）不是结构化字段能显示的，原样不动。
+  const syncOpencodeStateFromConfig = useCallback((json: string) => {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(json);
+    } catch {
+      return;
+    }
+    if (
+      !isPlainObject(parsed) ||
+      ["provider", "providers"].some((key) => key in parsed)
+    ) {
+      return;
+    }
+    const config = parseOpencodeConfig(parsed);
+    const options = config.options || {};
+    setOpencodeNpm(typeof config.npm === "string" ? config.npm : "");
+    setOpencodeBaseUrl(
+      typeof options.baseURL === "string" ? options.baseURL : "",
+    );
+    setOpencodeApiKey(typeof options.apiKey === "string" ? options.apiKey : "");
+    // 还没填键名的行只存在于结构化状态里，保留
+    setOpencodeHeaders((prev) => ({
+      ...(isPlainObject(options.headers)
+        ? (options.headers as Record<string, string>)
+        : {}),
+      ...keepDraftRows(prev, OPENCODE_HEADER_DRAFT_PREFIX),
+    }));
+    setOpencodeModels(renderableModels(config.models));
+    setOpencodeExtraOptions((prev) => ({
+      ...toOpencodeExtraOptions(options),
+      ...keepDraftRows(prev, OPENCODE_EXTRA_OPTION_DRAFT_PREFIX),
+    }));
+  }, []);
+
   return {
     opencodeProviderKey,
     setOpencodeProviderKey,
@@ -210,5 +250,23 @@ export function useOpencodeFormState({
     handleOpencodeModelsChange,
     handleOpencodeExtraOptionsChange,
     resetOpencodeState,
+    syncOpencodeStateFromConfig,
   };
+}
+
+function keepDraftRows(
+  rows: Record<string, string>,
+  prefix: string,
+): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(rows).filter(([key]) => key.startsWith(prefix)),
+  );
+}
+
+// 结构化编辑器把每个模型当对象渲染
+function renderableModels(models: unknown): Record<string, OpenCodeModel> {
+  if (!isPlainObject(models)) return {};
+  return Object.fromEntries(
+    Object.entries(models).filter(([, model]) => isPlainObject(model)),
+  ) as Record<string, OpenCodeModel>;
 }

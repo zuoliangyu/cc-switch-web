@@ -89,7 +89,7 @@ describe("供应商费用倍率", () => {
     fireEvent.change(container.querySelector("#codexBaseUrl")!, {
       target: { value: "https://relay.example.com/v1" },
     });
-    fireEvent.change(screen.getByLabelText("API Key *"), {
+    fireEvent.change(screen.getByLabelText("API Key"), {
       target: { value: "secret-key" },
     });
     // Web 的 Grok Build 表单路由默认开着，高级区一开始就展开，不用再点

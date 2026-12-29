@@ -1,5 +1,10 @@
 import type { AppId } from "@/lib/api/types";
-import type { AppMode, AppModeView, RouteSwitchResult } from "@/types/proxy";
+import type {
+  AppMode,
+  AppModeView,
+  RouteSwitchResult,
+  StackRoleBindings,
+} from "@/types/proxy";
 import { invoke } from "@/lib/runtime/client/core";
 import type {
   ProxyStatus,
@@ -39,6 +44,13 @@ export const proxyApi = {
     enabled: boolean,
   ): Promise<void> {
     return invoke("set_aggregation_member", { appType, providerId, enabled });
+  },
+  /** Claude Code 聚合的四档模型绑定，四档一次提交；缺的档跟随当前默认供应商 */
+  setStackRoleBindings(
+    appType: AppId,
+    bindings: StackRoleBindings,
+  ): Promise<void> {
+    return invoke("set_stack_role_bindings", { appType, bindings });
   },
   /** 指定路由目标：已经接上路由时当场生效，否则只记下来，下次进入路由 / 聚合模式时用 */
   setRoute(appType: AppId, providerId: string): Promise<RouteSwitchResult> {

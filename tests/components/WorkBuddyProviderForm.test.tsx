@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkBuddyProviderForm } from "@/components/providers/forms/WorkBuddyProviderForm";
 import { setProviders, setWorkBuddyModelOwners } from "../msw/state";
 import { createTestQueryClient } from "../utils/testQueryClient";
+import { expectSaveBlocked } from "../utils/saveBlocked";
 
 const modelFetchApiMock = vi.hoisted(() => ({
   fetchModelsForConfig: vi.fn(),
@@ -147,7 +148,6 @@ describe("WorkBuddyProviderForm", () => {
       expect(screen.getByLabelText("provider.name")).toHaveValue("Alice"),
     );
     const save = screen.getByRole("button", { name: "Add" });
-    await waitFor(() => expect(save).toBeEnabled());
     fireEvent.click(save);
     await waitFor(() => expect(submit).toHaveBeenCalledOnce());
     const call = submit.mock.calls[0][0];
@@ -179,7 +179,10 @@ describe("WorkBuddyProviderForm", () => {
       />,
     );
     const save = screen.getByRole("button", { name: "Save" });
-    await waitFor(() => expect(save).toBeEnabled());
+    // 账号列表读到后才认得绑定的号
+    await waitFor(() =>
+      expect(screen.getByLabelText("workbuddy.official.account")).toBeEnabled(),
+    );
     // 用户起的名称不被昵称覆盖
     expect(screen.getByLabelText("provider.name")).toHaveValue("Work account");
     fireEvent.click(save);
@@ -192,20 +195,26 @@ describe("WorkBuddyProviderForm", () => {
   });
 
   it("asks to choose again when the bound account was deleted", async () => {
+    const submit = vi.fn();
     render(
       <WorkBuddyProviderForm
         appId="workbuddy"
         providerId="workbuddy-official"
         initialData={officialCard("u-9")}
         submitLabel="Save"
-        onSubmit={vi.fn()}
+        onSubmit={submit}
         onCancel={() => {}}
       />,
     );
     expect(
       (await screen.findAllByText("workbuddy.official.accountDeleted")).length,
     ).toBeGreaterThan(0);
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    await expectSaveBlocked(
+      screen.getByRole("button", { name: "Save" }),
+      submit,
+      "workbuddy-official-account",
+      "providerForm.validation.accountRequired",
+    );
   });
 
   it("prepares a new sign-in and opens WorkBuddy", async () => {
@@ -267,7 +276,12 @@ describe("WorkBuddyProviderForm", () => {
       />,
     );
     const save = screen.getByRole("button", { name: "Add" });
-    expect(save).toBeDisabled();
+    await expectSaveBlocked(
+      save,
+      submit,
+      "workbuddy-provider-key",
+      "opencode.providerKeyRequired",
+    );
 
     fireEvent.change(screen.getByLabelText(/opencode.providerKey/), {
       target: { value: "My Key" },
@@ -279,13 +293,17 @@ describe("WorkBuddyProviderForm", () => {
     fireEvent.change(screen.getByLabelText(/workbuddy.form.url/), {
       target: { value: "https://api.example.com/v1/chat/completions" },
     });
-    expect(save).toBeDisabled();
+    await expectSaveBlocked(
+      save,
+      submit,
+      "workbuddy-add-model",
+      "opencode.modelsRequired",
+    );
 
     fireEvent.click(screen.getByRole("button", { name: /opencode.addModel/ }));
     fireEvent.change(screen.getByLabelText("opencode.modelId"), {
       target: { value: " my-model " },
     });
-    await waitFor(() => expect(save).toBeEnabled());
     fireEvent.click(save);
     await waitFor(() => expect(submit).toHaveBeenCalledOnce());
     const call = submit.mock.calls[0][0];
@@ -344,7 +362,6 @@ describe("WorkBuddyProviderForm", () => {
       screen.queryByText("workbuddy.form.urlResponsesHint"),
     ).not.toBeInTheDocument();
     const save = screen.getByRole("button", { name: "Save" });
-    await waitFor(() => expect(save).toBeEnabled());
     fireEvent.click(save);
     await waitFor(() => expect(submit).toHaveBeenCalledOnce());
     expect(JSON.parse(submit.mock.calls[0][0].settingsConfig)).toMatchObject({
@@ -461,12 +478,13 @@ describe("WorkBuddyProviderForm", () => {
     setProviders("workbuddy", {
       taken: { id: "taken", name: "Taken", settingsConfig: existing },
     });
+    const submit = vi.fn();
     render(
       <WorkBuddyProviderForm
         appId="workbuddy"
         initialData={undefined}
         submitLabel="Add"
-        onSubmit={vi.fn()}
+        onSubmit={submit}
         onCancel={() => {}}
       />,
     );
@@ -483,21 +501,80 @@ describe("WorkBuddyProviderForm", () => {
       target: { value: "m" },
     });
     fireEvent.change(key, { target: { value: "mine" } });
-    expect(save).toBeDisabled();
+    await expectSaveBlocked(
+      save,
+      submit,
+      "workbuddy-url",
+      "providerForm.validation.urlInvalid",
+    );
 
     fireEvent.change(screen.getByLabelText("workbuddy.form.url"), {
       target: { value: "https://api.example.com/v1/chat/completions" },
     });
-    await waitFor(() => expect(save).toBeEnabled());
+    expect(
+      screen.queryByText("providerForm.validation.urlInvalid"),
+    ).not.toBeInTheDocument();
 
     fireEvent.change(key, { target: { value: "-bad-" } });
-    expect(screen.getByText("opencode.providerKeyInvalid")).toBeInTheDocument();
-    expect(save).toBeDisabled();
+    await expectSaveBlocked(
+      save,
+      submit,
+      "workbuddy-provider-key",
+      "opencode.providerKeyInvalid",
+    );
     fireEvent.change(key, { target: { value: "taken" } });
     expect(
       await screen.findByText("opencode.providerKeyDuplicate"),
     ).toBeInTheDocument();
-    expect(save).toBeDisabled();
+    await expectSaveBlocked(save, submit, "workbuddy-provider-key");
+  });
+
+  it("saves an endpoint that is a variable WorkBuddy expands at startup", async () => {
+    const submit = vi.fn();
+    render(
+      <WorkBuddyProviderForm
+        appId="workbuddy"
+        providerId="deepseek"
+        initialData={{
+          name: "DeepSeek",
+          settingsConfig: { ...existing, url: "${MY_ENDPOINT}" },
+        }}
+        submitLabel="Save"
+        onSubmit={submit}
+        onCancel={() => {}}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(JSON.parse(submit.mock.calls[0][0].settingsConfig).url).toBe(
+      "${MY_ENDPOINT}",
+    );
+  });
+
+  it("points at the JSON editor while its text is broken", async () => {
+    const submit = vi.fn();
+    render(
+      <WorkBuddyProviderForm
+        appId="workbuddy"
+        providerId="deepseek"
+        initialData={{ name: "DeepSeek", settingsConfig: existing }}
+        submitLabel="Save"
+        onSubmit={submit}
+        onCancel={() => {}}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("provider.configJson"), {
+      target: { value: "{" },
+    });
+    expect(
+      screen.getByText("providerForm.configJsonError"),
+    ).toBeInTheDocument();
+    await expectSaveBlocked(
+      screen.getByRole("button", { name: "Save" }),
+      submit,
+      "workbuddy-settings-config",
+      "providerForm.configJsonError",
+    );
   });
 
   it("fetches models from the base of the Chat Completions URL", async () => {
@@ -534,6 +611,7 @@ describe("WorkBuddyProviderForm", () => {
       { id: "kimi-k3.1-pro", owner: "kimi" },
       { id: "glm-5.3", owner: null },
     ]);
+    const submit = vi.fn();
     const client = createTestQueryClient();
     rtlRender(
       <QueryClientProvider client={client}>
@@ -541,7 +619,7 @@ describe("WorkBuddyProviderForm", () => {
           appId="workbuddy"
           initialData={undefined}
           submitLabel="Add"
-          onSubmit={vi.fn()}
+          onSubmit={submit}
           onCancel={() => {}}
         />
       </QueryClientProvider>,
@@ -571,8 +649,8 @@ describe("WorkBuddyProviderForm", () => {
     fireEvent.change(screen.getByLabelText("API Key"), {
       target: { value: "local-test-key" },
     });
-    const save = screen.getByRole("button", { name: "Add" });
-    await waitFor(() => expect(save).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
   });
 
   it("blocks a model ID another card already holds", async () => {
@@ -583,19 +661,18 @@ describe("WorkBuddyProviderForm", () => {
       { id: "kimi-k3", owner: "kimi" },
       { id: "deepseek-chat", owner: "deepseek" },
     ]);
+    const submit = vi.fn();
     render(
       <WorkBuddyProviderForm
         appId="workbuddy"
         providerId="deepseek"
         initialData={{ name: "DeepSeek", settingsConfig: existing }}
         submitLabel="Save"
-        onSubmit={vi.fn()}
+        onSubmit={submit}
         onCancel={() => {}}
       />,
     );
     const save = screen.getByRole("button", { name: "Save" });
-    // 自己的条目不算占用
-    await waitFor(() => expect(save).toBeEnabled());
     fireEvent.change(screen.getByLabelText("opencode.modelId"), {
       target: { value: "kimi-k3" },
     });
@@ -606,6 +683,17 @@ describe("WorkBuddyProviderForm", () => {
       "aria-invalid",
       "true",
     );
-    expect(save).toBeDisabled();
+    await expectSaveBlocked(
+      save,
+      submit,
+      "workbuddy-model-id-0",
+      "workbuddy.form.modelIdTaken",
+    );
+    // 自己的条目不算占用
+    fireEvent.change(screen.getByLabelText("opencode.modelId"), {
+      target: { value: "deepseek-chat" },
+    });
+    fireEvent.click(save);
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
   });
 });

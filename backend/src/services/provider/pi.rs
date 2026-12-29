@@ -112,11 +112,6 @@ pub(super) fn update(
 ) -> Result<bool, AppError> {
     let _guard = lock()?;
     let original_id = original_id.unwrap_or(&provider.id).to_string();
-    if original_id != provider.id {
-        return Err(AppError::InvalidInput(
-            "Pi provider keys cannot be renamed".to_string(),
-        ));
-    }
     if state.db.get_provider_by_id(&original_id, PI_APP)?.is_none() {
         return Err(AppError::InvalidInput(format!(
             "Pi provider '{original_id}' not found"
@@ -125,6 +120,9 @@ pub(super) fn update(
 
     strip_unsupported_metadata(&mut provider);
     ProviderService::validate_provider_settings(&AppType::Pi, &provider)?;
+    if original_id != provider.id {
+        return super::pi_family::rename(state, PI_APP, &original_id, &provider);
+    }
     let previous_native =
         crate::pi_config::replace_pi_provider_if_present(&original_id, &provider.settings_config)?;
     if let Err(error) = state.db.save_provider(PI_APP, &provider) {

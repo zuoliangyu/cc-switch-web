@@ -73,7 +73,9 @@ describe("Antigravity login and API authentication", () => {
     fireEvent.click(screen.getByRole("button", { name: "save-provider" }));
     await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
     expect(
-      screen.queryByRole("button", { name: "仍要保存" }),
+      screen.queryByRole("button", {
+        name: "providerForm.softValidation.saveAnyway",
+      }),
     ).not.toBeInTheDocument();
     const settings = JSON.parse(onSubmit.mock.calls[0][0].settingsConfig);
     expect(settings.config.model.name).toBe("Gemini 3.8 Flash (Low)");
@@ -86,7 +88,9 @@ describe("Antigravity login and API authentication", () => {
     fireEvent.click(screen.getByRole("button", { name: "save-provider" }));
     await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
     expect(
-      screen.queryByRole("button", { name: "仍要保存" }),
+      screen.queryByRole("button", {
+        name: "providerForm.softValidation.saveAnyway",
+      }),
     ).not.toBeInTheDocument();
   });
 
@@ -94,8 +98,11 @@ describe("Antigravity login and API authentication", () => {
     // 不填 Key 的登录模式就是官方卡，非官方卡必须带 Key
     const onSubmit = renderLogin();
     fireEvent.click(screen.getByRole("button", { name: "save-provider" }));
-    // Web 的表单缺 Key 时直接提示并拦下保存（上游的「仍要保存」确认框随批次 5a）
-    await waitFor(() => expect(toastMocks.error).toHaveBeenCalled());
+    expect(
+      await screen.findByRole("button", {
+        name: "providerForm.softValidation.saveAnyway",
+      }),
+    ).toBeInTheDocument();
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
@@ -104,16 +111,22 @@ describe("Antigravity login and API authentication", () => {
       GOOGLE_GEMINI_BASE_URL: "https://relay.example",
     });
     fireEvent.click(screen.getByRole("button", { name: "save-provider" }));
-    // Web 的表单缺 Key 时直接提示并拦下保存（上游的「仍要保存」确认框随批次 5a）
-    await waitFor(() => expect(toastMocks.error).toHaveBeenCalled());
+    expect(
+      await screen.findByRole("button", {
+        name: "providerForm.softValidation.saveAnyway",
+      }),
+    ).toBeInTheDocument();
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
   it("preserves Gemini CLI custom-provider validation", async () => {
     const onSubmit = renderLogin({}, "gemini");
     fireEvent.click(screen.getByRole("button", { name: "save-provider" }));
-    // Web 的表单缺 Key 时直接提示并拦下保存（上游的「仍要保存」确认框随批次 5a）
-    await waitFor(() => expect(toastMocks.error).toHaveBeenCalled());
+    expect(
+      await screen.findByRole("button", {
+        name: "providerForm.softValidation.saveAnyway",
+      }),
+    ).toBeInTheDocument();
     expect(onSubmit).not.toHaveBeenCalled();
   });
 

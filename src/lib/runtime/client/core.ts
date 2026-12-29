@@ -5,7 +5,7 @@ import {
   getWebSkillStoragePaths,
   getWebInstalledSkillDir,
 } from "./web";
-import type { AppMode } from "@/types/proxy";
+import type { AppMode, StackRoleBindings } from "@/types/proxy";
 import { getDefaultAppProxyConfig } from "./defaults";
 import type { AppId } from "@/lib/api/types";
 import type { QoderEdition } from "@/config/qoder";
@@ -15,6 +15,7 @@ import {
   getWebAppMode,
   setWebAppMode,
   setWebAggregationMember,
+  setWebStackRoleBindings,
   restartWebProxyService,
   restartWebCodexDaemon,
   adoptWebCodexStackCatalog,
@@ -1275,6 +1276,11 @@ export async function invoke<T>(
         args?.appType as AppId,
         args?.providerId as string,
         Boolean(args?.enabled),
+      )) as T;
+    case "set_stack_role_bindings":
+      return (await setWebStackRoleBindings(
+        args?.appType as AppId,
+        (args?.bindings ?? {}) as StackRoleBindings,
       )) as T;
     case "restart_proxy_service":
       return (await restartWebProxyService(

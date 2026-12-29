@@ -4939,6 +4939,18 @@ async fn set_aggregation_member(
         .map_err(|e| ApiError::internal(e.to_string()))?;
     Ok(StatusCode::NO_CONTENT)
 }
+/// Claude Code 聚合模式：一次保存四档绑定，跟客户端契约同一次操作落定。
+async fn set_stack_role_bindings(
+    State(state): State<WebApiState>,
+    Path(app): Path<String>,
+    Json(bindings): Json<crate::mode::state::StackRoleBindings>,
+) -> Result<StatusCode, ApiError> {
+    let app = AppType::from_str(&app).map_err(|e| ApiError::bad_request(e.to_string()))?;
+    crate::mode::controller::set_stack_role_bindings(&state.app_state, &app, bindings)
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+    Ok(StatusCode::NO_CONTENT)
+}
 async fn restart_proxy_service(
     State(state): State<WebApiState>,
     Json(config): Json<GlobalProxyConfig>,
@@ -6599,6 +6611,10 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
         .route(
             "/api/proxy/apps/:app/aggregation/:id",
             put(set_aggregation_member),
+        )
+        .route(
+            "/api/proxy/apps/:app/aggregation-roles",
+            put(set_stack_role_bindings),
         )
         .route("/api/proxy/restart", post(restart_proxy_service))
         .route(

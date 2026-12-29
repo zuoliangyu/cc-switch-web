@@ -3,7 +3,12 @@ import type {
   SkillUpdateCheckResult,
   SkillAppSyncOutcome,
 } from "@/lib/api/skills";
-import type { AppMode, AppModeView, RouteSwitchResult } from "@/types/proxy";
+import type {
+  AppMode,
+  AppModeView,
+  RouteSwitchResult,
+  StackRoleBindings,
+} from "@/types/proxy";
 import type { FetchedExchangeRates, Settings } from "@/types";
 import type { QoderEdition } from "@/config/qoder";
 import type {
@@ -2974,6 +2979,16 @@ export async function setWebAggregationMember(
     `/api/proxy/apps/${appId}/aggregation/${encodeURIComponent(id)}`,
     "PUT",
     { enabled },
+  );
+}
+export async function setWebStackRoleBindings(
+  appId: AppId,
+  bindings: StackRoleBindings,
+): Promise<void> {
+  return requestWithBody<void>(
+    `/api/proxy/apps/${appId}/aggregation-roles`,
+    "PUT",
+    bindings,
   );
 }
 export async function restartWebProxyService(

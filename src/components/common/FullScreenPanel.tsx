@@ -5,7 +5,10 @@ import { ArrowLeft } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { isWindows, isLinux } from "@/lib/platform";
-import { isTextEditableTarget } from "@/utils/domUtils";
+import {
+  FULL_SCREEN_PANEL_ATTRIBUTE,
+  isTextEditableTarget,
+} from "@/utils/domUtils";
 import { useUnsavedChangesTracker } from "@/lib/unsavedChanges";
 import { cn } from "@/lib/utils";
 
@@ -138,6 +141,7 @@ export const FullScreenPanel: React.FC<FullScreenPanelProps> = ({
     <AnimatePresence>
       {isOpen && (
         <motion.div
+          {...{ [FULL_SCREEN_PANEL_ATTRIBUTE]: "" }}
           // 淡入淡出会在开关时露出下面的列表（闪一下），默认直接出现、直接消失
           initial={shouldSlideFromRight ? { x: "100%" } : false}
           animate={shouldSlideFromRight ? { x: 0 } : { opacity: 1 }}

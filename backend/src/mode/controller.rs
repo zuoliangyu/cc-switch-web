@@ -2,15 +2,18 @@
 //! 所有生命周期入口先拿进程内服务锁，再拿应用切换锁，最后进入写入引擎。
 use super::{
     contract, current, operation, stack,
-    state::{self, op, Mode, ModeState, PendingTarget, StackState},
+    state::{self, op, Mode, ModeState, PendingTarget, StackRoleBindings, StackState},
 };
+use std::collections::BTreeMap;
+
 use crate::app_config::AppType;
 use crate::claude_desktop_config::{self, DesktopTarget};
 use crate::error::AppError;
 use crate::live::engine::DeviceStore;
 use crate::live::project::agy::{self as agy_project, AgyProjection};
 use crate::live::project::claude::{
-    direct_patch, proxy_projection, ClaudeProjection, ProxyAuth, PROXY_TOKEN_PLACEHOLDER,
+    direct_patch, proxy_projection, ClaudeProjection, ProxyAuth, StackRoleModel,
+    PROXY_TOKEN_PLACEHOLDER,
 };
 use crate::live::project::gemini::GeminiProjection;
 use crate::live::project::grok::GrokProjection;
@@ -249,21 +252,28 @@ async fn write_proxy_with_edits(
             } else {
                 ProxyAuth::AuthToken
             };
-            let default = stack::claude_route_default(&members);
+            let (stack_roles, _) = stack::claude_role_models(&members, &stack_state.role_bindings);
+            let role_models: BTreeMap<_, _> = stack_roles
+                .iter()
+                .map(|(role, model)| {
+                    (
+                        *role,
+                        StackRoleModel {
+                            id: &model.id,
+                            name: &model.name,
+                        },
+                    )
+                })
+                .collect();
             let mut projection = proxy_projection(
                 &ClaudeProjection::of(&row.settings_config),
                 &row.name,
                 url,
                 auth,
-                default
-                    .as_ref()
-                    .map(|model| crate::live::project::claude::StackRoleModel {
-                        id: &model.id,
-                        name: &model.name,
-                    }),
+                (!role_models.is_empty()).then_some(&role_models),
             );
             let published = stack::claude_published(&members);
-            with_stack_models(&mut projection, &published);
+            with_stack_models(&mut projection, &published, &stack_roles);
             if !published.is_empty() {
                 // 其余发布模型成员的兼容开关按性质并进契约，见 [`with_member_switches`]
                 let others: Vec<_> = members
@@ -905,11 +915,16 @@ const CLAUDE_STACK_ANY_MEMBER_SWITCHES: &[&str] = &[
     "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS",
     "CLAUDE_CODE_DISABLE_ARTIFACT",
     "CLAUDE_CODE_AUTO_MODE_SERVER",
+    // Claude Code 2.1.304 起默认开，不写等于开：要关的那家写的 "false" 必须传出去。
+    "ENABLE_TOOL_SEARCH",
 ];
 
-/// 打开某个功能的兼容开关：每一家都开了才开，有一家没开就去掉。
+/// 上面这些里写成「关」才是关掉功能的；其余是 `DISABLE_*`，写成「开」才是关掉。
+const CLAUDE_STACK_OFF_WHEN_FALSE: &[&str] =
+    &["CLAUDE_CODE_AUTO_MODE_SERVER", "ENABLE_TOOL_SEARCH"];
+
+/// 打开某个功能的兼容开关（经网关时默认关）：每一家都开了才开，有一家没开就去掉。
 const CLAUDE_STACK_ALL_MEMBER_SWITCHES: &[&str] = &[
-    "ENABLE_TOOL_SEARCH",
     "CLAUDE_CODE_ALWAYS_ENABLE_EFFORT",
     "CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING",
 ];
@@ -928,10 +943,10 @@ fn env_switch_on(value: &serde_json::Value) -> Option<bool> {
     }
 }
 
-/// 这一家要的是关掉功能的那一边：`CLAUDE_CODE_AUTO_MODE_SERVER` 设成关，其余开关设成开。
+/// 这一家要的是关掉功能的那一边（见 [`CLAUDE_STACK_OFF_WHEN_FALSE`]）。
 fn asks_to_turn_off(key: &str, value: &serde_json::Value) -> bool {
     let on = env_switch_on(value);
-    if key == "CLAUDE_CODE_AUTO_MODE_SERVER" {
+    if CLAUDE_STACK_OFF_WHEN_FALSE.contains(&key) {
         on == Some(false)
     } else {
         on == Some(true)
@@ -1153,6 +1168,52 @@ pub async fn set_stack_member(
         }
         roster.members.retain(|member| member != id);
     }
+    publish_stack(state, app, &mode, roster).await
+}
+
+/// 保存 Claude 聚合模式的四档绑定；锁内校验候选并与客户端契约一起落定。
+pub async fn set_stack_role_bindings(
+    state: &AppState,
+    app: &AppType,
+    bindings: StackRoleBindings,
+) -> Result<(), AppError> {
+    if !matches!(app, AppType::Claude) {
+        return Err(AppError::Message(
+            "只有 Claude Code 聚合模式支持档位绑定".into(),
+        ));
+    }
+    let _service = SERVICE_LOCK.lock().await;
+    let _app = lock_settled(state, app).await?;
+    let mode = stored_mode(app)?;
+    let mut roster = state::stack(&DeviceStore::for_device(), app.as_str())?;
+    if bindings == roster.role_bindings {
+        return Ok(());
+    }
+    let route = mode.proxy_route.as_deref().filter(|_| mode.is_proxy());
+    let members = stack::members(&state.db, app, &roster, route)?;
+    for role in stack::CLAUDE_ROLES {
+        // 已经失效的旧绑定原样留着不算错：用户可能只改了别的档位。
+        if let Some(target) = stack::role_target(&bindings, role) {
+            if stack::role_target(&roster.role_bindings, role) != Some(target)
+                && stack::claude_role_candidate(&members, target).is_none()
+            {
+                return Err(AppError::Message(format!(
+                    "{role} 档绑定的模型未在当前聚合名单中发布"
+                )));
+            }
+        }
+    }
+    roster.role_bindings = bindings;
+    publish_stack(state, app, &mode, roster).await
+}
+
+/// 名单或档位绑定变了：聚合模式且已接入时与客户端契约一起写，否则只记下状态。
+async fn publish_stack(
+    state: &AppState,
+    app: &AppType,
+    mode: &ModeState,
+    roster: StackState,
+) -> Result<(), AppError> {
     if mode.is_proxy() && mode.attached && roster.enabled {
         let id = mode
             .proxy_route
@@ -1207,6 +1268,31 @@ pub async fn stack_view(state: &AppState, app: &AppType) -> Result<stack::StackV
         members: stack::member_views(app, &members),
         ..stack::StackView::default()
     };
+    if matches!(app, AppType::Claude) {
+        view.role_bindings = Some(stack::claude_current_bindings(
+            &members,
+            &roster.role_bindings,
+        ));
+        view.role_defaults = stack::claude_tier_defaults(&members)
+            .into_iter()
+            .map(|(role, model)| (role, model.name))
+            .collect();
+        view.role_candidates = members
+            .iter()
+            .flat_map(|member| {
+                stack::claude_models(&member.key, &member.provider)
+                    .into_iter()
+                    .map(|model| stack::StackRoleCandidate {
+                        provider_id: member.provider.id.clone(),
+                        provider_name: member.provider.name.clone(),
+                        model_id: model.id,
+                        name: model.name,
+                        display_name: model.display_name,
+                    })
+            })
+            .collect();
+        view.role_invalid = stack::claude_role_models(&members, &roster.role_bindings).1;
+    }
     if matches!(app, AppType::Codex) {
         if let Some((notice, reasons)) = codex_stack_notice(state, &mode, &roster)? {
             view.notice = Some(notice);
@@ -1367,15 +1453,20 @@ fn official_models_reasons(
 const CLAUDE_MAX_CONTEXT_ENV: &str = "CLAUDE_CODE_MAX_CONTEXT_TOKENS";
 
 /// `/model` 选择器的配置（顶层关键字段）。`replaceBuiltInOptions` 让选择器只剩 Default 和
-/// 这里列的行：内置的 Opus / Sonnet / Haiku 行都指向默认那家的模型，留着就是几行重复，
-/// 还会把那个模型自己的行去重吃掉。四档别名仍然要写，Default、`--model opus` 和子代理靠它们。
+/// 这里列的行：内置的 Opus / Sonnet / Haiku 行可能与聚合模型重复，也会吞掉模型自身的行。
+/// 四档别名仍然要写，Default 和 `--model opus` 等调用靠它们。
 const CLAUDE_MODEL_PICKER: &str = "modelPicker";
 
 /// 发布了 Stack 模型时：`/model` 换成 Stack 模型列表；`CLAUDE_CODE_MAX_CONTEXT_TOKENS` 改由
 /// Stack 模型决定，取非 1M 模型里最小的窗口（等于默认 200K 时不写）。四档别名也写成 Stack id，
-/// 同样受 MAX 约束；1M 的 Stack 模型不受 MAX 影响。没有发布 Stack 模型时契约和原来逐字节一致。
+/// 同样受 MAX 约束（档位的模型可以不在发布的列表里，一起算）；1M 的 Stack 模型不受 MAX 影响。
+/// 没有发布 Stack 模型时契约和原来逐字节一致。
 /// 旧契约写过的 `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY` 是独有字段，下次重写时按记录删。
-fn with_stack_models(projection: &mut ClaudeProjection, stack: &[stack::StackModel]) {
+fn with_stack_models(
+    projection: &mut ClaudeProjection,
+    stack: &[stack::StackModel],
+    stack_roles: &BTreeMap<&'static str, stack::StackModel>,
+) {
     if stack.is_empty() {
         return;
     }
@@ -1396,6 +1487,7 @@ fn with_stack_models(projection: &mut ClaudeProjection, stack: &[stack::StackMod
     projection.exclusive.shift_remove(CLAUDE_MAX_CONTEXT_ENV);
     let smallest = stack
         .iter()
+        .chain(stack_roles.values())
         .filter(|model| !model.one_m)
         .map(|model| model.window)
         .min();
@@ -1894,21 +1986,46 @@ mod member_switch_tests {
 
     #[test]
     fn stack_keeps_a_feature_on_only_when_every_member_turns_it_on() {
-        let route = env(json!({ "ENABLE_TOOL_SEARCH": "true" }));
-        let with = env(json!({ "ENABLE_TOOL_SEARCH": "1" }));
+        const EFFORT: &str = "CLAUDE_CODE_ALWAYS_ENABLE_EFFORT";
+        let route = env(json!({ EFFORT: "1" }));
+        let with = env(json!({ EFFORT: "true" }));
         let without = env(json!({}));
 
         let mut exclusive = route.clone();
         with_member_switches(&mut exclusive, &[with.clone()]);
-        assert_eq!(exclusive["ENABLE_TOOL_SEARCH"], "true");
+        assert_eq!(exclusive[EFFORT], "1");
 
         let mut exclusive = route.clone();
         with_member_switches(&mut exclusive, &[with, without]);
-        assert!(exclusive.get("ENABLE_TOOL_SEARCH").is_none());
+        assert!(exclusive.get(EFFORT).is_none());
 
         // 没有其他成员（路由模式）时只保留默认那家的开关
         let mut exclusive = route;
         with_member_switches(&mut exclusive, &[]);
-        assert_eq!(exclusive["ENABLE_TOOL_SEARCH"], "true");
+        assert_eq!(exclusive[EFFORT], "1");
+    }
+
+    /// Tool Search 默认开，不写等于开：有一家写了 "false" 就要写 "false"，不能删键（#9442）。
+    #[test]
+    fn stack_turns_off_tool_search_when_any_member_does() {
+        let off = env(json!({ "ENABLE_TOOL_SEARCH": "false" }));
+        let on = env(json!({ "ENABLE_TOOL_SEARCH": "true" }));
+        let unset = Map::new();
+        let tool_search = |route: &Map<String, Value>, others: &[Map<String, Value>]| {
+            let mut exclusive = route.clone();
+            with_member_switches(&mut exclusive, others);
+            exclusive.get("ENABLE_TOOL_SEARCH").cloned()
+        };
+
+        // 默认那家要关、别家要关，都算；默认那家写了 "true" 也让步。
+        assert_eq!(tool_search(&off, &[unset.clone()]), Some(json!("false")));
+        assert_eq!(
+            tool_search(&unset, &[on.clone(), off.clone()]),
+            Some(json!("false"))
+        );
+        assert_eq!(tool_search(&on, &[off]), Some(json!("false")));
+        // 没有哪家要关：只看默认那家自己写没写。
+        assert_eq!(tool_search(&on, &[unset.clone()]), Some(json!("true")));
+        assert_eq!(tool_search(&unset, &[on]), None);
     }
 }

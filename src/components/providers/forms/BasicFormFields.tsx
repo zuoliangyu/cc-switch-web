@@ -22,6 +22,8 @@ import { IconPicker } from "@/components/IconPicker";
 import { getIconMetadata } from "@/icons/extracted/metadata";
 import { useWatch, type UseFormReturn } from "react-hook-form";
 import type { ProviderFormData } from "@/lib/schemas/provider";
+import { NAME_FIELD } from "./helpers/formIssues";
+import { FieldError, fieldErrorProps } from "./shared/FieldError";
 
 /** 必填字段标签：在标签文字后加红色星号 */
 export const REQUIRED_LABEL =
@@ -31,11 +33,14 @@ interface BasicFormFieldsProps {
   form: UseFormReturn<ProviderFormData>;
   /** Slot to render content between icon and name fields */
   beforeNameSlot?: ReactNode;
+  /** 名称框下面的红字 */
+  nameError?: string;
 }
 
 export function BasicFormFields({
   form,
   beforeNameSlot,
+  nameError,
 }: BasicFormFieldsProps) {
   const { t } = useTranslation();
   const [iconDialogOpen, setIconDialogOpen] = useState(false);
@@ -138,7 +143,9 @@ export function BasicFormFields({
           name="name"
           render={({ field }) => (
             <FormItem>
-              <FormLabel>{t("provider.name")}</FormLabel>
+              <FormLabel className={REQUIRED_LABEL}>
+                {t("provider.name")}
+              </FormLabel>
               <FormControl>
                 <ImeSafeInput
                   ref={field.ref}
@@ -148,8 +155,11 @@ export function BasicFormFields({
                   onBlur={field.onBlur}
                   disabled={field.disabled}
                   placeholder={t("provider.namePlaceholder")}
+                  aria-required="true"
+                  {...fieldErrorProps(NAME_FIELD, nameError)}
                 />
               </FormControl>
+              <FieldError field={NAME_FIELD} message={nameError} />
               <FormMessage />
             </FormItem>
           )}

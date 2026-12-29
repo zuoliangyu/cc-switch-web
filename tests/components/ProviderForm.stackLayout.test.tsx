@@ -12,18 +12,6 @@ import type { ModeView } from "@/components/providers/presentation";
 import { server } from "../msw/server";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
-const toastWarning = vi.hoisted(() => vi.fn());
-vi.mock("sonner", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("sonner")>();
-  return {
-    ...actual,
-    toast: Object.assign(vi.fn(), {
-      ...actual.toast,
-      warning: toastWarning,
-    }),
-  };
-});
-
 // 上游 fe831f0a：在聚合那格打开（没给就看应用实际是否在聚合模式）时，第三方卡用聚合的简化表单
 function mockAppMode(mode: AppMode) {
   server.use(
@@ -88,8 +76,17 @@ function renderForm(
   );
 }
 
-async function save(onSubmit: ReturnType<typeof vi.fn>) {
+async function save(onSubmit: ReturnType<typeof vi.fn>, softIssue?: string) {
   fireEvent.click(screen.getByRole("button", { name: "save-provider" }));
+  if (softIssue) {
+    expect(await screen.findByText(new RegExp(softIssue))).toBeInTheDocument();
+    expect(onSubmit).not.toHaveBeenCalled();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "providerForm.softValidation.saveAnyway",
+      }),
+    );
+  }
   await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
   const values = onSubmit.mock.calls[0][0] as ProviderFormValues;
   return { values, settings: JSON.parse(values.settingsConfig) };
@@ -168,9 +165,8 @@ describe("按打开的那格选表单布局（Claude Code）", () => {
     expect(settings.env.ANTHROPIC_MODEL).toBe("m-a");
   });
 
-  it("清空列表后保存为空列表（不发布模型），只提醒不拦", async () => {
+  it("清空列表后保存为空列表（不发布模型），确认后仍可保存", async () => {
     mockAppMode("direct");
-    toastWarning.mockClear();
     const onSubmit = vi.fn();
     renderForm("claude", { modeView: "stack", onSubmit });
 
@@ -180,12 +176,12 @@ describe("按打开的那格选表单布局（Claude Code）", () => {
       .reverse()) {
       fireEvent.click(button);
     }
-    const { values, settings } = await save(onSubmit);
-    expect(values.meta?.stackModels).toEqual([]);
-    expect(settings.env.ANTHROPIC_MODEL).toBe("m-a");
-    expect(toastWarning).toHaveBeenCalledWith(
+    const { values, settings } = await save(
+      onSubmit,
       "providerForm.stackLayout.noModels",
     );
+    expect(values.meta?.stackModels).toEqual([]);
+    expect(settings.env.ANTHROPIC_MODEL).toBe("m-a");
   });
 
   it("从直连那格打开：完整表单有模型映射，保存时原样保留列表", async () => {
@@ -269,15 +265,11 @@ describe("按打开的那格选表单布局（Codex）", () => {
     ).toBeInTheDocument();
   });
 
-  it("简化面板里一个模型都没有时提醒，仍可保存", async () => {
+  it("简化面板里一个模型都没有时先问一次，确认后仍可保存", async () => {
     mockAppMode("direct");
-    toastWarning.mockClear();
     const onSubmit = vi.fn();
     renderForm("codex", { modeView: "stack", onSubmit });
 
-    await save(onSubmit);
-    expect(toastWarning).toHaveBeenCalledWith(
-      "providerForm.stackLayout.noModels",
-    );
+    await save(onSubmit, "providerForm.stackLayout.noModels");
   });
 });

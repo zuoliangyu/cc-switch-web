@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { PiProviderForm } from "@/components/providers/forms/PiProviderForm";
 import { piProviderPresets } from "@/config/piProviderPresets";
 import { setProviders } from "../msw/state";
+import { expectSaveBlocked } from "../utils/saveBlocked";
 import { renderWithQueryClient } from "../utils/testQueryClient";
 
 vi.mock("sonner", () => ({
@@ -45,7 +46,9 @@ describe("Pi preset selector", () => {
     ).toBeInTheDocument();
 
     pickKimi();
-    const key = screen.getByLabelText("pi.provider.key") as HTMLInputElement;
+    const key = screen.getByLabelText(
+      "opencode.providerKey",
+    ) as HTMLInputElement;
     expect(kimiKeys).toContain(key.value);
     const preset = kimiPresets.find(
       (entry) => entry.providerKey === key.value,
@@ -83,25 +86,35 @@ describe("Pi preset selector", () => {
     renderForm("pi");
     pickKimi();
     expect(
-      await screen.findByText("pi.form.providerKeyDuplicate"),
+      await screen.findByText("opencode.providerKeyDuplicate"),
     ).toBeInTheDocument();
   });
 
   it("returns to a blank form when switching back to custom", () => {
     renderForm("pi");
     pickKimi();
-    expect(screen.getByLabelText("pi.provider.key")).not.toHaveValue("");
+    expect(screen.getByLabelText("opencode.providerKey")).not.toHaveValue("");
 
     fireEvent.click(
       screen.getAllByRole("button", { name: /providerPreset\.custom/ })[0],
     );
-    expect(screen.getByLabelText("pi.provider.key")).toHaveValue("");
+    expect(screen.getByLabelText("opencode.providerKey")).toHaveValue("");
     expect(screen.getByLabelText("pi.provider.baseUrl")).toHaveValue("");
   });
 
   it("saves omp presets without the Pi-only name field", async () => {
     const onSubmit = renderForm("omp", vi.fn().mockResolvedValue(undefined));
     pickKimi();
+    // 预设要填 Key 才能保存
+    await expectSaveBlocked(
+      screen.getByRole("button", { name: "Save" }),
+      onSubmit,
+      "pi-provider-api-key",
+      "providerForm.validation.apiKeyRequired",
+    );
+    fireEvent.change(screen.getByLabelText("pi.provider.apiKey"), {
+      target: { value: "literal-key" },
+    });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));

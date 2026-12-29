@@ -38,7 +38,7 @@ interface ModeTabsProps {
   };
   /** 路由页签上的「路由设置」（超时、重试、熔断） */
   onOpenRouteSettings?: () => void;
-  /** Codex 聚合页签上的「聚合设置」（子代理模型、经典子代理、自动审批） */
+  /** 聚合页签上的「聚合设置」：Codex 的子代理和审批模型，Claude Code 的档位绑定 */
   onOpenStackSettings?: () => void;
   /** 供应商搜索框挂在模式行右侧（由列表通过 portal 渲染进来） */
   searchSlotRef?: (node: HTMLDivElement | null) => void;

@@ -13,6 +13,7 @@ import {
   formatRequestOverrideObject,
 } from "@/lib/requestOverrides";
 import type { ProviderMeta } from "@/types";
+import { BillingMultiplierField } from "./BillingMultiplierField";
 import { CustomUserAgentField } from "./CustomUserAgentField";
 import { LocalProxyRequestOverridesField } from "./LocalProxyRequestOverridesField";
 import {
@@ -22,10 +23,17 @@ import {
   type UpstreamStreamModeChoice,
 } from "./UpstreamStreamModeField";
 
-/** Claude Desktop 表单「高级选项」的状态：自定义 User-Agent、上游流式、请求覆盖。 */
+/** 费用倍率输入框的元素 id，保存校验靠它跳过去 */
+export const BILLING_MULTIPLIER_FIELD = "claude-desktop-billing-multiplier";
+
+/** Claude Desktop 表单「高级选项」的状态：费用倍率、自定义 User-Agent、上游流式、请求覆盖。 */
 export function useClaudeDesktopAdvancedOptions(
   initialMeta: ProviderMeta | undefined,
 ) {
+  // 路由模式下的请求按它计费（后端 billing_multiplier），和 Claude Code 表单同一字段
+  const [billingMultiplier, setBillingMultiplier] = useState(
+    initialMeta?.billingMultiplier ?? "",
+  );
   const [customUserAgent, setCustomUserAgent] = useState(
     initialMeta?.customUserAgent ?? "",
   );
@@ -44,6 +52,7 @@ export function useClaudeDesktopAdvancedOptions(
   // 已经填过才默认展开
   const [expanded, setExpanded] = useState(
     Boolean(
+      billingMultiplier ||
       customUserAgent ||
       headersOverride ||
       bodyOverride ||
@@ -52,6 +61,8 @@ export function useClaudeDesktopAdvancedOptions(
   );
 
   return {
+    billingMultiplier,
+    setBillingMultiplier,
     customUserAgent,
     setCustomUserAgent,
     headersOverride,
@@ -62,7 +73,10 @@ export function useClaudeDesktopAdvancedOptions(
     setUpstreamStreamMode,
     expanded,
     setExpanded,
-    /** 预设不带这几项：换预设时清空，避免上一个供应商的设置留给下一家。 */
+    /**
+     * 预设不带这几项：换预设时清空，避免上一个供应商的设置留给下一家。
+     * 费用倍率保留（同上游）。
+     */
     reset: () => {
       setCustomUserAgent("");
       setHeadersOverride("");
@@ -71,21 +85,16 @@ export function useClaudeDesktopAdvancedOptions(
     },
     /** 获取模型列表时要带上的自定义请求头。 */
     modelFetchHeaders: () => modelFetchRequestHeaders(headersOverride),
-    /** 要存进 meta 的几项；请求覆盖格式不对时只返回 error。 */
-    buildMeta: (): { error?: string; meta?: Partial<ProviderMeta> } => {
-      const { error, overrides } = buildLocalProxyRequestOverrides(
+    /** 要存进 meta 的几项；格式不对的已由表单的保存校验（`routeOptionIssues`）拦下。 */
+    buildMeta: (): Partial<ProviderMeta> => ({
+      billingMultiplier: billingMultiplier.trim() || undefined,
+      customUserAgent: customUserAgent.trim() || undefined,
+      localProxyRequestOverrides: buildLocalProxyRequestOverrides(
         headersOverride,
         bodyOverride,
-      );
-      if (error) return { error };
-      return {
-        meta: {
-          customUserAgent: customUserAgent.trim() || undefined,
-          localProxyRequestOverrides: overrides,
-          upstreamStreamMode: upstreamStreamModeMeta(upstreamStreamMode),
-        },
-      };
-    },
+      ).overrides,
+      upstreamStreamMode: upstreamStreamModeMeta(upstreamStreamMode),
+    }),
   };
 }
 
@@ -124,6 +133,11 @@ export function ClaudeDesktopAdvancedOptions({
         <p className="text-xs leading-relaxed text-muted-foreground">
           {t("codexConfig.routeOnlySettingsHint")}
         </p>
+        <BillingMultiplierField
+          id={BILLING_MULTIPLIER_FIELD}
+          value={options.billingMultiplier}
+          onChange={options.setBillingMultiplier}
+        />
         <CustomUserAgentField
           id="claude-desktop-custom-user-agent"
           value={options.customUserAgent}

@@ -66,9 +66,6 @@ function renderEditor(value: string, onChange = vi.fn()) {
 const hideAttributionCheckbox = () =>
   screen.getByRole("checkbox", { name: "claudeConfig.hideAttribution" });
 
-const disableArtifactCheckbox = () =>
-  screen.getByRole("checkbox", { name: "claudeConfig.disableArtifact" });
-
 describe("CommonConfigEditor hide attribution toggle", () => {
   it("requires sessionUrl=false to treat attribution as hidden", () => {
     renderEditor(
@@ -94,28 +91,33 @@ describe("CommonConfigEditor hide attribution toggle", () => {
   });
 });
 
-// 上游 deb0e874：Disable Artifact Tool 快捷开关写入 CLAUDE_CODE_DISABLE_ARTIFACT。
-describe("CommonConfigEditor disable artifact toggle", () => {
-  it("reflects CLAUDE_CODE_DISABLE_ARTIFACT from env", () => {
-    renderEditor(
-      JSON.stringify({ env: { CLAUDE_CODE_DISABLE_ARTIFACT: "1" } }, null, 2),
+// 上游 209cfa552、40ada7228：不再提供这两个开关，已保存的值保留。
+describe("CommonConfigEditor removed toggles", () => {
+  it("keeps saved Tool Search and Artifact values", () => {
+    const onChange = renderEditor(
+      JSON.stringify({
+        env: { ENABLE_TOOL_SEARCH: "false", CLAUDE_CODE_DISABLE_ARTIFACT: "1" },
+      }),
     );
 
-    expect(disableArtifactCheckbox()).toBeChecked();
-  });
+    expect(
+      screen.queryByRole("checkbox", { name: "claudeConfig.enableToolSearch" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("checkbox", { name: "claudeConfig.disableArtifact" }),
+    ).not.toBeInTheDocument();
 
-  it("adds and removes the env flag", () => {
-    const onChange = renderEditor("{}");
-
-    fireEvent.click(disableArtifactCheckbox());
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "claudeConfig.disableAutoUpgrade" }),
+    );
 
     expect(JSON.parse(onChange.mock.calls[0][0])).toEqual({
-      env: { CLAUDE_CODE_DISABLE_ARTIFACT: "1" },
+      env: {
+        ENABLE_TOOL_SEARCH: "false",
+        CLAUDE_CODE_DISABLE_ARTIFACT: "1",
+        DISABLE_AUTOUPDATER: "1",
+      },
     });
-
-    fireEvent.click(disableArtifactCheckbox());
-
-    expect(JSON.parse(onChange.mock.calls[1][0])).toEqual({});
   });
 });
 
@@ -165,9 +167,7 @@ describe("CommonConfigEditor quick toggle help", () => {
 
     for (const key of [
       "hideAttribution",
-      "enableToolSearch",
       "disableAutoUpgrade",
-      "disableArtifact",
       "disableAutoModeServer",
     ]) {
       const help = screen.getByRole("button", { name: `claudeConfig.${key}` });

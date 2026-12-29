@@ -5,7 +5,6 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { useEffect } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Provider } from "@/types";
 
@@ -15,9 +14,8 @@ const apiMocks = vi.hoisted(() => ({
   getLiveProviderSettings: vi.fn(),
   getOpenClawLiveProvider: vi.fn(),
 }));
-let mockFormReady = true;
 let mockCodexManagedAccountSelected = false;
-let submitReadyCallbacks: Array<(isReady: boolean) => void> = [];
+let mockProviderKey: string | undefined;
 
 vi.mock("@/lib/api", () => ({
   providersApi: {
@@ -57,7 +55,6 @@ vi.mock("@/components/providers/forms/ProviderForm", () => ({
   ProviderForm: ({
     initialData,
     onSubmit,
-    onSubmitReadyChange,
     onManageAuthAccounts,
     isProxyTakeover,
   }: {
@@ -71,6 +68,7 @@ vi.mock("@/components/providers/forms/ProviderForm", () => ({
       iconColor?: string;
     };
     onSubmit: (values: {
+      providerKey?: string;
       name: string;
       websiteUrl: string;
       notes?: string;
@@ -79,23 +77,17 @@ vi.mock("@/components/providers/forms/ProviderForm", () => ({
       icon?: string;
       iconColor?: string;
     }) => void;
-    onSubmitReadyChange?: (isReady: boolean) => void;
     onManageAuthAccounts?: (target: "codex_oauth") => void;
     isProxyTakeover?: boolean;
     appId?: string;
   }) => {
-    useEffect(() => {
-      if (onSubmitReadyChange) {
-        submitReadyCallbacks.push(onSubmitReadyChange);
-        onSubmitReadyChange(mockFormReady);
-      }
-    }, [onSubmitReadyChange]);
     return (
       <form
         id="provider-form"
         onSubmit={(event) => {
           event.preventDefault();
           onSubmit({
+            providerKey: mockProviderKey,
             name: initialData.name ?? "",
             websiteUrl: initialData.websiteUrl ?? "",
             notes: initialData.notes,
@@ -142,7 +134,7 @@ import { EditProviderDialog } from "@/components/providers/EditProviderDialog";
 
 describe("Codex editor snapshots", () => {
   beforeEach(() => {
-    mockFormReady = true;
+    mockProviderKey = undefined;
     apiMocks.getCodexEditorView.mockReset();
     apiMocks.getLiveProviderSettings.mockReset();
   });
@@ -191,6 +183,35 @@ describe("Codex editor snapshots", () => {
         OPENAI_API_KEY: "row-key",
       });
       expect(apiMocks.getLiveProviderSettings).not.toHaveBeenCalled();
+    },
+  );
+  // 上游 ceca75fd4：Pi / omp 从实际配置移除后可以改标识，保存时带上原来的 ID
+  it.each(["pi", "omp"] as const)(
+    "submits the renamed %s provider key with its original ID",
+    async (appId) => {
+      mockProviderKey = "renamed-provider";
+      const onSubmit = vi.fn().mockResolvedValue(undefined);
+      render(
+        <EditProviderDialog
+          open
+          provider={{
+            id: "saved-provider",
+            name: "Saved provider",
+            settingsConfig: { baseUrl: "https://api.example.com/v1" },
+          }}
+          onOpenChange={vi.fn()}
+          onSubmit={onSubmit}
+          appId={appId}
+        />,
+      );
+      fireEvent.click(
+        await screen.findByRole("button", { name: "common.save" }),
+      );
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+      expect(onSubmit.mock.calls[0][0]).toMatchObject({
+        originalId: "saved-provider",
+        provider: { id: "renamed-provider" },
+      });
     },
   );
   it("clears the nested auth panel before the dialog reopens", async () => {

@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { toast } from "sonner";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -19,10 +18,30 @@ import {
 } from "@/components/ui/select";
 import JsonEditor from "@/components/JsonEditor";
 import { useProvidersQuery } from "@/lib/query/queries";
+import { usePiCurrentState } from "@/lib/query/pi";
+import ApiKeyInput from "./ApiKeyInput";
 import { REQUIRED_LABEL } from "./BasicFormFields";
 import { PiModelsEditor } from "./PiModelsEditor";
 import { RequestHeadersEditor } from "./RequestHeadersEditor";
+import {
+  NAME_FIELD,
+  apiKeyIssues,
+  nameIssues,
+  providerKeyIssues,
+  urlIssues,
+  type FormIssue,
+} from "./helpers/formIssues";
+import {
+  parsePiModels,
+  piModelIssues,
+  piModelsJsonIssue,
+  type PiModelRow,
+} from "./helpers/piModelIssues";
+import { normalizeProviderKey } from "./helpers/providerKey";
 import { normalizeRequestHeaders } from "./helpers/requestHeaders";
+import { useFormIssues } from "./hooks/useFormIssues";
+import { FieldError, fieldErrorProps } from "./shared/FieldError";
+import { ProviderKeyField } from "./shared/ProviderKeyField";
 import {
   piProviderPresets,
   type PiApiFormat,
@@ -93,51 +112,17 @@ const headerField = (value: unknown): Record<string, string> =>
     ),
   );
 
-export const validatePiModels = (value: unknown): string | null => {
-  if (!Array.isArray(value) || value.length === 0) {
-    return "pi.provider.modelsRequired";
-  }
-  for (const model of value) {
-    const item = asObject(model);
-    if (!stringField(item.id).trim() || !stringField(item.name).trim()) {
-      return "pi.provider.modelIdentityRequired";
-    }
-    if (
-      !Number.isFinite(item.contextWindow) ||
-      Number(item.contextWindow) <= 0 ||
-      !Number.isFinite(item.maxTokens) ||
-      Number(item.maxTokens) <= 0
-    ) {
-      return "pi.provider.modelLimitsRequired";
-    }
-    if (typeof item.reasoning !== "boolean" || !Array.isArray(item.input)) {
-      return "pi.provider.modelCapabilitiesRequired";
-    }
-    const map = item.thinkingLevelMap;
-    if (
-      map !== undefined &&
-      (Array.isArray(map) ||
-        !map ||
-        Object.entries(map as Record<string, unknown>).some(
-          ([level, entry]) =>
-            ![
-              "off",
-              "minimal",
-              "low",
-              "medium",
-              "high",
-              "xhigh",
-              "max",
-            ].includes(level) ||
-            (entry !== null && typeof entry !== "string"),
-        ))
-    ) {
-      return "pi.provider.invalidThinkingLevelMap";
-    }
-  }
-  return null;
-};
+const hasOwn = (value: object, key: string) =>
+  Object.prototype.hasOwnProperty.call(value, key);
 
+const CONFIG_FIELD = "pi-settings-config";
+const BASE_URL_FIELD = "pi-provider-url";
+const API_KEY_FIELD = "pi-provider-api-key";
+
+/**
+ * 把表单字段并回配置。地址和 Key 留空时不写；编辑已有的卡时，配置里本来没有的
+ * `name` / `api` / `models` 也不补（Pi 允许只覆盖内置供应商的几个字段）。
+ */
 export function mergePiProviderSettings(
   config: Record<string, unknown>,
   fields: {
@@ -146,18 +131,25 @@ export function mergePiProviderSettings(
     apiKey: string;
     api: string;
     headers: Record<string, string>;
-    models: unknown;
+    models: readonly PiModelRow[];
   },
-  { includeName = true }: { includeName?: boolean } = {},
+  {
+    includeName = true,
+    keepPartial = false,
+  }: { includeName?: boolean; keepPartial?: boolean } = {},
 ): Record<string, unknown> {
   const normalizedHeaders = normalizeRequestHeaders(fields.headers);
+  const include = (key: string) => !keepPartial || hasOwn(config, key);
+  const { baseUrl: _baseUrl, apiKey: _apiKey, ...rest } = config;
   const merged: Record<string, unknown> = {
-    ...config,
-    ...(includeName ? { name: fields.name.trim() } : {}),
-    baseUrl: fields.baseUrl.trim(),
-    apiKey: fields.apiKey,
-    api: fields.api,
-    models: fields.models,
+    ...rest,
+    ...(includeName && include("name") ? { name: fields.name.trim() } : {}),
+    ...(fields.baseUrl.trim() ? { baseUrl: fields.baseUrl.trim() } : {}),
+    ...(fields.apiKey ? { apiKey: fields.apiKey } : {}),
+    ...(include("api") ? { api: fields.api } : {}),
+    ...(include("models") || fields.models.length > 0
+      ? { models: fields.models }
+      : {}),
   };
   if (Object.keys(normalizedHeaders).length > 0) {
     merged.headers = normalizedHeaders;
@@ -228,18 +220,23 @@ export function PiProviderForm({
     initialData ? null : "custom",
   );
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const isEdit = Boolean(initialData);
+  // 还写在实际配置里的卡不能改标识；从配置里移除后可以改（上游 ceca75fd4）
+  const { data: piCurrentState, isLoading: isPiCurrentStateLoading } =
+    usePiCurrentState(isEdit, isOmp ? "omp" : "pi");
+  const isProviderKeyLocked =
+    isEdit && providerId
+      ? (piCurrentState?.enabledProviderIds.includes(providerId) ?? false)
+      : false;
   const { data: existingProviders } = useProvidersQuery(isOmp ? "omp" : "pi");
   // 预设自带标识；同一家加第二次时会撞上已有的卡，在字段下直接提示（上游 1e2559ef）。
   const isDuplicateProviderKey =
-    !initialData &&
-    Object.prototype.hasOwnProperty.call(
-      existingProviders?.providers ?? {},
-      providerKey.trim(),
-    );
+    (!isEdit || providerKey.trim() !== providerId) &&
+    hasOwn(existingProviders?.providers ?? {}, providerKey.trim());
 
   const parsedConfig = useMemo(() => {
     try {
-      const value = JSON.parse(configText);
+      const value = JSON.parse(configText || "{}");
       return value && typeof value === "object" && !Array.isArray(value)
         ? asObject(value)
         : null;
@@ -248,13 +245,10 @@ export function PiProviderForm({
     }
   }, [configText]);
 
+  // 配置读不通时上面的字段都锁着，走不到这里
   const setStructuredConfig = (updates: Record<string, unknown>) => {
-    try {
-      const current = asObject(JSON.parse(configText || "{}"));
-      setConfigText(JSON.stringify({ ...current, ...updates }, null, 2));
-    } catch {
-      toast.error(t("pi.provider.fixJsonFirst"));
-    }
+    if (!parsedConfig) return;
+    setConfigText(JSON.stringify({ ...parsedConfig, ...updates }, null, 2));
   };
 
   const selectPreset = (id: string) => {
@@ -295,7 +289,10 @@ export function PiProviderForm({
   const updateFromJson = (value: string) => {
     setConfigText(value);
     try {
-      const config = asObject(JSON.parse(value));
+      const parsed: unknown = JSON.parse(value || "{}");
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+        return;
+      const config = asObject(parsed);
       // omp 的 models.yml 节点没有 name，显示名只存在 CC Switch 里
       if (!isOmp) setName(stringField(config.name) || name);
       setBaseUrl(stringField(config.baseUrl));
@@ -369,65 +366,86 @@ export function PiProviderForm({
     setConfigText(JSON.stringify(next, null, 2));
   };
 
+  // 编辑框里没读通的配置不能按上一次读通的内容悄悄保存，先锁住上面的字段等改好
+  const isDraftReadable = parsedConfig !== null && !(isOmp && ompError);
+  const models = useMemo(() => parsePiModels(modelsText), [modelsText]);
+  const initialModels = useMemo(
+    () => parsePiModels(JSON.stringify(initialConfig.models ?? [])) ?? [],
+    [initialConfig.models],
+  );
+  // omp 开了模型自动发现时可以不写 models
+  const canSkipModels = isEdit || Boolean(isOmp && ompDiscoveryType);
+  const hasModels = Boolean(models?.length);
+  // omp 的后端要求：写了模型的供应商必须自带地址和 Key，`auth` 为 none / oauth 时不用 Key。
+  // Pi 的卡可以只覆盖内置供应商的几个字段，缺的由 Pi 补，所以只在新建时要求填全。
+  const baseUrlRequired = !hasModels
+    ? !canSkipModels
+    : isOmp ||
+      (!isEdit &&
+        Boolean(models?.some((model) => !stringField(model.baseUrl).trim())));
+  const ompNeedsNoKey =
+    parsedConfig?.auth === "none" || parsedConfig?.auth === "oauth";
+  const apiKeyRequired = isOmp
+    ? !ompNeedsNoKey &&
+      (hasModels || !canSkipModels || (!isEdit && selectedPreset !== null))
+    : !isEdit && selectedPreset !== null;
+  const issues: FormIssue[] = !isDraftReadable
+    ? [
+        {
+          field: CONFIG_FIELD,
+          // omp 的编辑框自己会显示原因
+          message: isOmp ? "" : t("pi.provider.invalidJson"),
+          live: true,
+        },
+      ]
+    : [
+        ...providerKeyIssues(t, "pi-provider-key", {
+          value: providerKey.trim(),
+          valid: true,
+          duplicate: isDuplicateProviderKey,
+        }),
+        ...nameIssues(t, name),
+        ...(baseUrlRequired || baseUrl.trim()
+          ? urlIssues(t, BASE_URL_FIELD, baseUrl)
+          : []),
+        ...apiKeyIssues(t, API_KEY_FIELD, !apiKeyRequired || apiKey.length > 0),
+        ...(models
+          ? piModelIssues(t, models, {
+              canSkipModels,
+              initialModels: isEdit ? initialModels : [],
+              checkThinking: !isOmp,
+            })
+          : [piModelsJsonIssue]),
+      ];
+  const { errorFor, blockSave } = useFormIssues(issues, selectedPresetId ?? "");
+
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (submitting || blockSave() || !parsedConfig || !models) return;
     const key = providerKey.trim();
-    if (!key || !/^[A-Za-z0-9._-]+$/.test(key)) {
-      toast.error(t("pi.provider.invalidKey"));
-      return;
-    }
-    if (isDuplicateProviderKey) {
-      toast.error(t("pi.form.providerKeyDuplicate"));
-      document.getElementById("pi-provider-key")?.focus();
-      return;
-    }
-    if (!name.trim()) {
-      toast.error(t("providerForm.fillSupplierName"));
-      return;
-    }
-
-    let config: Record<string, unknown>;
-    let models: unknown;
-    try {
-      config = asObject(JSON.parse(configText || "{}"));
-      models = JSON.parse(modelsText);
-    } catch {
-      toast.error(t("pi.provider.invalidJson"));
-      return;
-    }
-    // 编辑框里没读通的 YAML 不能按上一次读通的内容悄悄保存
-    if (isOmp && ompErrorMessage) {
-      toast.error(ompErrorMessage);
-      return;
-    }
-    // omp 开了模型自动发现时可以不写 models；thinkingLevelMap 是 Pi 独有的字段
-    const discoveryEnabled = isOmp && Boolean(asObject(config.discovery).type);
-    if (isOmp && Array.isArray(models)) {
-      models = models.map((model) => {
-        const { thinkingLevelMap: _piOnly, ...rest } = asObject(model);
-        return rest;
-      });
-    }
-    const modelsError =
-      discoveryEnabled && Array.isArray(models) && models.length === 0
-        ? null
-        : validatePiModels(models);
-    if (modelsError) {
-      toast.error(t(modelsError));
-      return;
-    }
 
     const settingsConfig = mergePiProviderSettings(
-      config,
+      parsedConfig,
       {
         name,
         baseUrl,
         apiKey,
         api,
         headers,
-        models,
+        models: models.map((model) => {
+          // thinkingLevelMap 是 Pi 独有的字段
+          const { thinkingLevelMap, ...rest } = model;
+          const next =
+            isOmp || thinkingLevelMap === undefined
+              ? rest
+              : { ...rest, thinkingLevelMap };
+          // 新加的模型写明推理与输入类型；导入时就没写的保持不写
+          return isEdit && initialModels.some(({ id }) => id === model.id)
+            ? next
+            : { reasoning: false, input: ["text"], ...next };
+        }),
       },
-      { includeName: !isOmp },
+      { includeName: !isOmp, keepPartial: isEdit },
     );
 
     setSubmitting(true);
@@ -465,68 +483,78 @@ export function PiProviderForm({
         />
       )}
 
-      <div className="grid gap-4 sm:grid-cols-2">
-        <div className="space-y-2">
-          <Label htmlFor="pi-provider-key" className={REQUIRED_LABEL}>
-            {t("pi.provider.key")}
-          </Label>
-          <ImeSafeInput
-            id="pi-provider-key"
-            value={providerKey}
-            onValueChange={setProviderKey}
-            disabled={Boolean(initialData)}
-            aria-invalid={isDuplicateProviderKey || undefined}
-            aria-describedby={
-              isDuplicateProviderKey ? "pi-provider-key-duplicate" : undefined
-            }
-          />
-          {isDuplicateProviderKey && (
-            <p
-              id="pi-provider-key-duplicate"
-              role="alert"
-              className="text-xs text-destructive"
-            >
-              {t("pi.form.providerKeyDuplicate")}
-            </p>
-          )}
-        </div>
+      {!isDraftReadable && (
+        <p role="alert" className="text-sm text-destructive">
+          {t("pi.provider.fixJsonFirst")}
+        </p>
+      )}
+      <fieldset
+        disabled={!isDraftReadable}
+        className="grid min-w-0 gap-4 border-0 p-0 disabled:opacity-50 sm:grid-cols-2"
+      >
+        <ProviderKeyField
+          id="pi-provider-key"
+          value={providerKey}
+          onChange={setProviderKey}
+          normalize={normalizeProviderKey}
+          locked={isProviderKeyLocked || (isEdit && isPiCurrentStateLoading)}
+          placeholder="my-provider"
+          error={errorFor("pi-provider-key")}
+          hint={
+            isProviderKeyLocked
+              ? t("opencode.providerKeyLockedHint")
+              : t("opencode.providerKeyHint")
+          }
+        />
         <div className="space-y-2">
           <Label htmlFor="pi-provider-name" className={REQUIRED_LABEL}>
             {t("provider.name")}
           </Label>
           <ImeSafeInput
             id="pi-provider-name"
+            name={NAME_FIELD}
             value={name}
             onValueChange={(value) => {
               setName(value);
               if (!isOmp) setStructuredConfig({ name: value });
             }}
+            {...fieldErrorProps("pi-provider-name", errorFor(NAME_FIELD))}
           />
+          <FieldError field="pi-provider-name" message={errorFor(NAME_FIELD)} />
         </div>
         <div className="space-y-2">
-          <Label htmlFor="pi-provider-url">{t("pi.provider.baseUrl")}</Label>
+          <Label
+            htmlFor={BASE_URL_FIELD}
+            className={baseUrlRequired ? REQUIRED_LABEL : undefined}
+          >
+            {t("pi.provider.baseUrl")}
+          </Label>
           <ImeSafeInput
-            id="pi-provider-url"
+            id={BASE_URL_FIELD}
             value={baseUrl}
             onValueChange={(value) => {
               setBaseUrl(value);
               setStructuredConfig({ baseUrl: value });
             }}
             placeholder="https://api.example.com/v1"
+            {...fieldErrorProps(BASE_URL_FIELD, errorFor(BASE_URL_FIELD))}
+          />
+          <FieldError
+            field={BASE_URL_FIELD}
+            message={errorFor(BASE_URL_FIELD)}
           />
         </div>
-        <div className="space-y-2">
-          <Label htmlFor="pi-provider-api-key">{t("pi.provider.apiKey")}</Label>
-          <ImeSafeInput
-            id="pi-provider-api-key"
-            type="password"
-            value={apiKey}
-            onValueChange={(value) => {
-              setApiKey(value);
-              setStructuredConfig({ apiKey: value });
-            }}
-          />
-        </div>
+        <ApiKeyInput
+          id={API_KEY_FIELD}
+          label={t("pi.provider.apiKey")}
+          value={apiKey}
+          onChange={(value) => {
+            setApiKey(value);
+            setStructuredConfig({ apiKey: value });
+          }}
+          required={apiKeyRequired}
+          error={errorFor(API_KEY_FIELD)}
+        />
         <div className="space-y-2">
           <Label>{t("pi.provider.api")}</Label>
           <Select
@@ -562,7 +590,7 @@ export function PiProviderForm({
             onValueChange={setWebsiteUrl}
           />
         </div>
-      </div>
+      </fieldset>
 
       <div className="space-y-2">
         <Label htmlFor="pi-provider-notes">{t("provider.notes")}</Label>
@@ -574,13 +602,16 @@ export function PiProviderForm({
       </div>
 
       <div className="space-y-2">
-        <Label>{t("pi.provider.models")}</Label>
+        <Label className={canSkipModels ? undefined : REQUIRED_LABEL}>
+          {t("pi.provider.models")}
+        </Label>
         <p className="text-xs text-muted-foreground">
           {t("pi.provider.modelsHint")}
         </p>
         <PiModelsEditor
           value={modelsText}
-          locked={!parsedConfig}
+          locked={!isDraftReadable}
+          errorFor={errorFor}
           apiKey={apiKey}
           headers={headers}
           protocol={{
@@ -628,13 +659,20 @@ export function PiProviderForm({
           </Button>
         </CollapsibleTrigger>
         <CollapsibleContent className="space-y-4 pt-2">
-          <RequestHeadersEditor
-            headers={headers}
-            onHeadersChange={(value) => {
-              setHeaders(value);
-              setStructuredConfig({ headers: normalizeRequestHeaders(value) });
-            }}
-          />
+          <fieldset
+            disabled={!isDraftReadable}
+            className="min-w-0 border-0 p-0 disabled:opacity-50"
+          >
+            <RequestHeadersEditor
+              headers={headers}
+              onHeadersChange={(value) => {
+                setHeaders(value);
+                setStructuredConfig({
+                  headers: normalizeRequestHeaders(value),
+                });
+              }}
+            />
+          </fieldset>
 
           {isOmp && (
             <div className="space-y-2">
@@ -644,7 +682,7 @@ export function PiProviderForm({
               <Select
                 value={ompDiscoveryType || OMP_DISCOVERY_OFF}
                 onValueChange={handleOmpDiscoveryChange}
-                disabled={!parsedConfig}
+                disabled={!isDraftReadable}
               >
                 <SelectTrigger id="omp-discovery-type">
                   <SelectValue />
@@ -680,7 +718,7 @@ export function PiProviderForm({
         <NativeConfigEditor
           appId="omp"
           file="models.yml"
-          id="pi-settings-config"
+          id={CONFIG_FIELD}
           value={ompText}
           onChange={handleOmpTextChange}
           error={ompErrorMessage}
@@ -691,7 +729,13 @@ export function PiProviderForm({
           <p className="text-xs text-muted-foreground">
             {t("pi.provider.rawJsonHint")}
           </p>
-          <JsonEditor value={configText} onChange={updateFromJson} rows={14} />
+          <JsonEditor
+            id={CONFIG_FIELD}
+            value={configText}
+            onChange={updateFromJson}
+            rows={14}
+          />
+          <FieldError field={CONFIG_FIELD} message={errorFor(CONFIG_FIELD)} />
         </div>
       )}
 

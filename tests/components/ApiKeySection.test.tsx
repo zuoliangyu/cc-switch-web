@@ -28,7 +28,7 @@ it("必填提示不会拦截空 Key 提交确认", () => {
       <button type="submit">保存</button>
     </form>,
   );
-  const input = screen.getByLabelText("API Key *");
+  const input = screen.getByLabelText("API Key");
   expect(input).toHaveAttribute("aria-required", "true");
   expect(input).not.toHaveAttribute("required");
   fireEvent.click(screen.getByRole("button", { name: "保存" }));

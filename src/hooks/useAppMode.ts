@@ -1,7 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import type { AppId } from "@/lib/api";
-import type { AppMode, RouteSwitchResult } from "@/types/proxy";
+import type {
+  AppMode,
+  RouteSwitchResult,
+  StackRoleBindings,
+} from "@/types/proxy";
 import { proxyApi } from "@/lib/api/proxy";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { appModeQueryKey } from "@/lib/query/appModeKeys";
@@ -17,6 +22,7 @@ type Action =
   /** `quiet`：错误由调用方就地显示（确认框里），不再弹 toast */
   | { kind: "mode"; mode: AppMode; route?: string; quiet?: boolean }
   | { kind: "member"; id: string; enabled: boolean }
+  | { kind: "roleBindings"; bindings: StackRoleBindings }
   | { kind: "route"; id: string };
 
 /**
@@ -33,6 +39,7 @@ export function useAppModeView(app: AppId) {
 }
 
 export function useAppMode(app: AppId) {
+  const { t } = useTranslation();
   const client = useQueryClient();
   const query = useQuery({
     queryKey: appModeQueryKey(app),
@@ -55,10 +62,20 @@ export function useAppMode(app: AppId) {
         return proxyApi.setAppMode(app, action.mode, action.route);
       if (action.kind === "member")
         return proxyApi.setAggregationMember(app, action.id, action.enabled);
+      if (action.kind === "roleBindings")
+        return proxyApi.setStackRoleBindings(app, action.bindings);
       return proxyApi.setRoute(app, action.id);
     },
     onError: (error, action) => {
       if (action.kind === "mode" && action.quiet) return;
+      if (action.kind === "roleBindings") {
+        toast.error(
+          t("provider.roleBindingsFailed", {
+            error: extractErrorMessage(error),
+          }),
+        );
+        return;
+      }
       toast.error(extractErrorMessage(error));
     },
     onSettled: async (_data, _error, action) => {

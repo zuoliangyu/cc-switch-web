@@ -9,7 +9,7 @@ import { setClaudeOneMMarker } from "./hooks/useModelState";
 import { overlayCodexProviderConfig } from "@/utils/codexEditorOverlay";
 import { useEffect, useMemo, useState, useCallback, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useForm } from "react-hook-form";
+import { useForm, useWatch } from "react-hook-form";
 import { overlayGeminiProviderFields } from "@/utils/geminiEditorOverlay";
 import {
   overlayClaudeProviderFields,
@@ -20,7 +20,6 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Form, FormField, FormItem, FormMessage } from "@/components/ui/form";
-import { ImeSafeInput } from "@/components/ui/ime-safe-input";
 import { providerSchema, type ProviderFormData } from "@/lib/schemas/provider";
 import {
   buildLocalProxyRequestOverrides,
@@ -79,9 +78,9 @@ import {
   zcodeProviderPresets,
   type ZCodeProviderPreset,
 } from "@/config/zcodeProviderPresets";
-import { OpenCodeFormFields } from "./OpenCodeFormFields";
-import { OpenClawFormFields } from "./OpenClawFormFields";
-import { HermesFormFields } from "./HermesFormFields";
+import { OPENCODE_FIELD_IDS, OpenCodeFormFields } from "./OpenCodeFormFields";
+import { OpenClawFormFields, openclawModelIdField } from "./OpenClawFormFields";
+import { HermesFormFields, hermesModelIdField } from "./HermesFormFields";
 import { ZCodeFormFields } from "./ZCodeFormFields";
 import type { UniversalProviderPreset } from "@/config/universalProviderPresets";
 import {
@@ -109,7 +108,10 @@ import JsonEditor from "@/components/JsonEditor";
 import { Label } from "@/components/ui/label";
 import { ProviderPresetSelector } from "./ProviderPresetSelector";
 import { BasicFormFields } from "./BasicFormFields";
-import { ClaudeFormFields } from "./ClaudeFormFields";
+import {
+  ClaudeFormFields,
+  type ClaudeFormFieldsActions,
+} from "./ClaudeFormFields";
 import {
   toClaudeReasoningEffortChoice,
   type ClaudeReasoningEffortChoice,
@@ -119,7 +121,10 @@ import {
   upstreamStreamModeMeta,
   type UpstreamStreamModeChoice,
 } from "./UpstreamStreamModeField";
-import { CodexFormFields } from "./CodexFormFields";
+import {
+  CodexFormFields,
+  type CodexFormFieldsActions,
+} from "./CodexFormFields";
 import { CodexOAuthSection } from "./CodexOAuthSection";
 import { GeminiFormFields } from "./GeminiFormFields";
 import { McodeProviderForm } from "./McodeProviderForm";
@@ -130,16 +135,21 @@ import { KimiProviderForm } from "./KimiProviderForm";
 import { QoderProviderForm } from "./QoderProviderForm";
 import { CopilotProviderForm } from "./CopilotProviderForm";
 import {
-  AGY_MODEL_ISSUE_KEYS,
   AgyGatewayFields,
+  agyContextField,
   agyGatewayFromSettings,
-  agyGatewayIssue,
   agyGatewayToSettings,
+  agyRowsWithIssue,
   type AgyGatewayDraft,
+  type AgyGatewayFieldsActions,
 } from "./AgyGatewayFields";
 import { WorkBuddyProviderForm } from "./WorkBuddyProviderForm";
 import { CodebuddyProviderForm } from "./CodebuddyProviderForm";
-import { OmoFormFields } from "./OmoFormFields";
+import {
+  OMO_OTHER_FIELDS_ID,
+  OmoFormFields,
+  type OmoFormFieldsActions,
+} from "./OmoFormFields";
 import { parseOmoOtherFieldsObject } from "@/types/omo";
 import { ProviderAdvancedConfig } from "./ProviderAdvancedConfig";
 import {
@@ -163,13 +173,26 @@ import {
   useHermesFormState,
   useZcodeFormState,
   useManagedAuth,
+  useFormIssues,
+  useModelIdIssues,
+  useSoftSaveConfirm,
 } from "./hooks";
+import { codexTomlError } from "./hooks/useCodexTomlValidation";
+import {
+  NAME_FIELD,
+  modelIssues,
+  nameIssues,
+  providerKeyIssues,
+  routeOptionIssues,
+  type FormIssue,
+} from "./helpers/formIssues";
 import {
   CLAUDE_DEFAULT_CONFIG,
   CODEX_DEFAULT_CONFIG,
   GEMINI_DEFAULT_CONFIG,
   OPENCODE_DEFAULT_CONFIG,
   OPENCLAW_DEFAULT_CONFIG,
+  hasLegacyOpencodeDefinition,
   hasNativeOpencodeDefinition,
   isNativeOpencodeConfig,
 } from "./helpers/opencodeFormUtils";
@@ -183,7 +206,11 @@ import { useZcodeLiveProviderIds } from "@/hooks/useZcode";
 import { useProvidersQuery } from "@/lib/query/queries";
 import { useAppModeView } from "@/hooks/useAppMode";
 import { toModeView, type ModeView } from "@/components/providers/presentation";
-import type { DirectModeFormatNotice } from "./shared";
+import {
+  FieldError,
+  ProviderKeyField,
+  type DirectModeFormatNotice,
+} from "./shared";
 import { GrokBuildProviderForm } from "./GrokBuildProviderForm";
 import { ClaudeDesktopProviderForm } from "./ClaudeDesktopProviderForm";
 import { PiProviderForm } from "./PiProviderForm";
@@ -319,6 +346,18 @@ const claudeStackDefaultModel = (
   return first && setClaudeOneMMarker(first.model, first.oneM === true);
 };
 
+const KEBAB_KEY = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+// ZCode 的 providerId 允许字母、数字、连字符、冒号、下划线
+const ZCODE_KEY = /^[a-zA-Z0-9:_-]+$/;
+const isJson = (text: string) => {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 export interface ProviderFormProps {
   providerLiveBase?: Record<string, unknown>;
   appId: AppId;
@@ -331,7 +370,6 @@ export interface ProviderFormProps {
   /** 账号选择处的「添加或管理账号」：打开全屏授权中心并定位到这一组（上游 fe08e10a） */
   onManageAuthAccounts?: (target: AuthCenterTarget) => void;
   onSubmittingChange?: (isSubmitting: boolean) => void;
-  onSubmitReadyChange?: (isReady: boolean) => void;
   /** Native account login supplies its own actions instead of the provider-save footer. */
   onAccountLoginChange?: (accountLogin: boolean) => void;
   initialData?: {
@@ -834,8 +872,11 @@ function ProviderFormFull({
       ? codexCopilotApiFormat
       : "auto";
 
-  const { configError: codexConfigError, debouncedValidate } =
-    useCodexTomlValidation();
+  const {
+    configError: codexConfigError,
+    debouncedValidate,
+    validateToml: validateCodexToml,
+  } = useCodexTomlValidation();
 
   const handleCodexConfigChange = useCallback(
     (value: string) => {
@@ -981,7 +1022,7 @@ function ProviderFormFull({
     templateValueEntries,
     selectedPreset: templatePreset,
     handleTemplateValueChange,
-    validateTemplateValues,
+    missingTemplateLabels,
   } = useTemplateValues({
     selectedPresetId: appId === "claude" ? selectedPresetId : null,
     presetEntries: appId === "claude" ? presetEntries : [],
@@ -1184,15 +1225,6 @@ function ProviderFormFull({
       form.watch("settingsConfig"),
       initialData?.meta?.opencodeConfigFormat,
     );
-  const isExistingNativeOpencodeKey =
-    isNativeOpencode && providerId === opencodeForm.opencodeProviderKey;
-  // Keep existing IDs, including legacy V1 deep-link IDs, without renaming live references.
-  const isOpencodeProviderKeyInvalid =
-    opencodeForm.opencodeProviderKey.trim() !== "" &&
-    !isExistingNativeOpencodeKey &&
-    !(isEditMode && providerId === opencodeForm.opencodeProviderKey) &&
-    !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(opencodeForm.opencodeProviderKey);
-
   const keepsOpencodeProviderId =
     isEditMode &&
     !!providerId &&
@@ -1261,12 +1293,12 @@ function ProviderFormFull({
 
   // JSON 编辑器是 settingsConfig 的另一个写入方：外部改动（粘贴/手改）时把
   // 结构化字段重新对齐，避免之后任一侧的保存覆盖掉另一侧的编辑。
-  const zcodeSettingsValue = form.watch("settingsConfig");
+  const settingsText = form.watch("settingsConfig");
   useEffect(() => {
-    if (appId === "zcode" && zcodeSettingsValue) {
-      zcodeForm.hydrateFromJson(zcodeSettingsValue);
+    if (appId === "zcode" && settingsText) {
+      zcodeForm.hydrateFromJson(settingsText);
     }
-  }, [appId, zcodeSettingsValue, zcodeForm]);
+  }, [appId, settingsText, zcodeForm]);
 
   // ZCode 的查重要同时覆盖数据库已存的 id：从 live 移除过的供应商仍留在数据库里，
   // 只查 live 会漏掉它们，新增同 id 会静默覆盖整行。
@@ -1395,203 +1427,303 @@ function ProviderFormFull({
   const shouldApplyLocalProxyRequestOverrides =
     (appId === "claude" || appId === "codex") && category !== "official";
 
-  const handleSubmit = async (values: ProviderFormData) => {
-    if (
-      supportsBillingMultiplier &&
-      !isValidBillingMultiplier(billingMultiplier)
-    ) {
-      toast.error(t("providerForm.billingMultiplierInvalid"));
-      return;
-    }
-    const overridesResult = shouldApplyLocalProxyRequestOverrides
-      ? buildLocalProxyRequestOverrides(
-          localProxyHeadersOverride,
-          localProxyBodyOverride,
-        )
-      : {};
-    if (overridesResult.error) {
-      toast.error(
-        t("providerForm.localProxyRequestOverridesInvalid", {
-          error: overridesResult.error,
-        }),
-      );
-      return;
-    }
+  // ---- 保存校验 ----
+  // 只关心名称是不是空的：直接 watch 名称会让整张表单每敲一个字渲染一遍
+  const isNameEmpty = useWatch({
+    control: form.control,
+    name: "name",
+    compute: (name: string) => !name.trim(),
+  });
+  const claudeActions = useRef<ClaudeFormFieldsActions>(null);
+  const codexActions = useRef<CodexFormFieldsActions>(null);
+  const agyActions = useRef<AgyGatewayFieldsActions>(null);
+  const omoActions = useRef<OmoFormFieldsActions>(null);
 
-    if (agyLiveConfigError) {
-      toast.error(agyLiveConfigError);
-      return;
-    }
-
-    // agy 收到不合要求的上下文 / 输出上限时每次对话都报错，保存前拦下
-    const agyIssue =
-      appId === "agy" && category !== "official"
-        ? agyGatewayIssue(agyGateway)
-        : null;
-    if (agyIssue) {
-      toast.error(
-        t("provider.form.agy.modelIssue", {
-          model: agyIssue.model,
-          reason: t(AGY_MODEL_ISSUE_KEYS[agyIssue.issue]),
-        }),
-      );
-      return;
-    }
-
-    if (appId === "claude" && templateValueEntries.length > 0) {
-      const validation = validateTemplateValues();
-      if (!validation.isValid && validation.missingField) {
-        toast.error(
-          t("providerForm.fillParameter", {
-            label: validation.missingField.label,
-            defaultValue: `请填写 ${validation.missingField.label}`,
-          }),
-        );
-        return;
-      }
-    }
-
-    if (appId === "hermes") {
-      const keyPattern = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-      if (!hermesForm.hermesProviderKey.trim()) {
-        toast.error(t("hermes.form.providerKeyRequired"));
-        return;
-      }
-      if (!keyPattern.test(hermesForm.hermesProviderKey)) {
-        toast.error(t("hermes.form.providerKeyInvalid"));
-        return;
-      }
-      if (isProviderKeyLockStateLoading) {
-        toast.error(
-          t("providerForm.providerKeyStatusLoading", {
-            defaultValue: "正在加载供应商标识状态，请稍后再试",
-          }),
-        );
-        return;
-      }
-      if (
-        !isProviderKeyLocked &&
-        additiveExistingProviderKeys.includes(hermesForm.hermesProviderKey)
-      ) {
-        toast.error(t("hermes.form.providerKeyDuplicate"));
-        return;
-      }
-    }
-
-    if (appId === "zcode") {
-      // ZCode 的 providerId 允许字母、数字、连字符、冒号、下划线
-      const zcodeKeyPattern = /^[a-zA-Z0-9:_-]+$/;
-      if (!zcodeForm.zcodeProviderKey.trim()) {
-        toast.error(t("zcode.providerKeyRequired"));
-        return;
-      }
-      if (!zcodeKeyPattern.test(zcodeForm.zcodeProviderKey.trim())) {
-        toast.error(t("zcode.providerKeyInvalid"));
-        return;
-      }
-      if (isProviderKeyLockStateLoading) {
-        toast.error(t("zcode.providerKeyStatusLoading"));
-        return;
-      }
-      if (
-        !isProviderKeyLocked &&
-        additiveExistingProviderKeys.includes(zcodeForm.zcodeProviderKey)
-      ) {
-        toast.error(t("zcode.providerKeyDuplicate"));
-        return;
-      }
-      // Web 的表单没有上游的「问题列表」汇总，缺项直接提示并停下
-      if (zcodeForm.zcodeApiKeyRequired && !zcodeForm.zcodeApiKey.trim()) {
-        toast.error(t("zcode.apiKeyRequired"));
-        return;
-      }
-      if (!zcodeForm.zcodeBaseUrl.trim()) {
-        toast.error(t("zcode.baseUrlRequired"));
-        return;
-      }
-    }
-
-    if (!values.name.trim()) {
-      toast.error(
-        t("providerForm.fillSupplierName", {
-          defaultValue: "请填写供应商名称",
-        }),
-      );
-      return;
-    }
-
-    if (appId === "opencode" && !isAnyOmoCategory) {
-      if (!opencodeForm.opencodeProviderKey.trim()) {
-        toast.error(t("opencode.providerKeyRequired"));
-        return;
-      }
-      if (isOpencodeProviderKeyInvalid) {
-        toast.error(t("opencode.providerKeyInvalid"));
-        return;
-      }
-      if (isProviderKeyLockStateLoading) {
-        toast.error(
-          t("providerForm.providerKeyStatusLoading", {
-            defaultValue: "正在加载供应商标识状态，请稍后再试",
-          }),
-        );
-        return;
-      }
-      if (
-        !isProviderKeyLocked &&
-        additiveExistingProviderKeys.includes(opencodeForm.opencodeProviderKey)
-      ) {
-        toast.error(t("opencode.providerKeyDuplicate"));
-        return;
-      }
-      // 已有覆盖保持原标识时才可沿用默认定义；V2 原生声明的包名写在 `package`。
-      if (!canInheritOpencodeDefinition) {
-        const hasDefinition = isNativeOpencode
-          ? hasNativeOpencodeDefinition(
-              form.getValues("settingsConfig"),
-              opencodeForm.opencodeProviderKey,
-            )
-          : !!opencodeForm.opencodeNpm.trim() &&
-            Object.keys(opencodeForm.opencodeModels).length > 0;
-        if (!hasDefinition) {
-          toast.error(
-            t(
-              isNativeOpencode
-                ? "opencode.nativeCustomProviderRequired"
-                : "opencode.customProviderRequired",
-            ),
-          );
-          return;
+  /** 累加式应用的「供应商标识」；别的应用没有这一栏 */
+  const providerKeyField =
+    appId === "opencode" && !isAnyOmoCategory
+      ? {
+          id: "opencode-key",
+          value: opencodeForm.opencodeProviderKey,
+          onChange: opencodeForm.setOpencodeProviderKey,
+          hint: t(
+            isProviderKeyLocked
+              ? "opencode.providerKeyLockedHint"
+              : "opencode.providerKeyHint",
+          ),
+          pattern: KEBAB_KEY,
         }
-      }
-    }
+      : appId === "openclaw"
+        ? {
+            id: "openclaw-key",
+            value: openclawForm.openclawProviderKey,
+            onChange: openclawForm.setOpenclawProviderKey,
+            hint: t(
+              isProviderKeyLocked
+                ? "opencode.providerKeyLockedHint"
+                : "opencode.providerKeyHint",
+            ),
+            pattern: KEBAB_KEY,
+          }
+        : appId === "hermes"
+          ? {
+              id: "hermes-key",
+              value: hermesForm.hermesProviderKey,
+              onChange: hermesForm.setHermesProviderKey,
+              hint: isHermesBuiltinProviderId(hermesForm.hermesProviderKey) ? (
+                <span
+                  className="text-amber-600 dark:text-amber-400"
+                  data-testid="hermes-key-builtin-warning"
+                >
+                  {t(
+                    isProviderKeyLocked
+                      ? "hermes.form.providerKeyBuiltinLocked"
+                      : "hermes.form.providerKeyBuiltin",
+                    { key: hermesForm.hermesProviderKey.trim() },
+                  )}
+                </span>
+              ) : (
+                t(
+                  isProviderKeyLocked
+                    ? "hermes.form.providerKeyLockedHint"
+                    : "hermes.form.providerKeyHint",
+                )
+              ),
+              pattern: KEBAB_KEY,
+            }
+          : appId === "zcode"
+            ? {
+                id: "zcode-key",
+                value: zcodeForm.zcodeProviderKey,
+                onChange: zcodeForm.setZcodeProviderKey,
+                normalize: (v: string) => v.replace(/[^a-zA-Z0-9:_-]/g, ""),
+                hint: t(
+                  isProviderKeyLocked
+                    ? "zcode.providerKeyLockedHint"
+                    : "zcode.providerKeyHint",
+                ),
+                pattern: ZCODE_KEY,
+                invalidMessage: t("zcode.providerKeyInvalid"),
+              }
+            : null;
 
-    // OpenClaw: validate provider key
-    if (appId === "openclaw") {
-      const keyPattern = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-      if (!openclawForm.openclawProviderKey.trim()) {
-        toast.error(t("openclaw.providerKeyRequired"));
-        return;
+  // Copilot 的转发不看请求覆盖，表单里没有这几栏；Codex 只按供应商类型认托管 Copilot
+  const isCopilotCard =
+    presetProviderType === "github_copilot" ||
+    initialData?.meta?.providerType === "github_copilot" ||
+    (appId === "claude" && baseUrl.includes("githubcopilot.com"));
+  const showsRouteOptions = category !== "official" && !isCopilotCard;
+  // Claude Code 的 Copilot 卡在完整表单里仍有费用倍率这一栏
+  const showsCopilotMultiplier =
+    appId === "claude" && isCopilotCard && !useStackLayout;
+  const codexTomlBroken = useMemo(
+    () => appId === "codex" && codexTomlError(codexConfig ?? "") !== "",
+    [appId, codexConfig],
+  );
+  const showsSettingsEditor =
+    !useStackLayout &&
+    !isAnyOmoCategory &&
+    appId !== "codex" &&
+    !usesGeminiStyleForm(appId);
+  const settingsBroken = showsSettingsEditor && !isJson(settingsText);
+
+  /** 新标识要有完整定义；只有沿用原标识的已有覆盖项才能继承客户端自带的默认值 */
+  const opencodeDefinitionIssues = (): FormIssue[] => {
+    if (canInheritOpencodeDefinition || settingsBroken) return [];
+    // 看将要保存的 JSON：粘贴进编辑器的声明可能还没同步到上面的字段。
+    // V2 声明的包名在 `package`，不是 `npm`。
+    const key = opencodeForm.opencodeProviderKey;
+    if (
+      isNativeOpencode
+        ? hasNativeOpencodeDefinition(settingsText, key)
+        : hasLegacyOpencodeDefinition(settingsText, key)
+    )
+      return [];
+    if (isNativeOpencode)
+      return [
+        {
+          field: "settingsConfig",
+          message: t("opencode.nativeCustomProviderRequired"),
+        },
+      ];
+    const missing: FormIssue[] = [
+      ...(opencodeForm.opencodeNpm.trim()
+        ? []
+        : [
+            {
+              field: OPENCODE_FIELD_IDS.npm,
+              message: t("opencode.customProviderRequired"),
+            },
+          ]),
+      ...(Object.keys(opencodeForm.opencodeModels).length
+        ? []
+        : modelIssues(t, OPENCODE_FIELD_IDS.addModel, [])),
+    ];
+    return missing.length
+      ? missing
+      : [
+          {
+            field: "settingsConfig",
+            message: t("opencode.customProviderRequired"),
+          },
+        ];
+  };
+
+  const omoOtherFieldsError = (): string => {
+    const text = omoDraft.omoOtherFieldsStr;
+    if (!isAnyOmoCategory || !text.trim()) return "";
+    try {
+      return parseOmoOtherFieldsObject(text)
+        ? ""
+        : t("omo.jsonMustBeObject", { field: t("omo.otherFields") });
+    } catch {
+      return t("omo.invalidJson");
+    }
+  };
+
+  const listedModelIssues = (
+    models: { id: string }[],
+    fieldOf: (index: number) => string,
+  ) =>
+    models.length
+      ? modelIssues(
+          t,
+          "",
+          models.map(({ id }, index) => ({
+            field: fieldOf(index),
+            id: id ?? "",
+          })),
+        )
+      : [];
+
+  const appIssues = (): FormIssue[] => {
+    const billingMultiplierIssues = (
+      field: string,
+      reveal?: () => void,
+    ): FormIssue[] =>
+      supportsBillingMultiplier && !isValidBillingMultiplier(billingMultiplier)
+        ? [{ field, message: "", reveal }]
+        : [];
+    switch (appId) {
+      case "claude":
+      case "codex":
+        return [
+          ...(showsRouteOptions
+            ? routeOptionIssues({
+                billingMultiplierField: `${appId}-billing-multiplier`,
+                billingMultiplier,
+                headersOverride: localProxyHeadersOverride,
+                bodyOverride: localProxyBodyOverride,
+                reveal: () =>
+                  (appId === "claude"
+                    ? claudeActions
+                    : codexActions
+                  ).current?.expandAdvanced(),
+              })
+            : showsCopilotMultiplier
+              ? billingMultiplierIssues("claude-billing-multiplier", () =>
+                  claudeActions.current?.expandAdvanced(),
+                )
+              : []),
+          ...(codexAuthError && !useStackLayout
+            ? [{ field: "codexAuth", message: "" }]
+            : []),
+          ...(codexTomlBroken && !useStackLayout
+            ? [{ field: "codexConfig", message: "" }]
+            : []),
+        ];
+      case "gemini":
+        return [
+          ...billingMultiplierIssues("gemini-billing-multiplier"),
+          ...(geminiConfigError
+            ? [{ field: "geminiConfig", message: "" }]
+            : []),
+        ];
+      case "agy":
+        return [
+          // agy 收到不合要求的上下文 / 输出上限时每次对话都报错
+          ...(category === "official" ? [] : agyRowsWithIssue(agyGateway)).map(
+            (row) => ({
+              field: agyContextField(row),
+              message: "",
+              reveal: () => agyActions.current?.expandModel(row.rowId),
+            }),
+          ),
+          ...billingMultiplierIssues("agy-billing-multiplier", () =>
+            agyActions.current?.expandAdvanced(),
+          ),
+          ...(agyLiveConfigError
+            ? [{ field: "agyConfigJson", message: "" }]
+            : []),
+        ];
+      case "opencode": {
+        if (!isAnyOmoCategory) return opencodeDefinitionIssues();
+        const message = omoOtherFieldsError();
+        return message
+          ? [
+              {
+                field: OMO_OTHER_FIELDS_ID,
+                message,
+                live: true,
+                reveal: () => omoActions.current?.expandOtherFields(),
+              },
+            ]
+          : [];
       }
-      if (!keyPattern.test(openclawForm.openclawProviderKey)) {
-        toast.error(t("openclaw.providerKeyInvalid"));
-        return;
-      }
-      if (isProviderKeyLockStateLoading) {
-        toast.error(
-          t("providerForm.providerKeyStatusLoading", {
-            defaultValue: "正在加载供应商标识状态，请稍后再试",
-          }),
+      // 模型可以一个都不写；写了的每行都要有 ID，Hermes 按 ID 存，重复的会互相盖掉
+      case "openclaw":
+        return listedModelIssues(
+          openclawForm.openclawModels,
+          openclawModelIdField,
         );
-        return;
-      }
-      if (
-        !isProviderKeyLocked &&
-        additiveExistingProviderKeys.includes(openclawForm.openclawProviderKey)
-      ) {
-        toast.error(t("openclaw.providerKeyDuplicate"));
-        return;
-      }
+      case "hermes":
+        return listedModelIssues(hermesForm.hermesModels, hermesModelIdField);
+      default:
+        return [];
+    }
+  };
+
+  const { modelIdIssues, onModelIdIssue } = useModelIdIssues();
+  const issues: FormIssue[] = [
+    ...(providerKeyField
+      ? providerKeyIssues(t, providerKeyField.id, {
+          value: providerKeyField.value.trim(),
+          // 已有的标识（包括从客户端文件导入的）不合现在的格式也照样能保存
+          valid:
+            (isEditMode && providerKeyField.value === providerId) ||
+            providerKeyField.pattern.test(providerKeyField.value),
+          duplicate:
+            !isProviderKeyLocked &&
+            additiveExistingProviderKeys.includes(providerKeyField.value),
+          invalidMessage: providerKeyField.invalidMessage,
+        })
+      : []),
+    ...nameIssues(t, isNameEmpty ? "" : "-"),
+    ...appIssues(),
+    ...modelIdIssues,
+    // 具体的语法错误由编辑器下面的 FormMessage 显示
+    ...(settingsBroken ? [{ field: "settingsConfig", message: "" }] : []),
+  ];
+  const { errorFor, blockSave } = useFormIssues(issues, selectedPresetId ?? "");
+  const { confirmSave, dialog: softConfirmDialog } = useSoftSaveConfirm();
+
+  const blockInvalidSave = () => {
+    // 编辑器的 TOML 校验有 500ms 防抖，保存时当场补一次，红字才和拦截一起出现
+    if (appId === "codex") validateCodexToml(codexConfig ?? "");
+    return blockSave();
+  };
+
+  const handleSubmit = async (values: ProviderFormData) => {
+    // 客户端里有没有这个标识还不知道时，下面的检查会误报
+    if (isProviderKeyLockStateLoading) {
+      toast.error(t("providerForm.providerKeyStatusLoading"));
+      return;
+    }
+    if (blockInvalidSave()) return;
+    // 聚合的简化表单不显示 config.toml，没有地方标红
+    if (codexTomlBroken) {
+      toast.error(t("providerForm.configTomlError"));
+      return;
     }
 
     // 非官方供应商必填校验：端点和 API Key
@@ -1676,87 +1808,59 @@ function ProviderFormFull({
       return;
     }
 
-    if (category !== "official" && category !== "cloud_provider") {
+    // 存得下、但多半用不了的问题：问一句，由用户决定是否仍要保存
+    const softIssues: string[] = missingTemplateLabels.map((label) =>
+      t("providerForm.fillParameter", { label }),
+    );
+    const askIfMissing = (url: string | undefined, key: string | undefined) => {
+      if (url !== undefined && !url.trim())
+        softIssues.push(t("providerForm.validation.urlRequired"));
+      if (key !== undefined && !key.trim())
+        softIssues.push(t("providerForm.validation.apiKeyRequired"));
+    };
+    if (appId === "openclaw") {
+      askIfMissing(openclawForm.openclawBaseUrl, undefined);
+    } else if (appId === "hermes") {
+      askIfMissing(hermesForm.hermesBaseUrl, undefined);
+    } else if (appId === "zcode") {
+      askIfMissing(
+        zcodeForm.zcodeBaseUrl,
+        zcodeForm.zcodeApiKeyRequired ? zcodeForm.zcodeApiKey : undefined,
+      );
+    } else if (category !== "official" && category !== "cloud_provider") {
+      // cloud_provider（如 Bedrock）通过模板变量处理认证，不查地址和 Key
       if (appId === "claude") {
-        if (
-          !isCodexOauthProvider &&
-          !isXaiOauthProvider &&
-          !submitBaseUrl.trim()
-        ) {
-          toast.error(
-            t("providerForm.endpointRequired", {
-              defaultValue: "非官方供应商请填写 API 端点",
-            }),
+        if (!isCodexOauthProvider && !isXaiOauthProvider)
+          askIfMissing(
+            submitBaseUrl,
+            isCopilotProvider ? undefined : submitApiKey,
           );
-          return;
-        }
-        if (
-          !isCopilotProvider &&
-          !isCodexOauthProvider &&
-          !isXaiOauthProvider &&
-          !submitApiKey.trim()
-        ) {
-          toast.error(
-            t("providerForm.apiKeyRequired", {
-              defaultValue: "非官方供应商请填写 API Key",
-            }),
-          );
-          return;
-        }
       } else if (appId === "codex") {
         // 托管账号预设（Copilot / xAI）：端点由 adapter 硬定向、token 由代理注入
-        if (!isCopilotProvider && !isXaiOauthProvider && !codexBaseUrl.trim()) {
-          toast.error(
-            t("providerForm.endpointRequired", {
-              defaultValue: "非官方供应商请填写 API 端点",
-            }),
-          );
-          return;
-        }
-        if (!isCopilotProvider && !isXaiOauthProvider && !codexApiKey.trim()) {
-          toast.error(
-            t("providerForm.apiKeyRequired", {
-              defaultValue: "非官方供应商请填写 API Key",
-            }),
-          );
-          return;
-        }
+        if (!isCopilotProvider && !isXaiOauthProvider)
+          askIfMissing(codexBaseUrl, codexApiKey);
       } else if (usesGeminiStyleForm(appId)) {
         // agy 只填 Key 不填地址是合法用法（走 Google 默认 API）
-        if (appId !== "agy" && !geminiBaseUrl.trim()) {
-          toast.error(
-            t("providerForm.endpointRequired", {
-              defaultValue: "非官方供应商请填写 API 端点",
-            }),
-          );
-          return;
-        }
-        if (!geminiApiKey.trim()) {
-          toast.error(
-            t("providerForm.apiKeyRequired", {
-              defaultValue: "非官方供应商请填写 API Key",
-            }),
-          );
-          return;
-        }
+        askIfMissing(appId === "agy" ? undefined : geminiBaseUrl, geminiApiKey);
       }
       // 聚合布局：一个模型都没有的供应商加进聚合后不会出现在模型选择器里。
-      if (useStackLayout) {
-        const hasNoModels =
-          appId === "claude"
-            ? normalizeClaudeStackModels(shownClaudeStackRows).length === 0
-            : normalizeCodexCatalogModelsForSave(codexCatalogModels).length ===
-                0 && !extractCodexModelName(codexConfig ?? "");
-        // 只提醒不拦：显式空列表就是这家在聚合里什么都不发布（上游最终版）
-        if (hasNoModels) toast.warning(t("providerForm.stackLayout.noModels"));
+      if (
+        useStackLayout &&
+        (appId === "claude"
+          ? normalizeClaudeStackModels(shownClaudeStackRows).length === 0
+          : normalizeCodexCatalogModelsForSave(codexCatalogModels).length ===
+              0 && !extractCodexModelName(codexConfig ?? ""))
+      ) {
+        softIssues.push(t("providerForm.stackLayout.noModels"));
       }
     }
+    if (!(await confirmSave(softIssues))) return;
 
     let settingsConfig: string;
 
     if (appId === "codex") {
       try {
-        const authJson = JSON.parse(codexAuth);
+        const authJson = JSON.parse(codexAuth.trim() || "{}");
         // 跟随上游 cc-switch 1c82b8a3：第三方 Codex provider 保存时把 TOML 的
         // wire_api 归一为 "responses"——原生 Responses 可直连；
         // 需要协议转换时，代理根据 meta.apiFormat 处理。
@@ -1841,32 +1945,11 @@ function ProviderFormFull({
       ) {
         omoConfig.categories = omoDraft.omoCategories;
       }
-      if (omoDraft.omoOtherFieldsStr.trim()) {
-        try {
-          const otherFields = parseOmoOtherFieldsObject(
-            omoDraft.omoOtherFieldsStr,
-          );
-          if (!otherFields) {
-            toast.error(
-              t("omo.jsonMustBeObject", {
-                field: t("omo.otherFields", {
-                  defaultValue: "Other Config",
-                }),
-                defaultValue: "{{field}} must be a JSON object",
-              }),
-            );
-            return;
-          }
-          omoConfig.otherFields = otherFields;
-        } catch {
-          toast.error(
-            t("omo.invalidJson", {
-              defaultValue: "Other Fields contains invalid JSON",
-            }),
-          );
-          return;
-        }
-      }
+      // 格式在保存前已经校验过
+      const otherFields = omoDraft.omoOtherFieldsStr.trim()
+        ? parseOmoOtherFieldsObject(omoDraft.omoOtherFieldsStr)
+        : undefined;
+      if (otherFields) omoConfig.otherFields = otherFields;
       settingsConfig = JSON.stringify(omoConfig);
     } else {
       settingsConfig = values.settingsConfig.trim();
@@ -2035,12 +2118,18 @@ function ProviderFormFull({
         (appId === "claude" || appId === "codex") && category !== "official"
           ? customUserAgent.trim() || undefined
           : undefined,
-      // 不显示倍率的表单（官方卡、无本地路由的应用）原样保留卡上已有的值
+      // 不显示倍率的表单（官方卡、无本地路由的应用）原样保留卡上已有的值；
+      // 显示不出来又存着坏值的（部分 Copilot 布局），保存时顺手清掉
       billingMultiplier: supportsBillingMultiplier
-        ? billingMultiplier.trim() || undefined
+        ? (isValidBillingMultiplier(billingMultiplier) &&
+            billingMultiplier.trim()) ||
+          undefined
         : baseMeta?.billingMultiplier,
       localProxyRequestOverrides: shouldApplyLocalProxyRequestOverrides
-        ? overridesResult.overrides
+        ? buildLocalProxyRequestOverrides(
+            localProxyHeadersOverride,
+            localProxyBodyOverride,
+          ).overrides
         : undefined,
       upstreamStreamMode: shouldApplyLocalProxyRequestOverrides
         ? upstreamStreamModeMeta(upstreamStreamMode)
@@ -2423,7 +2512,10 @@ function ProviderFormFull({
       <Form {...form}>
         <form
           id="provider-form"
-          onSubmit={form.handleSubmit(handleSubmit)}
+          // 网址格式不对时 zod 先拦下，其余没填的也要一起标出来
+          onSubmit={form.handleSubmit(handleSubmit, () => {
+            blockInvalidSave();
+          })}
           className="space-y-6 glass rounded-xl p-6 border border-white/10"
         >
           {!initialData && (
@@ -2440,262 +2532,25 @@ function ProviderFormFull({
 
           <BasicFormFields
             form={form}
+            nameError={errorFor(NAME_FIELD)}
             beforeNameSlot={
-              appId === "opencode" && !isAnyOmoCategory ? (
-                <div className="space-y-2">
-                  <Label htmlFor="opencode-key">
-                    {t("opencode.providerKey")}
-                    <span className="text-destructive ml-1">*</span>
-                  </Label>
-                  <ImeSafeInput
-                    id="opencode-key"
-                    value={opencodeForm.opencodeProviderKey}
-                    onValueChange={opencodeForm.setOpencodeProviderKey}
-                    normalize={normalizeProviderKey}
-                    placeholder={t("opencode.providerKeyPlaceholder")}
-                    disabled={
-                      isProviderKeyLocked || isProviderKeyLockStateLoading
-                    }
-                    className={
-                      (additiveExistingProviderKeys.includes(
-                        opencodeForm.opencodeProviderKey,
-                      ) &&
-                        !isProviderKeyLocked) ||
-                      isOpencodeProviderKeyInvalid
-                        ? "border-destructive"
-                        : ""
-                    }
-                  />
-                  {additiveExistingProviderKeys.includes(
-                    opencodeForm.opencodeProviderKey,
-                  ) &&
-                    !isProviderKeyLocked && (
-                      <p className="text-xs text-destructive">
-                        {t("opencode.providerKeyDuplicate")}
-                      </p>
-                    )}
-                  {isOpencodeProviderKeyInvalid && (
-                    <p className="text-xs text-destructive">
-                      {t("opencode.providerKeyInvalid")}
-                    </p>
-                  )}
-                  {!(
-                    additiveExistingProviderKeys.includes(
-                      opencodeForm.opencodeProviderKey,
-                    ) && !isProviderKeyLocked
-                  ) &&
-                    !isOpencodeProviderKeyInvalid && (
-                      <p className="text-xs text-muted-foreground">
-                        {isProviderKeyLocked
-                          ? t("opencode.providerKeyLockedHint", {
-                              defaultValue:
-                                "该供应商已添加到应用配置中，供应商标识不可修改",
-                            })
-                          : t("opencode.providerKeyHint")}
-                      </p>
-                    )}
-                </div>
-              ) : appId === "openclaw" ? (
-                <div className="space-y-2">
-                  <Label htmlFor="openclaw-key">
-                    {t("openclaw.providerKey")}
-                    <span className="text-destructive ml-1">*</span>
-                  </Label>
-                  <ImeSafeInput
-                    id="openclaw-key"
-                    value={openclawForm.openclawProviderKey}
-                    onValueChange={openclawForm.setOpenclawProviderKey}
-                    normalize={normalizeProviderKey}
-                    placeholder={t("openclaw.providerKeyPlaceholder")}
-                    disabled={
-                      isProviderKeyLocked || isProviderKeyLockStateLoading
-                    }
-                    className={
-                      (additiveExistingProviderKeys.includes(
-                        openclawForm.openclawProviderKey,
-                      ) &&
-                        !isProviderKeyLocked) ||
-                      (openclawForm.openclawProviderKey.trim() !== "" &&
-                        !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(
-                          openclawForm.openclawProviderKey,
-                        ))
-                        ? "border-destructive"
-                        : ""
-                    }
-                  />
-                  {additiveExistingProviderKeys.includes(
-                    openclawForm.openclawProviderKey,
-                  ) &&
-                    !isProviderKeyLocked && (
-                      <p className="text-xs text-destructive">
-                        {t("openclaw.providerKeyDuplicate")}
-                      </p>
-                    )}
-                  {openclawForm.openclawProviderKey.trim() !== "" &&
-                    !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(
-                      openclawForm.openclawProviderKey,
-                    ) && (
-                      <p className="text-xs text-destructive">
-                        {t("openclaw.providerKeyInvalid")}
-                      </p>
-                    )}
-                  {!(
-                    additiveExistingProviderKeys.includes(
-                      openclawForm.openclawProviderKey,
-                    ) && !isProviderKeyLocked
-                  ) &&
-                    (openclawForm.openclawProviderKey.trim() === "" ||
-                      /^[a-z0-9]+(-[a-z0-9]+)*$/.test(
-                        openclawForm.openclawProviderKey,
-                      )) && (
-                      <p className="text-xs text-muted-foreground">
-                        {isProviderKeyLocked
-                          ? t("openclaw.providerKeyLockedHint", {
-                              defaultValue:
-                                "该供应商已添加到应用配置中，供应商标识不可修改",
-                            })
-                          : t("openclaw.providerKeyHint")}
-                      </p>
-                    )}
-                </div>
-              ) : appId === "hermes" ? (
-                <div className="space-y-2">
-                  <Label htmlFor="hermes-key">
-                    {t("hermes.form.providerKey")}
-                    <span className="text-destructive ml-1">*</span>
-                  </Label>
-                  <ImeSafeInput
-                    id="hermes-key"
-                    value={hermesForm.hermesProviderKey}
-                    onValueChange={hermesForm.setHermesProviderKey}
-                    normalize={normalizeProviderKey}
-                    placeholder={t("hermes.form.providerKeyPlaceholder")}
-                    disabled={
-                      isProviderKeyLocked || isProviderKeyLockStateLoading
-                    }
-                    className={
-                      (additiveExistingProviderKeys.includes(
-                        hermesForm.hermesProviderKey,
-                      ) &&
-                        !isProviderKeyLocked) ||
-                      (hermesForm.hermesProviderKey.trim() !== "" &&
-                        !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(
-                          hermesForm.hermesProviderKey,
-                        ))
-                        ? "border-destructive"
-                        : ""
-                    }
-                  />
-                  {additiveExistingProviderKeys.includes(
-                    hermesForm.hermesProviderKey,
-                  ) &&
-                    !isProviderKeyLocked && (
-                      <p className="text-xs text-destructive">
-                        {t("hermes.form.providerKeyDuplicate")}
-                      </p>
-                    )}
-                  {hermesForm.hermesProviderKey.trim() !== "" &&
-                    !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(
-                      hermesForm.hermesProviderKey,
-                    ) && (
-                      <p className="text-xs text-destructive">
-                        {t("hermes.form.providerKeyInvalid")}
-                      </p>
-                    )}
-                  {isHermesBuiltinProviderId(hermesForm.hermesProviderKey) && (
-                    <p
-                      className="text-xs text-amber-600 dark:text-amber-400"
-                      data-testid="hermes-key-builtin-warning"
-                    >
-                      {t(
-                        isProviderKeyLocked
-                          ? "hermes.form.providerKeyBuiltinLocked"
-                          : "hermes.form.providerKeyBuiltin",
-                        { key: hermesForm.hermesProviderKey.trim() },
-                      )}
-                    </p>
-                  )}
-                  {!isHermesBuiltinProviderId(hermesForm.hermesProviderKey) &&
-                    !(
-                      additiveExistingProviderKeys.includes(
-                        hermesForm.hermesProviderKey,
-                      ) && !isProviderKeyLocked
-                    ) &&
-                    (hermesForm.hermesProviderKey.trim() === "" ||
-                      /^[a-z0-9]+(-[a-z0-9]+)*$/.test(
-                        hermesForm.hermesProviderKey,
-                      )) && (
-                      <p className="text-xs text-muted-foreground">
-                        {isProviderKeyLocked
-                          ? t("hermes.form.providerKeyLockedHint")
-                          : t("hermes.form.providerKeyHint")}
-                      </p>
-                    )}
-                </div>
-              ) : appId === "zcode" ? (
-                <div className="space-y-2">
-                  <Label htmlFor="zcode-key">
-                    {t("zcode.providerKey", {
-                      defaultValue: "Provider Key",
-                    })}
-                    <span className="text-destructive ml-1">*</span>
-                  </Label>
-                  <ImeSafeInput
-                    id="zcode-key"
-                    value={zcodeForm.zcodeProviderKey}
-                    onValueChange={zcodeForm.setZcodeProviderKey}
-                    normalize={(v) => v.replace(/[^a-zA-Z0-9:_-]/g, "")}
-                    placeholder={t("zcode.providerKeyPlaceholder", {
-                      defaultValue: "my-provider",
-                    })}
-                    disabled={
-                      isProviderKeyLocked || isProviderKeyLockStateLoading
-                    }
-                    className={
-                      (additiveExistingProviderKeys.includes(
-                        zcodeForm.zcodeProviderKey,
-                      ) &&
-                        !isProviderKeyLocked) ||
-                      (zcodeForm.zcodeProviderKey.trim() !== "" &&
-                        !/^[a-zA-Z0-9:_-]+$/.test(zcodeForm.zcodeProviderKey))
-                        ? "border-destructive"
-                        : ""
-                    }
-                  />
-                  {additiveExistingProviderKeys.includes(
-                    zcodeForm.zcodeProviderKey,
-                  ) &&
-                    !isProviderKeyLocked && (
-                      <p className="text-xs text-destructive">
-                        {t("zcode.providerKeyDuplicate")}
-                      </p>
-                    )}
-                  {zcodeForm.zcodeProviderKey.trim() !== "" &&
-                    !/^[a-zA-Z0-9:_-]+$/.test(zcodeForm.zcodeProviderKey) && (
-                      <p className="text-xs text-destructive">
-                        {t("zcode.providerKeyInvalid")}
-                      </p>
-                    )}
-                  {!(
-                    additiveExistingProviderKeys.includes(
-                      zcodeForm.zcodeProviderKey,
-                    ) && !isProviderKeyLocked
-                  ) &&
-                    (zcodeForm.zcodeProviderKey.trim() === "" ||
-                      /^[a-zA-Z0-9:_-]+$/.test(zcodeForm.zcodeProviderKey)) && (
-                      <p className="text-xs text-muted-foreground">
-                        {isProviderKeyLocked
-                          ? t("zcode.providerKeyLockedHint")
-                          : t("zcode.providerKeyHint")}
-                      </p>
-                    )}
-                </div>
+              providerKeyField ? (
+                <ProviderKeyField
+                  id={providerKeyField.id}
+                  value={providerKeyField.value}
+                  onChange={providerKeyField.onChange}
+                  normalize={providerKeyField.normalize ?? normalizeProviderKey}
+                  locked={isProviderKeyLocked || isProviderKeyLockStateLoading}
+                  hint={providerKeyField.hint}
+                  error={errorFor(providerKeyField.id)}
+                />
               ) : undefined
             }
           />
 
           {appId === "claude" && (
             <ClaudeFormFields
+              actionsRef={claudeActions}
               variant={useStackLayout ? "stack" : "classic"}
               directModeFormatNotice={directModeFormatNotice}
               stackModelRows={shownClaudeStackRows}
@@ -2823,6 +2678,7 @@ function ProviderFormFull({
                 />
               )}
               <CodexFormFields
+                actionsRef={codexActions}
                 providerId={providerId}
                 isCopilotPreset={
                   presetProviderType === "github_copilot" ||
@@ -2948,10 +2804,15 @@ function ProviderFormFull({
 
           {appId === "agy" && category !== "official" && (
             <AgyGatewayFields
+              actionsRef={agyActions}
               value={agyGateway}
               onChange={setAgyGateway}
               apiKey={geminiApiKey}
               baseUrl={geminiBaseUrl}
+              billingMultiplier={billingMultiplier}
+              onBillingMultiplierChange={
+                supportsBillingMultiplier ? setBillingMultiplier : undefined
+              }
             />
           )}
 
@@ -2968,6 +2829,12 @@ function ProviderFormFull({
           {appId === "opencode" && !isAnyOmoCategory && !isNativeOpencode && (
             <OpenCodeFormFields
               allowBuiltinDefaults={canKeepExistingOpencodeOverride}
+              required={{
+                npm: !canInheritOpencodeDefinition,
+                models: !canInheritOpencodeDefinition,
+              }}
+              errorFor={errorFor}
+              onModelIdIssue={onModelIdIssue}
               npm={opencodeForm.opencodeNpm}
               onNpmChange={opencodeForm.handleOpencodeNpmChange}
               apiKey={opencodeForm.opencodeApiKey}
@@ -3005,6 +2872,8 @@ function ProviderFormFull({
                 otherFieldsStr={omoDraft.omoOtherFieldsStr}
                 onOtherFieldsStrChange={omoDraft.setOmoOtherFieldsStr}
                 isSlim={category === "omo-slim"}
+                otherFieldsError={errorFor(OMO_OTHER_FIELDS_ID)}
+                actionsRef={omoActions}
               />
             )}
 
@@ -3024,6 +2893,7 @@ function ProviderFormFull({
               onModelsChange={openclawForm.handleOpenclawModelsChange}
               userAgent={openclawForm.openclawUserAgent}
               onUserAgentChange={openclawForm.handleOpenclawUserAgentChange}
+              errorFor={errorFor}
             />
           )}
 
@@ -3044,6 +2914,7 @@ function ProviderFormFull({
               onRateLimitDelayChange={
                 hermesForm.handleHermesRateLimitDelayChange
               }
+              errorFor={errorFor}
             />
           )}
 
@@ -3055,6 +2926,7 @@ function ProviderFormFull({
               name={zcodeForm.zcodeName}
               onNameChange={zcodeForm.handleZcodeNameChange}
               apiKey={zcodeForm.zcodeApiKey}
+              apiKeyRequired={zcodeForm.zcodeApiKeyRequired}
               onApiKeyChange={zcodeForm.handleZcodeApiKeyChange}
               category={category}
               shouldShowApiKeyLink={shouldShowZcodeApiKeyLink}
@@ -3072,6 +2944,8 @@ function ProviderFormFull({
               onAutoSelectChange={setEndpointAutoSelect}
               models={zcodeForm.zcodeModels}
               onModelsChange={zcodeForm.handleZcodeModelsChange}
+              errorFor={errorFor}
+              onModelIdIssue={onModelIdIssue}
             />
           )}
 
@@ -3158,8 +3032,12 @@ function ProviderFormFull({
                   </p>
                 )}
                 <JsonEditor
+                  id="settingsConfig"
                   value={form.getValues("settingsConfig")}
-                  onChange={handleSettingsConfigChange}
+                  onChange={(config) => {
+                    handleSettingsConfigChange(config);
+                    opencodeForm.syncOpencodeStateFromConfig(config);
+                  }}
                   placeholder={
                     isNativeOpencode
                       ? "{}"
@@ -3176,6 +3054,10 @@ function ProviderFormFull({
                   showValidation={true}
                   language="json"
                 />
+                <FieldError
+                  field="settingsConfig"
+                  message={errorFor("settingsConfig")}
+                />
               </div>
               {settingsConfigErrorField}
             </>
@@ -3188,6 +3070,7 @@ function ProviderFormFull({
                   {t("provider.configJson")}
                 </Label>
                 <JsonEditor
+                  id="settingsConfig"
                   value={form.getValues("settingsConfig")}
                   onChange={(config) => {
                     handleSettingsConfigChange(config);
@@ -3226,15 +3109,7 @@ function ProviderFormFull({
                   language="json"
                 />
               </div>
-              <FormField
-                control={form.control}
-                name="settingsConfig"
-                render={() => (
-                  <FormItem className="space-y-0">
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
+              {settingsConfigErrorField}
             </>
           ) : (
             <>
@@ -3281,6 +3156,7 @@ function ProviderFormFull({
           )}
         </form>
       </Form>
+      {softConfirmDialog}
     </>
   );
 }

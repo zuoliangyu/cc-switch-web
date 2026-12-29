@@ -7,6 +7,7 @@ import {
   ProviderList,
   type SwitchModeProps,
 } from "@/components/providers/ProviderList";
+import { FullScreenPanel } from "@/components/common/FullScreenPanel";
 import { hermesKeys } from "@/hooks/useHermes";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
@@ -549,6 +550,36 @@ describe("ProviderList Component", () => {
     expect(
       screen.getByText("No providers match your search."),
     ).toBeInTheDocument();
+  });
+
+  // 上游 c30eb4080：编辑、添加面板盖住列表时，快捷键不能打开看不见的搜索框
+  it("ignores list search shortcuts while a full-screen panel is open", () => {
+    const provider = createProvider({ id: "alpha", name: "Alpha Labs" });
+
+    renderWithQueryClient(
+      <>
+        <ProviderList
+          providers={{ alpha: provider }}
+          currentProviderId=""
+          appId="claude"
+          onSwitch={vi.fn()}
+          onEdit={vi.fn()}
+          onDelete={vi.fn()}
+          onDuplicate={vi.fn()}
+          onOpenWebsite={vi.fn()}
+        />
+        <FullScreenPanel isOpen title="Edit provider" onClose={vi.fn()}>
+          <input aria-label="Provider name" />
+        </FullScreenPanel>
+      </>,
+    );
+
+    fireEvent.keyDown(window, { key: "f", metaKey: true });
+
+    expect(
+      screen.queryByPlaceholderText("Search name, notes, or URL..."),
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId("provider-card-alpha")).toBeInTheDocument();
   });
 
   // 上游 c5efe0ba：搜索面板由页头按钮控制；关掉面板就不再过滤，搜索词留着下次打开还在

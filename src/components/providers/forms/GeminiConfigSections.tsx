@@ -103,6 +103,7 @@ export const GeminiEnvSection: React.FC<GeminiEnvSectionProps> = ({
       )}
 
       <JsonEditor
+        id="geminiEnv"
         value={value}
         onChange={handleChange}
         placeholder={`GOOGLE_GEMINI_BASE_URL=https://your-api-endpoint.com/
@@ -173,6 +174,7 @@ export const GeminiConfigSection: React.FC<GeminiConfigSectionProps> = ({
       </label>
 
       <JsonEditor
+        id="geminiConfig"
         value={value}
         onChange={onChange}
         placeholder={`{

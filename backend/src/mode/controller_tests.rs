@@ -442,6 +442,309 @@ async fn codex_aggregation_publishes_each_model_and_sinks_window_per_provider() 
     assert_eq!(config["model_context_window"].as_integer(), Some(128000));
 }
 
+/// Claude Code 四档绑定的用例（上游 53b32e78、cb338c4b）。
+mod stack_role_bindings {
+    use super::*;
+    use crate::mode::state::{StackRoleBindings, StackRoleTarget};
+    use crate::services::provider::ProviderService;
+
+    const SONNET_A: &str = "ccs-claude-a--claude-sonnet-4-6";
+    const KIMI: &str = "ccs-claude-kimi--kimi-k3";
+    const ZHIPU: &str = "ccs-claude-zhipu--glm-5.2[1m]";
+
+    fn card(id: &str, extra: Value) -> Provider {
+        let mut card = row(id);
+        for (key, value) in extra.as_object().unwrap() {
+            card.settings_config["env"][key] = value.clone();
+        }
+        card
+    }
+
+    async fn fixture(rows: &[Provider]) -> Fixture {
+        let f = Fixture::new();
+        for card in rows {
+            f.state.db.save_provider(&AppType::Claude, card).unwrap();
+        }
+        claude_direct::switch_to(&f.state.db, None, &rows[0]).unwrap();
+        f.state
+            .db
+            .set_proxy_flags_sync(&AppType::Claude, false, false)
+            .unwrap();
+        let mut global = f.state.db.get_global_proxy_config().await.unwrap();
+        global.listen_port = 0;
+        f.state.db.update_global_proxy_config(global).await.unwrap();
+        f
+    }
+
+    fn rows() -> [Provider; 3] {
+        [
+            row("a"),
+            card(
+                "kimi",
+                json!({ "ANTHROPIC_MODEL": "kimi-k3", "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "128000" }),
+            ),
+            card("zhipu", json!({ "ANTHROPIC_MODEL": "glm-5.2[1M]" })),
+        ]
+    }
+
+    fn target(provider_id: &str, model_id: &str) -> Option<StackRoleTarget> {
+        Some(StackRoleTarget {
+            provider_id: provider_id.into(),
+            model_id: model_id.into(),
+        })
+    }
+
+    fn live() -> Value {
+        crate::config::read_json_file(&crate::config::get_claude_settings_path()).unwrap()
+    }
+
+    fn env(key: &str) -> Value {
+        live()["env"][key].clone()
+    }
+
+    fn tier(role: &str) -> Value {
+        env(&format!("ANTHROPIC_DEFAULT_{role}_MODEL"))
+    }
+
+    async fn enter_stack(state: &AppState, id: &str) {
+        enter_mode(state, &AppType::Claude, Some(id), true)
+            .await
+            .unwrap();
+    }
+
+    async fn member(state: &AppState, id: &str, present: bool) {
+        set_stack_member(state, &AppType::Claude, id, present)
+            .await
+            .unwrap();
+    }
+
+    async fn bind(state: &AppState, bindings: &StackRoleBindings) {
+        set_stack_role_bindings(state, &AppType::Claude, bindings.clone())
+            .await
+            .unwrap();
+    }
+
+    async fn claude_view(state: &AppState) -> stack::StackView {
+        stack_view(state, &AppType::Claude).await.unwrap()
+    }
+
+    fn saved() -> StackRoleBindings {
+        state::stack(&DeviceStore::for_device(), "claude")
+            .unwrap()
+            .role_bindings
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn bindings_follow_selected_members_and_fall_back_safely() {
+        let f = fixture(&rows()).await;
+        let state = &f.state;
+        enter_stack(state, "a").await;
+        member(state, "kimi", true).await;
+        member(state, "zhipu", true).await;
+
+        let selected = StackRoleBindings {
+            haiku: target("zhipu", ZHIPU),
+            opus: target("kimi", KIMI),
+            ..Default::default()
+        };
+        bind(state, &selected).await;
+        // haiku 档也带 1M 标记：Stack id 不是 claude- 开头，不带标记会按 200K 算。
+        assert_eq!(tier("HAIKU"), ZHIPU);
+        assert_eq!(env("ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME"), "glm-5.2");
+        assert_eq!(tier("OPUS"), KIMI);
+        assert_eq!(tier("SONNET"), SONNET_A);
+        assert_eq!(tier("FABLE"), SONNET_A);
+        assert_eq!(claude_view(state).await.role_bindings, Some(selected));
+
+        member(state, "kimi", false).await;
+        assert_eq!(claude_view(state).await.role_invalid, vec!["opus"]);
+        assert_eq!(tier("OPUS"), SONNET_A);
+        assert_eq!(tier("HAIKU"), ZHIPU);
+        member(state, "kimi", true).await;
+        assert!(claude_view(state).await.role_invalid.is_empty());
+        assert_eq!(tier("OPUS"), KIMI);
+
+        // 更换默认供应商只影响未绑定的档位，显式绑定保持目标。
+        ProviderService::switch(state, AppType::Claude, "zhipu").unwrap();
+        assert_eq!(tier("OPUS"), KIMI);
+        assert_eq!(tier("SONNET"), ZHIPU);
+        exit(state, &AppType::Claude).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn unbound_tiers_use_the_defaults_mapping_even_outside_its_list() {
+        let mut z = card(
+            "z",
+            json!({
+                "ANTHROPIC_MODEL": "big[1m]",
+                "ANTHROPIC_DEFAULT_OPUS_MODEL": "big[1m]",
+                "ANTHROPIC_DEFAULT_HAIKU_MODEL": "small",
+                "ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME": "Small",
+                "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "128000"
+            }),
+        );
+        z.meta.get_or_insert_with(Default::default).stack_models =
+            serde_json::from_value(json!([{ "model": "big", "oneM": true }])).unwrap();
+        let [a, kimi, _] = rows();
+        let f = fixture(&[z, a, kimi]).await;
+        let state = &f.state;
+        enter_stack(state, "z").await;
+
+        let options = live()["modelPicker"]["options"].clone();
+        assert_eq!(options.as_array().unwrap().len(), 1);
+        assert_eq!(options[0]["model"], "ccs-claude-z--big[1m]");
+        assert_eq!(tier("HAIKU"), "ccs-claude-z--small");
+        assert_eq!(env("ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME"), "Small");
+        assert_eq!(tier("OPUS"), "ccs-claude-z--big[1m]");
+        // 「聚合设置」里显示的默认模型就是实际写进去的。
+        assert_eq!(
+            serde_json::to_value(claude_view(state).await.role_defaults).unwrap(),
+            json!({ "haiku": "Small", "sonnet": "big", "opus": "big", "fable": "big" })
+        );
+        // 列表里只有 1M 模型，窗口也要按没列出来的 haiku 写。
+        assert_eq!(env(CLAUDE_MAX_CONTEXT_ENV), "128000");
+        let resolved = stack::resolve(
+            &state.db,
+            &DeviceStore::for_device(),
+            &AppType::Claude,
+            "ccs-claude-z--small",
+        )
+        .unwrap();
+        let stack::Resolved::Hit(hit) = resolved else {
+            panic!("expected a hit, got {resolved:?}");
+        };
+        assert_eq!(
+            (hit.provider.id.as_str(), hit.upstream_model.as_str()),
+            ("z", "small")
+        );
+
+        // 绑定优先；绑定失效时回到这一档的映射，不是列表的第一个。
+        member(state, "kimi", true).await;
+        let bound = StackRoleBindings {
+            haiku: target("kimi", KIMI),
+            ..Default::default()
+        };
+        bind(state, &bound).await;
+        assert_eq!(tier("HAIKU"), KIMI);
+        member(state, "kimi", false).await;
+        assert_eq!(tier("HAIKU"), "ccs-claude-z--small");
+        exit(state, &AppType::Claude).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn a_renamed_model_keeps_its_invalid_binding_while_other_roles_can_change() {
+        let f = fixture(&rows()).await;
+        let state = &f.state;
+        enter_stack(state, "a").await;
+        member(state, "kimi", true).await;
+        let bound = StackRoleBindings {
+            opus: target("kimi", KIMI),
+            ..Default::default()
+        };
+        bind(state, &bound).await;
+
+        let mut kimi = provider(state, &AppType::Claude, "kimi").unwrap();
+        kimi.settings_config["env"]["ANTHROPIC_MODEL"] = json!("kimi-k4");
+        ProviderService::update(state, AppType::Claude, None, kimi).unwrap();
+        assert_eq!(claude_view(state).await.role_invalid, vec!["opus"]);
+        assert_eq!(tier("OPUS"), SONNET_A);
+
+        let next = StackRoleBindings {
+            sonnet: target("kimi", "ccs-claude-kimi--kimi-k4"),
+            ..bound
+        };
+        bind(state, &next).await;
+        let view = claude_view(state).await;
+        assert_eq!(view.role_bindings, Some(next));
+        assert_eq!(view.role_invalid, vec!["opus"]);
+        assert_eq!(tier("SONNET"), "ccs-claude-kimi--kimi-k4");
+        exit(state, &AppType::Claude).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn toggling_one_m_on_a_bound_model_keeps_the_binding() {
+        let f = fixture(&rows()).await;
+        let state = &f.state;
+        enter_stack(state, "a").await;
+        member(state, "kimi", true).await;
+        let bound = StackRoleBindings {
+            opus: target("kimi", KIMI),
+            ..Default::default()
+        };
+        bind(state, &bound).await;
+
+        for (model, id) in [
+            ("kimi-k3[1M]", "ccs-claude-kimi--kimi-k3[1m]"),
+            ("kimi-k3", KIMI),
+        ] {
+            let mut kimi = provider(state, &AppType::Claude, "kimi").unwrap();
+            // 保存时主模型会补进各档，取消 1M 要一起改
+            for key in [
+                "ANTHROPIC_MODEL",
+                "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+                "ANTHROPIC_DEFAULT_SONNET_MODEL",
+                "ANTHROPIC_DEFAULT_OPUS_MODEL",
+            ] {
+                kimi.settings_config["env"][key] = json!(model);
+            }
+            ProviderService::update(state, AppType::Claude, None, kimi).unwrap();
+            assert_eq!(tier("OPUS"), id);
+            let view = claude_view(state).await;
+            assert!(view.role_invalid.is_empty());
+            assert_eq!(view.role_bindings.unwrap().opus.unwrap().model_id, id);
+        }
+        exit(state, &AppType::Claude).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn bindings_reject_unpublished_models_and_apply_only_in_stack_mode() {
+        let f = fixture(&rows()).await;
+        let state = &f.state;
+        let bound = StackRoleBindings {
+            opus: target("kimi", KIMI),
+            ..Default::default()
+        };
+        assert!(
+            set_stack_role_bindings(state, &AppType::Claude, bound.clone())
+                .await
+                .is_err()
+        );
+        assert!(saved().is_empty());
+        assert!(
+            set_stack_role_bindings(state, &AppType::Codex, bound.clone())
+                .await
+                .is_err()
+        );
+
+        member(state, "kimi", true).await;
+        bind(state, &bound).await;
+        assert_eq!(saved(), bound);
+        enter_mode(state, &AppType::Claude, Some("a"), false)
+            .await
+            .unwrap();
+        assert!(!tier("OPUS").as_str().unwrap().starts_with("ccs-claude-"));
+        enter_stack(state, "a").await;
+        assert_eq!(tier("OPUS"), KIMI);
+
+        let mapped = live();
+        let mismatched = StackRoleBindings {
+            opus: target("a", KIMI),
+            ..Default::default()
+        };
+        assert!(set_stack_role_bindings(state, &AppType::Claude, mismatched)
+            .await
+            .is_err());
+        assert_eq!(live(), mapped);
+        assert_eq!(saved(), bound);
+        exit(state, &AppType::Claude).await.unwrap();
+    }
+}
+
 #[tokio::test]
 #[serial]
 async fn unchanged_route_contract_does_not_read_or_rewrite_client_file() {

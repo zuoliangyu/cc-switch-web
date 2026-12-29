@@ -795,6 +795,387 @@ fn editing_auth_store_uses_the_new_store_mode_for_login_stamp() {
     assert!(crate::codex_config::get_codex_auth_path().exists());
 }
 
+fn codex_row(state: &AppState, id: &str) -> Provider {
+    state
+        .db
+        .get_provider_by_id(id, &AppType::Codex)
+        .unwrap()
+        .unwrap()
+}
+
+/// 打开这张卡的编辑器，返回 `(行, 显示的内容)`。
+fn open_editor(state: &AppState, id: &str, category: &str) -> (Provider, Value) {
+    let row = codex_row(state, id);
+    let view = ProviderService::codex_editor_view_with_meta(
+        state,
+        Some(id),
+        &row.settings_config,
+        Some(category),
+        row.meta.as_ref(),
+    )
+    .unwrap();
+    (row, view.settings)
+}
+
+fn save_editor(
+    state: &AppState,
+    row: &Provider,
+    base: &Value,
+    config: &str,
+) -> Result<bool, crate::error::AppError> {
+    let mut provider = row.clone();
+    provider.name = "renamed".into();
+    provider.settings_config = base.clone();
+    provider.settings_config["config"] = json!(config);
+    ProviderService::save_codex(
+        state,
+        provider,
+        Some(EditorSave {
+            base: base.clone(),
+            on_conflict: ConflictPolicy::Refuse,
+        }),
+        false,
+    )
+}
+
+fn official_row(id: &str, config: &str) -> Provider {
+    let mut official = Provider::with_id(
+        id.into(),
+        id.into(),
+        json!({ "auth": {}, "config": config }),
+        None,
+    );
+    official.category = Some("official".into());
+    official
+}
+
+fn seed_login() {
+    let path = crate::codex_config::get_codex_auth_path();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    crate::config::write_json_file_private(
+        &path,
+        &json!({
+            "auth_mode": "chatgpt",
+            "OPENAI_API_KEY": null,
+            "tokens": { "access_token": "a", "refresh_token": "r", "account_id": "acct" }
+        }),
+    )
+    .unwrap();
+}
+
+/// 官方卡的行里没写模型时，用户在 Codex 里用 `/model` 选的留在 config.toml：编辑保存、改会话
+/// 历史开关不清掉它，切换和同步照旧清空（上游 574d5497e、#10969）。
+#[test]
+#[serial]
+fn saving_the_current_codex_official_card_keeps_the_model_picked_in_codex() {
+    let f = Fixture::new();
+    let state = &f.state;
+    let live = "# mine\nmodel = \"gpt-6.3-sol\" # picked\nmodel_reasoning_effort = \"high\"\napproval_policy = \"on-request\"\n\n[agents]\ndefault_subagent_model = \"gpt-6.3-luna\"\nmax_threads = 4\n\n[model_providers.openai-http]\nname = \"OpenAI HTTP\"\nsupports_websockets = false\n";
+    seed(live);
+    seed_login();
+    for id in ["official-a", "official-b"] {
+        state
+            .db
+            .save_provider(&AppType::Codex, &official_row(id, ""))
+            .unwrap();
+    }
+    state
+        .db
+        .set_current_provider(&AppType::Codex, "official-a")
+        .unwrap();
+    let row_config = |id: &str| {
+        codex_row(state, id).settings_config["config"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+
+    // 正在用的这张卡显示盘上的值；没在用的那张显示切过去之后的样子。
+    let (row, base) = open_editor(state, "official-a", "official");
+    let shown = base["config"].as_str().unwrap().to_string();
+    assert_eq!(shown, live);
+    let (_, other) = open_editor(state, "official-b", "official");
+    assert!(!other["config"].as_str().unwrap().contains("gpt-6.3"));
+
+    // 只改名字：文件一个字节都不变，盘上的模型也不收进行。
+    save_editor(state, &row, &base, &shown).unwrap();
+    assert_eq!(live_text(), live);
+    assert_eq!(row_config("official-a"), "");
+
+    // 打开编辑器之后又在 Codex 里换了模型：没动过这一行就留着新的。
+    let (row, base) = open_editor(state, "official-a", "official");
+    let picked = live.replace("gpt-6.3-sol", "gpt-6.3-astra");
+    seed(&picked);
+    save_editor(state, &row, &base, &shown.replace("on-request", "never")).unwrap();
+    assert_eq!(live_text(), picked.replace("on-request", "never"));
+
+    // 不经编辑器的保存、改会话历史开关时的重写也一样。
+    let (row, _) = open_editor(state, "official-a", "official");
+    ProviderService::update(state, AppType::Codex, None, row).unwrap();
+    assert!(super::reapply_current_codex_official_live(state).unwrap());
+    assert_eq!(live_text(), picked.replace("on-request", "never"));
+
+    // 改了模型：存进行、写进 live；删掉推理档位和子代理模型：从 live 删。
+    let (row, base) = open_editor(state, "official-a", "official");
+    let edited = base["config"]
+        .as_str()
+        .unwrap()
+        .replace("gpt-6.3-astra", "gpt-6.3-terra")
+        .replace("model_reasoning_effort = \"high\"\n", "")
+        .replace("default_subagent_model = \"gpt-6.3-luna\"\n", "");
+    save_editor(state, &row, &base, &edited).unwrap();
+    assert_eq!(live_text(), edited);
+    assert_eq!(row_config("official-a").trim(), "model = \"gpt-6.3-terra\"");
+
+    // 行里存着的模型删掉也从 live 删。
+    let (row, base) = open_editor(state, "official-a", "official");
+    let edited = edited.replace("model = \"gpt-6.3-terra\" # picked\n", "");
+    save_editor(state, &row, &base, &edited).unwrap();
+    assert!(!live_text().contains("gpt-6.3"), "{}", live_text());
+    assert_eq!(row_config("official-a").trim(), "");
+
+    // 切到另一张官方卡是切换：上一张卡用着的模型照旧清掉。
+    seed(live);
+    let (row, base) = open_editor(state, "official-a", "official");
+    ProviderService::switch(state, AppType::Codex, "official-b").unwrap();
+    let switched = live_text();
+    assert!(!switched.contains("gpt-6.3"), "{switched}");
+    assert!(!switched.contains("model_reasoning_effort"), "{switched}");
+    assert!(switched.contains("max_threads = 4"), "{switched}");
+
+    // 编辑器开着时切走了：在旧卡上删掉推理档位，不能删到现在这张卡头上。
+    seed(live);
+    let edited = live.replace("model_reasoning_effort = \"high\"\n", "");
+    save_editor(state, &row, &base, &edited).unwrap();
+    assert_eq!(live_text(), live);
+
+    // 同步（如云端下载之后）不知道 live 是谁写的：照旧清空，不留下别家的模型名。
+    ProviderService::sync_current_provider_for_app(state, AppType::Codex).unwrap();
+    assert!(!live_text().contains("gpt-6.3"), "{}", live_text());
+}
+
+/// 第三方卡的行里没写推理档位时，`/model` 选的档位同样不因保存而丢；模型名照旧只看行。
+#[test]
+#[serial]
+fn saving_the_current_codex_third_party_card_keeps_the_effort_picked_in_codex() {
+    let f = Fixture::new();
+    let state = &f.state;
+    for id in ["relay-a", "relay-b"] {
+        let mut relay = Provider::with_id(
+            id.into(),
+            id.into(),
+            json!({
+                "auth": { "OPENAI_API_KEY": format!("sk-{id}") },
+                "config": format!("model_provider = \"custom\"\nmodel = \"glm-5.4\"\n\n[model_providers.custom]\nname = \"relay\"\nbase_url = \"https://{id}.example.com/v1\"\nwire_api = \"responses\"\n"),
+            }),
+            None,
+        );
+        relay.category = Some("custom".into());
+        state.db.save_provider(&AppType::Codex, &relay).unwrap();
+    }
+    ProviderService::switch(state, AppType::Codex, "relay-a").unwrap();
+    assert!(!live_text().contains("reasoning_effort"));
+    seed(&format!(
+        "model_reasoning_effort = \"xhigh\"\nplan_mode_reasoning_effort = \"high\"\nreview_model = \"glm-old\"\n{}",
+        live_text()
+    ));
+
+    // 编辑器显示档位、不显示行里没有的模型名；没在用的卡都不显示。
+    let (row, base) = open_editor(state, "relay-a", "custom");
+    let shown = base["config"].as_str().unwrap().to_string();
+    assert!(
+        shown.contains("model_reasoning_effort = \"xhigh\""),
+        "{shown}"
+    );
+    assert!(!shown.contains("glm-old"), "{shown}");
+    let (_, other) = open_editor(state, "relay-b", "custom");
+    assert!(!other["config"].as_str().unwrap().contains("xhigh"));
+
+    // 改地址：档位留着、不收进行，行里没写的模型名照旧清掉。
+    save_editor(
+        state,
+        &row,
+        &base,
+        &shown.replace("relay-a.example.com", "new.example.com"),
+    )
+    .unwrap();
+    let live = live_text();
+    assert!(live.contains("https://new.example.com/v1"), "{live}");
+    assert!(
+        live.contains("model_reasoning_effort = \"xhigh\""),
+        "{live}"
+    );
+    assert!(
+        live.contains("plan_mode_reasoning_effort = \"high\""),
+        "{live}"
+    );
+    assert!(!live.contains("glm-old"), "{live}");
+    let stored = codex_row(state, "relay-a").settings_config["config"].to_string();
+    assert!(!stored.contains("reasoning_effort"), "{stored}");
+
+    // 改了就存进行，删了就从 live 删。
+    let (row, base) = open_editor(state, "relay-a", "custom");
+    let edited = base["config"]
+        .as_str()
+        .unwrap()
+        .replace("\"xhigh\"", "\"low\"")
+        .replace("plan_mode_reasoning_effort = \"high\"\n", "");
+    save_editor(state, &row, &base, &edited).unwrap();
+    let live = live_text();
+    assert!(live.contains("model_reasoning_effort = \"low\""), "{live}");
+    assert!(!live.contains("plan_mode_reasoning_effort"), "{live}");
+    let stored = codex_row(state, "relay-a").settings_config["config"].to_string();
+    assert!(stored.contains("model_reasoning_effort"), "{stored}");
+
+    // 切到另一家照旧清空。
+    ProviderService::switch(state, AppType::Codex, "relay-b").unwrap();
+    assert!(!live_text().contains("reasoning_effort"), "{}", live_text());
+}
+
+/// 改官方卡的生成字段：行和 live 都不写，列出字段；普通设置照常能存（上游 35d57ce75）。
+#[test]
+#[serial]
+fn codex_editor_rejects_generated_official_route_edits_before_writes() {
+    let f = Fixture::new();
+    let state = &f.state;
+    update_settings(AppSettings {
+        unify_codex_session_history: true,
+        ..Default::default()
+    })
+    .unwrap();
+    seed("approval_policy = \"on-request\"\n");
+    seed_login();
+    state
+        .db
+        .save_provider(
+            &AppType::Codex,
+            &official_row("official-test", "model = \"gpt-a\"\n"),
+        )
+        .unwrap();
+    ProviderService::switch(state, AppType::Codex, "official-test").unwrap();
+
+    let (row, base) = open_editor(state, "official-test", "official");
+    let before = live_text();
+    let text = base["config"].as_str().unwrap();
+    assert!(text.contains("name = \"OpenAI\""), "{text}");
+    let error = save_editor(
+        state,
+        &row,
+        &base,
+        &text
+            .replace("name = \"OpenAI\"", "name = \"mine\"")
+            .replace("\"on-request\"", "\"never\""),
+    )
+    .expect_err("generated route edit must not report success");
+    assert!(error.to_string().contains("model_providers.custom.name"));
+    assert_eq!(live_text(), before, "live 一个字节都不变");
+    let after = codex_row(state, "official-test");
+    assert_eq!(after.settings_config, row.settings_config);
+    assert_eq!(after.name, row.name);
+
+    save_editor(
+        state,
+        &row,
+        &base,
+        &text.replace("\"on-request\"", "\"never\""),
+    )
+    .unwrap();
+    assert!(live_text().contains("approval_policy = \"never\""));
+}
+
+/// 统一会话历史开着时新增官方卡：Web 的草稿没有生成的路由字段，照常能存。
+#[test]
+#[serial]
+fn adding_an_official_card_with_unified_history_is_not_a_route_edit() {
+    let f = Fixture::new();
+    let state = &f.state;
+    update_settings(AppSettings {
+        unify_codex_session_history: true,
+        ..Default::default()
+    })
+    .unwrap();
+    seed("approval_policy = \"never\"\n");
+    seed_login();
+    let base = ProviderService::codex_editor_view(
+        state,
+        &json!({"auth":{},"config":""}),
+        Some("official"),
+    )
+    .unwrap()
+    .settings;
+    assert!(base["config"].as_str().unwrap().contains("OpenAI"));
+    let mut added = official_row("added", "approval_policy = \"never\"\n");
+    added.settings_config["auth"] = base["auth"].clone();
+    ProviderService::save_codex(
+        state,
+        added,
+        Some(EditorSave {
+            base,
+            on_conflict: ConflictPolicy::Refuse,
+        }),
+        true,
+    )
+    .unwrap();
+    assert_eq!(codex_row(state, "added").settings_config["config"], "");
+    let doc = live_doc();
+    assert_eq!(doc["model_provider"].as_str(), Some("custom"));
+    assert_eq!(doc["approval_policy"].as_str(), Some("never"));
+}
+
+/// 官方卡存的传输偏好经项目配置来回切换后还在；切换不带走用户在 Codex 里选的模型。终端
+/// 启动：当前官方卡直接跑 `codex`，别的第三方卡的覆盖不受镜像表里这个值影响。
+#[tokio::test]
+#[serial]
+async fn official_websocket_preference_survives_project_profiles_and_terminal_launch() {
+    use crate::services::profile::{ProfileScope, ProfileService};
+    let f = Fixture::new();
+    let state = &f.state;
+    update_settings(AppSettings {
+        unify_codex_session_history: true,
+        preserve_codex_official_auth_on_switch: true,
+        ..Default::default()
+    })
+    .unwrap();
+    seed("approval_policy = \"never\"\n");
+    seed_login();
+    let stored = "[model_providers.custom]\nsupports_websockets = false\n";
+    for card in [official_row("official-a", stored), row("b")] {
+        state.db.save_provider(&AppType::Codex, &card).unwrap();
+    }
+    let websockets = || live_doc()["model_providers"]["custom"]["supports_websockets"].as_bool();
+
+    ProviderService::switch(state, AppType::Codex, "official-a").unwrap();
+    assert_eq!(websockets(), Some(false));
+    let official = ProfileService::create(state, "official", ProfileScope::Codex).unwrap();
+
+    let plain =
+        super::codex_terminal::terminal_launch(&state.db, &codex_row(state, "official-a")).unwrap();
+    assert!(plain.overrides.is_empty(), "{:?}", plain.overrides);
+    let relay = super::codex_terminal::terminal_launch(&state.db, &codex_row(state, "b")).unwrap();
+    assert!(relay
+        .overrides
+        .iter()
+        .any(|value| value.contains("https://b.example/v1")));
+    assert_eq!(websockets(), Some(false), "开终端不写 live");
+
+    ProviderService::switch(state, AppType::Codex, "b").unwrap();
+    let other = ProfileService::create(state, "other", ProfileScope::Codex).unwrap();
+    ProfileService::apply(state, &official.id, ProfileScope::Codex)
+        .await
+        .unwrap();
+    assert_eq!(websockets(), Some(false));
+    seed(&format!("model = \"gpt-6.3-sol\"\n{}", live_text()));
+    ProfileService::apply(state, &other.id, ProfileScope::Codex)
+        .await
+        .unwrap();
+    assert!(!live_text().contains("gpt-6.3-sol"), "{}", live_text());
+    assert_eq!(live_doc()["approval_policy"].as_str(), Some("never"));
+    assert_eq!(
+        codex_row(state, "official-a").settings_config["config"],
+        stored
+    );
+}
+
 /// Codex 官方卡的编辑器：auth.json 框显示盘上真实的登录（Codex 轮换过 token，行里旧版
 /// 回填的快照早就对不上了）；不改直接保存，行里原来的 auth 不变、盘上的登录也不动（上游 2c2d6c43）。
 #[test]

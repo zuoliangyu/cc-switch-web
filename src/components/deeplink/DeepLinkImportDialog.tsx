@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Download, Link2, Wand2 } from "lucide-react";
+import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -24,6 +25,7 @@ import {
   classifyMcpField,
   containsEnvVarReference,
   decodeDeeplinkPayload,
+  maskConfigSecrets,
   maskValue,
   riskI18nKey,
   type RiskKind,
@@ -42,6 +44,7 @@ import {
 } from "@/lib/deeplink/importer";
 import { isAdditiveLinkApp } from "@/lib/deeplink/linkRules";
 import { agyLinkModels } from "@/lib/deeplink/agyLink";
+import { codexLinkModels } from "@/lib/deeplink/codexCatalogLink";
 import type {
   DeepLinkApiFormat,
   DeepLinkImportRequest,
@@ -157,6 +160,21 @@ const formatPreviewValue = (value: unknown) => {
   }
 };
 
+/** config.toml 预览：遮住密钥后重新写成文本；解析不了的不显示原文，免得露出密钥 */
+const maskTomlSecrets = (text: string): string => {
+  if (!text.trim()) return "";
+  try {
+    const masked = maskConfigSecrets(
+      parseToml(text, { integersAsBigInt: true }),
+    );
+    return stringifyToml(masked as Record<string, unknown>, {
+      numbersAsFloat: true,
+    }).trim();
+  } catch {
+    return "";
+  }
+};
+
 const buildProviderConfigPreview = (
   request: DeepLinkImportRequest | null,
   parsedConfig: Record<string, unknown> | null,
@@ -186,16 +204,29 @@ const buildProviderConfigPreview = (
         !Array.isArray(parsedConfig.auth)
           ? (parsedConfig.auth as Record<string, unknown>)
           : {};
-      // 整份就是 config.toml 时直接展示原文
-      const tomlConfig =
+      // 整份就是 config.toml 时展示全文；密钥先遮住
+      const tomlSource =
         typeof parsedConfig.config === "string"
           ? parsedConfig.config
           : request.configFormat === "toml"
             ? (rawConfigText ?? "")
             : "";
-      return Object.keys(auth).length > 0 || tomlConfig
-        ? { kind: "toml", app: request.app, auth, tomlConfig }
-        : { kind: "generic", raw: parsedConfig };
+      const tomlConfig = maskTomlSecrets(tomlSource);
+      if (Object.keys(auth).length > 0 || tomlConfig) {
+        return { kind: "toml", app: request.app, auth, tomlConfig };
+      }
+      // 解析不了的 TOML 不退回显示原文；只带模型目录的 Codex 链接没有别的配置，模型在主列表里
+      // 逐个列出
+      if (
+        tomlSource.trim() ||
+        (request.app === "codex" && "modelCatalog" in parsedConfig)
+      ) {
+        return null;
+      }
+      return {
+        kind: "generic",
+        raw: maskConfigSecrets(parsedConfig) as Record<string, unknown>,
+      };
     }
     case "gemini":
       return Object.keys(parsedConfig).length > 0
@@ -378,6 +409,16 @@ export function DeepLinkImportDialog() {
         ? agyLinkModels(parsedConfig?.gateway, request.model)
         : [],
     [parsedConfig, request],
+  );
+  // Codex 的链接可以带模型目录（config 的 modelCatalog），同样逐个列出（上游 fa97fce7d）
+  const codexModels = useMemo(
+    () =>
+      request?.resource === "provider" &&
+      request.app === "codex" &&
+      configPayload?.format === "json"
+        ? codexLinkModels(configPayload.value.modelCatalog, request.model)
+        : [],
+    [configPayload, request],
   );
   const decodedPromptContent = useMemo(() => {
     return decodeDeeplinkPayload(request?.content, decodeBase64Utf8);
@@ -683,6 +724,34 @@ export function DeepLinkImportDialog() {
                         ))}
                       </ul>
                     </div>
+                  ) : codexModels.length > 0 ? (
+                    // Codex 的模型目录，第一个是默认模型
+                    <div className="grid gap-1 sm:grid-cols-[120px_1fr] sm:gap-3">
+                      <div className="text-sm font-medium text-muted-foreground">
+                        {t("deeplink.model")}
+                      </div>
+                      <ul className="space-y-2 text-sm">
+                        {codexModels.map((row) => (
+                          <li key={row.model}>
+                            <div className="font-mono break-all">
+                              {row.model}
+                            </div>
+                            {row.displayName &&
+                              row.displayName !== row.model && (
+                                <div className="text-xs text-muted-foreground break-all">
+                                  {row.displayName}
+                                </div>
+                              )}
+                            {row.reasoningLevels && (
+                              <div className="text-xs text-muted-foreground">
+                                {t("codexConfig.catalogColumnReasoning")}:{" "}
+                                {row.reasoningLevels.join(" / ")}
+                              </div>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
                   ) : (
                     request.model && (
                       <InfoRow
@@ -715,6 +784,13 @@ export function DeepLinkImportDialog() {
                     <InfoRow
                       label={t("deeplink.opusModel")}
                       value={request.opusModel}
+                      mono
+                    />
+                  )}
+                  {request.fableModel && (
+                    <InfoRow
+                      label={t("deeplink.fableModel")}
+                      value={request.fableModel}
                       mono
                     />
                   )}

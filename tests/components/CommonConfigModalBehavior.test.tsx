@@ -85,6 +85,40 @@ describe("Common config modals", () => {
     );
   });
 
+  it("只在 Codex 官方卡上说明路由字段由 CC Switch 生成，编辑照常生效（上游 35d57ce75）", () => {
+    const onConfigChange = vi.fn();
+    const editor = (isOfficial: boolean) => (
+      <CodexConfigEditor
+        keyFieldMode
+        isOfficial={isOfficial}
+        authValue="{}"
+        configValue=""
+        onAuthChange={vi.fn()}
+        onConfigChange={onConfigChange}
+        useCommonConfig={false}
+        onCommonConfigToggle={vi.fn()}
+        commonConfigSnippet=""
+        onCommonConfigSnippetChange={() => true}
+        onCommonConfigErrorClear={vi.fn()}
+        commonConfigError=""
+        authError=""
+        configError=""
+      />
+    );
+    const hint =
+      /codexConfig.managedRouteHint|官方供应商的路由字段由 CC Switch 自动生成/;
+    const { rerender } = render(editor(true));
+    expect(screen.getByText(hint)).toBeInTheDocument();
+    fireEvent.change(
+      screen.getAllByRole("textbox", { name: "mock-editor" })[1],
+      { target: { value: 'model = "gpt-test"' } },
+    );
+    expect(onConfigChange).toHaveBeenCalledWith('model = "gpt-test"');
+
+    rerender(editor(false));
+    expect(screen.queryByText(hint)).not.toBeInTheDocument();
+  });
+
   it("keeps the Gemini common config modal closed after user closes it with an error present", async () => {
     render(
       <GeminiConfigEditor

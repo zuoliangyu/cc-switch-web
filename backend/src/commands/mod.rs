@@ -72,6 +72,8 @@ pub(crate) use skill::*;
 pub(crate) use stream_check::*;
 pub(crate) use subscription::*;
 pub(crate) use sync_support::*;
+#[cfg(target_os = "windows")]
+pub(crate) use tool_management::run_in_tool_wsl_distro;
 pub(crate) use tool_management::tool_discovery::{agy_installation_is_runnable, CliLookupError};
 #[cfg(not(target_os = "windows"))]
 pub(crate) use tool_management::tool_discovery::{cached_login_shell_path, merge_path_segments};

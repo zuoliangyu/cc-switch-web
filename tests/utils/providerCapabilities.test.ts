@@ -72,6 +72,29 @@ describe("providerNeedsRouting", () => {
     ).toBe(false);
   });
 
+  it.each([true, false])(
+    "统一会话历史的镜像表把 WebSocket 设为 %s 时仍是跟随登录的官方卡（上游 ec229fe02）",
+    (websockets) => {
+      const official = provider({
+        id: "unbound-official",
+        category: "official",
+        settingsConfig: {
+          auth: {},
+          config: `model_provider = "custom"
+[model_providers.custom]
+name = "OpenAI"
+requires_openai_auth = true
+supports_websockets = ${websockets}
+wire_api = "responses"`,
+        },
+      });
+      expect(resolveCodexOfficialIdentity("codex", official)).toBe(
+        "native_login",
+      );
+      expect(supportsOfficialProxyTakeover("codex", official)).toBe(true);
+    },
+  );
+
   it("官方供应商不需要路由", () => {
     expect(
       providerNeedsRouting(

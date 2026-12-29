@@ -189,9 +189,23 @@ pub fn reapply_current_codex_official_live(state: &AppState) -> Result<bool, App
         return Ok(false);
     }
 
-    if sync_live_for_provider_respecting_takeover(state, &AppType::Codex, &provider)? {
-        McpService::sync_enabled_for_app(state, &AppType::Codex)?;
+    let (owned, has_live_backup) = proxy_owns_live_config(state, &AppType::Codex);
+    if owned {
+        sync_live_for_provider_respecting_takeover(state, &AppType::Codex, &provider)?;
+        return Ok(true);
     }
+    if has_live_backup {
+        refresh_stale_live_backup(state, &AppType::Codex, &provider);
+    }
+    // 换的只是选路，卡没变：用户在 Codex 里选的模型、推理档位留着。
+    codex_direct::write_direct_as(
+        state,
+        codex_direct::Owner::Current(&provider),
+        &provider,
+        false,
+        None,
+    )?;
+    McpService::sync_enabled_for_app(state, &AppType::Codex)?;
     Ok(true)
 }
 

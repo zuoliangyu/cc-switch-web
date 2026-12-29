@@ -2737,11 +2737,8 @@ fn load_codex_native_responses_template() -> Value {
 /// rejection bug.
 const CODEX_DEEPSEEK_OFFICIAL_CATALOG_HOSTS: &[&str] = &["deepseek.com"];
 
-/// Bundled copy of DeepSeek's official Codex models.json — the exact file
-/// their one-click integration script writes (api-docs.deepseek.com →
-/// quick_start/agent_integrations/codex): freeform apply_patch, GPT-5 harness
-/// base_instructions, low/high/max reasoning levels, web_search supported,
-/// 1m context. Declares `minimal_client_version` 0.144.0.
+/// Catalog from DeepSeek's official Codex setup script v1.7.0
+/// (api-docs.deepseek.com/quick_start/agent_integrations/codex).
 fn load_codex_deepseek_official_catalog_models() -> Vec<Value> {
     let text = include_str!("resources/codex_deepseek_catalog_template.json");
     let catalog: Value =
@@ -5705,12 +5702,29 @@ const CODEX_STACK_COMP_HASH: &str = "cc-switch";
 /// 组内切换照旧不压缩（#8485）。代价是跨组切换时上一家若不可用，压缩会失败，#8485 在这条
 /// 路径上回来；组内换一家或新开会话都能绕开。direct 行沿用 [`CODEX_STACK_COMP_HASH`]，
 /// 老会话记下的值不变；逐行选了直接调用的行写着 `tool_mode: "direct"`，和没写的是同一组。
-fn join_stack_history(obj: &mut serde_json::Map<String, Value>) {
-    let comp_hash = match obj.get("tool_mode").and_then(Value::as_str) {
-        Some(mode) if mode != "direct" => format!("{CODEX_STACK_COMP_HASH}-{mode}"),
-        _ => CODEX_STACK_COMP_HASH.to_string(),
-    };
-    obj.insert("comp_hash".to_string(), json!(comp_hash));
+///
+/// `official_code_mode`（第三方路由）：`code_mode_only` 这组改用第一条这类行自己的值，也就是
+/// 官方值。直连目录里的 GPT 行就是这个值，聚合切回直连时 Codex 不会再拿直连不认识的 `ccs-`
+/// 模型压缩（上游 #10926）。整组只取一个值，不逐行保留：官方给新型号换值时，组内切换仍不
+/// 压缩。官方路由不这样做：同值会让官方原生行和第三方行互切时不压缩，官方加密的压缩内容
+/// 第三方解不开。
+fn join_stack_history(rows: &mut [Value], official_code_mode: bool) {
+    const CODE_MODE: &str = "code_mode_only";
+    let code_mode_hash = rows
+        .iter()
+        .filter(|row| official_code_mode && row["tool_mode"] == CODE_MODE)
+        .find_map(|row| row["comp_hash"].as_str().filter(|hash| !hash.is_empty()))
+        .map(str::to_string);
+    for obj in rows.iter_mut().filter_map(Value::as_object_mut) {
+        let comp_hash = match obj.get("tool_mode").and_then(Value::as_str) {
+            Some(mode) if mode != "direct" => code_mode_hash
+                .clone()
+                .filter(|_| mode == CODE_MODE)
+                .unwrap_or_else(|| format!("{CODEX_STACK_COMP_HASH}-{mode}")),
+            _ => CODEX_STACK_COMP_HASH.to_string(),
+        };
+        obj.insert("comp_hash".to_string(), json!(comp_hash));
+    }
 }
 
 /// Stack 名单非空时的模型目录：路由那家的行在前，各 Stack 供应商的行按名单顺序在后，
@@ -5731,16 +5745,9 @@ pub(crate) fn plan_codex_stack_catalog(
         }
         CodexStackRoute::Official { .. } => None,
     };
+    let third_party_route = matches!(route, CodexStackRoute::ThirdParty(_));
     let mut entries = match route {
-        CodexStackRoute::ThirdParty(row) => {
-            let mut rows = codex_stack_third_party_rows(&row)?;
-            for entry in &mut rows {
-                if let Some(obj) = entry.as_object_mut() {
-                    join_stack_history(obj);
-                }
-            }
-            rows
-        }
+        CodexStackRoute::ThirdParty(row) => codex_stack_third_party_rows(&row)?,
         CodexStackRoute::Official {
             mut native,
             config_text,
@@ -5759,12 +5766,12 @@ pub(crate) fn plan_codex_stack_catalog(
             native
         }
     };
+    let native_rows = if third_party_route { 0 } else { entries.len() };
     for member in stack {
         for mut entry in codex_stack_third_party_rows(&member.row)? {
             let Some(obj) = entry.as_object_mut() else {
                 continue;
             };
-            join_stack_history(obj);
             let Some(model) = obj.get("slug").and_then(Value::as_str).map(str::to_string) else {
                 continue;
             };
@@ -5800,6 +5807,7 @@ pub(crate) fn plan_codex_stack_catalog(
             entries.push(entry);
         }
     }
+    join_stack_history(&mut entries[native_rows..], third_party_route);
     for (index, entry) in entries.iter_mut().enumerate() {
         if let Some(obj) = entry.as_object_mut() {
             obj.insert("priority".to_string(), json!(index + 1));
@@ -6788,7 +6796,8 @@ mod official_mirror_tests {
 
     /// #8676：共用 `comp_hash` 的行切换时不压缩，所以按工具协议分组。镜像官方条目的第三方
     /// GPT 行（路由那家和 Stack 成员）保留 code mode，自成一组；direct 行仍是原来的值。
-    /// 除 `comp_hash` 外，GPT 行和直连目录里的同一行一致。
+    /// GPT 行和直连目录里的同一行一致，`comp_hash` 也一样：聚合切回直连时不会先用直连不认识的
+    /// `ccs-` 模型压缩（上游 #10926）。
     #[test]
     fn stack_rows_share_history_only_within_one_tool_protocol() {
         let gpt_settings = json!({ "modelCatalog": { "models": [{ "model": "gpt-6-sol" }] } });
@@ -6834,17 +6843,78 @@ mod official_mirror_tests {
         let mirrored = &direct["models"][0];
         assert_eq!(mirrored["tool_mode"], "code_mode_only");
         for gpt in &models[..2] {
-            assert_eq!(
-                gpt["comp_hash"], "cc-switch-code_mode_only",
-                "{}",
-                gpt["slug"]
-            );
-            for key in ["tool_mode", "supports_search_tool", "model_messages"] {
+            assert_eq!(gpt["comp_hash"], "3000", "{}", gpt["slug"]);
+            for key in [
+                "comp_hash",
+                "tool_mode",
+                "supports_search_tool",
+                "model_messages",
+            ] {
                 assert_eq!(gpt[key], mirrored[key], "{} {key}", gpt["slug"]);
             }
         }
         assert!(models[2].get("tool_mode").is_none());
         assert_eq!(models[2]["comp_hash"], "cc-switch");
+    }
+
+    /// 官方各型号的 `comp_hash` 不同时，第三方路由的 GPT 组仍共用一个值（默认那家的），组内
+    /// 切换不压缩（#8485）。官方路由的原生行不动，成员仍用自己的组名，不和官方行同值。
+    #[test]
+    fn stack_code_mode_group_takes_one_official_comp_hash_only_on_third_party_routes() {
+        let mut official = official_gpt_rows();
+        for row in &mut official {
+            if row["slug"] == "gpt-6" {
+                row["comp_hash"] = json!("3100");
+            }
+        }
+        let settings = |model: &str| json!({ "modelCatalog": { "models": [{ "model": model }] } });
+        let (sol, six) = (settings("gpt-6-sol"), settings("gpt-6"));
+        let ds = settings("deepseek-v4-pro");
+        let row = |settings| CodexCatalogRow {
+            settings,
+            config_text: "",
+            profile: CodexCatalogToolProfile::NativeResponses,
+        };
+        let hashes = |route, member| {
+            let catalog = with_official_models(official.clone(), || {
+                plan_codex_stack_catalog(
+                    route,
+                    &[CodexStackCatalogMember {
+                        key: "relay",
+                        provider_name: "Relay",
+                        row: row(member),
+                    }],
+                    false,
+                )
+                .unwrap()
+            });
+            catalog["models"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|model| model["comp_hash"].as_str().unwrap().to_string())
+                .collect::<Vec<_>>()
+        };
+
+        let third_party = |settings| CodexStackRoute::ThirdParty(row(settings));
+        assert_eq!(hashes(third_party(&sol), &six), ["3000", "3000"]);
+        assert_eq!(hashes(third_party(&six), &sol), ["3100", "3100"]);
+        assert_eq!(hashes(third_party(&ds), &six), ["cc-switch", "3100"]);
+        let native = official
+            .iter()
+            .filter(|row| row["slug"] == "gpt-6-sol")
+            .cloned()
+            .collect();
+        assert_eq!(
+            hashes(
+                CodexStackRoute::Official {
+                    native,
+                    config_text: "",
+                },
+                &six
+            ),
+            ["3000", "cc-switch-code_mode_only"]
+        );
     }
 
     #[test]

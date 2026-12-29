@@ -1,9 +1,16 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { describe, it, expect, vi } from "vitest";
+import { beforeEach, describe, it, expect, vi } from "vitest";
 import { http, HttpResponse } from "msw";
 import { server } from "../msw/server";
 import { SwitchModePanel } from "@/components/providers/mode/SwitchModePanel";
+import { resetDismissedCodexStaleRevision } from "@/components/providers/mode/codexStaleDismiss";
 import { useAppMode } from "@/hooks/useAppMode";
 import type { Provider, Settings } from "@/types";
 import type { AppModeView } from "@/types/proxy";
@@ -65,6 +72,11 @@ function modeView(
 }
 
 describe("Codex 聚合：目录、旧客户端与聚合设置", () => {
+  beforeEach(() => {
+    // 关掉的提示记在组件外面，用例之间要清掉
+    resetDismissedCodexStaleRevision();
+  });
+
   it("默认那家自己的模型目录挡住聚合时，可以改用 CC Switch 的目录", async () => {
     let adopted = 0;
     server.use(
@@ -172,6 +184,80 @@ describe("Codex 聚合：目录、旧客户端与聚合设置", () => {
       await screen.findByText("webMode.staleClients.unverifiedTitle"),
     ).toBeInTheDocument();
     client.clear();
+  });
+
+  it("关掉旧客户端提示后，切到别的应用再回来、同一份目录下换模式都不再显示；换代后重新显示", async () => {
+    let mode: AppModeView["mode"] = "direct";
+    let revision = "direct-1";
+    let acknowledged = 0;
+    server.use(
+      http.post("http://runtime.local/get_app_mode", () =>
+        HttpResponse.json(
+          modeView(
+            {
+              staleClients: {
+                daemon: true,
+                others: false,
+                auth: false,
+                unverified: false,
+              },
+              staleRevision: revision,
+            },
+            mode,
+          ),
+        ),
+      ),
+      http.post("http://runtime.local/acknowledge_codex_stale_clients", () => {
+        acknowledged += 1;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const first = renderPanel();
+    await screen.findByText("webMode.staleClients.title");
+    fireEvent.click(screen.getByRole("button", { name: "common.close" }));
+    expect(
+      screen.queryByText("webMode.staleClients.title"),
+    ).not.toBeInTheDocument();
+    // 供应商页按应用卸载面板
+    cleanup();
+    first.clear();
+
+    const again = renderPanel();
+    const cachedRevision = () =>
+      again
+        .getQueryCache()
+        .getAll()
+        .map(
+          (query) =>
+            (query.state.data as AppModeView | undefined)?.aggregation
+              ?.staleRevision,
+        )
+        .find(Boolean);
+    await waitFor(() => expect(cachedRevision()).toBe("direct-1"));
+    expect(
+      screen.queryByText("webMode.staleClients.title"),
+    ).not.toBeInTheDocument();
+
+    // 同一份目录下换模式
+    mode = "routing";
+    await again.invalidateQueries({ queryKey: ["providers"] });
+    expect(
+      screen.queryByText("webMode.staleClients.title"),
+    ).not.toBeInTheDocument();
+
+    // 切走再切回：新的一代，提示和重启按钮都要回来
+    mode = "direct";
+    revision = "direct-2";
+    await again.invalidateQueries({ queryKey: ["providers"] });
+    expect(
+      await screen.findByText("webMode.staleClients.title"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "webMode.restartDaemon" }),
+    ).toBeInTheDocument();
+    // 看得到进程时关掉提示不告诉后端
+    expect(acknowledged).toBe(0);
+    again.clear();
   });
 
   it("聚合设置：子代理模型去掉默认那家，换模型清掉不支持的强度，经典工具被 config.toml 覆盖时提示", async () => {

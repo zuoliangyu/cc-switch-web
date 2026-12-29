@@ -113,8 +113,9 @@ const CODEX_ENV_KEY_FIELDS = ["env_key", "env_key_instructions"];
 /**
  * 链接 config 参数里的 Codex 配置文本。
  *
- * 两种写法：`{"auth": {...}, "config": "<toml 文本>"}`（和供应商行同形），或者整份就是
- * `config.toml`（`configFormat=toml`，或 JSON 写的同一份内容）。只带 `auth` 的返回 null。
+ * 两种写法：`{"auth": {...}, "config": "<toml 文本>", "modelCatalog": {...}}`（和供应商行同形），
+ * 或者整份就是 `config.toml`（`configFormat=toml`，或 JSON 写的同一份内容）。只带 `auth` 或
+ * `modelCatalog` 的返回 null。
  */
 export const codexLinkConfigText = (
   config: TomlTable,
@@ -122,7 +123,12 @@ export const codexLinkConfigText = (
 ): string | null => {
   if (typeof config.config === "string") return config.config;
   const keys = Object.keys(config);
-  if (keys.length === 0 || "auth" in config || "config" in config) {
+  if (
+    keys.length === 0 ||
+    "auth" in config ||
+    "config" in config ||
+    "modelCatalog" in config
+  ) {
     return null;
   }
   return rawToml ?? jsonToTomlText(config, "Codex");

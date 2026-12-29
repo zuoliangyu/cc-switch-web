@@ -2096,6 +2096,243 @@ async fn codex_user_chosen_id_survives_routing_and_aggregation() {
 
 // ---- 第三方卡片的 GPT 行：本机 Codex 升级后重写目录（上游 #10608） ----
 
+fn seed_codex(config: &str, login: Option<&Value>) {
+    let path = crate::codex_config::get_codex_config_path();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, config).unwrap();
+    if let Some(login) = login {
+        std::fs::write(
+            crate::codex_config::get_codex_auth_path(),
+            login.to_string(),
+        )
+        .unwrap();
+    }
+}
+
+async fn use_random_proxy_port(state: &AppState) {
+    let mut global = state.db.get_global_proxy_config().await.unwrap();
+    global.listen_port = 0;
+    state.db.update_global_proxy_config(global).await.unwrap();
+}
+
+/// 用户自己的权限、沙盒、MCP、项目等设置：切换、路由、分离、重启、保存、中断恢复都不改，
+/// 供应商行里旧版回填的同名设置也不写进去（上游 ec229fe02）。
+#[tokio::test]
+#[serial]
+async fn codex_permission_policies_survive_switch_save_restart_and_recovery() {
+    use crate::services::provider::claude_editor::{ConflictPolicy, EditorSave};
+    use crate::services::provider::ProviderService;
+    for (sandbox, approval) in [
+        ("danger-full-access", "never"),
+        ("workspace-write", "on-request"),
+        ("read-only", "never"),
+    ] {
+        let f = Fixture::new();
+        let state = &f.state;
+        use_random_proxy_port(state).await;
+        seed_codex(
+            &format!(
+                "sandbox_mode = \"{sandbox}\"\napproval_policy = \"{approval}\"\napprovals_reviewer = \"user\"\n\n[sandbox_workspace_write]\nnetwork_access = true\n[permissions.work.network]\nenabled = true\n[features]\nmemories = false\n[mcp_servers.fs]\ncommand = \"fs-server\"\n[plugins.\"example@test\"]\nenabled = true\n[marketplaces.test]\nsource = \"local\"\n[desktop]\nmac-menu-bar-enabled = false\n[windows]\nsandbox = \"elevated\"\n[projects.'E:\\工作台']\ntrust_level = \"trusted\"\n"
+            ),
+            None,
+        );
+        let before = codex_doc();
+        let check = |stage: &str| {
+            let after = codex_doc();
+            for key in [
+                "sandbox_mode",
+                "approval_policy",
+                "approvals_reviewer",
+                "sandbox_workspace_write",
+                "permissions",
+                "projects",
+                "mcp_servers",
+                "features",
+                "plugins",
+                "marketplaces",
+                "desktop",
+                "windows",
+            ] {
+                assert_eq!(
+                    after.get(key).map(ToString::to_string),
+                    before.get(key).map(ToString::to_string),
+                    "{sandbox}: {stage}: {key}"
+                );
+            }
+        };
+        let stale = "sandbox_mode = \"danger-full-access\"\napproval_policy = \"never\"\n";
+        for id in ["a", "b"] {
+            state
+                .db
+                .save_provider(&AppType::Codex, &codex_native_row(id, stale, ""))
+                .unwrap();
+        }
+        ProviderService::switch(state, AppType::Codex, "a").unwrap();
+        ProviderService::switch(state, AppType::Codex, "b").unwrap();
+        check("direct switch");
+        enter(state, &AppType::Codex, Some("b")).await.unwrap();
+        check("enter routing");
+        detach_all(state).await.unwrap();
+        check("detach on exit");
+        assert!(startup(state).await.is_empty());
+        check("reattach on startup");
+        exit(state, &AppType::Codex).await.unwrap();
+        check("leave routing");
+        enter_mode(state, &AppType::Codex, Some("b"), true)
+            .await
+            .unwrap();
+        check("enter aggregation");
+        exit(state, &AppType::Codex).await.unwrap();
+        check("leave aggregation");
+
+        let mut row = state
+            .db
+            .get_provider_by_id("b", &AppType::Codex)
+            .unwrap()
+            .unwrap();
+        let view = ProviderService::codex_editor_view_with_meta(
+            state,
+            Some("b"),
+            &row.settings_config,
+            None,
+            row.meta.as_ref(),
+        )
+        .unwrap();
+        row.name = "renamed without changing configuration".into();
+        row.settings_config = view.settings.clone();
+        let saved_before = codex_direct::read_config_text().unwrap();
+        ProviderService::save_codex(
+            state,
+            row,
+            Some(EditorSave {
+                base: view.settings,
+                on_conflict: ConflictPolicy::Refuse,
+            }),
+            false,
+        )
+        .unwrap();
+        check("editor save");
+        assert_eq!(
+            codex_direct::read_config_text().unwrap(),
+            saved_before,
+            "没改配置的保存不改文件"
+        );
+
+        crate::mode::operation::failpoint::crash_at(Some("published:0"));
+        let interrupted = ProviderService::switch(state, AppType::Codex, "a");
+        crate::mode::operation::failpoint::crash_at(None);
+        assert!(interrupted.is_err());
+        crate::mode::operation::recover_on_startup(&state.db);
+        check("interrupted switch recovery");
+    }
+}
+
+/// 官方卡里改的 WebSocket 偏好存进行：重新打开、切走再切回、进出路由和聚合之后都还在；代理
+/// 接管时恒走 HTTP（上游 ec229fe02、6c791142c）。
+#[tokio::test]
+#[serial]
+async fn codex_official_editor_keeps_transport_preference_after_switching_and_routing() {
+    use crate::services::provider::claude_editor::{ConflictPolicy, EditorSave};
+    use crate::services::provider::ProviderService;
+    let _codex = FakeCodex::install(None);
+    for supports_websockets in [false, true] {
+        let f = Fixture::new();
+        let state = &f.state;
+        let mut settings = get_settings();
+        settings.preserve_codex_official_auth_on_switch = true;
+        settings.unify_codex_session_history = true;
+        update_settings(settings).unwrap();
+        use_random_proxy_port(state).await;
+        seed_codex(
+            "approval_policy = \"never\"\nsandbox_mode = \"danger-full-access\"\n\n[mcp_servers.fs]\ncommand = \"fs-server\"\n",
+            Some(&chatgpt_login("acct")),
+        );
+        let mut official = Provider::with_id(
+            "official".into(),
+            "OpenAI".into(),
+            json!({ "auth": {}, "config": "" }),
+            None,
+        );
+        official.category = Some("official".into());
+        for card in [&official, &codex_native_row("relay", "", "")] {
+            state.db.save_provider(&AppType::Codex, card).unwrap();
+        }
+        ProviderService::switch(state, AppType::Codex, "official").unwrap();
+
+        let open = || {
+            let row = state
+                .db
+                .get_provider_by_id("official", &AppType::Codex)
+                .unwrap()
+                .unwrap();
+            let view = ProviderService::codex_editor_view_with_meta(
+                state,
+                Some("official"),
+                &row.settings_config,
+                Some("official"),
+                row.meta.as_ref(),
+            )
+            .unwrap();
+            (row, view.settings)
+        };
+        let (mut row, base) = open();
+        let mut edited: toml_edit::DocumentMut = base["config"].as_str().unwrap().parse().unwrap();
+        edited["model_providers"]["custom"]["supports_websockets"] =
+            toml_edit::value(supports_websockets);
+        row.settings_config = base.clone();
+        row.settings_config["config"] = json!(edited.to_string());
+        ProviderService::save_codex(
+            state,
+            row,
+            Some(EditorSave {
+                base,
+                on_conflict: ConflictPolicy::Refuse,
+            }),
+            false,
+        )
+        .unwrap();
+
+        let websockets = || {
+            codex_doc()["model_providers"]["custom"]
+                .get("supports_websockets")
+                .and_then(toml_edit::Item::as_bool)
+        };
+        let assert_preference = |stage: &str| {
+            assert_eq!(websockets(), Some(supports_websockets), "{stage}");
+            let doc = codex_doc();
+            assert_eq!(doc["approval_policy"].as_str(), Some("never"), "{stage}");
+            assert_eq!(
+                doc["sandbox_mode"].as_str(),
+                Some("danger-full-access"),
+                "{stage}"
+            );
+            assert!(doc["mcp_servers"].get("fs").is_some(), "{stage}");
+        };
+        assert_preference("save");
+        let shown: toml::Table = toml::from_str(open().1["config"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            shown["model_providers"]["custom"]["supports_websockets"].as_bool(),
+            Some(supports_websockets)
+        );
+
+        ProviderService::switch(state, AppType::Codex, "relay").unwrap();
+        ProviderService::switch(state, AppType::Codex, "official").unwrap();
+        assert_preference("switch away and back");
+        for stack in [false, true] {
+            enter_mode(state, &AppType::Codex, Some("official"), stack)
+                .await
+                .unwrap();
+            assert_eq!(
+                websockets(),
+                Some(false),
+                "stack={stack}: 本地路由恒走 HTTP，不看直连的偏好"
+            );
+            exit(state, &AppType::Codex).await.unwrap();
+            assert_preference("leave the proxy");
+        }
+    }
+}
+
 /// 换上「本机 Codex 自带的列表」（`None`：读不到），不联网、不跑本机 Codex；结束时还原。
 struct FakeCodex;
 

@@ -161,4 +161,29 @@ describe("ProviderForm Codex Official managed account", () => {
     expect(submitted.meta?.authBinding).toBeUndefined();
     expect(submitted.meta?.providerType).toBeUndefined();
   });
+
+  it.each([
+    ["shows", "acct-managed"],
+    ["hides", undefined],
+  ])(
+    "%s the managed-route hint by official identity, not only by category",
+    (expected, accountId) => {
+      renderCodexForm({
+        providerId: "legacy-card",
+        initialData: {
+          name: "Legacy card",
+          category: "custom",
+          settingsConfig: { auth: {}, config: "" },
+          meta: accountId
+            ? { providerType: "codex_oauth", authBinding: binding(accountId) }
+            : undefined,
+        },
+      });
+      expect(
+        screen.queryAllByText(
+          /codexConfig.managedRouteHint|官方供应商的路由字段由 CC Switch 自动生成/,
+        ),
+      ).toHaveLength(expected === "shows" ? 1 : 0);
+    },
+  );
 });

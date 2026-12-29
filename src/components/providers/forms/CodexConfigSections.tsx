@@ -87,6 +87,12 @@ export const CodexAuthSection: React.FC<CodexAuthSectionProps> = ({
   );
 };
 
+/** 上下文窗口预设和各自的默认压缩阈值 */
+const CONTEXT_WINDOWS = [
+  { size: 1_000_000, limit: 900_000, label: "codexConfig.contextWindow1M" },
+  { size: 500_000, limit: 450_000, label: "codexConfig.contextWindow500K" },
+] as const;
+
 interface CodexConfigSectionProps {
   keyFieldMode?: boolean;
   value: string;
@@ -148,18 +154,17 @@ export const CodexConfigSection: React.FC<CodexConfigSectionProps> = ({
   );
 
   // Parse toggle states from TOML text
-  const toggleStates = useMemo(() => {
+  const { activeWindow, compactLimit } = useMemo(() => {
     const contextWindow = extractCodexTopLevelInt(
       localValue,
       "model_context_window",
     );
-    const compactLimit = extractCodexTopLevelInt(
-      localValue,
-      "model_auto_compact_token_limit",
-    );
     return {
-      contextWindow1M: contextWindow === 1000000,
-      compactLimit: compactLimit ?? 900000,
+      activeWindow: CONTEXT_WINDOWS.find(({ size }) => size === contextWindow),
+      compactLimit: extractCodexTopLevelInt(
+        localValue,
+        "model_auto_compact_token_limit",
+      ),
     };
   }, [localValue]);
 
@@ -167,19 +172,22 @@ export const CodexConfigSection: React.FC<CodexConfigSectionProps> = ({
   const compactTimerRef = useRef<ReturnType<typeof setTimeout>>();
 
   const handleContextWindowToggle = useCallback(
-    (checked: boolean) => {
+    (preset: (typeof CONTEXT_WINDOWS)[number], checked: boolean) => {
+      // 还没落下的阈值输入属于上一个窗口，不能在切换后再写回来
+      clearTimeout(compactTimerRef.current);
       let toml = localValueRef.current || "";
       if (checked) {
-        toml = setCodexTopLevelInt(toml, "model_context_window", 1000000);
-        // Auto-set compact limit if not already present
+        toml = setCodexTopLevelInt(toml, "model_context_window", preset.size);
+        // 默认阈值跟着窗口换；用户自己填的、新窗口放得下的保留
         if (
-          extractCodexTopLevelInt(toml, "model_auto_compact_token_limit") ===
-          undefined
+          compactLimit === undefined ||
+          compactLimit === activeWindow?.limit ||
+          compactLimit >= preset.size
         ) {
           toml = setCodexTopLevelInt(
             toml,
             "model_auto_compact_token_limit",
-            900000,
+            preset.limit,
           );
         }
       } else {
@@ -188,7 +196,7 @@ export const CodexConfigSection: React.FC<CodexConfigSectionProps> = ({
       }
       handleLocalChange(toml);
     },
-    [handleLocalChange],
+    [activeWindow, compactLimit, handleLocalChange],
   );
 
   const handleCompactLimitChange = useCallback(
@@ -262,24 +270,33 @@ export const CodexConfigSection: React.FC<CodexConfigSectionProps> = ({
       )}
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-        <label className="inline-flex items-center gap-2 text-sm text-muted-foreground cursor-pointer">
-          <input
-            type="checkbox"
-            checked={toggleStates.contextWindow1M}
-            onChange={(e) => handleContextWindowToggle(e.target.checked)}
-            className="w-4 h-4 text-primary bg-white dark:bg-gray-800 border-border-default rounded focus:ring-ring focus:ring-2"
-          />
-          <span>{t("codexConfig.contextWindow1M")}</span>
-        </label>
+        {CONTEXT_WINDOWS.map((preset) => (
+          <label
+            key={preset.size}
+            className="inline-flex items-center gap-2 text-sm text-muted-foreground cursor-pointer"
+          >
+            <input
+              type="checkbox"
+              checked={activeWindow === preset}
+              onChange={(e) =>
+                handleContextWindowToggle(preset, e.target.checked)
+              }
+              className="w-4 h-4 text-primary bg-white dark:bg-gray-800 border-border-default rounded focus:ring-ring focus:ring-2"
+            />
+            <span>{t(preset.label)}</span>
+          </label>
+        ))}
         <label className="inline-flex items-center gap-2 text-sm text-muted-foreground">
           <span>{t("codexConfig.autoCompactLimit")}:</span>
           <input
             type="text"
             inputMode="numeric"
             pattern="[0-9]*"
-            key={toggleStates.compactLimit}
-            defaultValue={toggleStates.compactLimit}
-            disabled={!toggleStates.contextWindow1M}
+            key={`${activeWindow?.size}-${compactLimit}`}
+            defaultValue={
+              compactLimit ?? activeWindow?.limit ?? CONTEXT_WINDOWS[0].limit
+            }
+            disabled={!activeWindow}
             onChange={(e) => handleCompactLimitChange(e.target.value)}
             className="w-28 h-7 px-2 text-sm rounded border border-border bg-background text-foreground disabled:opacity-50 disabled:cursor-not-allowed"
           />

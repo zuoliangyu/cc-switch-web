@@ -35,6 +35,7 @@ import {
   parseCopilotLinkConfig,
 } from "./parser";
 import { agyModelTable } from "./agyLink";
+import { codexLinkCatalog, codexLinkReasoningEffort } from "./codexCatalogLink";
 import {
   GROK_DEFAULT_API_BACKEND,
   GROK_DEFAULT_CONTEXT_WINDOW,
@@ -255,6 +256,7 @@ const claudeDesktopMeta = (
     request.sonnetModel,
     request.opusModel,
     request.haikuModel,
+    request.fableModel,
   ]
     .map(trimmed)
     .filter((model): model is string => Boolean(model));
@@ -279,7 +281,7 @@ const claudeDesktopMeta = (
     sonnet: trimmed(request.sonnetModel) ?? primary,
     opus: trimmed(request.opusModel) ?? primary,
     haiku: trimmed(request.haikuModel) ?? primary,
-    fable: primary,
+    fable: trimmed(request.fableModel) ?? primary,
   };
   const routes: Record<string, ClaudeDesktopModelRoute> = {};
   for (const role of ["sonnet", "opus", "haiku", "fable"] as const) {
@@ -325,7 +327,10 @@ const buildProviderMeta = (
   };
 };
 
-/** Codex：链接附带了 config.toml 时按白名单收下属于这个供应商的部分；没带时用固定模板 */
+/**
+ * Codex：链接附带了 config.toml 时按白名单收下属于这个供应商的部分；没带时用固定模板。
+ * 模型依次取 URL 的 `model`、内嵌 config.toml、模型目录第一项、默认值；目录校验后一起存进行里。
+ */
 const buildCodexSettings = (
   request: DeepLinkImportRequest,
 ): Record<string, unknown> => {
@@ -334,21 +339,26 @@ const buildCodexSettings = (
       .filter((char) => !/\p{Cc}/u.test(char))
       .join("")
       .trim() || "custom";
-  const model = request.model ?? "gpt-5-codex";
   const endpoint = normalizeBaseUrl(getPrimaryEndpoint(request));
   const apiKey = request.apiKey ?? "";
 
   const payload = decodeDeepLinkConfig(request);
   const configText = payload ? codexConfigTextOf(payload) : null;
-  if (configText !== null) {
+  const link = configText !== null ? parseCodexLinkConfig(configText) : null;
+  const explicitModel = request.model?.trim() || link?.model();
+  const catalog =
+    payload?.format === "json"
+      ? codexLinkCatalog(payload.value.modelCatalog, explicitModel)
+      : null;
+  const model = explicitModel ?? catalog?.defaultModel ?? "gpt-5-codex";
+  const modelCatalog = catalog
+    ? { modelCatalog: { models: catalog.models } }
+    : {};
+  if (link) {
     return {
       auth: { OPENAI_API_KEY: apiKey },
-      config: parseCodexLinkConfig(configText).render(
-        displayName,
-        endpoint,
-        model,
-        apiKey,
-      ),
+      config: link.render(displayName, endpoint, model, apiKey),
+      ...modelCatalog,
     };
   }
 
@@ -358,7 +368,7 @@ const buildCodexSettings = (
     },
     config: `model_provider = "custom"
 model = ${tomlString(model)}
-model_reasoning_effort = "high"
+model_reasoning_effort = ${tomlString(codexLinkReasoningEffort(catalog))}
 
 [model_providers.custom]
 name = ${tomlString(displayName)}
@@ -366,6 +376,7 @@ base_url = ${tomlString(endpoint)}
 wire_api = "responses"
 requires_openai_auth = true
 `,
+    ...modelCatalog,
   };
 };
 
@@ -531,6 +542,9 @@ const buildProviderSettings = (
             : {}),
           ...(request.opusModel
             ? { ANTHROPIC_DEFAULT_OPUS_MODEL: request.opusModel }
+            : {}),
+          ...(request.fableModel
+            ? { ANTHROPIC_DEFAULT_FABLE_MODEL: request.fableModel }
             : {}),
         },
       };

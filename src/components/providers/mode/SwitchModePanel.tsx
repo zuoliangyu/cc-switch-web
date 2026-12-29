@@ -44,6 +44,10 @@ import {
 } from "./StackSubagentFields";
 import { ModeTabs, MODE_TONE } from "./ModeTabs";
 import { ModeDialog, type ModeDialogState } from "./ModeDialog";
+import {
+  dismissCodexStaleRevision,
+  readDismissedCodexStaleRevision,
+} from "./codexStaleDismiss";
 
 type ListCallbacks = Pick<
   React.ComponentProps<typeof ProviderList>,
@@ -174,8 +178,11 @@ export function SwitchModePanel({
   const [routeSettingsOpen, setRouteSettingsOpen] = useState(false);
   const [stackSettingsOpen, setStackSettingsOpen] = useState(false);
   const [confirmFailover, setConfirmFailover] = useState(false);
-  // 关掉的是哪一份提示（后端的 staleRevision）：目录或登录又变了就是新的一份，重新显示。
-  const [staleDismissed, setStaleDismissed] = useState<string | null>(null);
+  // 关掉的是哪一代提示（后端的 staleRevision）。面板按应用卸载，所以记在组件外面：只切换
+  // 应用、目录和登录都没换代，保持关闭；切走再切回会换代，重新显示。
+  const [staleDismissed, setStaleDismissed] = useState<string | null>(
+    readDismissedCodexStaleRevision,
+  );
   const stale = modeView?.aggregation.staleClients;
   const staleRevision = modeView?.aggregation.staleRevision ?? "";
 
@@ -465,6 +472,7 @@ export function SwitchModePanel({
           if (stale.unverified) {
             void state.change({ kind: "acknowledgeStale" }).catch(() => {});
           }
+          dismissCodexStaleRevision(staleRevision);
           setStaleDismissed(staleRevision);
         }}
       />,

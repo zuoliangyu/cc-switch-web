@@ -584,7 +584,9 @@ fn edit_provider(text: &str, id: &str, replacement: Option<&Value>) -> Result<St
         let line = lines[header];
         let (_, tail) = line.split_once(':').ok_or_else(manual_edit)?;
         let tail = tail.split('#').next().unwrap_or_default().trim();
-        if !matches!(tail, "" | "null" | "~") {
+        // 全新安装的 omp 首次运行会写出空的流式映射 `providers: {}`：它就是没有供应商，
+        // 按空的 providers 头处理，下面改写成块格式，不要求用户手工改。
+        if !matches!(tail, "" | "null" | "~" | "{}") {
             return Err(manual_edit());
         }
         let end = ((header + 1)..lines.len())
@@ -1207,6 +1209,31 @@ mod tests {
             );
             assert!(edit_provider(&removed, "p", Some(&provider())).is_ok());
         }
+    }
+
+    /// 全新安装的 omp 写出 `providers: {}`：能解析，不该报「需要手工编辑」（上游 #10696）。
+    #[test]
+    fn normalizes_omp_fresh_install_empty_flow_header() {
+        for text in [
+            "providers: {}\n",
+            "providers: {} # comment\n",
+            "# keep\nother: 1\nproviders: {}\n",
+        ] {
+            let added = edit_provider(text, "p", Some(&provider())).unwrap();
+            assert_eq!(providers(&parse(&added).unwrap()).unwrap().len(), 1);
+            assert!(
+                !added.contains("providers: {}"),
+                "header should be normalized to block style: {added}"
+            );
+            let removed = edit_provider(&added, "p", None).unwrap();
+            assert!(
+                parse(&removed).unwrap()["providers"].is_mapping(),
+                "{removed}"
+            );
+            assert!(edit_provider(&removed, "p", Some(&provider())).is_ok());
+        }
+        // 流式映射里真有供应商的，仍然不改
+        assert!(edit_provider("providers: {p: {apiKey: k}}\n", "q", Some(&provider())).is_err());
     }
 
     #[test]

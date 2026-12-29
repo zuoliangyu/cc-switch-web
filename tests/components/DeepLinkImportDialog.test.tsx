@@ -353,4 +353,72 @@ describe("DeepLinkImportDialog", () => {
     ]);
     expect(screen.queryByText("secret-agy-key")).not.toBeInTheDocument();
   });
+
+  const codexLink = (config: string, extra = "") =>
+    `ccswitch://v1/import?resource=provider&app=codex&name=Codex&endpoint=https%3A%2F%2Frelay.example%2Fv1&apiKey=secret-codex-key&config=${encodeURIComponent(
+      encodeBase64Utf8(config),
+    )}${extra}`;
+
+  it("列出 Codex 链接会导入的每个模型和思考等级（上游 fa97fce7d）", async () => {
+    renderDialog();
+    await openLink(
+      codexLink(
+        JSON.stringify({
+          modelCatalog: {
+            models: [
+              {
+                model: "glm-5.3",
+                displayName: "GLM-5.3",
+                reasoningLevels: ["high", "low"],
+                baseInstructions: "hidden prompt",
+              },
+              { model: "deepseek-v4-pro", displayName: "deepseek-v4-pro" },
+            ],
+          },
+        }),
+      ),
+    );
+    const items = await screen.findAllByRole("listitem");
+    expect(items.map((item) => item.textContent)).toEqual([
+      "glm-5.3GLM-5.3codexConfig.catalogColumnReasoning: low / high",
+      "deepseek-v4-pro",
+    ]);
+    // 只带模型目录时没有「配置详情」
+    expect(screen.queryByText("deeplink.configDetails")).toBeNull();
+    expect(document.body.textContent).not.toContain("hidden prompt");
+  });
+
+  it("config.toml 预览遮住密钥，解析不了时不显示原文", async () => {
+    renderDialog();
+    const toml = [
+      'model = "gpt-5.5"',
+      "[model_providers.custom]",
+      'base_url = "https://relay.example/v1"',
+      'experimental_bearer_token = "secret-toml-token"',
+      "[model_providers.custom.http_headers]",
+      'Authorization = "Bearer secret-header"',
+    ].join("\n");
+    for (const link of [
+      codexLink(toml, "&configFormat=toml"),
+      codexLink(JSON.stringify({ config: toml })),
+    ]) {
+      await openLink(link);
+      expect(await screen.findByText(/base_url/)).toBeInTheDocument();
+      expect(document.body.textContent).toContain("relay.example/v1");
+      expect(document.body.textContent).not.toContain("secret-toml-token");
+      expect(document.body.textContent).not.toContain("secret-header");
+    }
+
+    await openLink(
+      codexLink(JSON.stringify({ config: 'token = "secret-broken' })),
+    );
+    expect(document.body.textContent).not.toContain("secret-broken");
+  });
+
+  it("显示 Claude 链接的 Fable 模型（上游 f463a59e5）", async () => {
+    renderDialog();
+    await openLink(providerLink("claude", "&fableModel=claude-fable-5-2"));
+    expect(screen.getByText("deeplink.fableModel")).toBeInTheDocument();
+    expect(screen.getByText("claude-fable-5-2")).toBeInTheDocument();
+  });
 });

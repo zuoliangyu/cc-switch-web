@@ -203,6 +203,7 @@ import { normalizeProviderKey } from "./helpers/providerKey";
 import { HERMES_DEFAULT_CONFIG } from "./hooks/useHermesFormState";
 import { ZCODE_DEFAULT_CONFIG } from "./hooks/useZcodeFormState";
 import { resolveManagedAccountId } from "@/lib/authBinding";
+import { isOfficialAccount } from "@/utils/providerCapabilities";
 import { useOpenClawLiveProviderIds } from "@/hooks/useOpenClaw";
 import { useHermesLiveProviderIds } from "@/hooks/useHermes";
 import { useZcodeLiveProviderIds } from "@/hooks/useZcode";
@@ -3029,6 +3030,17 @@ function ProviderFormFull({
             <>
               <CodexConfigEditor
                 keyFieldMode
+                isOfficial={
+                  category === "official" ||
+                  // 早期绑定托管账号的官方卡没有 official 分类，按身份认
+                  (initialData !== undefined &&
+                    isOfficialAccount("codex", {
+                      id: providerId ?? "",
+                      category: initialData.category,
+                      meta: initialData.meta,
+                      settingsConfig: initialData.settingsConfig ?? {},
+                    }))
+                }
                 authValue={codexAuth}
                 configValue={codexConfig}
                 onAuthChange={setCodexAuth}

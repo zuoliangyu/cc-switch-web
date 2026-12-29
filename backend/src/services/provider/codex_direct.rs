@@ -24,9 +24,10 @@ use crate::live::patch::toml::{value_text, TomlDocPatch, TomlSteps};
 use crate::live::patch::{Guarded, LivePatch, WholeFile};
 use crate::live::project::codex::official_mirror_table;
 use crate::live::project::codex::{
-    is_cc_switch_route_id, live_catalog_is_ours, proxy_route_table, requires_openai_auth,
-    row_catalog_pointer, without_row_catalog, CodexConfigPatch, CodexProjection, KnownTable, Route,
-    RouteAuth, RouteWrite, RowInput, ROUTE_ID, WEB_SEARCH_DISABLED,
+    is_cc_switch_route_id, is_effort_field, live_catalog_is_ours, model_field_paths,
+    proxy_route_table, requires_openai_auth, row_catalog_pointer, without_row_catalog,
+    CodexConfigPatch, CodexProjection, KnownTable, Route, RouteAuth, RouteWrite, RowInput,
+    ROUTE_ID, WEB_SEARCH_DISABLED,
 };
 use crate::mode::contract::CONTRACT_VERSION;
 use crate::mode::operation::{AppWrite, FileChange, OperationReport};
@@ -92,6 +93,9 @@ pub(crate) enum Target<'a> {
 #[derive(Clone, Copy)]
 pub(crate) enum Owner<'a> {
     Provider(&'a Provider),
+    /// 同 `Provider`，而且能确定 live 就是直连这家写的：重写同一张卡时保留用户在 Codex 里
+    /// 选的模型、推理档位（见 [`kept_model_fields`]）。云同步之后当前供应商可能换过，不能用它。
+    Current(&'a Provider),
     Contract {
         contract: &'a Contract,
         route: Option<&'a Provider>,
@@ -101,7 +105,7 @@ pub(crate) enum Owner<'a> {
 impl<'a> Owner<'a> {
     fn provider(&self) -> Option<&'a Provider> {
         match self {
-            Self::Provider(p) => Some(p),
+            Self::Provider(p) | Self::Current(p) => Some(p),
             Self::Contract { route, .. } => *route,
             Self::None => None,
         }
@@ -232,7 +236,7 @@ pub(super) fn exclusive_of(
 /// live 现在对应的那一家带进来的独有字段：切走时值还相同就删。
 pub(crate) fn outgoing_exclusive(owner: &Owner<'_>) -> Vec<(String, TomlValue)> {
     match owner {
-        Owner::Provider(provider) => match project(provider) {
+        Owner::Provider(provider) | Owner::Current(provider) => match project(provider) {
             Ok(projection) => exclusive_of(provider, &projection),
             Err(err) => {
                 log::warn!(
@@ -251,6 +255,38 @@ pub(crate) fn outgoing_exclusive(owner: &Owner<'_>) -> Vec<(String, TomlValue)> 
             .collect(),
         Owner::None => Vec::new(),
     }
+}
+
+/// 直连模式下重写正在用的同一张卡（编辑保存、改会话历史开关）时，不清的模型字段。
+///
+/// 行里没写的，是用户在 Codex 里用 `/model` 选的，Codex 写进 `config.toml`。这不是切换，
+/// live 里的值就是在这张卡上选的；改之前和改之后的行里都没有的字段，就不是这次保存删掉的，
+/// 留着（#10969）。切换、云同步、进出代理时照旧清空。
+///
+/// 第三方卡只留推理档位：保存时可以改地址，模型名在新上游不一定有；表单也靠「没有默认模型」
+/// 来补上模型列表的第一个。
+fn kept_model_fields(
+    owner: &Owner<'_>,
+    target: &Target<'_>,
+    projection: Option<&CodexProjection>,
+) -> Vec<Vec<String>> {
+    let (Owner::Current(prev), Target::Direct(Some(next)), Some(projection)) =
+        (owner, target, projection)
+    else {
+        return Vec::new();
+    };
+    let official = is_official(next);
+    if prev.id != next.id || is_official(prev) != official {
+        return Vec::new();
+    }
+    // 改之前的行投影不了，就不知道哪些字段是它带进来的：照旧清空。
+    let Ok(prev) = project(prev) else {
+        return Vec::new();
+    };
+    model_field_paths()
+        .filter(|path| official || is_effort_field(path))
+        .filter(|path| !prev.has_model_field(path) && !projection.has_model_field(path))
+        .collect()
 }
 
 struct RowFacts {
@@ -421,9 +457,15 @@ pub(crate) fn plan(
                 None => AuthGoal::ThirdParty,
             };
             match &projection.route {
-                Route::Official if crate::settings::unify_codex_session_history() => {
-                    (RouteWrite::OfficialMirror, None, auth)
-                }
+                Route::Official if crate::settings::unify_codex_session_history() => (
+                    RouteWrite::OfficialMirror {
+                        supports_websockets: projection
+                            .official_supports_websockets
+                            .unwrap_or(true),
+                    },
+                    None,
+                    auth,
+                ),
                 Route::Official => (
                     RouteWrite::Official {
                         dormant_base_url: configured_proxy_base_url(db)?,
@@ -603,6 +645,7 @@ pub(crate) fn plan(
         route,
         catalog: catalog.is_some(),
         retired: facts.retired,
+        keep: kept_model_fields(owner, target, projection.as_ref()),
     };
     let official_login = match &auth {
         AuthGoal::Official(row_auth) => codex_login::official_login_requirement(row_auth),
@@ -896,7 +939,24 @@ pub(crate) fn write_direct(
     pointer: bool,
     edits: Option<&super::editor_toml::TomlEdits>,
 ) -> Result<OperationReport, AppError> {
-    let owner = previous.map(Owner::Provider).unwrap_or(Owner::None);
+    write_direct_as(
+        state,
+        previous.map(Owner::Provider).unwrap_or(Owner::None),
+        provider,
+        pointer,
+        edits,
+    )
+}
+
+/// 同 [`write_direct`]，由调用方说明 live 现在归谁：重写正在用的同一张卡时传
+/// [`Owner::Current`]，保留用户在 Codex 里选的模型字段。
+pub(crate) fn write_direct_as(
+    state: &AppState,
+    owner: Owner<'_>,
+    provider: &Provider,
+    pointer: bool,
+    edits: Option<&super::editor_toml::TomlEdits>,
+) -> Result<OperationReport, AppError> {
     let target = Target::Direct(Some(provider));
     let prepared = prepare(state, &owner, &target)?;
     let planned = plan(&state.db, &owner, &target, &prepared)?;
@@ -1031,6 +1091,7 @@ pub(crate) fn apply_takeover_settings(db: &Database, settings: &Value) -> Result
             .and_then(Item::as_str)
             .is_some_and(|p| p.ends_with(crate::live::project::codex::CATALOG_FILENAME)),
         retired: row_facts(db)?.retired,
+        keep: Vec::new(),
     };
     let mut written = Written::default();
     written.extra.insert(

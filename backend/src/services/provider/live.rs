@@ -1756,18 +1756,15 @@ pub fn import_zcode_providers_from_live(state: &AppState) -> Result<usize, AppEr
             continue;
         }
 
-        let name = settings_config
-            .get("name")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-            .unwrap_or_else(|| id.clone());
-
         if existing_ids.contains(&id) {
             match state.db.get_provider_by_id(&id, &AppType::ZCode) {
                 Ok(Some(existing)) => {
                     // 字段级合并：只覆盖 ZCode 原生配置里真正存在的字段，
                     // 保留用户在 CC Switch 里改过的其余内容（如 notes、category）。
                     let merged = merge_zcode_settings(&existing.settings_config, &settings_config);
+                    let name = zcode_renamed_in_live(&existing.settings_config, &settings_config)
+                        .unwrap_or(&existing.name)
+                        .to_owned();
                     if existing.settings_config != merged || existing.name != name {
                         let mut provider = existing;
                         provider.name = name;
@@ -1790,6 +1787,9 @@ pub fn import_zcode_providers_from_live(state: &AppState) -> Result<usize, AppEr
             continue;
         }
 
+        let name = zcode_display_name(&settings_config)
+            .unwrap_or(&id)
+            .to_owned();
         let mut provider = Provider::with_id(id.clone(), name, settings_config, None);
         provider.meta = Some(crate::provider::ProviderMeta {
             live_config_managed: Some(true),
@@ -1806,6 +1806,21 @@ pub fn import_zcode_providers_from_live(state: &AppState) -> Result<usize, AppEr
     }
 
     Ok(imported + updated)
+}
+
+/// ZCode 里显示的名称（规则的 `providerName`）。可以不填，和 CC Switch 的卡片名是两回事。
+fn zcode_display_name(settings: &Value) -> Option<&str> {
+    settings
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+}
+
+/// 用户在 ZCode 里改过的新名称。没填，或者还是上次写进去的那个，都返回 None：
+/// 这时卡片名归 CC Switch，不能拿标识或旧名称盖掉。
+fn zcode_renamed_in_live<'a>(current: &Value, live: &'a Value) -> Option<&'a str> {
+    zcode_display_name(live).filter(|name| zcode_display_name(current) != Some(*name))
 }
 
 /// 把 live 里的字段合并进已有配置：live 有的一律以 live 为准，
@@ -2005,6 +2020,49 @@ mod tests {
         assert_eq!(merged["notes"], json!("mine"));
         // 再合并一次结果不变：启动导入不会每次都重存
         assert_eq!(merge_zcode_settings(&merged, &live), merged);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn zcode_import_keeps_the_card_name_unless_renamed_in_zcode() {
+        // (库里的显示名称, 文件里的显示名称, 导入后的卡片名)
+        for (stored, live, expected) in [
+            (None, None, "My card"),
+            (Some("Preset"), Some("Preset"), "My card"),
+            (Some("Preset"), None, "My card"),
+            (Some("Preset"), Some("Renamed in ZCode"), "Renamed in ZCode"),
+            (None, Some("Named in ZCode"), "Named in ZCode"),
+        ] {
+            let _home = crate::test_support::TestHome::new();
+            let state = AppState::new(std::sync::Arc::new(
+                crate::database::Database::memory().unwrap(),
+            ));
+            let config = |name: Option<&str>| {
+                let mut config = json!({
+                    "kind": "anthropic",
+                    "options": {"baseURL": "https://relay.example.com", "apiKey": "sk-test"},
+                    "models": {"m1": {}},
+                    "enabled": true
+                });
+                if let Some(name) = name {
+                    config["name"] = json!(name);
+                }
+                config
+            };
+            let card = Provider::with_id("relay-z".into(), "My card".into(), config(stored), None);
+            state.db.save_provider(&AppType::ZCode, &card).unwrap();
+            crate::zcode_config::set_provider("relay-z", config(live)).unwrap();
+
+            import_zcode_providers_from_live(&state).unwrap();
+            let saved = state
+                .db
+                .get_provider_by_id("relay-z", &AppType::ZCode)
+                .unwrap()
+                .unwrap();
+            assert_eq!(saved.name, expected, "{stored:?} -> {live:?}");
+            // 再启动一次不会又改回去
+            assert_eq!(import_zcode_providers_from_live(&state).unwrap(), 0);
+        }
     }
 
     #[test]

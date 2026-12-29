@@ -26,6 +26,7 @@ import {
   parseGrokLinkProfile,
 } from "./tomlLink";
 import { agyModelTable } from "./agyLink";
+import { codexLinkCatalog } from "./codexCatalogLink";
 
 const VALID_RESOURCES = new Set<DeepLinkResource>([
   "provider",
@@ -210,6 +211,14 @@ export const grokConfigTextOf = (payload: DeepLinkConfigPayload): string =>
     payload.format === "toml" ? payload.text : undefined,
   );
 
+/** 链接给的 Fable 模型名：去掉首尾空白，空的当没写；带控制字符的当场拒绝 */
+const checkFableModel = (value: string | null): string | undefined => {
+  if (value !== null && /\p{Cc}/u.test(value)) {
+    throw new Error("fableModel 不能包含控制字符");
+  }
+  return value?.trim() || undefined;
+};
+
 const mergeClaudeConfig = (
   request: DeepLinkImportRequest,
   config: Record<string, unknown>,
@@ -242,6 +251,12 @@ const mergeClaudeConfig = (
   ) {
     request.opusModel = env.ANTHROPIC_DEFAULT_OPUS_MODEL;
   }
+  if (
+    !request.fableModel &&
+    typeof env.ANTHROPIC_DEFAULT_FABLE_MODEL === "string"
+  ) {
+    request.fableModel = checkFableModel(env.ANTHROPIC_DEFAULT_FABLE_MODEL);
+  }
 };
 
 const mergeCodexConfig = (
@@ -269,8 +284,13 @@ const mergeCodexConfig = (
       link?.baseUrl() ??
       (configText ? extractCodexBaseUrl(configText) : undefined);
   }
-  if (!request.model) {
+  if (!request.model?.trim()) {
     request.model = link?.model();
+  }
+  // 模型目录只认 JSON 写法；形状不对同样在确认框打开时就报出来
+  if (payload.format === "json") {
+    const catalog = codexLinkCatalog(payload.value.modelCatalog, request.model);
+    if (!request.model) request.model = catalog?.defaultModel;
   }
 };
 
@@ -570,6 +590,7 @@ export const parseDeepLinkUrl = (urlString: string): DeepLinkImportRequest => {
     haikuModel: url.searchParams.get("haikuModel") ?? undefined,
     sonnetModel: url.searchParams.get("sonnetModel") ?? undefined,
     opusModel: url.searchParams.get("opusModel") ?? undefined,
+    fableModel: checkFableModel(url.searchParams.get("fableModel")),
     content: url.searchParams.get("content") ?? undefined,
     description: url.searchParams.get("description") ?? undefined,
     apps: url.searchParams.get("apps") ?? undefined,

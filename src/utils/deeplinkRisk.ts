@@ -336,6 +336,53 @@ export const maskValue = (key: string, value: string): string =>
     ? `${value.slice(0, 8)}${"*".repeat(12)}`
     : value;
 
+const SENSITIVE_CONFIG_KEY_MARKERS = [
+  "TOKEN",
+  "KEY",
+  "SECRET",
+  "PASSWORD",
+  "AUTHORIZATION",
+  "COOKIE",
+  "CREDENTIAL",
+];
+const SENSITIVE_CONFIG_KEY_NAMES = new Set(["AUTH", "BEARER"]);
+
+const isSensitiveConfigKey = (key: string): boolean => {
+  const name = key.toUpperCase();
+  return (
+    SENSITIVE_CONFIG_KEY_NAMES.has(name) ||
+    SENSITIVE_CONFIG_KEY_MARKERS.some((marker) => name.includes(marker))
+  );
+};
+
+/**
+ * 整份配置预览用的遮蔽：键名像密钥的字符串（连同它下面的所有字符串）只露前 4 个字符，
+ * 8 个字符以内的全部盖住；数字、布尔、日期原样保留。
+ */
+export const maskConfigSecrets = (
+  value: unknown,
+  key = "",
+  inherited = false,
+): unknown => {
+  const sensitive = inherited || isSensitiveConfigKey(key);
+  if (typeof value === "string") {
+    if (!sensitive || !value) return value;
+    return value.length > 8 ? `${value.slice(0, 4)}${"*".repeat(12)}` : "****";
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => maskConfigSecrets(item, key, sensitive));
+  }
+  if (value && typeof value === "object" && !(value instanceof Date)) {
+    return Object.fromEntries(
+      Object.entries(value).map(([childKey, child]) => [
+        childKey,
+        maskConfigSecrets(child, childKey, sensitive),
+      ]),
+    );
+  }
+  return value;
+};
+
 export const riskI18nKey = (kind: RiskKind) => `deeplink.risk.${kind}`;
 
 export const decodeDeeplinkPayload = (

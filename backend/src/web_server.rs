@@ -4905,6 +4905,7 @@ async fn codex_editor_view(
     blocking_json(move || {
         crate::services::provider::ProviderService::codex_editor_view_with_meta(
             state.app_state.as_ref(),
+            payload.provider_id.as_deref(),
             &payload.settings,
             category.as_deref(),
             meta.as_ref(),

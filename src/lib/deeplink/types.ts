@@ -28,6 +28,8 @@ export interface DeepLinkImportRequest {
   haikuModel?: string;
   sonnetModel?: string;
   opusModel?: string;
+  /** Claude Code 的 `ANTHROPIC_DEFAULT_FABLE_MODEL`，Claude Desktop 映射卡的第四档 */
+  fableModel?: string;
   /** 供应商的接口格式；没写时用各应用的默认格式 */
   apiFormat?: DeepLinkApiFormat;
   content?: string;

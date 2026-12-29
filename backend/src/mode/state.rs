@@ -168,7 +168,6 @@ pub struct StackState {
 }
 
 impl StackState {
-    #[allow(dead_code)] // 后续应用投影及模式迁移将使用此接口，先保持上游契约。
     pub fn is_empty(&self) -> bool {
         !self.enabled
             && self.members.is_empty()
@@ -319,21 +318,11 @@ impl PendingTarget {
     }
 
     /// 只落定模式状态。
-    #[allow(dead_code)] // 后续应用投影及模式迁移将使用此接口，先保持上游契约。
     pub fn mode(state: ModeState) -> Self {
         Self {
             state: Some(state),
             ..Self::default()
         }
-    }
-
-    #[allow(dead_code)] // 后续应用投影及模式迁移将使用此接口，先保持上游契约。
-    pub fn is_empty(&self) -> bool {
-        self.pointer.is_none()
-            && self.state.is_none()
-            && self.written.is_none()
-            && self.stack.is_none()
-            && self.extra.is_empty()
     }
 }
 

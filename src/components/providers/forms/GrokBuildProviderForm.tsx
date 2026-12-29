@@ -263,23 +263,6 @@ export function GrokBuildProviderForm({
     onSubmittingChange?.(isSubmitting);
   }, [isSubmitting, onSubmittingChange]);
 
-  // Grok Build 预设已不含 cn_official（国产官方直连无法在 Grok CLI 使用）
-  const presetCategoryLabels = useMemo(
-    () => ({
-      official: t("providerForm.categoryOfficial", { defaultValue: "官方" }),
-      aggregator: t("providerForm.categoryAggregation", {
-        defaultValue: "聚合服务",
-      }),
-      third_party: t("providerForm.categoryThirdParty", {
-        defaultValue: "第三方",
-      }),
-      local: t("providerForm.categoryLocal", {
-        defaultValue: "本地",
-      }),
-    }),
-    [t],
-  );
-
   const speedTestEndpoints = useMemo(() => {
     const urls = new Set<string>();
     const add = (url?: string) => {
@@ -491,9 +474,7 @@ export function GrokBuildProviderForm({
     <ProviderPresetSelector
       selectedPresetId={selectedPresetId}
       presetEntries={grokPresetEntries}
-      presetCategoryLabels={presetCategoryLabels}
       onPresetChange={handlePresetChange}
-      category={category}
     />
   );
 

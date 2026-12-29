@@ -193,7 +193,7 @@ export interface LocalProxyRequestOverrides {
   body?: Record<string, unknown>;
 }
 
-// 供应商元数据（字段名与后端一致，保持 snake_case）
+// 供应商元数据（多数字段是 camelCase，与后端的 serde 名一致；只有历史字段 custom_endpoints、usage_script 是 snake_case）
 export interface ClaudeStackModel {
   model: string;
   displayName?: string;

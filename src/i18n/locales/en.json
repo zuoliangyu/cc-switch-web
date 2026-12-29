@@ -12,10 +12,6 @@
       "description": "Your MiniMax account sign-in is managed by MiniMax Code itself, so there is nothing to import. Custom providers already in config.yaml appear here automatically. Use the + button in the top-right corner to add a preset or custom provider."
     }
   },
-  "app": {
-    "title": "CC Switch Web",
-    "description": "CC Switch Web branch with browser UI and local Rust service"
-  },
   "auth": {
     "accessKey": "Access key",
     "checking": "Checking access",
@@ -60,11 +56,7 @@
     "back": "Back",
     "refresh": "Refresh",
     "refreshing": "Refreshing...",
-    "import": "Import",
     "all": "All",
-    "search": "Search",
-    "enableAllForApp": "Enable all for {{app}}",
-    "disableAllForApp": "Disable all for {{app}}",
     "bulkToggleFailed": "{{count}} updates failed",
     "undone": "Undone",
     "reset": "Reset",
@@ -227,45 +219,20 @@
     "emptyHint": "Extract it from the current editor content, or type shared configuration below."
   },
   "header": {
-    "viewOnGithub": "View on GitHub",
-    "toggleDarkMode": "Switch to Dark Mode",
-    "toggleLightMode": "Switch to Light Mode",
-    "addProvider": "Add Provider",
-    "switchToChinese": "Switch to Chinese",
-    "switchToEnglish": "Switch to English",
-    "enterEditMode": "Enter Edit Mode",
-    "exitEditMode": "Exit Edit Mode"
+    "addProvider": "Add Provider"
   },
   "provider": {
     "liveConfigReadFailed": "Couldn't read the {{app}} config file",
     "liveConfigReadFailedHint": "Adding or removing providers will fail until the config file is fixed.",
-    "tabProvider": "Provider",
-    "tabUniversal": "Universal",
     "noProviders": "No providers added yet",
     "noProvidersDescription": "If you already have a config, click \"Import Current Config\" — all data will be safely saved in a default provider",
     "noProvidersDescriptionKeyFields": "Switching providers only replaces the key, endpoint and model; plugins and other settings stay in the config file and apply to every provider",
     "importCurrent": "Import Current Config",
     "importCurrentDescription": "Import current live config as default provider",
-    "currentlyUsing": "Currently Using",
     "editProvider": "Edit Provider",
-    "editProviderHint": "Configuration will be applied to the current provider immediately after update.",
-    "deleteProvider": "Delete Provider",
     "addNewProvider": "Add New Provider",
     "addFooterHint": "💡 After choosing a preset, fill in the fields below (e.g. API Key)",
-    "addClaudeProvider": "Add Claude Code Provider",
-    "addCodexProvider": "Add Codex Provider",
-    "addGeminiProvider": "Add Gemini Provider",
-    "addOpenCodeProvider": "Add OpenCode Provider",
-    "isDefault": "Current Default",
-    "inConfig": "Added",
-    "addProviderHint": "Fill in the information to quickly switch providers in the list.",
-    "editClaudeProvider": "Edit Claude Code Provider",
-    "editCodexProvider": "Edit Codex Provider",
-    "configError": "Configuration Error",
     "notConfigured": "Not configured for official website",
-    "applyToClaudePlugin": "Apply to Claude plugin",
-    "removeFromClaudePlugin": "Remove from Claude plugin",
-    "dragToReorder": "Drag to reorder",
     "dragHandle": "Drag to reorder",
     "searchPlaceholder": "Search name, notes, or URL...",
     "searchAriaLabel": "Search providers",
@@ -288,22 +255,18 @@
     "configJson": "Config JSON",
     "writeCommonConfig": "Write common config",
     "editCommonConfigButton": "Edit common config",
-    "configJsonHint": "Please fill in complete Claude Code configuration",
     "editCommonConfigTitle": "Edit common config snippet",
     "editCommonConfigHint": "Common config snippet will be merged into all providers that enable it",
     "addProvider": "Add Provider",
     "sortUpdated": "Sort order updated",
     "usageSaved": "Usage query configuration saved",
     "usageSaveFailed": "Failed to save usage query configuration",
-    "geminiConfig": "Gemini Configuration",
-    "geminiConfigHint": "Use .env format to configure Gemini",
     "form": {
       "gemini": {
         "model": "Model",
         "oauthTitle": "OAuth Authentication Mode",
         "oauthHint": "Google official uses OAuth personal authentication, no need to fill in API Key. The browser will automatically open for login on first use.",
-        "oauthHintGeminiCli": "Since June 18, 2026, Google no longer serves Gemini CLI to personal accounts (free, Google AI Pro, Google AI Ultra). This card only works with OAuth sign-in for Gemini Code Assist Standard or Enterprise. With a personal account, use Antigravity, or pick another preset and enter an API key.",
-        "apiKeyPlaceholder": "Enter Gemini API Key"
+        "oauthHintGeminiCli": "Since June 18, 2026, Google no longer serves Gemini CLI to personal accounts (free, Google AI Pro, Google AI Ultra). This card only works with OAuth sign-in for Gemini Code Assist Standard or Enterprise. With a personal account, use Antigravity, or pick another preset and enter an API key."
       },
       "managedAccount": {
         "missing": "Account not on this computer",
@@ -417,7 +380,6 @@
     "switchFailedTitle": "Switch failed",
     "switchFailed": "Switch failed: {{error}}",
     "addFailed": "Failed to add provider: {{error}}",
-    "saveFailed": "Save failed: {{error}}",
     "saveFailedGeneric": "Save failed, please try again",
     "updateSuccess": "Provider updated successfully",
     "updateFailed": "Failed to update provider: {{error}}",
@@ -519,7 +481,7 @@
     "unifyCodexHistoryRestoreNothing": "No restorable migration backup exists for the current Codex directory.",
     "unifyCodexHistoryRestoreSkippedToggleOn": "Unified session history was enabled again, so restore was skipped.",
     "authCenter": {
-      "description": "Use GitHub Copilot, ChatGPT and xAI subscriptions as providers. The routing service injects their credentials, so these providers run in Routing mode (except Codex's official-login binding). Qoder accounts switch the Qoder CLI official sign-in for the edition selected on the Apps page.",
+      "description": "Use GitHub Copilot, ChatGPT and xAI subscriptions as providers. The routing service injects their credentials, so these providers run in Routing mode (except Codex's official-login binding). Claude, Kimi Code, Antigravity, WorkBuddy, CodeBuddy, Qoder and Step Code can switch between several official accounts (for Qoder, the edition selected on the Apps page). DeepSeek Harness signs in to a single official account.",
       "beta": "Beta",
       "title": "Accounts"
     },
@@ -592,10 +554,6 @@
       },
       "failover": {
         "title": "Auto Failover"
-      },
-      "pricing": {
-        "title": "Cost Pricing",
-        "description": "Manage token pricing rules for each model"
       },
       "globalProxy": {
         "title": "Global Outbound Proxy",
@@ -696,12 +654,10 @@
     "importExportHint": "Import or export database SQL backups for migration or restore (import supports only backups exported by CC Switch).",
     "exportConfig": "Export SQL Backup",
     "selectConfigFile": "Select SQL File",
-    "noFileSelected": "No configuration file selected.",
     "import": "Import",
     "importing": "Importing...",
     "importSuccess": "Import Successful!",
     "importFailed": "Import Failed",
-    "syncLiveFailed": "Imported, but failed to sync to the current provider. Please reselect the provider manually.",
     "importPartialSuccess": "Config imported, but failed to sync to the current provider.",
     "importPartialHint": "Please manually reselect the provider to refresh the live configuration.",
     "configExported": "Config exported to:",
@@ -724,7 +680,6 @@
     },
     "backupManager": {
       "title": "Database Backups",
-      "description": "Automatic database snapshots for restoring to a previous state",
       "empty": "No backups yet",
       "restore": "Restore",
       "restoring": "Restoring...",
@@ -953,11 +908,6 @@
     "appConfigDir": "CC Switch Configuration Directory",
     "appConfigDirDescription": "Customize the storage location for CC Switch configuration (point to cloud sync folder to enable config sync)",
     "browsePlaceholderApp": "e.g., C:\\Users\\Administrator\\.cc-switch",
-    "claudeConfigDirDescription": "Override Claude configuration directory (settings.json) and keep claude.json (MCP) alongside it.",
-    "codexConfigDirDescription": "Override Codex configuration directory.",
-    "geminiConfigDirDescription": "Override Gemini configuration directory (.env).",
-    "grokConfigDirDescription": "Override Grok Build configuration directory (config.toml).",
-    "opencodeConfigDirDescription": "Override OpenCode configuration directory (opencode.jsonc / opencode.json).",
     "browsePlaceholderClaude": "e.g., /home/<your-username>/.claude",
     "browsePlaceholderClaudeDesktop": "e.g., /home/<your-username>/.config/Claude-3p/configLibrary",
     "browsePlaceholderCodex": "e.g., /home/<your-username>/.codex",
@@ -996,8 +946,6 @@
     "checkLatestRelease": "Check Latest Release",
     "projectRepo": "Project Repo",
     "authorBilibili": "左岚 on Bilibili",
-    "viewReleaseNotes": "View release notes for this version",
-    "viewCurrentReleaseNotes": "View current version release notes",
     "starPrompt": "If CC Switch Web has helped you, please star us on GitHub — it means a lot to us",
     "starOnGithub": "Star on GitHub",
     "oneClickInstall": "One-click Install",
@@ -1021,7 +969,6 @@
     "webServiceRestartAcknowledge": "I'll restart it manually later",
     "webServiceRestartHint": "Please restart the local Rust service manually for the changes to take effect",
     "globalProxy": {
-      "label": "Global Proxy",
       "hint": "Proxy all requests (API, Skills download, etc.). Leave empty for direct connection.",
       "username": "Username (optional)",
       "password": "Password (optional)",
@@ -1095,7 +1042,6 @@
       "invalidPlan": "The uninstall plan is invalid or no longer matches the selected app. Reopen the confirmation dialog and try again."
     },
     "toolUpdate": "Update",
-    "toolReady": "Ready",
     "toolActionDone": "{{action}} completed for {{count}} tool(s)",
     "toolActionPartial": "{{action}} succeeded for {{succeeded}}, failed for {{failed}}",
     "toolActionFailed": "Install/update command failed",
@@ -1106,13 +1052,7 @@
     "toolActionVersionUnchangedTitle": "Version did not change",
     "toolActionVersionUnchanged": "Still on {{version}} (latest: {{latest}}). The updater may have reported success without applying the update.",
     "toolActionInstalledNotRunnable": "Installed, but it can't run in the current environment — please check",
-    "installedNotRunnable": "Installed · can't run",
-    "toolCheckEnv": "Check environment",
     "toolDiagnose": "Diagnose installs",
-    "toolDiagnosing": "Diagnosing…",
-    "toolConflictTitle": "Multiple installations detected",
-    "toolConflictHint": "The command line uses the one marked Default; an upgrade may have written to another.",
-    "toolConflictDefault": "Default",
     "toolConflictNotRunnable": "can't run",
     "toolDiagnoseNoConflict": "No conflicting installations found",
     "toolDiagnoseConflicts": "{{count}} tool(s) have multiple installations; the lists are expanded on their rows",
@@ -1271,10 +1211,8 @@
   },
   "grokBuild": {
     "keyFieldScope": "The default model and its table change on switch. Other fields are Grok global settings and take effect on save.",
-    "profile": "Client model profile",
     "upstreamModel": "Upstream model",
     "baseUrl": "API endpoint",
-    "apiBackend": "API backend",
     "rawConfig": "config.toml",
     "invalidToml": "Invalid config.toml: {{error}}",
     "defaultModelPlaceholder": "e.g. grok-4.7",
@@ -1436,10 +1374,7 @@
     "nextSession": "Next session",
     "prevShort": "Previous",
     "nextShort": "Next",
-    "copyPathAria": "Copy path {{path}}",
-    "copyPathTitle": "Copy path",
     "pathCopied": "Copied {{path}}",
-    "messageCount": "{{count}} messages",
     "moreResumeOptions": "More ways to resume",
     "copyCdResume": "Copy “cd and resume” command",
     "cdResumeCopied": "“cd and resume” command copied",
@@ -1451,9 +1386,6 @@
     "noResumeAgyDesktop": "Continue this session in the Antigravity desktop app",
     "launchedIn": "Ran the resume command in {{terminal}}",
     "launchFailed": "Couldn’t open {{terminal}}: {{error}}. The resume command was copied; paste it into any terminal.",
-    "onlyChat": "Chat only",
-    "questions": "Prompts",
-    "questionsMenu": "Jump to a prompt",
     "findInSession": "Find in session",
     "findShort": "Find",
     "findLabel": "Find text",
@@ -1472,11 +1404,6 @@
     "copyCode": "Copy code",
     "codeCopied": "Code copied",
     "codeRegion": "{{lang}} code",
-    "toolCalls": "Tool calls: ",
-    "toolOutput": "Tool output · {{size}} chars",
-    "toolOutputRegion": "Tool output",
-    "toolOutputMore": "{{count}} more lines",
-    "showAll": "Show all",
     "jumpLatest": "Jump to latest message",
     "latest": "Latest",
     "deleteOneTitle": "Delete session “{{title}}”?",
@@ -1629,12 +1556,6 @@
       "collapseContent": "Collapse"
     }
   },
-  "console": {
-    "openLinkFailed": "Failed to open link:",
-    "updateFailed": "Update failed:",
-    "checkUpdateFailed": "Check for updates failed:",
-    "openReleaseNotesFailed": "Failed to open release notes:"
-  },
   "providerForm": {
     "billingMultiplier": "Provider cost multiplier",
     "billingMultiplierHelp": "Every model's reference price for this provider is multiplied by this value to estimate what requests through local routing cost. 0.5 means half price; leave blank for 1×. Only affects future requests; in direct mode (routing off), usage imported from session logs is still counted at 1×.",
@@ -1663,9 +1584,6 @@
     "modelRoleSubagent": "Subagent",
     "modelOneMHeader": "Declare 1M",
     "quickSetSuccess": "Model name applied to all roles",
-    "supplierName": "Provider Name",
-    "supplierNameRequired": "Provider Name *",
-    "supplierNamePlaceholder": "e.g., Anthropic Official",
     "fetchModels": "Fetch Models",
     "fetchModelsAuthFailed": "API Key is invalid or lacks permission",
     "fetchModelsEmpty": "No models found",
@@ -1689,7 +1607,6 @@
     "apiEndpointPlaceholder": "https://your-api-endpoint.com",
     "codexApiEndpointPlaceholder": "https://your-api-endpoint.com/v1",
     "manageAndTest": "Manage & Test",
-    "configContent": "Config Content",
     "officialNoApiKey": "Official login does not require API Key, save directly",
     "codexOfficialNoApiKey": "Official does not require API Key, save directly",
     "codexApiKeyAutoFill": "Just fill in here, auth.json below will be auto-filled",
@@ -1709,11 +1626,6 @@
       "yylx": "YYLX"
     },
     "parameterConfig": "Parameter Config - {{name}} *",
-    "mainModel": "Main Model (optional)",
-    "mainModelPlaceholder": "e.g., GLM-4.6",
-    "fastModel": "Fast Model (optional)",
-    "fastModelPlaceholder": "e.g., GLM-4.5-Air",
-    "modelHint": "💡 Leave blank to use provider's default model",
     "searchModelPlaceholder": "Search models...",
     "searchModelEmpty": "No matching models.",
     "searchModelAriaLabel": "Select model",
@@ -1722,9 +1634,7 @@
     "apiHintGeminiNative": "💡 Prefer a Gemini Native base URL such as https://generativelanguage.googleapis.com or https://generativelanguage.googleapis.com/v1beta; the proxy will append models/*:generateContent automatically",
     "codexApiHint": "💡 Fill in service endpoint compatible with OpenAI Response format",
     "fillSupplierName": "Please fill in provider name",
-    "fillConfigContent": "Please fill in configuration content",
     "fillParameter": "Please fill in {{label}}",
-    "fillTemplateValue": "Please fill in {{label}}",
     "providerKeyStatusLoading": "Loading provider key status. Please try again shortly.",
     "softValidation": {
       "title": "Configuration has the following issues",
@@ -1741,13 +1651,6 @@
     },
     "configJsonError": "Config JSON format error, please check syntax",
     "configTomlError": "config.toml format error, please check syntax",
-    "authJsonRequired": "auth.json must be a JSON object",
-    "authJsonError": "auth.json format error, please check JSON syntax",
-    "fillAuthJson": "Please fill in auth.json configuration",
-    "fillApiKey": "Please fill in OPENAI_API_KEY",
-    "visitWebsite": "Visit {{url}}",
-    "anthropicModel": "Main Model",
-    "anthropicSmallFastModel": "Fast Model",
     "anthropicReasoningModel": "Reasoning Model (Thinking)",
     "apiFormat": "API Format",
     "customUserAgent": "Custom User-Agent",
@@ -1765,29 +1668,15 @@
     "apiFormatOpenAIChat": "OpenAI Chat Completions (Requires proxy)",
     "apiFormatOpenAIResponses": "OpenAI Responses API (Requires proxy)",
     "apiFormatGeminiNative": "Gemini Native generateContent (Requires proxy)",
-    "codexApiFormatResponses": "OpenAI Responses API (Native)",
-    "codexApiFormatOpenAIChat": "OpenAI Chat Completions (Requires routing)",
-    "codexApiFormatHint": "Pick the Codex API format the provider actually supports; the config stays on Responses for compatibility with the latest Codex client, and Chat Completions is auto-translated by the local proxy.",
     "authField": "Auth Field",
     "authFieldAuthToken": "ANTHROPIC_AUTH_TOKEN (Default)",
     "authFieldApiKey": "ANTHROPIC_API_KEY",
     "authFieldHint": "In direct mode this is the variable name written to settings.json; through routing, AUTH_TOKEN is sent upstream as Bearer and API_KEY as x-api-key.",
     "apiHintResponses": "💡 Fill in OpenAI Responses API compatible service endpoint, avoid trailing slash",
-    "anthropicDefaultHaikuModel": "Default Haiku Model",
-    "anthropicDefaultSonnetModel": "Default Sonnet Model",
-    "anthropicDefaultOpusModel": "Default Opus Model",
     "modelPlaceholder": "",
-    "smallModelPlaceholder": "",
-    "haikuModelPlaceholder": "",
-    "modelHelper": "Optional: Specify default Claude model to use, leave blank to use system default.",
     "modelMappingLabel": "Model Mapping",
     "modelMappingHint": "Display names only affect the /model menu; 1M is only a Claude Code context-capability declaration.",
     "advancedOptionsToggle": "Advanced Options",
-    "categoryOfficial": "Official",
-    "categoryCnOfficial": "Opensource Official",
-    "categoryAggregation": "Aggregation",
-    "categoryThirdParty": "Third Party",
-    "categoryLocal": "Local",
     "nativeConfig": {
       "hint": "Shows this provider's part of the file in the app's own format and writes it there on save. Global settings such as the default model are not here. Comments typed here are not saved.",
       "invalid": "Invalid {{format}}: {{error}}",
@@ -1849,30 +1738,12 @@
     "accountLoading": "Loading account…"
   },
   "copilot": {
-    "authSection": "GitHub Copilot Authentication",
-    "authStatus": "Authentication Status",
-    "authenticated": "Authenticated as {{username}}",
-    "notAuthenticated": "Not authenticated",
     "loginWithGitHub": "Login with GitHub",
     "loginRequired": "Please login to GitHub Copilot first",
-    "waitingForAuth": "Waiting for authorization...",
-    "enterCode": "Please enter the code in your browser:",
-    "logout": "Logout",
-    "authSuccess": "GitHub Copilot authentication successful",
-    "authFailed": "Authentication failed: {{error}}",
-    "authTimeout": "Authentication timed out, please try again",
-    "tokenExpired": "Token expired, please re-authenticate",
-    "accountCount": "{{count}} account(s)",
-    "selectAccount": "Select Account",
     "selectAccountPlaceholder": "Select a GitHub account",
     "useDefaultAccount": "Use default account",
-    "defaultAccount": "Default",
-    "selected": "Selected",
-    "removeAccount": "Remove account",
-    "setAsDefault": "Set as default",
     "logoutAll": "Logout all accounts",
     "retry": "Retry",
-    "copyCode": "Copy code",
     "migrationFailed": "Legacy auth migration failed: {{error}}",
     "loadModelsFailed": "Failed to load Copilot models",
     "noPickerModels": "This GitHub account has no Copilot models available. This is typical for Copilot Free accounts; please make sure the account has Copilot Pro or a higher plan.",
@@ -1926,7 +1797,6 @@
     "testSpeed": "Test",
     "testing": "Testing",
     "addEndpointPlaceholder": "https://api.example.com",
-    "done": "Done",
     "failed": "Failed",
     "enterValidUrl": "Please enter a valid URL",
     "invalidUrlFormat": "Invalid URL format",
@@ -2066,33 +1936,17 @@
     "stackModelDefaultHelp": "These models appear in Codex's /model menu and picking one sends requests straight to this provider. The first row is the default model, used while this provider is the default."
   },
   "codexOauth": {
-    "authStatus": "Auth status",
-    "notAuthenticated": "Not authenticated",
     "loginRequired": "Please sign in to ChatGPT first",
     "duplicateAccount": "This ChatGPT account has already been added. Use the existing account.",
-    "accountCount": "{{count}} account(s)",
-    "defaultAccount": "Default",
-    "selected": "Selected",
-    "setAsDefault": "Set as default",
-    "removeAccount": "Remove account",
-    "logoutAll": "Logout all accounts",
     "useDefaultAccount": "Use default account",
     "selectAccount": "Select account",
     "selectAccountPlaceholder": "Choose a ChatGPT account",
-    "enterCode": "Enter the code in your browser:",
-    "copyCode": "Copy code",
-    "waitingForAuth": "Waiting for authorization...",
     "retry": "Retry",
     "statusLoading": "Loading account status...",
-    "statusUnavailable": "Status unavailable",
     "statusLoadFailed": "Failed to load ChatGPT account status. Please retry.",
     "accountToUse": "Account to use",
-    "signInMethod": "Sign-in method",
-    "manageAccounts": "Manage accounts",
     "officialAccountPlaceholder": "Choose a sign-in method",
     "addOrManageAccounts": "Add or manage ChatGPT accounts",
-    "explicitSelectionRequired": "Choose a sign-in method",
-    "noneOptionLabel": "Follow Codex login",
     "reauthBadge": "Re-login required",
     "reauthSelectHint": "This account needs to sign in again to enable managed binding.",
     "reauthNow": "Re-login now",
@@ -2222,8 +2076,6 @@
     "custom": "Custom Configuration",
     "searchAriaLabel": "Search provider presets",
     "searchPlaceholder": "Search name or URL, e.g. kimi, zhipu, openrouter",
-    "sortAriaLabel": "Toggle preset sorting",
-    "sortOriginalTooltip": "Restore default grouped order",
     "family": {
       "tencent": "Tencent Cloud",
       "volcengine": "Volcengine"
@@ -2302,11 +2154,6 @@
   "usage": {
     "title": "Usage Statistics",
     "subtitle": "View AI model usage and cost statistics",
-    "requestsLabel": "requests",
-    "costLabel": "total cost",
-    "today": "24 Hours",
-    "last7days": "7 Days",
-    "last30days": "30 Days",
     "presetToday": "Today",
     "preset1d": "Last 24 hours",
     "preset7d": "Last 7 days",
@@ -2317,14 +2164,7 @@
     "cost": "Cost",
     "unpriced": "Unpriced",
     "perMillion": "(per million)",
-    "trends": "Usage Trends",
-    "rangeToday": "Last 24 hours (hourly)",
-    "rangeLast7Days": "Last 7 days",
-    "rangeLast30Days": "Last 30 days",
-    "totalTokens": "New Tokens (Input+Output)",
-    "cacheTokens": "Cache Tokens",
     "realTotal": "Tokens Processed",
-    "realTotalHint": "Input + Output + Cache Write + Cache Read",
     "freshInput": "Fresh Input",
     "cacheHitRate": "Cache Hit Rate",
     "requestLogs": "Request Logs",
@@ -2332,31 +2172,15 @@
     "modelStats": "Model Stats",
     "time": "Time",
     "provider": "Provider",
-    "billingModel": "Billing Model",
     "inputTokens": "Input",
     "outputTokens": "Output",
     "cacheReadTokens": "Cache Hit",
-    "cacheCreationTokens": "Cache Creation",
-    "timingInfo": "Duration/TTFT",
-    "status": "Status",
-    "multiplier": "Multiplier",
     "requestModel": "Request Model",
-    "responseModel": "Response Model",
     "noData": "No data",
     "unknownProvider": "Unknown Provider",
-    "stream": "Stream",
-    "nonStream": "Non-stream",
-    "source": "Source",
     "dataSources": "Data sources",
     "appFilter": {
       "all": "All",
-      "claude": "Claude Code",
-      "codex": "Codex",
-      "gemini": "Gemini",
-      "opencode": "OpenCode",
-      "grokbuild": "Grok Build",
-      "pi": "Pi",
-      "mcode": "MiniMax Code",
       "label": "Filter by app"
     },
     "rawInputLabel": "Raw",
@@ -2371,16 +2195,13 @@
       "pi_session": "Pi Session"
     },
     "sessionSync": {
-      "description": "Periodically scans each client's local session logs to track usage; when off, logs are only scanned on manual sync",
       "syncCompleted": "Sync completed: {{imported}} imported, {{files}} files scanned, {{errors}} errors",
       "syncFailed": "Session usage sync failed: {{error}}",
-      "syncNow": "Sync Now",
-      "title": "Auto-Scan Session Logs"
+      "syncNow": "Sync Now"
     },
     "totalRecords": "{{total}} records total",
     "pageSize": "{{count}} per page",
     "pageSizeLabel": "Rows per page",
-    "goToPage": "Go",
     "pageInputPlaceholder": "Page",
     "modelPricing": "Model Pricing",
     "loadPricingError": "Failed to load pricing data",
@@ -2397,7 +2218,6 @@
     "deleteConfirmTitle": "Confirm Delete",
     "deleteConfirmDesc": "Are you sure you want to delete this model pricing? This action cannot be undone.",
     "queryFailed": "Query failed",
-    "refreshUsage": "Refresh usage",
     "planUsage": "Plan usage",
     "invalid": "Expired",
     "total": "Total:",
@@ -2412,13 +2232,9 @@
     "collapse": "Collapse",
     "modelIdPlaceholder": "e.g., claude-sonnet-5-5",
     "displayNamePlaceholder": "e.g., Claude 3.5 Sonnet",
-    "appType": "App Type",
     "allApps": "All Apps",
     "statusCode": "Status Code",
-    "allSources": "All Sources",
     "allModels": "All Models",
-    "filterBySource": "Filter by source",
-    "filterByModel": "Filter by model",
     "refreshInterval": "Session log scan interval",
     "searchProviderPlaceholder": "Search provider...",
     "searchModelPlaceholder": "Search model...",
@@ -2435,7 +2251,6 @@
     "cacheWriteNotReported": "Gemini and Grok Build don't report cache creation; only cache hits are reported",
     "cacheWritePartial": "Some protocols (e.g. Gemini) don't report cache creation; the value may be incomplete",
     "cacheRead": "Hit",
-    "baseCost": "Base",
     "costMultiplier": "Cost Multiplier",
     "withMultiplier": "with multiplier",
     "fastMode": "Fast mode",
@@ -2451,11 +2266,6 @@
     "requestNotFound": "Request not found",
     "requestLoadFailed": "Couldn't load request details",
     "basicInfo": "Basic Info",
-    "tokenUsage": "Token Usage",
-    "cacheCreationCost": "Cache Creation Cost",
-    "costBreakdown": "Cost Breakdown",
-    "performance": "Performance",
-    "latency": "Latency",
     "errorMessage": "Error Message",
     "requests": "Requests",
     "tokens": "Tokens",
@@ -2463,15 +2273,12 @@
     "avgLatency": "Average Latency",
     "successRate": "Success Rate",
     "requestId": "Request ID",
-    "never": "Never",
     "modelId": "Model ID",
     "modelIdRequired": "Model ID is required",
     "inputCostPerMillion": "Input Cost (per million tokens, USD)",
     "outputCostPerMillion": "Output Cost (per million tokens, USD)",
     "invalidPrice": "Price must be non-negative",
-    "invalidTimeRange": "Please select complete start/end time",
     "invalidTimeRangeOrder": "Start time cannot be later than end time",
-    "timeRangeTooLarge": "Time range is too large, please narrow it down",
     "addPricing": "Add Pricing",
     "editPricing": "Edit Pricing",
     "pricingAdded": "Pricing added",
@@ -2569,7 +2376,6 @@
       "title": "Codex Usage Maintenance",
       "description": "Rebuild Codex session usage from local rollout logs",
       "warning": "The database is backed up first. History whose source JSONL has been deleted cannot be re-imported.",
-      "action": "Rebuild Codex Usage",
       "confirmTitle": "Rebuild Codex usage?",
       "confirmMessage": "This clears existing Codex session details and rollups, then imports them again from local Codex logs.\n\nHistory with deleted logs will be lost. Forks whose parent rollout is missing will be deferred.",
       "confirmAction": "Back Up and Rebuild",
@@ -2764,9 +2570,6 @@
     "title": "Configure Usage Query",
     "enableUsageQuery": "Enable usage query",
     "presetTemplate": "Preset template",
-    "requestUrl": "Request URL",
-    "requestUrlPlaceholder": "e.g. https://api.example.com",
-    "method": "HTTP method",
     "templateCustom": "Custom",
     "templateGeneral": "General",
     "templateNewAPI": "NewAPI",
@@ -2794,23 +2597,15 @@
     "userIdPlaceholder": "e.g., 114514",
     "defaultPlan": "Default Plan",
     "queryFailedMessage": "Query failed",
-    "queryScript": "Query script (JavaScript)",
     "timeoutSeconds": "Timeout (seconds)",
-    "headers": "Headers",
-    "body": "Body",
-    "timeoutHint": "Range: 2-30 seconds",
     "timeoutMustBeInteger": "Timeout must be an integer, decimal part ignored",
     "timeoutCannotBeNegative": "Timeout cannot be negative",
     "autoIntervalMinutes": "Auto query interval (minutes, 0 to disable)",
-    "autoQueryInterval": "Auto Query Interval (minutes)",
-    "autoQueryIntervalHint": "0 to disable; recommend 5-60 minutes",
     "intervalMustBeInteger": "Interval must be an integer, decimal part ignored",
     "intervalCannotBeNegative": "Interval cannot be negative",
     "intervalAdjusted": "Interval adjusted to {{value}} minutes",
     "scriptHelp": "Script writing instructions:",
     "configFormat": "Configuration format:",
-    "commentOptional": "optional",
-    "commentResponseIsJson": "response is the JSON data returned by the API",
     "extractorFormat": "Extractor return format (all fields optional):",
     "tips": "💡 Tips:",
     "testing": "Testing...",
@@ -2824,8 +2619,6 @@
     "formatSuccess": "Format successful",
     "formatFailed": "Format failed",
     "supportedVariables": "Supported Variables",
-    "variablesHint": "Supported variables: {{apiKey}}, {{baseUrl}} | extractor function receives API response JSON object",
-    "scriptConfig": "Request configuration",
     "extractorCode": "Extractor code",
     "extractorHint": "Return object should include remaining quota fields",
     "fieldIsValid": "• isValid: Boolean, whether plan is valid",
@@ -2846,62 +2639,18 @@
     "configLoadFailedMessage": "Unable to read configuration file:\n{{path}}\n\nError details:\n{{detail}}\n\nPlease check if the JSON is valid, or restore from a backup file (e.g., config.json.bak) in the same directory.\n\nThe app will exit so you can fix this."
   },
   "presetSelector": {
-    "title": "Select Configuration Type",
-    "custom": "Custom",
-    "presetDescription": "Use preset configuration, only API Key required"
+    "custom": "Custom"
   },
   "mcp": {
     "title": "MCP Management",
-    "import": "Import",
-    "claudeTitle": "Claude Code MCP Management",
-    "codexTitle": "Codex MCP Management",
-    "geminiTitle": "Gemini MCP Management",
     "unifiedPanel": {
       "title": "MCP Server Management",
-      "enabledApps": "Enabled Apps",
-      "searchPlaceholder": "Search MCP names, descriptions, tags, or commands...",
-      "searchAriaLabel": "Search managed MCP servers",
-      "noSearchResults": "No matching MCP servers found",
-      "apps": {
-        "claude": "Claude",
-        "codex": "Codex",
-        "gemini": "Gemini",
-        "grokbuild": "Grok Build",
-        "opencode": "OpenCode",
-        "openclaw": "OpenClaw",
-        "mcode": "MiniMax Code"
-      }
+      "searchAriaLabel": "Search managed MCP servers"
     },
-    "userLevelPath": "User-level MCP path",
-    "serverList": "Servers",
     "loading": "Loading...",
-    "empty": "No MCP servers",
-    "add": "Add MCP",
-    "addServer": "Add MCP",
-    "editServer": "Edit MCP",
-    "addClaudeServer": "Add Claude Code MCP",
-    "editClaudeServer": "Edit Claude Code MCP",
-    "addCodexServer": "Add Codex MCP",
-    "editCodexServer": "Edit Codex MCP",
-    "configPath": "Config Path",
-    "serverCount": "{{count}} MCP server(s) configured",
-    "enabledCount": "{{count}} enabled",
-    "template": {
-      "fetch": "Quick Template: mcp-fetch"
-    },
     "form": {
       "title": "MCP Title (Unique)",
-      "titlePlaceholder": "my-mcp-server",
-      "name": "Display Name",
-      "namePlaceholder": "e.g. mcp-server-time",
-      "enabledApps": "Enable to Apps",
-      "description": "Description",
-      "descriptionPlaceholder": "Optional description",
-      "tags": "Tags (comma separated)",
-      "tagsPlaceholder": "stdio, time, utility",
-      "homepage": "Homepage",
-      "docs": "Docs",
-      "tomlConfig": "Full TOML Configuration"
+      "titlePlaceholder": "my-mcp-server"
     },
     "wizard": {
       "title": "MCP Configuration Wizard",
@@ -2924,21 +2673,6 @@
       "preview": "Configuration Preview",
       "apply": "Apply Configuration"
     },
-    "id": "Identifier (unique)",
-    "type": "Type",
-    "command": "Command",
-    "validateCommand": "Validate Command",
-    "args": "Args",
-    "argsPlaceholder": "e.g., mcp-server-fetch --help",
-    "env": "Environment (one per line, KEY=VALUE)",
-    "envPlaceholder": "FOO=bar\nHELLO=world",
-    "reset": "Reset",
-    "msg": {
-      "saved": "Saved",
-      "deleted": "Deleted",
-      "enabled": "Enabled",
-      "disabled": "Disabled"
-    },
     "error": {
       "idRequired": "Please enter identifier",
       "jsonInvalid": "Invalid JSON format",
@@ -2948,41 +2682,22 @@
       "piSseUnsupported": "Pi does not support SSE MCP servers. Use HTTP (streamable HTTP) instead",
       "piInvalidName": "Pi MCP server names may only contain letters, digits, _ and -: {{id}}",
       "piNameConflict": "Pi treats server names that differ only by - and _ as the same server: {{id}} conflicts with existing {{other}}",
-      "saveFailed": "Save failed",
-      "deleteFailed": "Delete failed"
-    },
-    "validation": {
-      "ok": "Command available",
-      "fail": "Command not found"
-    },
-    "confirm": {
-      "deleteTitle": "Delete MCP Server",
-      "deleteMessage": "Are you sure you want to delete MCP server \"{{id}}\"? This action cannot be undone."
+      "saveFailed": "Save failed"
     },
     "presets": {
-      "title": "Select MCP Type",
-      "enable": "Enable",
-      "enabled": "Enabled",
-      "installed": "Installed",
-      "docs": "Docs",
       "fetch": {
-        "name": "mcp-server-fetch",
         "description": "Universal HTTP request tool, supports GET/POST and other HTTP methods, suitable for quick API requests and web data scraping"
       },
       "time": {
-        "name": "mcp-server-time",
         "description": "Time query tool providing current time, timezone conversion, and date calculation features"
       },
       "memory": {
-        "name": "@modelcontextprotocol/server-memory",
         "description": "Knowledge graph memory system supporting entities, relations, and observations to help AI remember important information from conversations"
       },
       "sequential-thinking": {
-        "name": "@modelcontextprotocol/server-sequential-thinking",
         "description": "Sequential thinking tool helping AI break down complex problems into multiple steps for deeper thinking"
       },
       "context7": {
-        "name": "@upstash/context7-mcp",
         "description": "Context7 documentation search tool providing latest library docs and code examples, with higher limits when configured with a key"
       }
     },
@@ -3110,7 +2825,6 @@
       "createToday": "Add Memory",
       "empty": "No daily memory files yet",
       "loadFailed": "Failed to load daily memory files",
-      "createFailed": "Failed to create daily memory file",
       "deleteSuccess": "Daily memory file deleted",
       "deleteFailed": "Failed to delete daily memory file",
       "confirmDeleteTitle": "Delete Daily Memory",
@@ -3129,7 +2843,6 @@
     "toggleModelDetails": "Expand or collapse model details",
     "selectDefaultModel": "Select Default Model",
     "modelCost": "Cost ($/million tokens)",
-    "backupCreated": "Backup created: {{path}}",
     "apiProtocol": "API Protocol",
     "selectProtocol": "Select API Protocol",
     "apiProtocolHint": "Select the protocol type compatible with the provider's API. Most providers use OpenAI Completions format.",
@@ -3161,12 +2874,8 @@
       "objectRequired": "OpenClaw env must be a JSON object.",
       "invalidJson": "OpenClaw env must be valid JSON.",
       "empty": "OpenClaw env cannot be empty. Use {} for an empty object.",
-      "keyPlaceholder": "Variable name",
-      "valuePlaceholder": "Value",
-      "add": "Add Variable",
       "saveSuccess": "Environment variables saved",
-      "saveFailed": "Failed to save environment variables",
-      "loadFailed": "Failed to load environment variables"
+      "saveFailed": "Failed to save environment variables"
     },
     "tools": {
       "title": "Tool Permissions",
@@ -3185,8 +2894,7 @@
       "addAllow": "Add Allow",
       "addDeny": "Add Deny",
       "saveSuccess": "Tool permissions saved",
-      "saveFailed": "Failed to save tool permissions",
-      "loadFailed": "Failed to load tool permissions"
+      "saveFailed": "Failed to save tool permissions"
     },
     "agents": {
       "title": "Agents Config",
@@ -3208,8 +2916,7 @@
       "legacyTimeoutTitle": "Legacy timeout detected",
       "legacyTimeoutDescription": "This config still uses agents.defaults.timeout. Saving here will migrate it to timeoutSeconds.",
       "saveSuccess": "Agents config saved",
-      "saveFailed": "Failed to save agents config",
-      "loadFailed": "Failed to load agents config"
+      "saveFailed": "Failed to save agents config"
     },
     "health": {
       "title": "OpenClaw config warnings detected",
@@ -3264,17 +2971,13 @@
   "skills": {
     "manage": "Skills",
     "title": "Skills Management",
-    "description": "Discover and install skills from popular repositories to extend Claude Code/Codex/Gemini capabilities",
-    "refreshing": "Refreshing...",
     "count": "{{count}} skills",
     "addRepo": "Add Skill Repository",
     "loading": "Loading...",
     "install": "Install",
     "uninstall": "Uninstall",
-    "loadFailed": "Failed to load",
     "installFailed": "Failed to install",
     "uninstallSuccess": "Skill {{name}} uninstalled",
-    "uninstallFailed": "Failed to uninstall",
     "error": {
       "skillNotFound": "Skill not found: {{directory}}",
       "missingRepoInfo": "Missing repository info (owner or name)",
@@ -3314,12 +3017,10 @@
     },
     "repo": {
       "title": "Manage Skill Repositories",
-      "description": "Add or remove GitHub / GitLab / Gitea skill repository sources",
       "url": "Repository URL",
       "urlPlaceholder": "owner/name, https://github.com/owner/name or https://gitlab.com/group/project",
       "branch": "Branch",
       "branchPlaceholder": "main",
-      "path": "Skills Path",
       "add": "Add Repository",
       "list": "Added Repositories",
       "empty": "No repositories",
@@ -3352,7 +3053,6 @@
     "installedSearchAriaLabel": "Search installed skills",
     "importSuccess": "Successfully imported {{count}} skills",
     "noUnmanagedFound": "No skills to import found. All skills are already managed by CC Switch.",
-    "foundIn": "Found in",
     "backup": {
       "location": "Backup location: {{path}}"
     },
@@ -3378,13 +3078,6 @@
       "deleteConfirmMessage": "Are you sure you want to delete the backup for \"{{name}}\"? This action cannot be undone.",
       "success": "Skill {{name}} restored from backup",
       "failed": "Failed to restore from backup"
-    },
-    "apps": {
-      "claude": "Claude",
-      "codex": "Codex",
-      "gemini": "Gemini",
-      "opencode": "OpenCode",
-      "openclaw": "OpenClaw"
     },
     "installFromZip": {
       "installing": "Installing...",
@@ -3425,11 +3118,6 @@
     "search": "Search Icons",
     "searchPlaceholder": "Enter icon name...",
     "noResults": "No matching icons found",
-    "category": {
-      "cloud": "Cloud Platforms",
-      "tool": "Dev Tools",
-      "other": "Other"
-    },
     "clear": "Clear icon",
     "myIcons": "My Icons",
     "builtinIcons": "Built-in Icons",
@@ -3458,9 +3146,7 @@
     }
   },
   "providerIcon": {
-    "label": "Icon",
     "selectIcon": "Select Icon",
-    "preview": "Preview",
     "clickToChange": "Click to change icon",
     "clickToSelect": "Click to select icon",
     "color": "Icon Color"
@@ -3480,7 +3166,6 @@
   "health": {
     "operational": "Operational",
     "degraded": "Degraded",
-    "failed": "Failed",
     "circuitOpen": "Circuit Open",
     "consecutiveFailures": "{{count}} consecutive failures"
   },
@@ -3488,9 +3173,6 @@
     "enabled": "{{app}} failover enabled",
     "disabled": "{{app}} failover disabled",
     "toggleFailed": "Operation failed: {{detail}}",
-    "priority": {
-      "tooltip": "Failover priority {{priority}}"
-    },
     "officialUnavailable": "Official accounts cannot join the failover queue.",
     "queueAddFailed": "Failed to add to the queue: {{detail}}",
     "queueRemoveFailed": "Failed to remove from the queue: {{detail}}"
@@ -3498,47 +3180,9 @@
   "proxy": {
     "panel": {
       "serviceAddress": "Service Address",
-      "addressCopied": "Address copied",
-      "openSettings": "Configure Proxy Service"
+      "addressCopied": "Address copied"
     },
     "settings": {
-      "title": "Proxy Service Settings",
-      "description": "Configure local proxy server listening address, port and runtime parameters. Changes take effect immediately after saving.",
-      "advanced": {
-        "title": "Advanced Parameters",
-        "description": "Control request stability and logging."
-      },
-      "timeout": {
-        "title": "Timeout Settings",
-        "description": "Configure timeout for streaming and non-streaming requests."
-      },
-      "fields": {
-        "maxRetries": {
-          "label": "Max Retries",
-          "placeholder": "3",
-          "description": "Number of retries on request failure (0 ~ 10)"
-        },
-        "requestTimeout": {
-          "label": "Request Timeout (sec)",
-          "placeholder": "0 (unlimited) or 300",
-          "description": "Maximum wait time for a single request (0 = unlimited, or 10 ~ 600 seconds)"
-        },
-        "streamingFirstByteTimeout": {
-          "label": "Streaming First Byte Timeout (sec)",
-          "description": "Maximum time to wait for the first data chunk"
-        },
-        "streamingIdleTimeout": {
-          "label": "Streaming Idle Timeout (sec)",
-          "description": "Maximum interval between data chunks"
-        },
-        "nonStreamingTimeout": {
-          "label": "Non-Streaming Timeout (sec)",
-          "description": "Total timeout for non-streaming requests"
-        }
-      },
-      "actions": {
-        "save": "Save Configuration"
-      },
       "toast": {
         "saved": "Proxy configuration saved",
         "saveFailed": "Save failed: {{error}}"
@@ -3546,25 +3190,12 @@
       "invalidPort": "Invalid port, please enter a number between 1024-65535",
       "invalidAddress": "Invalid address, please enter a valid IP address (e.g. 127.0.0.1) or localhost",
       "configSaved": "Proxy configuration saved",
-      "configSaveFailed": "Failed to save configuration",
-      "restartRequired": "Restart proxy service for address or port changes to take effect"
+      "configSaveFailed": "Failed to save configuration"
     },
-    "switchFailed": "Switch failed: {{error}}",
     "takeover": {
-      "ariaLabel": "{{appLabel}} local routing",
-      "hint": "Select apps to route — once enabled, requests from that app will be routed through the local proxy",
       "enabled": "{{app}} routing enabled",
       "disabled": "{{app}} routing disabled",
-      "failed": "Failed to update routing state",
-      "tooltip": {
-        "active": "{{appLabel}} routed via local proxy - {{address}}:{{port}}\nSwitch provider for hot switching",
-        "broken": "{{appLabel}} routing is enabled, but proxy service is not running",
-        "inactive": "Route {{appLabel}} live config through the local proxy"
-      }
-    },
-    "failoverQueue": {
-      "toggleEnabled": "Enable/Disable",
-      "toggleFailed": "Failed to update status"
+      "failed": "Failed to update routing state"
     },
     "autoFailover": {
       "info": "When the failover queue has multiple providers, the system will try them in priority order when requests fail. When a provider reaches the consecutive failure threshold, the circuit breaker will open and skip it temporarily.",
@@ -3812,7 +3443,6 @@
       "confirmTitle": "Sign in to another CodeBuddy account",
       "confirmMessage": "CodeBuddy is signed in as {{login}} and can only use one account at a time. Continuing first adds that account to the Auth Center, then signs CodeBuddy out for now (the sign-in is kept and no server is contacted), and opens a terminal on the server to sign in to the new account.\n\nAfter this, running CodeBuddy sessions show as signed out until you finish signing in. If you give up, you can restore the original sign-in with one click.",
       "confirm": "Continue",
-      "signedInHint": "While CodeBuddy is signed in, signing in to a new account first signs it out of the current one: running CodeBuddy sessions show as signed out until you finish signing in.",
       "pendingReplacing": "Signed CodeBuddy out of the current account for now and opened codebuddy in a terminal on the server machine. Follow the prompts to sign in to the new account; it's added here once you finish.",
       "restore": "Restore original sign-in",
       "restored": "Restored the original CodeBuddy sign-in.",
@@ -3864,7 +3494,6 @@
     "globalEdition": "Global",
     "chinaEdition": "China",
     "quota": {
-      "title": "Quota",
       "credits": "Credits",
       "leftOf": "{{remaining}} / {{total}} left",
       "usedOf": "{{used}} / {{total}} used",
@@ -3954,18 +3583,6 @@
       "json": "Model JSON (including protocol, compatibility and extra fields)"
     }
   },
-  "proxyConfig": {
-    "circuitBreaker": "Circuit Breaker",
-    "circuitBreakerSettings": "Circuit Breaker Settings",
-    "failureThreshold": "Failure Threshold",
-    "successThreshold": "Success Threshold",
-    "errorRateThreshold": "Error Rate Threshold",
-    "minRequests": "Min Requests",
-    "timeoutConfig": "Timeout Config",
-    "streamingFirstByte": "Streaming First Byte Timeout",
-    "streamingIdle": "Streaming Idle Timeout",
-    "nonStreaming": "Non-Streaming Timeout"
-  },
   "circuitBreaker": {
     "failureThreshold": "Failure Threshold",
     "successThreshold": "Success Threshold",
@@ -4016,7 +3633,6 @@
     "synced": "Synced to all apps",
     "syncError": "Sync failed",
     "noAppsEnabled": "No apps enabled",
-    "added": "Universal provider added",
     "addedAndSynced": "Universal provider added and synced",
     "addedButSyncFailed": "Universal provider added, but sync failed",
     "updated": "Universal provider updated",
@@ -4039,49 +3655,22 @@
     "configJsonPreviewHint": "The following configurations will be synced to each app (only the displayed fields will be overwritten, other custom settings will be preserved)"
   },
   "omo": {
-    "editProfile": "Edit OMO Config",
-    "newProfile": "New OMO Config",
-    "profileName": "Name",
     "mainAgents": "Main Agents",
     "subAgents": "Sub Agents",
     "categories": "Categories",
     "customAgents": "Custom Agents",
-    "noCustomAgents": "No custom agents",
     "otherFields": "Other Config",
-    "globalConfig": "OMO Global Config",
-    "globalConfigShort": "OMO Config",
     "globalConfigSaved": "Global config saved",
-    "addProfile": "Add OMO Provider",
-    "disabledItems": "Disabled Items",
     "advanced": "Advanced Settings",
-    "profileCreated": "OMO config created",
-    "profileUpdated": "OMO config updated",
     "invalidJson": "Other Fields contains invalid JSON",
-    "confirmDelete": "Delete Config",
-    "confirmDeleteMsg": "Delete \"{{name}}\"?",
-    "profileDeleted": "Config deleted",
-    "imported": "Imported as \"{{name}}\"",
-    "import": "Import",
-    "global": "Global",
-    "empty": "No OMO configs yet. Click + Add or Import from local.",
-    "applied": "Applied",
-    "apply": "Apply",
-    "enable": "Enable",
-    "enabled": "Enabled",
     "disabled": "OMO disabled",
     "disableFailed": "Failed to disable OMO: {{error}}",
-    "selectPlaceholder": "Select...",
-    "clear": "Clear",
-    "clearWrapped": "(Clear)",
     "defaultWrapped": "(Default)",
     "variantPlaceholder": "variant",
-    "selectEnabledModel": "Select configured model",
     "selectModel": "Select configured model",
     "recommendedHint": "Recommended: {{model}}",
     "searchModel": "Search model...",
-    "selectModelFirst": "Select model first",
     "noEnabledModels": "No configured models",
-    "noVariantsForModel": "No variants for model",
     "currentValueNotEnabled": "{{value}} (current value, not configured)",
     "currentValueUnavailable": "{{value}} (current value, unavailable)",
     "advancedLabel": "Advanced",
@@ -4095,7 +3684,6 @@
     "importLocalFailed": "Failed to read local file: {{error}}",
     "agentKeyPlaceholder": "agent key",
     "categoryKeyPlaceholder": "category key",
-    "modelNamePlaceholder": "model-name",
     "custom": "Custom",
     "customCategories": "Custom Categories",
     "modelConfiguration": "Model Configuration",
@@ -4108,30 +3696,8 @@
     "enabledModelsCount": "{{count}} configured models available",
     "source": "from:",
     "otherFieldsJson": "Other Fields (JSON)",
-    "searchOrType": "Search or type custom value...",
-    "noMatches": "No matches",
     "jsonMustBeObject": "{{field}} must be a JSON object",
-    "jsonInvalid": "{{field}} contains invalid JSON",
-    "importGlobalSuccess": "Imported global config from local file (unsaved)",
-    "importGlobalFailed": "Failed to read local file: {{error}}",
     "importLocal": "Import Local",
-    "saveGlobalConfig": "Save Global Config",
-    "schemaUrl": "$schema",
-    "resetDefault": "Reset",
-    "sisyphusAgentConfig": "Sisyphus Agent Config",
-    "disabledAgents": "Agents",
-    "disabledAgentsPlaceholder": "Disabled Agents",
-    "disabledMcps": "MCPs",
-    "disabledMcpsPlaceholder": "Disabled MCPs",
-    "disabledHooks": "Hooks",
-    "disabledHooksPlaceholder": "Disabled Hooks",
-    "disabledSkills": "Skills",
-    "disabledSkillsPlaceholder": "Disabled Skills",
-    "advancedLsp": "LSP Config",
-    "advancedExperimental": "Experimental Features",
-    "advancedBackgroundTask": "Background Tasks",
-    "advancedBrowserAutomation": "Browser Automation",
-    "advancedClaudeCode": "Claude Code",
     "slimOtherFieldsHint": "Use this area for top-level OMO Slim config such as council, fallback, multiplexer, disabled_mcps, and todoContinuation.",
     "agentDesc": {
       "sisyphus": "Main orchestrator",
@@ -4197,30 +3763,6 @@
       "fixer": "Code implementation, refactoring, testing, verification",
       "council": "Multi-model consensus agent. Runs multiple read-only councillors in parallel, then lets the master synthesize the final answer."
     }
-  },
-  "openclawConfig": {
-    "defaultModel": {
-      "title": "Default Model",
-      "description": "Configure the default primary model and fallback models for OpenClaw",
-      "primary": "Primary Model",
-      "fallbacks": "Fallback Models",
-      "addFallback": "Add Fallback Model",
-      "saved": "Default model configuration saved",
-      "saveFailed": "Failed to save default model"
-    },
-    "modelCatalog": {
-      "title": "Model Catalog",
-      "description": "Configure model aliases and allowlist",
-      "modelId": "Model ID",
-      "modelIdPlaceholder": "e.g., deepseek/deepseek-chat",
-      "alias": "Alias",
-      "saved": "Model catalog saved",
-      "saveFailed": "Failed to save model catalog",
-      "empty": "No model catalog entries",
-      "emptyHint": "Add models to the catalog to configure aliases"
-    },
-    "suggestedDefaults": "Apply Suggested Defaults",
-    "suggestedDefaultsHint": "Use this preset's recommended default model configuration"
   },
   "deeplink": {
     "openImporter": "Import Deep Link",
@@ -4346,7 +3888,6 @@
     "agyThirdPartyFiveHour": "Claude 5-hour",
     "agyThirdPartyWeekly": "Claude weekly",
     "copilotPremium": "Credits",
-    "weeklyLimit": "Weekly",
     "monthly": "Monthly",
     "kimiMonthlyTotal": "Monthly total",
     "kimiMonthlyCode": "Monthly coding",
@@ -4356,10 +3897,8 @@
     "copilotCount": "{{remaining}} of {{total}} left",
     "copilotCountUsed": "{{used}} of {{total}} used",
     "copilotNotIncluded": "Not in your plan",
-    "utilization": "{{value}}%",
     "resetsIn": "Resets in {{time}}",
     "extraUsage": "Extra Usage",
-    "expired": "Session expired",
     "expiredHint": "Run the {{tool}} command to refresh your login",
     "expiredHintAccounts": "Sign in to this account again in Accounts",
     "queryFailed": "Query failed",
@@ -4394,10 +3933,6 @@
     "modelModeDirect": "Direct",
     "modelModeProxy": "Model Mapping",
     "officialNotice": "Claude Desktop official providers use the built-in 1P sign-in. No API key or endpoint URL is required.",
-    "mode": "Model handling",
-    "modeDirect": "Direct",
-    "modeProxy": "Requires routing",
-    "modelMappingToggle": "Needs model mapping",
     "modelModeHint": "If your provider offers native Claude models, you can use Direct. For third-party models such as DeepSeek or Kimi, use Model Mapping.",
     "routeMapTitle": "Model mapping",
     "routeMapHint": "Fill in the actual request model for each of the Sonnet, Opus, and Haiku tiers. Use the menu display name for branded models such as DeepSeek or Kimi. Any tier left blank inherits the Sonnet tier's model (or the first tier you filled in), so the Haiku that sub-agents call is always available.",
@@ -4411,25 +3946,16 @@
     "supports1mLabel": "Declare 1M",
     "supports1mShort": "1M",
     "directModelListTitle": "Model List",
-    "directModelListCollapsedHint": "Native Claude model providers usually do not need this. Claude Desktop will fetch /v1/models automatically.",
     "directModelListHint": "Configure the Sonnet, Opus, and Haiku models available to Claude Desktop. In direct mode, leave this empty to let Claude Desktop fetch /v1/models automatically; in route mode, an empty list only offers the default Claude model names, so fill it in to use the provider's models. Checking 1M declares 1M context support.",
     "directModelInvalid": "Direct models must use Claude Desktop-recognized Sonnet / Opus / Haiku model IDs",
     "addModel": "Add model",
-    "addRoute": "Add model",
-    "routeInvalid": "Choose a model role and enter the requested model",
     "routesRequired": "At least one model mapping is required",
     "statusTitle": "Claude Desktop configuration needs attention",
     "statusUnsupported": "This platform does not support writing Claude Desktop 3P configuration yet.",
     "statusStaleRawModels": "The Claude Desktop profile contains model IDs outside the Sonnet / Opus / Haiku role families. Newer Claude Desktop versions may reject it; switch to the current provider again to repair it.",
     "statusMissingRouteMappings": "The current provider has model mapping enabled but no valid routes. Edit the provider and add at least one mapping.",
     "statusGatewayTokenMissing": "The local routing token has not been generated yet. Switching to this provider again will write a new local token.",
-    "statusBaseUrlMismatch": "The Claude Desktop profile points to a different URL than the current provider. Current: {{actual}}; expected: {{expected}}. Switch to the current provider again to repair it.",
-    "route": {
-      "tooltip": {
-        "active": "Claude Desktop local routing is running - {{address}}:{{port}}",
-        "inactive": "Turn on Claude Desktop local routing for providers that need model mapping or format conversion. Configured address: {{address}}:{{port}}"
-      }
-    }
+    "statusBaseUrlMismatch": "The Claude Desktop profile points to a different URL than the current provider. Current: {{actual}}; expected: {{expected}}. Switch to the current provider again to repair it."
   },
   "webMode": {
     "startupFailed": "Mode restoration failed: {{error}}. Fix the configuration, then activate the desired mode again.",
@@ -5005,7 +4531,6 @@
       "unrecognizedNote": "It may be encrypted by WorkBuddy. CC Switch leaves it untouched and can't switch accounts.",
       "statusLoadFailed": "Couldn't read CodeBuddy accounts. Try again.",
       "empty": "No CodeBuddy accounts yet. Click Add account to sign in, or add the account CodeBuddy is signed in with.",
-      "login": "Sign in to new account",
       "current": "In use by CodeBuddy",
       "pendingNote": "Opened codebuddy in a terminal on the server machine. Follow the prompts to sign in (type /login if no sign-in screen appears); the account is added here once you finish.",
       "reopenTerminal": "Reopen terminal",

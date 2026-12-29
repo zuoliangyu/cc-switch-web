@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   initializeWindowActivity,
   subscribeWindowFocus,
@@ -7,10 +7,8 @@ import {
 let visible = true;
 
 describe("initializeWindowActivity", () => {
-  afterEach(() => vi.useRealTimers());
-
-  it("标签页隐藏后停止状态心跳", () => {
-    vi.useFakeTimers();
+  it("标签页隐藏后标记为不活动，且不启动任何定时器", () => {
+    const setInterval = vi.spyOn(window, "setInterval");
     vi.spyOn(document, "hasFocus").mockReturnValue(true);
     Object.defineProperty(document, "visibilityState", {
       configurable: true,
@@ -18,26 +16,26 @@ describe("initializeWindowActivity", () => {
     });
 
     initializeWindowActivity();
-    vi.advanceTimersByTime(3000);
-    expect(document.documentElement.dataset.statusHeartbeat).toBe("true");
+    expect(document.documentElement.dataset.windowActive).toBe("true");
+    expect(setInterval).not.toHaveBeenCalled();
+    setInterval.mockRestore();
 
     visible = false;
     document.dispatchEvent(new Event("visibilitychange"));
     expect(document.documentElement.dataset.windowActive).toBe("false");
-    expect(document.documentElement.dataset.statusHeartbeat).toBeUndefined();
   });
 
-  it("状态没变时重复的焦点事件不重启心跳", () => {
-    vi.useFakeTimers();
+  it("状态没变时重复的焦点事件不通知回焦订阅者", () => {
     visible = true;
     document.dispatchEvent(new Event("visibilitychange"));
     expect(document.documentElement.dataset.windowActive).toBe("true");
 
-    vi.advanceTimersByTime(2000);
+    const onFocus = vi.fn();
+    const off = subscribeWindowFocus(onFocus);
     window.dispatchEvent(new Event("focus"));
     document.dispatchEvent(new Event("visibilitychange"));
-    vi.advanceTimersByTime(1000);
-    expect(document.documentElement.dataset.statusHeartbeat).toBe("true");
+    off();
+    expect(onFocus).not.toHaveBeenCalled();
   });
 
   it("页面从失焦回到激活时只通知一次回焦订阅者（合并 focus 与 visibilitychange）", () => {

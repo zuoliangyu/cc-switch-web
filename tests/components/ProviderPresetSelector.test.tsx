@@ -7,11 +7,10 @@ import type { ProviderCategory } from "@/types";
 import type { AppId } from "@/lib/api";
 import {
   ProviderPresetSelector,
-  filterPresetEntries,
-  getPresetDisplayName,
-  getVisiblePresetEntries,
+  getVisiblePresetRows,
   type PresetEntry,
 } from "@/components/providers/forms/ProviderPresetSelector";
+import { presetDisplayName } from "@/components/providers/forms/presetGroups";
 import {
   PresetStepContext,
   type PresetStepState,
@@ -606,8 +605,8 @@ describe("ProviderPresetSelector", () => {
 
 describe("preset display helpers", () => {
   it("uses the translated name and finds Tu-zi by Chinese and compact aliases", () => {
-    expect(getPresetDisplayName(entries[1].preset, t)).toBe("Alpha 本地名");
-    expect(getPresetDisplayName(entries[0].preset, t)).toBe("Gamma");
+    expect(presetDisplayName(entries[1].preset, t)).toBe("Alpha 本地名");
+    expect(presetDisplayName(entries[0].preset, t)).toBe("Gamma");
     const tuzi = [
       {
         id: "tuzi",
@@ -615,7 +614,9 @@ describe("preset display helpers", () => {
       },
     ];
     for (const query of ["兔子", "兔子api", "tuzi"]) {
-      expect(filterPresetEntries(tuzi, query, t)).toEqual(tuzi);
+      expect(
+        getVisiblePresetRows(tuzi, { query, t }).map(({ row }) => row.key),
+      ).toEqual(["tuzi"]);
     }
   });
 
@@ -631,8 +632,8 @@ describe("preset display helpers", () => {
       },
     ];
     expect(
-      getVisiblePresetEntries(entriesToSort, { query: "", t }).map(
-        (entry) => entry.id,
+      getVisiblePresetRows(entriesToSort, { query: "", t }).map(
+        ({ row }) => row.key,
       ),
     ).toEqual(["alpha", "zulu"]);
 

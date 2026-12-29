@@ -394,24 +394,6 @@ export function ClaudeDesktopProviderForm({
     [],
   );
 
-  const presetCategoryLabels: Record<string, string> = useMemo(
-    () => ({
-      official: t("providerForm.categoryOfficial", { defaultValue: "官方" }),
-      cn_official: t("providerForm.categoryCnOfficial", {
-        defaultValue: "国内官方",
-      }),
-      aggregator: t("providerForm.categoryAggregation", {
-        defaultValue: "聚合服务",
-      }),
-      third_party: t("providerForm.categoryThirdParty", {
-        defaultValue: "第三方",
-      }),
-      local: t("providerForm.categoryLocal", {
-        defaultValue: "本地",
-      }),
-    }),
-    [t],
-  );
   const activeProviderType =
     activePreset?.providerType ?? initialData?.meta?.providerType;
   // Codex/xAI OAuth ignore editable URLs and use fixed backend endpoints.
@@ -1091,9 +1073,7 @@ export function ClaudeDesktopProviderForm({
           <ProviderPresetSelector
             selectedPresetId={selectedPresetId}
             presetEntries={presetEntries}
-            presetCategoryLabels={presetCategoryLabels}
             onPresetChange={handlePresetChange}
-            category={activePreset?.category}
           />
         )}
 

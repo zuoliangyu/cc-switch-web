@@ -51,7 +51,7 @@ impl Database {
 
     /// 获取全局代理配置（统一字段）
     ///
-    /// 从 claude 行读取（三行镜像一致）
+    /// 从 claude 行读取（各应用的行镜像一致）
     pub async fn get_global_proxy_config(&self) -> Result<GlobalProxyConfig, AppError> {
         self.run_blocking(move |db| db.get_global_proxy_config_sync())
             .await
@@ -93,7 +93,7 @@ impl Database {
         }
     }
 
-    /// 更新全局代理配置（镜像写三行）
+    /// 更新全局代理配置（镜像写所有行）
     pub async fn update_global_proxy_config(
         &self,
         config: GlobalProxyConfig,

@@ -14,13 +14,10 @@
 //! ├── mod.rs        - Database 结构体 + 初始化
 //! ├── schema.rs     - 表结构定义 + Schema 迁移
 //! ├── backup.rs     - SQL 导入导出 + 快照备份
-//! ├── migration.rs  - JSON → SQLite 数据迁移
-//! └── dao/          - 数据访问对象
-//!     ├── providers.rs
-//!     ├── mcp.rs
-//!     ├── prompts.rs
-//!     ├── skills.rs
-//!     └── settings.rs
+//! ├── migration.rs  - JSON → SQLite 数据迁移（仅测试）
+//! ├── cc_switch_migration.rs - 从桌面版数据库迁入
+//! ├── read_cache.rs - 只读查询缓存
+//! └── dao/          - 数据访问对象，按表分文件
 //! ```
 
 pub(crate) mod backup;

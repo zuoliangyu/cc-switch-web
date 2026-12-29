@@ -65,7 +65,7 @@ export interface FailoverQueueItem {
   sortIndex?: number;
 }
 
-// 全局代理配置（统一字段，三行镜像）
+// 全局代理配置（统一字段，各应用的行镜像一致）
 export interface GlobalProxyConfig {
   proxyEnabled: boolean;
   listenAddress: string;

@@ -12,10 +12,6 @@
       "description": "MiniMax 官方账号登录由 MiniMax Code 自行管理，无需导入；config.yaml 里已有的自定义供应商会自动显示在这里。点击右上角 +，从预设或自定义配置添加供应商。"
     }
   },
-  "app": {
-    "title": "CC Switch Web",
-    "description": "CC Switch 的 Web 分支，采用浏览器界面与本地 Rust 服务"
-  },
   "auth": {
     "accessKey": "访问密钥",
     "checking": "正在检查访问权限",
@@ -60,11 +56,7 @@
     "back": "返回",
     "refresh": "刷新",
     "refreshing": "刷新中...",
-    "import": "导入",
     "all": "全部",
-    "search": "查询",
-    "enableAllForApp": "为 {{app}} 全部启用",
-    "disableAllForApp": "为 {{app}} 全部停用",
     "bulkToggleFailed": "有 {{count}} 项更新失败",
     "undone": "已撤销",
     "reset": "重置",
@@ -227,45 +219,20 @@
     "emptyHint": "可以先从当前编辑内容提取，或直接在下面输入共享配置。"
   },
   "header": {
-    "viewOnGithub": "在 GitHub 上查看",
-    "toggleDarkMode": "切换到暗色模式",
-    "toggleLightMode": "切换到亮色模式",
-    "addProvider": "添加供应商",
-    "switchToChinese": "切换到中文",
-    "switchToEnglish": "切换到英文",
-    "enterEditMode": "进入编辑模式",
-    "exitEditMode": "退出编辑模式"
+    "addProvider": "添加供应商"
   },
   "provider": {
     "liveConfigReadFailed": "无法读取 {{app}} 配置文件",
     "liveConfigReadFailedHint": "修好配置文件之前，添加、移除供应商都会失败。",
-    "tabProvider": "供应商",
-    "tabUniversal": "统一供应商",
     "noProviders": "还没有添加任何供应商",
     "noProvidersDescription": "如果你已有配置，请点击\"导入当前配置\"，所有数据将安全保存在 default 供应商中",
     "noProvidersDescriptionKeyFields": "切换供应商只替换 Key、请求地址和模型，插件等其他设置保留在配置文件里，对所有供应商生效",
     "importCurrent": "导入当前配置",
     "importCurrentDescription": "将当前正在使用的配置导入为默认供应商",
-    "currentlyUsing": "当前使用",
     "editProvider": "编辑供应商",
-    "editProviderHint": "更新配置后将立即应用到当前供应商。",
-    "deleteProvider": "删除供应商",
     "addNewProvider": "添加新供应商",
     "addFooterHint": "💡 选择预设后，请在下方填写 API Key 等字段",
-    "addClaudeProvider": "添加 Claude Code 供应商",
-    "addCodexProvider": "添加 Codex 供应商",
-    "addGeminiProvider": "添加 Gemini 供应商",
-    "addOpenCodeProvider": "添加 OpenCode 供应商",
-    "isDefault": "当前默认",
-    "inConfig": "已添加",
-    "addProviderHint": "填写信息后即可在列表中快速切换供应商。",
-    "editClaudeProvider": "编辑 Claude Code 供应商",
-    "editCodexProvider": "编辑 Codex 供应商",
-    "configError": "配置错误",
     "notConfigured": "未配置官网地址",
-    "applyToClaudePlugin": "应用到 Claude 插件",
-    "removeFromClaudePlugin": "从 Claude 插件移除",
-    "dragToReorder": "拖拽以重新排序",
     "dragHandle": "拖拽排序",
     "searchPlaceholder": "按名称/备注/网址搜索供应商...",
     "searchAriaLabel": "搜索供应商",
@@ -288,22 +255,18 @@
     "configJson": "配置 JSON",
     "writeCommonConfig": "写入通用配置",
     "editCommonConfigButton": "编辑通用配置",
-    "configJsonHint": "请填写完整的 Claude Code 配置",
     "editCommonConfigTitle": "编辑通用配置片段",
     "editCommonConfigHint": "通用配置片段将合并到所有启用它的供应商配置中",
     "addProvider": "添加供应商",
     "sortUpdated": "排序已更新",
     "usageSaved": "用量查询配置已保存",
     "usageSaveFailed": "用量查询配置保存失败",
-    "geminiConfig": "Gemini 配置",
-    "geminiConfigHint": "使用 .env 格式配置 Gemini",
     "form": {
       "gemini": {
         "model": "模型",
         "oauthTitle": "OAuth 认证模式",
         "oauthHint": "Google 官方使用 OAuth 个人认证，无需填写 API Key。首次使用时会自动打开浏览器进行登录。",
-        "oauthHintGeminiCli": "Google 已于 2026 年 6 月 18 日停止为个人账号（免费、Google AI Pro、Google AI Ultra）提供 Gemini CLI 服务，这张卡只适用于 Gemini Code Assist 企业版（Standard / Enterprise）的 OAuth 登录。个人账号请改用 Antigravity，或选择其他预设填写 API Key。",
-        "apiKeyPlaceholder": "请输入 Gemini API Key"
+        "oauthHintGeminiCli": "Google 已于 2026 年 6 月 18 日停止为个人账号（免费、Google AI Pro、Google AI Ultra）提供 Gemini CLI 服务，这张卡只适用于 Gemini Code Assist 企业版（Standard / Enterprise）的 OAuth 登录。个人账号请改用 Antigravity，或选择其他预设填写 API Key。"
       },
       "managedAccount": {
         "missing": "不在这台电脑上的账号",
@@ -417,7 +380,6 @@
     "switchFailedTitle": "切换失败",
     "switchFailed": "切换失败：{{error}}",
     "addFailed": "添加供应商失败：{{error}}",
-    "saveFailed": "保存失败：{{error}}",
     "saveFailedGeneric": "保存失败，请重试",
     "updateSuccess": "供应商更新成功",
     "updateFailed": "更新供应商失败：{{error}}",
@@ -519,7 +481,7 @@
     "unifyCodexHistoryRestoreNothing": "当前 Codex 目录没有可恢复的迁移备份",
     "unifyCodexHistoryRestoreSkippedToggleOn": "统一会话历史已重新开启，已跳过还原",
     "authCenter": {
-      "description": "把 GitHub Copilot、ChatGPT、xAI 订阅当作供应商用。凭据由路由服务注入，相关供应商要在路由模式下使用（Codex 官方登录绑定除外）。Qoder 账号用来切换 Qoder CLI 的官方登录，管理的是「应用」页所选的版本。",
+      "description": "GitHub Copilot、ChatGPT、xAI 订阅可以当作供应商用：凭据由路由服务注入，相关供应商要在路由模式下使用（Codex 官方登录绑定除外）。Claude、Kimi Code、Antigravity、WorkBuddy、CodeBuddy、Qoder、Step Code 可以在多个官方账号之间切换（Qoder 管理的是「应用」页所选的版本）。DeepSeek Harness 只能登录一个官方账号。",
       "beta": "Beta",
       "title": "授权中心"
     },
@@ -592,10 +554,6 @@
       },
       "failover": {
         "title": "自动故障转移"
-      },
-      "pricing": {
-        "title": "成本定价",
-        "description": "管理各模型 Token 计费规则"
       },
       "globalProxy": {
         "title": "全局出站代理",
@@ -696,12 +654,10 @@
     "importExportHint": "导入/导出数据库 SQL 备份（仅支持导入由 CC Switch 导出的备份），便于备份或迁移。",
     "exportConfig": "导出 SQL 备份",
     "selectConfigFile": "选择 SQL 文件",
-    "noFileSelected": "尚未选择配置文件。",
     "import": "导入",
     "importing": "导入中...",
     "importSuccess": "导入成功！",
     "importFailed": "导入失败",
-    "syncLiveFailed": "已导入，但同步到当前供应商失败，请手动重新选择一次供应商。",
     "importPartialSuccess": "配置已导入，但同步到当前供应商失败。",
     "importPartialHint": "请手动重新选择一次供应商以刷新对应配置。",
     "configExported": "配置已导出到：",
@@ -724,7 +680,6 @@
     },
     "backupManager": {
       "title": "数据库备份",
-      "description": "自动备份的数据库快照，可用于恢复到之前的状态",
       "empty": "暂无备份",
       "restore": "恢复",
       "restoring": "恢复中...",
@@ -953,11 +908,6 @@
     "appConfigDir": "CC Switch 配置目录",
     "appConfigDirDescription": "自定义 CC Switch 的配置存储位置（指定到云同步文件夹即可云同步配置）",
     "browsePlaceholderApp": "例如：C:\\Users\\Administrator\\.cc-switch",
-    "claudeConfigDirDescription": "覆盖 Claude 配置目录 (settings.json)，同时会在同级存放 Claude MCP 的 claude.json。",
-    "codexConfigDirDescription": "覆盖 Codex 配置目录。",
-    "geminiConfigDirDescription": "覆盖 Gemini 配置目录 (.env)。",
-    "grokConfigDirDescription": "覆盖 Grok Build 配置目录 (config.toml)。",
-    "opencodeConfigDirDescription": "覆盖 OpenCode 配置目录 (opencode.jsonc / opencode.json)。",
     "browsePlaceholderClaude": "例如：/home/<你的用户名>/.claude",
     "browsePlaceholderClaudeDesktop": "例如：/home/<你的用户名>/.config/Claude-3p/configLibrary",
     "browsePlaceholderCodex": "例如：/home/<你的用户名>/.codex",
@@ -996,8 +946,6 @@
     "checkLatestRelease": "检查新版本",
     "projectRepo": "项目仓库",
     "authorBilibili": "左岚（哔哩哔哩）",
-    "viewReleaseNotes": "查看该版本更新日志",
-    "viewCurrentReleaseNotes": "查看当前版本更新日志",
     "starPrompt": "如果 CC Switch Web 帮到了你，请在 GitHub 点个 Star，这对我们意义重大",
     "starOnGithub": "在 GitHub 点 Star",
     "oneClickInstall": "一键安装",
@@ -1021,7 +969,6 @@
     "webServiceRestartAcknowledge": "我稍后手动重启",
     "webServiceRestartHint": "请手动重启本地 Rust 服务以使配置变更生效",
     "globalProxy": {
-      "label": "全局代理",
       "hint": "代理所有请求（API、Skills 下载等）。留空表示直连。",
       "username": "用户名（可选）",
       "password": "密码（可选）",
@@ -1095,7 +1042,6 @@
       "invalidPlan": "卸载计划无效或与当前选中的应用不匹配，请重新打开确认窗口。"
     },
     "toolUpdate": "升级",
-    "toolReady": "已就绪",
     "toolActionDone": "{{count}} 个工具{{action}}完成",
     "toolActionPartial": "{{succeeded}} 个{{action}}成功，{{failed}} 个失败",
     "toolActionFailed": "安装/升级命令执行失败",
@@ -1106,13 +1052,7 @@
     "toolActionVersionUnchangedTitle": "版本没有变化",
     "toolActionVersionUnchanged": "仍是 {{version}}（最新：{{latest}}）。上游升级器可能报告成功但没有实际更新。",
     "toolActionInstalledNotRunnable": "已安装，但当前环境无法运行，请检查",
-    "installedNotRunnable": "已安装·无法运行",
-    "toolCheckEnv": "请检查运行环境",
     "toolDiagnose": "诊断安装冲突",
-    "toolDiagnosing": "诊断中…",
-    "toolConflictTitle": "检测到多处安装",
-    "toolConflictHint": "命令行实际使用标「默认」的那处；升级可能写到了别处。",
-    "toolConflictDefault": "默认",
     "toolConflictNotRunnable": "无法运行",
     "toolDiagnoseNoConflict": "未发现安装冲突",
     "toolDiagnoseConflicts": "{{count}} 个工具有多处安装，冲突列表已在对应行展开",
@@ -1271,10 +1211,8 @@
   },
   "grokBuild": {
     "keyFieldScope": "默认模型和它指向的模型表随供应商切换；其余为 Grok 全局设置，保存立即生效。",
-    "profile": "客户端模型档位",
     "upstreamModel": "上游模型",
     "baseUrl": "API 地址",
-    "apiBackend": "API Backend",
     "rawConfig": "config.toml",
     "invalidToml": "config.toml 格式错误：{{error}}",
     "defaultModelPlaceholder": "例如: grok-4.7",
@@ -1436,10 +1374,7 @@
     "nextSession": "下一个会话",
     "prevShort": "上一个",
     "nextShort": "下一个",
-    "copyPathAria": "复制路径 {{path}}",
-    "copyPathTitle": "复制路径",
     "pathCopied": "已复制路径 {{path}}",
-    "messageCount": "{{count}} 条消息",
     "moreResumeOptions": "更多恢复方式",
     "copyCdResume": "复制「进入目录并恢复」命令",
     "cdResumeCopied": "已复制「进入目录并恢复」命令",
@@ -1451,9 +1386,6 @@
     "noResumeAgyDesktop": "请在 Antigravity 桌面应用中继续此会话",
     "launchedIn": "已在 {{terminal}} 中运行恢复命令",
     "launchFailed": "无法打开 {{terminal}}：{{error}}。恢复命令已复制，可以粘贴到任意终端运行。",
-    "onlyChat": "只看对话",
-    "questions": "提问",
-    "questionsMenu": "跳到提问",
     "findInSession": "在会话中查找",
     "findShort": "查找",
     "findLabel": "查找内容",
@@ -1472,11 +1404,6 @@
     "copyCode": "复制代码",
     "codeCopied": "已复制代码",
     "codeRegion": "{{lang}} 代码",
-    "toolCalls": "工具调用：",
-    "toolOutput": "工具输出 · {{size}} 字",
-    "toolOutputRegion": "工具输出",
-    "toolOutputMore": "还有 {{count}} 行",
-    "showAll": "显示全部",
     "jumpLatest": "跳到最新消息",
     "latest": "最新",
     "deleteOneTitle": "删除会话「{{title}}」？",
@@ -1629,12 +1556,6 @@
       "collapseContent": "收起"
     }
   },
-  "console": {
-    "openLinkFailed": "打开链接失败:",
-    "updateFailed": "更新失败:",
-    "checkUpdateFailed": "检查更新失败:",
-    "openReleaseNotesFailed": "打开更新日志失败:"
-  },
   "providerForm": {
     "billingMultiplier": "供应商费用倍率",
     "billingMultiplierHelp": "该供应商所有模型的参考价都乘以这个值，用来估算经本地路由的请求花了多少钱。0.5 即半价，留空为 1 倍。只影响之后的请求；不开路由（直连）时从会话记录导入的用量仍按 1 倍统计。",
@@ -1663,9 +1584,6 @@
     "modelDisplayNamePlaceholder": "例如 DeepSeek V4.1 Flash",
     "quickSetModels": "一键设置",
     "modelOneMHeader": "声明支持 1M",
-    "supplierName": "供应商名称",
-    "supplierNameRequired": "供应商名称 *",
-    "supplierNamePlaceholder": "例如：Anthropic 官方",
     "fetchModels": "获取模型列表",
     "fetchModelsAuthFailed": "API Key 无效或无权限",
     "fetchModelsEmpty": "未找到可用模型",
@@ -1689,7 +1607,6 @@
     "apiEndpointPlaceholder": "https://your-api-endpoint.com",
     "codexApiEndpointPlaceholder": "https://your-api-endpoint.com/v1",
     "manageAndTest": "管理与测速",
-    "configContent": "配置内容",
     "officialNoApiKey": "官方登录无需填写 API Key，直接保存即可",
     "codexOfficialNoApiKey": "官方无需填写 API Key，直接保存即可",
     "codexApiKeyAutoFill": "只需要填这里，下方 auth.json 会自动填充",
@@ -1709,11 +1626,6 @@
       "yylx": "鱼鱼连线"
     },
     "parameterConfig": "参数配置 - {{name}} *",
-    "mainModel": "主模型 (可选)",
-    "mainModelPlaceholder": "例如: GLM-4.6",
-    "fastModel": "快速模型 (可选)",
-    "fastModelPlaceholder": "例如: GLM-4.5-Air",
-    "modelHint": "💡 留空将使用供应商的默认模型",
     "searchModelPlaceholder": "搜索模型...",
     "searchModelEmpty": "没有匹配的模型",
     "searchModelAriaLabel": "选择模型",
@@ -1722,9 +1634,7 @@
     "apiHintGeminiNative": "💡 建议填写 Gemini Native 的 base URL，例如 https://generativelanguage.googleapis.com 或 https://generativelanguage.googleapis.com/v1beta；代理会自动补全 models/*:generateContent",
     "codexApiHint": "💡 填写兼容 OpenAI Response 格式的服务端点地址",
     "fillSupplierName": "请填写供应商名称",
-    "fillConfigContent": "请填写配置内容",
     "fillParameter": "请填写 {{label}}",
-    "fillTemplateValue": "请填写 {{label}}",
     "providerKeyStatusLoading": "正在加载供应商标识状态，请稍后再试",
     "softValidation": {
       "title": "配置存在以下问题",
@@ -1741,13 +1651,6 @@
     },
     "configJsonError": "配置JSON格式错误，请检查语法",
     "configTomlError": "config.toml 格式错误，请检查语法",
-    "authJsonRequired": "auth.json 必须是 JSON 对象",
-    "authJsonError": "auth.json 格式错误，请检查JSON语法",
-    "fillAuthJson": "请填写 auth.json 配置",
-    "fillApiKey": "请填写 OPENAI_API_KEY",
-    "visitWebsite": "访问 {{url}}",
-    "anthropicModel": "主模型",
-    "anthropicSmallFastModel": "快速模型",
     "anthropicReasoningModel": "推理模型 (Thinking)",
     "apiFormat": "API 格式",
     "customUserAgent": "自定义 User-Agent",
@@ -1765,29 +1668,15 @@
     "apiFormatOpenAIChat": "OpenAI Chat Completions (需开启代理)",
     "apiFormatOpenAIResponses": "OpenAI Responses API (需开启代理)",
     "apiFormatGeminiNative": "Gemini Native generateContent (需开启代理)",
-    "codexApiFormatResponses": "OpenAI Responses API (原生)",
-    "codexApiFormatOpenAIChat": "OpenAI Chat Completions (需开启路由)",
-    "codexApiFormatHint": "选择供应商真实支持的 Codex API 格式；配置仍保持 Responses 以兼容新版 Codex，Chat Completions 会通过本地路由自动转换。",
     "authField": "认证字段",
     "authFieldAuthToken": "ANTHROPIC_AUTH_TOKEN（默认）",
     "authFieldApiKey": "ANTHROPIC_API_KEY",
     "authFieldHint": "直连时是写进 settings.json 的变量名；经过路由时，AUTH_TOKEN 以 Bearer、API_KEY 以 x-api-key 发给上游。",
     "apiHintResponses": "💡 填写兼容 OpenAI Responses API 的服务端点地址，不要以斜杠结尾",
-    "anthropicDefaultHaikuModel": "Haiku 默认模型",
-    "anthropicDefaultSonnetModel": "Sonnet 默认模型",
-    "anthropicDefaultOpusModel": "Opus 默认模型",
     "modelPlaceholder": "",
-    "smallModelPlaceholder": "",
-    "haikuModelPlaceholder": "",
-    "modelHelper": "可选：指定默认使用的 Claude 模型，留空则使用系统默认。",
     "modelMappingLabel": "模型映射",
     "modelMappingHint": "显示名称只影响 /model 菜单；1M 只是给 Claude Code 的上下文能力声明。",
     "advancedOptionsToggle": "高级选项",
-    "categoryOfficial": "官方",
-    "categoryCnOfficial": "开源官方",
-    "categoryAggregation": "聚合服务",
-    "categoryThirdParty": "第三方",
-    "categoryLocal": "本地",
     "nativeConfig": {
       "hint": "按应用自己的格式显示这一家在文件里的部分，保存后写进这个文件；默认模型等全局设置不在这里。在这里写的注释不会保存。",
       "invalid": "{{format}} 格式错误：{{error}}",
@@ -1849,30 +1738,12 @@
     "accountLoading": "正在加载账号…"
   },
   "copilot": {
-    "authSection": "GitHub Copilot 认证",
-    "authStatus": "认证状态",
-    "authenticated": "已认证: {{username}}",
-    "notAuthenticated": "未认证",
     "loginWithGitHub": "使用 GitHub 登录",
     "loginRequired": "请先登录 GitHub Copilot",
-    "waitingForAuth": "等待授权中...",
-    "enterCode": "请在浏览器中输入验证码：",
-    "logout": "注销",
-    "authSuccess": "GitHub Copilot 认证成功",
-    "authFailed": "认证失败: {{error}}",
-    "authTimeout": "认证超时，请重试",
-    "tokenExpired": "令牌已过期，请重新认证",
-    "accountCount": "{{count}} 个账号",
-    "selectAccount": "选择账号",
     "selectAccountPlaceholder": "选择一个 GitHub 账号",
     "useDefaultAccount": "使用默认账号",
-    "defaultAccount": "默认",
-    "selected": "已选中",
-    "removeAccount": "移除账号",
-    "setAsDefault": "设为默认",
     "logoutAll": "注销所有账号",
     "retry": "重试",
-    "copyCode": "复制代码",
     "migrationFailed": "旧认证数据迁移失败：{{error}}",
     "loadModelsFailed": "加载 Copilot 模型列表失败",
     "noPickerModels": "这个 GitHub 账号没有可用的 Copilot 模型。Copilot Free 账号通常如此，请确认账号已开通 Copilot Pro 或更高套餐。",
@@ -1926,7 +1797,6 @@
     "testSpeed": "测速",
     "testing": "测速中",
     "addEndpointPlaceholder": "https://api.example.com",
-    "done": "完成",
     "failed": "失败",
     "enterValidUrl": "请输入有效的 URL",
     "invalidUrlFormat": "URL 格式不正确",
@@ -2066,33 +1936,17 @@
     "stackModelDefaultHelp": "这些模型会出现在 Codex 的 /model 里，选中后请求直达这家。第一行是默认模型：这家被设为默认时，Codex 默认用它。"
   },
   "codexOauth": {
-    "authStatus": "认证状态",
-    "notAuthenticated": "未认证",
     "loginRequired": "请先登录 ChatGPT 账号",
     "duplicateAccount": "该 ChatGPT 账号已添加，请直接使用现有账号。",
-    "accountCount": "{{count}} 个账号",
-    "defaultAccount": "默认",
-    "selected": "已选中",
-    "setAsDefault": "设为默认",
-    "removeAccount": "移除账号",
-    "logoutAll": "注销所有账号",
     "useDefaultAccount": "使用默认账号",
     "selectAccount": "选择账号",
     "selectAccountPlaceholder": "选择一个 ChatGPT 账号",
-    "enterCode": "请在浏览器中输入以下验证码：",
-    "copyCode": "复制代码",
-    "waitingForAuth": "等待授权中...",
     "retry": "重试",
     "statusLoading": "正在加载账号状态...",
-    "statusUnavailable": "状态不可用",
     "statusLoadFailed": "无法加载 ChatGPT 账号状态，请重试。",
     "accountToUse": "使用的账号",
-    "signInMethod": "登录方式",
-    "manageAccounts": "管理账号",
     "officialAccountPlaceholder": "请选择登录方式",
     "addOrManageAccounts": "添加或管理 ChatGPT 账号",
-    "explicitSelectionRequired": "请先选择登录方式",
-    "noneOptionLabel": "跟随 Codex 登录",
     "reauthBadge": "需要重新登录",
     "reauthSelectHint": "该账号需重新登录以启用托管绑定。",
     "reauthNow": "立即重新登录",
@@ -2222,8 +2076,6 @@
     "custom": "自定义配置",
     "searchAriaLabel": "搜索预设供应商",
     "searchPlaceholder": "搜索名称或网址，例如 kimi、智谱、openrouter",
-    "sortAriaLabel": "切换预设排序",
-    "sortOriginalTooltip": "恢复默认分组顺序",
     "family": {
       "tencent": "腾讯云",
       "volcengine": "火山引擎"
@@ -2302,11 +2154,6 @@
   "usage": {
     "title": "使用统计",
     "subtitle": "查看 AI 模型的使用情况和成本统计",
-    "requestsLabel": "次请求",
-    "costLabel": "总成本",
-    "today": "24小时",
-    "last7days": "7天",
-    "last30days": "30天",
     "presetToday": "当天",
     "preset1d": "近 24 小时",
     "preset7d": "近 7 天",
@@ -2317,14 +2164,7 @@
     "cost": "成本",
     "unpriced": "未定价",
     "perMillion": "(每百万)",
-    "trends": "使用趋势",
-    "rangeToday": "过去 24 小时 (按小时)",
-    "rangeLast7Days": "过去 7 天",
-    "rangeLast30Days": "过去 30 天",
-    "totalTokens": "新生成 Token (Input+Output)",
-    "cacheTokens": "缓存 Token",
     "realTotal": "真实消耗 Tokens",
-    "realTotalHint": "Input + Output + 缓存写入 + 缓存命中",
     "freshInput": "新增输入",
     "cacheHitRate": "缓存命中率",
     "requestLogs": "请求日志",
@@ -2332,31 +2172,15 @@
     "modelStats": "模型统计",
     "time": "时间",
     "provider": "供应商",
-    "billingModel": "计费模型",
     "inputTokens": "输入",
     "outputTokens": "输出",
     "cacheReadTokens": "缓存命中",
-    "cacheCreationTokens": "缓存创建",
-    "timingInfo": "用时/首字",
-    "status": "状态",
-    "multiplier": "倍率",
     "requestModel": "请求模型",
-    "responseModel": "返回模型",
     "noData": "暂无数据",
     "unknownProvider": "未知供应商",
-    "stream": "流",
-    "nonStream": "非流",
-    "source": "来源",
     "dataSources": "数据来源",
     "appFilter": {
       "all": "全部",
-      "claude": "Claude Code",
-      "codex": "Codex",
-      "gemini": "Gemini",
-      "opencode": "OpenCode",
-      "grokbuild": "Grok Build",
-      "pi": "Pi",
-      "mcode": "MiniMax Code",
       "label": "按应用筛选"
     },
     "rawInputLabel": "原始",
@@ -2371,16 +2195,13 @@
       "pi_session": "Pi 会话日志"
     },
     "sessionSync": {
-      "description": "定期扫描各客户端的本地会话记录以统计用量；关闭后仅在手动同步时扫描",
       "syncCompleted": "同步完成：新增 {{imported}} 条，扫描 {{files}} 个文件，错误 {{errors}}",
       "syncFailed": "会话用量同步失败：{{error}}",
-      "syncNow": "立即同步",
-      "title": "自动扫描会话记录"
+      "syncNow": "立即同步"
     },
     "totalRecords": "共 {{total}} 条记录",
     "pageSize": "每页 {{count}} 条",
     "pageSizeLabel": "每页条数",
-    "goToPage": "跳转",
     "pageInputPlaceholder": "页码",
     "modelPricing": "模型定价",
     "loadPricingError": "加载定价数据失败",
@@ -2397,7 +2218,6 @@
     "deleteConfirmTitle": "确认删除",
     "deleteConfirmDesc": "确定要删除此模型定价配置吗？此操作无法撤销。",
     "queryFailed": "查询失败",
-    "refreshUsage": "刷新用量",
     "planUsage": "套餐用量",
     "invalid": "已失效",
     "total": "总：",
@@ -2412,13 +2232,9 @@
     "collapse": "收起",
     "modelIdPlaceholder": "例如: claude-sonnet-5-5",
     "displayNamePlaceholder": "例如: Claude 3.5 Sonnet",
-    "appType": "应用类型",
     "allApps": "全部应用",
     "statusCode": "状态码",
-    "allSources": "全部来源",
     "allModels": "全部模型",
-    "filterBySource": "按来源筛选",
-    "filterByModel": "按模型筛选",
     "refreshInterval": "会话日志扫描间隔",
     "searchProviderPlaceholder": "搜索供应商...",
     "searchModelPlaceholder": "搜索模型...",
@@ -2435,7 +2251,6 @@
     "cacheWriteNotReported": "Gemini 和 Grok Build 不上报缓存写入，仅上报缓存命中",
     "cacheWritePartial": "部分协议（如 Gemini）不上报缓存写入，数值可能偏低",
     "cacheRead": "命中",
-    "baseCost": "基础",
     "costMultiplier": "成本倍率",
     "withMultiplier": "含倍率",
     "fastMode": "Fast 模式",
@@ -2451,11 +2266,6 @@
     "requestNotFound": "请求未找到",
     "requestLoadFailed": "请求详情加载失败",
     "basicInfo": "基本信息",
-    "tokenUsage": "Token 使用量",
-    "cacheCreationCost": "缓存写入成本",
-    "costBreakdown": "成本明细",
-    "performance": "性能信息",
-    "latency": "延迟",
     "errorMessage": "错误信息",
     "requests": "请求数",
     "tokens": "Tokens",
@@ -2463,15 +2273,12 @@
     "avgLatency": "平均延迟",
     "successRate": "成功率",
     "requestId": "请求 ID",
-    "never": "从不",
     "modelId": "模型 ID",
     "modelIdRequired": "模型 ID 不能为空",
     "inputCostPerMillion": "输入成本 (每百万 tokens, USD)",
     "outputCostPerMillion": "输出成本 (每百万 tokens, USD)",
     "invalidPrice": "价格必须为非负数",
-    "invalidTimeRange": "请选择完整的开始/结束时间",
     "invalidTimeRangeOrder": "开始时间不能晚于结束时间",
-    "timeRangeTooLarge": "时间范围过大，请缩小范围",
     "addPricing": "新增定价",
     "editPricing": "编辑定价",
     "pricingAdded": "定价已添加",
@@ -2569,7 +2376,6 @@
       "title": "Codex 用量维护",
       "description": "从本地 rollout 日志重新构建 Codex 会话用量",
       "warning": "重建前会自动备份数据库。若源 JSONL 已删除，对应历史将无法重新导入。",
-      "action": "重建 Codex 用量",
       "confirmTitle": "确认重建 Codex 用量",
       "confirmMessage": "此操作会清除现有 Codex 会话明细与汇总，再从本地 Codex 日志重新导入。\n\n已删除日志对应的历史将丢失；缺少父 rollout 的 fork 会暂缓导入。",
       "confirmAction": "备份并重建",
@@ -2764,9 +2570,6 @@
     "title": "配置用量查询",
     "enableUsageQuery": "启用用量查询",
     "presetTemplate": "预设模板",
-    "requestUrl": "请求地址",
-    "requestUrlPlaceholder": "例如：https://api.example.com",
-    "method": "HTTP 方法",
     "templateCustom": "自定义",
     "templateGeneral": "通用模板",
     "templateNewAPI": "NewAPI",
@@ -2794,23 +2597,15 @@
     "userIdPlaceholder": "例如：114514",
     "defaultPlan": "默认套餐",
     "queryFailedMessage": "查询失败",
-    "queryScript": "查询脚本（JavaScript）",
     "timeoutSeconds": "超时时间（秒）",
-    "headers": "请求头",
-    "body": "请求 Body",
-    "timeoutHint": "范围: 2-30 秒",
     "timeoutMustBeInteger": "超时时间必须为整数，小数部分已忽略",
     "timeoutCannotBeNegative": "超时时间不能为负数",
     "autoIntervalMinutes": "自动查询间隔（分钟，0 表示不自动查询）",
-    "autoQueryInterval": "自动查询间隔（分钟）",
-    "autoQueryIntervalHint": "0 表示不自动查询，建议 5-60 分钟",
     "intervalMustBeInteger": "自动查询间隔必须为整数，小数部分已忽略",
     "intervalCannotBeNegative": "自动查询间隔不能为负数",
     "intervalAdjusted": "自动查询间隔已调整为 {{value}} 分钟",
     "scriptHelp": "脚本编写说明：",
     "configFormat": "配置格式：",
-    "commentOptional": "可选",
-    "commentResponseIsJson": "response 是 API 返回的 JSON 数据",
     "extractorFormat": "extractor 返回格式（所有字段均为可选）：",
     "tips": "💡 提示：",
     "testing": "测试中...",
@@ -2824,8 +2619,6 @@
     "formatSuccess": "格式化成功",
     "formatFailed": "格式化失败",
     "supportedVariables": "支持的变量",
-    "variablesHint": "支持变量: {{apiKey}}, {{baseUrl}} | extractor 函数接收 API 响应的 JSON 对象",
-    "scriptConfig": "请求配置",
     "extractorCode": "提取器代码",
     "extractorHint": "返回对象需包含剩余额度等字段",
     "fieldIsValid": "• isValid: 布尔值，套餐是否有效",
@@ -2846,62 +2639,18 @@
     "configLoadFailedMessage": "无法读取配置文件：\n{{path}}\n\n错误详情：\n{{detail}}\n\n请手动检查 JSON 是否有效，或从同目录的备份文件（如 config.json.bak）恢复。\n\n应用将退出以便您进行修复。"
   },
   "presetSelector": {
-    "title": "选择配置类型",
-    "custom": "自定义",
-    "presetDescription": "使用预设配置，只需填写 API Key"
+    "custom": "自定义"
   },
   "mcp": {
     "title": "MCP 管理",
-    "import": "导入",
-    "claudeTitle": "Claude Code MCP 管理",
-    "codexTitle": "Codex MCP 管理",
-    "geminiTitle": "Gemini MCP 管理",
     "unifiedPanel": {
       "title": "MCP 服务器管理",
-      "enabledApps": "启用的应用",
-      "searchPlaceholder": "搜索 MCP 名称、描述、标签或命令...",
-      "searchAriaLabel": "搜索已管理的 MCP 服务器",
-      "noSearchResults": "未找到匹配的 MCP 服务器",
-      "apps": {
-        "claude": "Claude",
-        "codex": "Codex",
-        "gemini": "Gemini",
-        "grokbuild": "Grok Build",
-        "opencode": "OpenCode",
-        "openclaw": "OpenClaw",
-        "mcode": "MiniMax Code"
-      }
+      "searchAriaLabel": "搜索已管理的 MCP 服务器"
     },
-    "userLevelPath": "用户级 MCP 配置路径",
-    "serverList": "服务器列表",
     "loading": "加载中...",
-    "empty": "暂无 MCP 服务器",
-    "add": "添加 MCP",
-    "addServer": "新增 MCP",
-    "editServer": "编辑 MCP",
-    "addClaudeServer": "新增 Claude Code MCP",
-    "editClaudeServer": "编辑 Claude Code MCP",
-    "addCodexServer": "新增 Codex MCP",
-    "editCodexServer": "编辑 Codex MCP",
-    "configPath": "配置路径",
-    "serverCount": "已配置 {{count}} 个 MCP 服务器",
-    "enabledCount": "已启用 {{count}} 个",
-    "template": {
-      "fetch": "快速模板：mcp-fetch"
-    },
     "form": {
       "title": "MCP 标题（唯一）",
-      "titlePlaceholder": "my-mcp-server",
-      "name": "显示名称",
-      "namePlaceholder": "例如 mcp-server-time",
-      "enabledApps": "启用到应用",
-      "description": "描述",
-      "descriptionPlaceholder": "可选的描述信息",
-      "tags": "标签（逗号分隔）",
-      "tagsPlaceholder": "stdio, time, utility",
-      "homepage": "主页链接",
-      "docs": "文档链接",
-      "tomlConfig": "完整的 TOML 配置"
+      "titlePlaceholder": "my-mcp-server"
     },
     "wizard": {
       "title": "MCP 配置向导",
@@ -2924,21 +2673,6 @@
       "preview": "配置预览",
       "apply": "应用配置"
     },
-    "id": "标识 (唯一)",
-    "type": "类型",
-    "command": "命令",
-    "validateCommand": "校验命令",
-    "args": "参数",
-    "argsPlaceholder": "例如：mcp-server-fetch --help",
-    "env": "环境变量 (一行一个，KEY=VALUE)",
-    "envPlaceholder": "FOO=bar\nHELLO=world",
-    "reset": "重置",
-    "msg": {
-      "saved": "已保存",
-      "deleted": "已删除",
-      "enabled": "已启用",
-      "disabled": "已禁用"
-    },
     "error": {
       "idRequired": "请填写标识",
       "jsonInvalid": "JSON 格式错误，请检查",
@@ -2948,41 +2682,22 @@
       "piSseUnsupported": "Pi 不支持 SSE 连接方式的 MCP 服务器，请改用 HTTP（streamable HTTP）",
       "piInvalidName": "Pi 的 MCP 服务器名只能包含字母、数字、_ 和 -：{{id}}",
       "piNameConflict": "Pi 把只差 - 和 _ 的服务器名视为同一个：{{id}} 与已有的 {{other}} 冲突",
-      "saveFailed": "保存失败",
-      "deleteFailed": "删除失败"
-    },
-    "validation": {
-      "ok": "命令可用",
-      "fail": "命令不可用"
-    },
-    "confirm": {
-      "deleteTitle": "删除 MCP 服务器",
-      "deleteMessage": "确定要删除 MCP 服务器 \"{{id}}\" 吗？此操作无法撤销。"
+      "saveFailed": "保存失败"
     },
     "presets": {
-      "title": "选择 MCP 类型",
-      "enable": "启用",
-      "enabled": "已启用",
-      "installed": "已安装",
-      "docs": "文档",
       "fetch": {
-        "name": "mcp-server-fetch",
         "description": "通用 HTTP 请求工具，支持 GET/POST 等 HTTP 方法，适合快速请求接口/抓取网页数据"
       },
       "time": {
-        "name": "mcp-server-time",
         "description": "时间查询工具，提供当前时间、时区转换、日期计算等功能"
       },
       "memory": {
-        "name": "@modelcontextprotocol/server-memory",
         "description": "知识图谱记忆系统，支持存储实体、关系和观察，让 AI 记住对话中的重要信息"
       },
       "sequential-thinking": {
-        "name": "@modelcontextprotocol/server-sequential-thinking",
         "description": "顺序思考工具，帮助 AI 将复杂问题分解为多个步骤，逐步深入思考"
       },
       "context7": {
-        "name": "@upstash/context7-mcp",
         "description": "Context7 文档搜索工具，提供最新的库文档和代码示例，配置 key 会有更高限额"
       }
     },
@@ -3110,7 +2825,6 @@
       "createToday": "添加记忆",
       "empty": "暂无每日记忆文件",
       "loadFailed": "加载每日记忆文件失败",
-      "createFailed": "创建每日记忆文件失败",
       "deleteSuccess": "每日记忆文件已删除",
       "deleteFailed": "删除每日记忆文件失败",
       "confirmDeleteTitle": "删除每日记忆",
@@ -3129,7 +2843,6 @@
     "toggleModelDetails": "展开或收起模型详情",
     "modelCost": "成本（$/百万 Token）",
     "selectDefaultModel": "选择默认模型",
-    "backupCreated": "已创建备份：{{path}}",
     "apiProtocol": "API 协议",
     "selectProtocol": "选择 API 协议",
     "apiProtocolHint": "选择与供应商 API 兼容的协议类型。大多数供应商使用 OpenAI Completions 格式。",
@@ -3161,12 +2874,8 @@
       "objectRequired": "OpenClaw 的 env 必须是 JSON 对象。",
       "invalidJson": "OpenClaw 的 env 必须是合法 JSON。",
       "empty": "OpenClaw 的 env 不能为空。空对象请使用 {}。",
-      "keyPlaceholder": "变量名",
-      "valuePlaceholder": "值",
-      "add": "添加变量",
       "saveSuccess": "环境变量已保存",
-      "saveFailed": "保存环境变量失败",
-      "loadFailed": "读取环境变量失败"
+      "saveFailed": "保存环境变量失败"
     },
     "tools": {
       "title": "工具权限",
@@ -3185,8 +2894,7 @@
       "addAllow": "添加允许",
       "addDeny": "添加拒绝",
       "saveSuccess": "工具权限已保存",
-      "saveFailed": "保存工具权限失败",
-      "loadFailed": "读取工具权限失败"
+      "saveFailed": "保存工具权限失败"
     },
     "agents": {
       "title": "Agents 配置",
@@ -3208,8 +2916,7 @@
       "legacyTimeoutTitle": "检测到旧版超时字段",
       "legacyTimeoutDescription": "当前配置仍在使用 agents.defaults.timeout。保存本页面时会迁移为 timeoutSeconds。",
       "saveSuccess": "Agents 配置已保存",
-      "saveFailed": "保存 Agents 配置失败",
-      "loadFailed": "读取 Agents 配置失败"
+      "saveFailed": "保存 Agents 配置失败"
     },
     "health": {
       "title": "检测到 OpenClaw 配置警告",
@@ -3264,17 +2971,13 @@
   "skills": {
     "manage": "Skills",
     "title": "Skills 管理",
-    "description": "从流行的仓库发现并安装技能，扩展 Claude Code/Codex/Gemini 的能力",
-    "refreshing": "刷新中...",
     "count": "共 {{count}} 个技能",
     "addRepo": "添加技能仓库",
     "loading": "加载中...",
     "install": "安装",
     "uninstall": "卸载",
-    "loadFailed": "加载失败",
     "installFailed": "安装失败",
     "uninstallSuccess": "技能 {{name}} 已卸载",
-    "uninstallFailed": "卸载失败",
     "error": {
       "skillNotFound": "技能不存在：{{directory}}",
       "missingRepoInfo": "缺少仓库信息（owner 或 name）",
@@ -3314,12 +3017,10 @@
     },
     "repo": {
       "title": "管理技能仓库",
-      "description": "添加或删除 GitHub / GitLab / Gitea 技能仓库源",
       "url": "仓库 URL",
       "urlPlaceholder": "owner/name、https://github.com/owner/name 或 https://gitlab.com/group/project",
       "branch": "分支",
       "branchPlaceholder": "main",
-      "path": "技能路径",
       "add": "添加仓库",
       "list": "已添加的仓库",
       "empty": "暂无仓库",
@@ -3352,7 +3053,6 @@
     "installedSearchAriaLabel": "搜索已安装技能",
     "importSuccess": "成功导入 {{count}} 个技能",
     "noUnmanagedFound": "未发现需要导入的技能。所有技能已在 CC Switch 统一管理中。",
-    "foundIn": "发现于",
     "backup": {
       "location": "备份位置: {{path}}"
     },
@@ -3378,13 +3078,6 @@
       "deleteConfirmMessage": "确定要删除技能备份 \"{{name}}\" 吗？此操作无法撤销。",
       "success": "技能 {{name}} 已从备份恢复",
       "failed": "从备份恢复失败"
-    },
-    "apps": {
-      "claude": "Claude",
-      "codex": "Codex",
-      "gemini": "Gemini",
-      "opencode": "OpenCode",
-      "openclaw": "OpenClaw"
     },
     "installFromZip": {
       "installing": "安装中...",
@@ -3425,11 +3118,6 @@
     "search": "搜索图标",
     "searchPlaceholder": "输入图标名称...",
     "noResults": "未找到匹配的图标",
-    "category": {
-      "cloud": "云平台",
-      "tool": "开发工具",
-      "other": "其他"
-    },
     "clear": "清除图标",
     "myIcons": "我的图标",
     "builtinIcons": "内置图标",
@@ -3458,9 +3146,7 @@
     }
   },
   "providerIcon": {
-    "label": "图标",
     "selectIcon": "选择图标",
-    "preview": "预览",
     "clickToChange": "点击更换图标",
     "clickToSelect": "点击选择图标",
     "color": "图标颜色"
@@ -3480,7 +3166,6 @@
   "health": {
     "operational": "正常",
     "degraded": "降级",
-    "failed": "失败",
     "circuitOpen": "熔断",
     "consecutiveFailures": "连续失败 {{count}} 次"
   },
@@ -3488,9 +3173,6 @@
     "enabled": "{{app}} 故障转移已启用",
     "disabled": "{{app}} 故障转移已关闭",
     "toggleFailed": "操作失败: {{detail}}",
-    "priority": {
-      "tooltip": "故障转移优先级 {{priority}}"
-    },
     "officialUnavailable": "官方账号不支持加入故障转移队列。",
     "queueAddFailed": "加入队列失败：{{detail}}",
     "queueRemoveFailed": "移出队列失败：{{detail}}"
@@ -3498,47 +3180,9 @@
   "proxy": {
     "panel": {
       "serviceAddress": "服务地址",
-      "addressCopied": "地址已复制",
-      "openSettings": "配置代理服务"
+      "addressCopied": "地址已复制"
     },
     "settings": {
-      "title": "代理服务设置",
-      "description": "配置本地代理服务器的监听地址、端口和运行参数，保存后立即生效。",
-      "advanced": {
-        "title": "高级参数",
-        "description": "控制请求的稳定性和日志记录。"
-      },
-      "timeout": {
-        "title": "超时设置",
-        "description": "配置流式和非流式请求的超时时间。"
-      },
-      "fields": {
-        "maxRetries": {
-          "label": "最大重试次数",
-          "placeholder": "3",
-          "description": "请求失败时的重试次数（0 ~ 10）"
-        },
-        "requestTimeout": {
-          "label": "请求超时（秒）",
-          "placeholder": "0（不限）或 300",
-          "description": "单个请求的最大等待时间（0 表示不限制，或设置 10 ~ 600 秒）"
-        },
-        "streamingFirstByteTimeout": {
-          "label": "流式首字超时（秒）",
-          "description": "等待首个数据块的最大时间"
-        },
-        "streamingIdleTimeout": {
-          "label": "流式静默超时（秒）",
-          "description": "数据块之间的最大间隔"
-        },
-        "nonStreamingTimeout": {
-          "label": "非流式超时（秒）",
-          "description": "非流式请求的总超时时间"
-        }
-      },
-      "actions": {
-        "save": "保存配置"
-      },
       "toast": {
         "saved": "代理配置已保存",
         "saveFailed": "保存失败: {{error}}"
@@ -3546,25 +3190,12 @@
       "invalidPort": "端口无效，请输入 1024-65535 之间的数字",
       "invalidAddress": "地址无效，请输入有效的 IP 地址（如 127.0.0.1）或 localhost",
       "configSaved": "代理配置已保存",
-      "configSaveFailed": "保存配置失败",
-      "restartRequired": "修改地址或端口后需要重启代理服务才能生效"
+      "configSaveFailed": "保存配置失败"
     },
-    "switchFailed": "切换失败: {{error}}",
     "takeover": {
-      "ariaLabel": "{{appLabel}} 本地路由",
-      "hint": "选择要路由的应用，启用后该应用的请求将通过本地代理转发",
       "enabled": "{{app}} 路由已启用",
       "disabled": "{{app}} 路由已关闭",
-      "failed": "切换路由状态失败",
-      "tooltip": {
-        "active": "{{appLabel}} 已路由 - {{address}}:{{port}}\n切换该应用供应商为热切换",
-        "broken": "{{appLabel}} 已路由，但代理服务未运行",
-        "inactive": "将 {{appLabel}} 的 Live 配置路由到本地代理"
-      }
-    },
-    "failoverQueue": {
-      "toggleEnabled": "启用/禁用",
-      "toggleFailed": "状态更新失败"
+      "failed": "切换路由状态失败"
     },
     "autoFailover": {
       "info": "当故障转移队列中配置了多个供应商时，系统会在请求失败时按优先级顺序依次尝试。当某个供应商连续失败达到阈值时，熔断器会打开并在一段时间内跳过该供应商。",
@@ -3812,7 +3443,6 @@
       "confirmTitle": "登录新的 CodeBuddy 账号",
       "confirmMessage": "CodeBuddy 现在登着 {{login}}，同一时间只能登录一个账号。继续后会先把它收录到授权中心，再让 CodeBuddy 暂时退出登录（不删除登录信息、不通知服务器），然后在服务端打开终端登录新账号。\n\n写入后，正在运行的 CodeBuddy 会话会暂时变为未登录，直到你登录完成。中途放弃可以一键恢复原来的登录。",
       "confirm": "继续登录",
-      "signedInHint": "CodeBuddy 已登录时，登录新账号会先让它暂时退出原来的登录：写入后，正在运行的 CodeBuddy 会话会暂时变为未登录，直到你登录完成。",
       "pendingReplacing": "已让 CodeBuddy 暂时退出原来的登录，并在服务端这台机器的终端里打开了 codebuddy。按提示登录新账号，完成后这里会自动收录。",
       "restore": "恢复原来的登录",
       "restored": "已恢复原来的 CodeBuddy 登录。",
@@ -3864,7 +3494,6 @@
     "globalEdition": "国际版",
     "chinaEdition": "国内版",
     "quota": {
-      "title": "额度",
       "credits": "积分",
       "leftOf": "剩余 {{remaining}} / {{total}}",
       "usedOf": "已用 {{used}} / {{total}}",
@@ -3954,18 +3583,6 @@
       "json": "模型 JSON（包含协议、兼容参数等扩展字段）"
     }
   },
-  "proxyConfig": {
-    "circuitBreaker": "熔断器配置",
-    "circuitBreakerSettings": "熔断器设置",
-    "failureThreshold": "失败阈值",
-    "successThreshold": "恢复阈值",
-    "errorRateThreshold": "错误率阈值",
-    "minRequests": "最小请求数",
-    "timeoutConfig": "超时配置",
-    "streamingFirstByte": "流式首字节超时",
-    "streamingIdle": "流式静默超时",
-    "nonStreaming": "非流式超时"
-  },
   "circuitBreaker": {
     "failureThreshold": "失败阈值",
     "successThreshold": "成功阈值",
@@ -4016,7 +3633,6 @@
     "synced": "已同步到所有应用",
     "syncError": "同步失败",
     "noAppsEnabled": "未启用任何应用",
-    "added": "统一供应商已添加",
     "addedAndSynced": "统一供应商已添加并同步",
     "addedButSyncFailed": "统一供应商已添加，但同步失败",
     "updated": "统一供应商已更新",
@@ -4039,49 +3655,22 @@
     "configJsonPreviewHint": "以下是将要同步到各应用的配置内容（仅覆盖显示的字段，保留其他自定义配置）"
   },
   "omo": {
-    "editProfile": "编辑 OMO 配置",
-    "newProfile": "新建 OMO 配置",
-    "profileName": "名称",
     "mainAgents": "主 Agent",
     "subAgents": "子 Agent",
     "categories": "分类",
     "customAgents": "自定义 Agent",
-    "noCustomAgents": "暂无自定义 Agent",
     "otherFields": "其他配置",
-    "globalConfig": "OMO 全局配置",
-    "globalConfigShort": "OMO 配置",
     "globalConfigSaved": "全局配置已保存",
-    "addProfile": "添加 OMO 配置",
-    "disabledItems": "禁用项设置",
     "advanced": "高级设置",
-    "profileCreated": "OMO 配置已创建",
-    "profileUpdated": "OMO 配置已更新",
     "invalidJson": "其他字段包含无效 JSON",
-    "confirmDelete": "删除配置",
-    "confirmDeleteMsg": "确定删除 \"{{name}}\" 吗？",
-    "profileDeleted": "配置已删除",
-    "imported": "已导入为 \"{{name}}\"",
-    "import": "导入",
-    "global": "全局",
-    "empty": "暂无配置。点击 + 添加或从本地导入。",
-    "applied": "已应用",
-    "apply": "应用",
-    "enable": "启用",
-    "enabled": "启用中",
     "disabled": "OMO 已停用",
     "disableFailed": "停用 OMO 失败: {{error}}",
-    "selectPlaceholder": "请选择...",
-    "clear": "清空",
-    "clearWrapped": "（清空）",
     "defaultWrapped": "（默认）",
     "variantPlaceholder": "思考等级",
-    "selectEnabledModel": "选择已配置模型",
     "selectModel": "选择已配置模型",
     "recommendedHint": "推荐: {{model}}",
     "searchModel": "搜索模型...",
-    "selectModelFirst": "先选择模型",
     "noEnabledModels": "暂无已配置模型",
-    "noVariantsForModel": "该模型无思考等级",
     "currentValueNotEnabled": "{{value}}（当前值，未配置）",
     "currentValueUnavailable": "{{value}}（当前值，不可用）",
     "advancedLabel": "高级参数",
@@ -4095,7 +3684,6 @@
     "importLocalFailed": "读取本地文件失败: {{error}}",
     "agentKeyPlaceholder": "agent 键名",
     "categoryKeyPlaceholder": "分类键名",
-    "modelNamePlaceholder": "模型名",
     "custom": "自定义",
     "customCategories": "自定义分类",
     "modelConfiguration": "模型配置",
@@ -4108,30 +3696,8 @@
     "enabledModelsCount": "可选已配置模型 {{count}} 个",
     "source": "来源:",
     "otherFieldsJson": "其他字段 (JSON)",
-    "searchOrType": "搜索或输入自定义值...",
-    "noMatches": "无匹配项",
     "jsonMustBeObject": "{{field}} 必须是 JSON 对象",
-    "jsonInvalid": "{{field}} 包含无效 JSON",
-    "importGlobalSuccess": "已从本地文件导入全局配置（未保存）",
-    "importGlobalFailed": "读取本地文件失败: {{error}}",
     "importLocal": "从本地导入",
-    "saveGlobalConfig": "保存全局配置",
-    "schemaUrl": "$schema",
-    "resetDefault": "重置默认",
-    "sisyphusAgentConfig": "Sisyphus Agent 设置",
-    "disabledAgents": "Agents",
-    "disabledAgentsPlaceholder": "禁用的 Agents",
-    "disabledMcps": "MCPs",
-    "disabledMcpsPlaceholder": "禁用的 MCPs",
-    "disabledHooks": "Hooks",
-    "disabledHooksPlaceholder": "禁用的 Hooks",
-    "disabledSkills": "Skills",
-    "disabledSkillsPlaceholder": "禁用的 Skills",
-    "advancedLsp": "LSP 配置",
-    "advancedExperimental": "实验性功能",
-    "advancedBackgroundTask": "后台任务",
-    "advancedBrowserAutomation": "浏览器自动化",
-    "advancedClaudeCode": "Claude Code",
     "slimOtherFieldsHint": "这里适合填写 OMO Slim 的顶层配置，例如 council、fallback、multiplexer、disabled_mcps 和 todoContinuation。",
     "agentDesc": {
       "sisyphus": "主编排者",
@@ -4197,30 +3763,6 @@
       "fixer": "代码实现、重构、测试、验证",
       "council": "多模型共识代理，并行运行多个只读 councillor，再由 master 汇总最终答案。"
     }
-  },
-  "openclawConfig": {
-    "defaultModel": {
-      "title": "默认模型",
-      "description": "配置 OpenClaw 的默认主模型和回退模型",
-      "primary": "主模型",
-      "fallbacks": "回退模型",
-      "addFallback": "添加回退模型",
-      "saved": "默认模型配置已保存",
-      "saveFailed": "保存默认模型失败"
-    },
-    "modelCatalog": {
-      "title": "模型目录",
-      "description": "配置可用模型的别名和允许列表",
-      "modelId": "模型 ID",
-      "modelIdPlaceholder": "例如: deepseek/deepseek-chat",
-      "alias": "别名",
-      "saved": "模型目录已保存",
-      "saveFailed": "保存模型目录失败",
-      "empty": "暂无模型目录配置",
-      "emptyHint": "添加模型到目录以配置别名"
-    },
-    "suggestedDefaults": "应用建议默认配置",
-    "suggestedDefaultsHint": "使用此预设推荐的默认模型配置"
   },
   "deeplink": {
     "openImporter": "导入 Deep Link",
@@ -4346,7 +3888,6 @@
     "agyThirdPartyFiveHour": "Claude 5 小时",
     "agyThirdPartyWeekly": "Claude 每周",
     "copilotPremium": "Credits",
-    "weeklyLimit": "每周",
     "monthly": "每月",
     "kimiMonthlyTotal": "月总额度",
     "kimiMonthlyCode": "月编程额度",
@@ -4356,10 +3897,8 @@
     "copilotCount": "剩余 {{remaining}} / 共 {{total}}",
     "copilotCountUsed": "已用 {{used}} / 共 {{total}}",
     "copilotNotIncluded": "当前计划不含",
-    "utilization": "{{value}}%",
     "resetsIn": "{{time}}后重置",
     "extraUsage": "超额用量",
-    "expired": "会话已过期",
     "expiredHint": "请运行 {{tool}} 命令刷新登录",
     "expiredHintAccounts": "请在授权中心重新登录这个账号",
     "queryFailed": "查询失败",
@@ -4394,10 +3933,6 @@
     "modelModeDirect": "直连",
     "modelModeProxy": "模型映射",
     "officialNotice": "Claude Desktop 官方供应商使用应用内置的 1P 登录，无需配置 API Key 和接口地址。",
-    "mode": "模型处理方式",
-    "modeDirect": "直连",
-    "modeProxy": "需要路由",
-    "modelMappingToggle": "需要模型映射",
     "modelModeHint": "如果你的供应商提供原生 Claude 系列模型，可以使用直连；如果是 DeepSeek、Kimi 等第三方模型，请使用模型映射。",
     "routeMapTitle": "模型映射",
     "routeMapHint": "为 Sonnet、Opus、Haiku 三档分别填写实际请求模型；菜单显示名可写 DeepSeek、Kimi 等品牌名。留空的档会自动沿用 Sonnet（或第一个已填档）的模型，确保子 agent 调用的 Haiku 始终可用。",
@@ -4411,25 +3946,16 @@
     "supports1mLabel": "声明支持 1M",
     "supports1mShort": "1M",
     "directModelListTitle": "模型列表",
-    "directModelListCollapsedHint": "原生 Claude 模型供应商通常不用填写，Claude Desktop 会自动读取 /v1/models。",
     "directModelListHint": "配置 Claude Desktop 可用的 Sonnet、Opus、Haiku 模型。直连时留空，Claude Desktop 会自动读取 /v1/models；路由模式下留空只提供默认的 Claude 模型名，要用供应商的模型请在这里填写。勾选 1M 会声明支持 1M 上下文。",
     "directModelInvalid": "直连模型必须使用 Claude Desktop 可识别的 Sonnet / Opus / Haiku 模型名",
     "addModel": "添加模型",
-    "addRoute": "添加模型",
-    "routeInvalid": "请选择模型角色并填写实际请求模型",
     "routesRequired": "至少填写一个模型映射",
     "statusTitle": "Claude Desktop 配置需要检查",
     "statusUnsupported": "当前平台暂不支持 Claude Desktop 3P 配置写入。",
     "statusStaleRawModels": "Claude Desktop profile 中存在非 Sonnet / Opus / Haiku 角色模型名，新版 Claude Desktop 可能拒绝加载；重新切换当前供应商可修复。",
     "statusMissingRouteMappings": "当前供应商启用了模型映射，但没有有效路由；请编辑供应商并补全至少一个模型映射。",
     "statusGatewayTokenMissing": "当前本地路由 token 尚未生成；重新切换该供应商会写入新的本地 token。",
-    "statusBaseUrlMismatch": "Claude Desktop profile 指向的地址与当前供应商不一致；当前为 {{actual}}，应为 {{expected}}。重新切换当前供应商可修复。",
-    "route": {
-      "tooltip": {
-        "active": "Claude Desktop 本地路由已开启 - {{address}}:{{port}}",
-        "inactive": "开启 Claude Desktop 本地路由，用于需要模型映射或格式转换的供应商。当前配置地址：{{address}}:{{port}}"
-      }
-    }
+    "statusBaseUrlMismatch": "Claude Desktop profile 指向的地址与当前供应商不一致；当前为 {{actual}}，应为 {{expected}}。重新切换当前供应商可修复。"
   },
   "webMode": {
     "startupFailed": "启动恢复失败：{{error}}。请修正配置后重新启用所需模式。",
@@ -5005,7 +4531,6 @@
       "unrecognizedNote": "可能由 WorkBuddy 加密托管。CC Switch 不会改动它，也不能切换账号。",
       "statusLoadFailed": "无法读取 CodeBuddy 账号，请重试。",
       "empty": "还没有 CodeBuddy 账号。点「添加账号」登录，或收录 CodeBuddy 当前登录的号。",
-      "login": "登录新账号",
       "current": "CodeBuddy 在用",
       "pendingNote": "已在服务端这台机器的终端里打开 codebuddy，按提示登录（没有出现登录界面就输入 /login），完成后这里会自动收录。",
       "reopenTerminal": "重新打开终端",

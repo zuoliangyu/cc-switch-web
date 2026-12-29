@@ -1,6 +1,6 @@
 # Web 跟进 cc-switch v4.0.51–v4.0.64 差异清单
 
-> 状态：进行中（2026-12-27 建立台账；443 项：已迁移 340、待迁移 10、已有 6、不适用 87。建账时：待迁移 350、已有 6、不适用 87）。
+> 状态：进行中（2026-12-27 建立台账；443 项：已迁移 350、待迁移 0、已有 6、不适用 87。建账时：待迁移 350、已有 6、不适用 87）。
 > 上游：`upstream` = `git@github.com:farion1231/cc-switch.git`，只读（push URL 为 `DISABLED_READ_ONLY`）。
 > 起点：`b0950d3d`（上一轮冻结目标）；目标：`a26b7be87`（v4.0.64 发行说明，2026-12-27）。
 > 范围：443 个提交（无合并提交），1134 个文件变化（+156993/−29586）。Web 起点为 `e7634ccc2`（3.7.0）。
@@ -79,7 +79,7 @@
 | J | Step Code 新应用（按终态整体移植） | 3 | `26cc203eb` `819948434` `81da150fe`（另含 `ae7cc91ee` 的 Step Code 部分） | 8 | 已合入：3 项全部已迁移 |
 | G4 | 一键重启桌面版（只限本机访问） | 1 | `d510f7652` | 8 | 已合入：1 项已迁移 |
 | I | 应用 / 功能开关与引导（按 `3ee13f8ff` 终态一次迁） | 17 | `61868129c` `e09654c6c` `200e2d12e` `1e0b2aea6` `f512ded92` `ed9ba3326` `dbea42aa4` `704b6ef43` `6002ea0e3` `6e89f6310` `9e3c0cdf3` `13e4ac42e` `ed90c6391` `44e31ce24` `fc1db2db1` `0b3053eeb` `3ee13f8ff` | 9 | 已合入：17 项全部已迁移（`6002ea0e3` 只迁选择部分，不自动弹） |
-| Z | 清理与测试 | 10 | `2cc9b262f` `1acd9133d` `c50eb5b97` `7e0c4ed70` `ad85d850c` `1c2b2c4e0` `1e523155c` `c940f09cb` `42f9e7cc3` `ccb3eba1c` | 10 | 待执行 |
+| Z | 清理与测试 | 10 | `2cc9b262f` `1acd9133d` `c50eb5b97` `7e0c4ed70` `ad85d850c` `1c2b2c4e0` `1e523155c` `c940f09cb` `42f9e7cc3` `ccb3eba1c` | 10 | 已合入：10 项全部已迁移 |
 | 合计 | | 350 | | | |
 
 ## 4. 决策记录
@@ -289,7 +289,7 @@
 | `34cfb606e` | v4.0.56 | fix(proxy): make empty Codex model catalog outcomes observable (#7811) | A | 模型目录为空时记日志说明原因（文件不存在、不是合法 JSON、没配置），响应不变。Web `backend/src/proxy/handlers.rs:2746–2764` 仍静默返回空表或只记 debug，照改即可。小 | 已迁移 |
 | `d5330db33` | v4.0.56 | docs(deeplink): explain required provider fields (#8133) | — | 上游用户手册 | 不适用 |
 | `20edb1bc8` | v4.0.56 | fix(pi): configure LongCat binary thinking (#7201) | C | LongCat 只能开关思考：Pi 里只给 off / high 两档、不再发 reasoning_effort，上下文改 1048576。改 Web `piModelCatalog.ts:219`、`piProviderPresets.ts:1579`、`piThinkingProfiles.ts`。后续 `9f8bed5d2` 把默认模型换成 LongCat-2.5，一起看终态。小 | 已迁移 |
-| `2cc9b262f` | v4.0.56 | chore(tsconfig): drop baseUrl so the config survives TypeScript 7 (#7193) | R | 去掉 `baseUrl`，`@/*` 写成 `./src/*`。Web `tsconfig.json:17` 仍有 `baseUrl`，当前用 TypeScript 5.9，不改也不影响，两行即可跟上。小 | 待迁移 |
+| `2cc9b262f` | v4.0.56 | chore(tsconfig): drop baseUrl so the config survives TypeScript 7 (#7193) | R | 去掉 `baseUrl`，`@/*` 写成 `./src/*`。Web `tsconfig.json:17` 仍有 `baseUrl`，当前用 TypeScript 5.9，不改也不影响，两行即可跟上。小 | 已迁移 |
 | `788c88aff` | v4.0.56 | test(qoder): reduce provider form query overhead (#10609) | R | 纯测试提速：Qoder 表单用例按 role 查找并复用结果。Web 有同名的 `tests/components/QoderProviderForm.test.tsx`，但 `85febea07` 会先改这份用例，随表单系列一起带上即可。小 | 已迁移 |
 | `26ade86e8` | v4.0.56 | fix(proxy): keep Codex tool results next to their calls when a user message lands between | A | Codex 可能在工具调用与结果之间插入用户消息，转 Chat 后顺序不合法，DeepSeek 之类严格上游会一直报 400；转换前把这类消息挪到该批结果之后，没有这种情况的历史逐字节不变。改 Web `backend/src/proxy/providers/transform_codex_chat.rs` 与用例，同源可基本套用。小到中 | 已迁移 |
 | `05d978b50` | v4.0.56 | fix(codex): re-check the restart notice when the window regains focus | C | 「Codex 还在用旧配置」提示在切回一直可见的窗口时要重查。Web 没有 `useProxyStack`，同一份数据来自 `src/hooks/useAppMode.ts` 的模式查询（30 秒 `staleTime`、没有监听回焦），改为对 codex 用 `subscribeWindowFocus` 主动重取；用例写到 Web 的模式面板测试里。小 | 已迁移 |
@@ -390,7 +390,7 @@
 | `411687cdb` | v4.0.60 | fix(openclaw): read live sessions from the per-agent SQLite store (#10866) | F | 新版 OpenClaw 会话在每个 agent 的 SQLite 里，按活动记录索引读取、解 zstd 事件、可搜索与展开，冷存储给提示，库内会话不许删。Web `session_manager/providers/openclaw.rs` 只读 JSONL，会话页会是空的；同改 `content.rs`、`mod.rs`、`search_revision.rs`、`pi_blocks.rs` 与前端 `utils.ts`、文案。`zstd` 已有。规模大 | 已迁移 |
 | `82d89314f` | v4.0.60 | fix(usage): stop official Antigravity cards from polling after saving usage settings (#10873) | D | agy 官方卡用量弹窗默认间隔显示 0（每次查询都要冷启 agy），保存时把空值、小数、负数、超限的间隔与超时归整。Web `src/components/UsageScriptModal.tsx` 默认全是 5，弹窗结构与上游不同，需手工迁；其他应用保持 5。规模小 | 已迁移 |
 | `c034f2ec7` | v4.0.60 | fix(tools): check the Node version for npm and pnpm installs on every platform (#10734) | G | 升级前的 Node 版本检查按包归属认 npm / pnpm 安装（Windows shim、pnpm 包装脚本以前都漏掉），逐份升级也查，Volta / bun 仍跳过。Web `commands/tool_node_requirement.rs` 只看路径含 node_modules；上游改在前两段 `4da6f08a5` 的逐份管理之上，需在其后迁。规模中 | 已迁移 |
-| `1acd9133d` | v4.0.60 | docs: refresh outdated comments, docs and interface text (#10878) | R | README、指南、手册、标签配置、Flatpak、S3 与托盘面板注释不适用。适用：`ProviderList.tsx` 里 agy 只有直连的分支在 Web 也已走不到（agy 支持模式，`App.tsx` 先进 `SwitchModePanel`），可删；授权中心说明漏了 Claude / Kimi / agy 等账号切换，改 zh / en / ja；顺带更正过时注释，`main.tsx` 监听 Web 没有。规模小 | 待迁移 |
+| `1acd9133d` | v4.0.60 | docs: refresh outdated comments, docs and interface text (#10878) | R | README、指南、手册、标签配置、Flatpak、S3 与托盘面板注释不适用。适用：`ProviderList.tsx` 里 agy 只有直连的分支在 Web 也已走不到（agy 支持模式，`App.tsx` 先进 `SwitchModePanel`），可删；授权中心说明漏了 Claude / Kimi / agy 等账号切换，改 zh / en / ja；顺带更正过时注释，`main.tsx` 监听 Web 没有。规模小 | 已迁移 |
 | `45c2265a1` | v4.0.60 | fix(ui): align the upgrade confirmation dialog with the design system | G | 升级确认弹窗改中性边框卡，只有认不出默认安装的才用警示色，长命令换行显示、补左右内边距。Web `ToolUpgradeConfirmDialog.tsx`、`ToolInstallRow.tsx` 是同一布局，命令仍截断，手工套用并换成 Web 主题类名；在前两段 `4da6f08a5` 改完应用页后做。规模小 | 已迁移 |
 | `abbe89552` | v4.0.60 | fix(apps): show how many collapsed installs can be updated | G | 应用页「另有 N 处安装」折叠行写明其中几处可更新，口径与「全部更新」一致。Web `AppsPage.tsx` 有 `otherInstalls` 折叠行但没有逐份可更新的统计，依赖前两段 `4da6f08a5`；zh / en / ja 文案与用例。规模小 | 已迁移 |
 | `96105c6c9` | v4.0.60 | fix(sessions): allow blob images in the packaged app CSP | — | 修 Tauri 打包配置 CSP 的 `img-src` 缺 `blob:`。Web 后端与页面都没有设 CSP，会话图片的 `blob:` 地址不受影响（`customIcon.ts` 仅一句注释） | 不适用 |
@@ -444,15 +444,15 @@
 | `22b5befb9` | v4.0.62 | fix(usage): import time to first token from Oh My Pi sessions (#10989) | B | Oh My Pi 会话的 `ttft`（毫秒）取整后写进首字时间，只收 (0, 总时长] 内的值，只影响新导入的行。Web `services/session_usage_omp.rs`、`session_usage_pi.rs` 仍一律写空，需迁。`ae62da59a`（思考强度）也大改 `session_usage_pi.rs`，排在它之后。规模小 | 已迁移 |
 | `b4d66c4f1` | v4.0.62 | fix(agy): tell users to install the CLI when quota lookup can't find agy | D | 后端把「找不到 agy 命令行」单独标出，授权中心改提示去应用页安装，原文案只留给登录状态变化。Web 改 `services/subscription.rs`、`subscription_agy.rs`、`settings/auth/AccountQuota.tsx`、`types/subscription.ts` 与 zh / en / ja，Web 现无此标记。规模小 | 已迁移 |
 | `4439254ff` | v4.0.62 | feat(usage): show reasoning effort for Antigravity requests | B | 读请求日志时从 agy 模型名推出思考强度（`@<level>` 对所有模型有效，`-<level>` 后缀只认 gemini / claude / gpt），已记录的值优先。Web 改 `services/usage_stats.rs`；Web 还没有 `reasoning_effort` 列，依赖 `ae62da59a`。手册部分不适用。规模小 | 已迁移 |
-| `c50eb5b97` | v4.0.62 | build: shrink bundled icons and drop unused dependency code | R | 只迁图标瘦身：Web 的 `src/icons/extracted/zcode.png`（216 KB）、qiniu、dmxapi、hermes 仍是旧图，claudeapi / claudecn / eflowcode / huoshan / relaxcode 在 `src/assets/icons/`，路径不同。arboard Web 没用；brotli 升 8 是为和 tauri-utils 合并，不适用。规模小 | 待迁移 |
+| `c50eb5b97` | v4.0.62 | build: shrink bundled icons and drop unused dependency code | R | 只迁图标瘦身：Web 的 `src/icons/extracted/zcode.png`（216 KB）、qiniu、dmxapi、hermes 仍是旧图，claudeapi / claudecn / eflowcode / huoshan / relaxcode 在 `src/assets/icons/`，路径不同。arboard Web 没用；brotli 升 8 是为和 tauri-utils 合并，不适用。规模小 | 已迁移 |
 | `ee9d9ae1d` | v4.0.62 | ci: run Windows clippy in parallel with the tests on PRs | — | 只改上游 `ci.yml` 与对应用例；Web 用自己的 `web-ci.yml` / `web-package.yml` | 不适用 |
 | `0c4214c34` | v4.0.62 | ci: stop using incremental compilation for macOS tests | — | 只改上游 `ci.yml` 与对应用例，Web 不跟上游 CI | 不适用 |
 | `4869fcb7a` | v4.0.62 | build: optimize ring in dev and test builds | — | 给上游 `[profile.dev.package]` 加 ring。Web `backend/Cargo.toml` 没有这张表，沿用前几轮「构建 profile 另定」的判断。可选优化：Web 的 `services/sync_crypto.rs` 同样用 PBKDF2，想加快用例可单独加两行 | 不适用 |
 | `1d13c7b08` | v4.0.62 | docs: bring the manual, guides and READMEs in line with v4.0.61 | — | 上游 README、手册、指南与 `deplink.html` 的文字修订，无代码 | 不适用 |
-| `7e0c4ed70` | v4.0.62 | chore(i18n): drop 665 strings nothing uses | R | 按键名比对，上游删的 665 条里 Web zh 还有 503 条，其中 393 条在 Web 源码里搜不到完整键名（未排除运行时拼接）。Web 页面结构不同，不能照删，要按 Web 实际引用逐条核对后清 zh / en / ja，放在本轮最后做。规模中 | 待迁移 |
-| `ad85d850c` | v4.0.62 | refactor: remove Rust code that nothing calls | R | 按 Web 实际调用挑着删：`clear_desktop_user_scope`、`workbuddy_running` 在 Web 没搜到调用方可删；`get_model_vendor`、WorkBuddy 的 `live_state` / `prepare_new_login` Web 仍在用，要保留；`ConfigService` Web 没有。其余逐个查引用。规模小 | 待迁移 |
+| `7e0c4ed70` | v4.0.62 | chore(i18n): drop 665 strings nothing uses | R | 按键名比对，上游删的 665 条里 Web zh 还有 503 条，其中 393 条在 Web 源码里搜不到完整键名（未排除运行时拼接）。Web 页面结构不同，不能照删，要按 Web 实际引用逐条核对后清 zh / en / ja，放在本轮最后做。规模中 | 已迁移 |
+| `ad85d850c` | v4.0.62 | refactor: remove Rust code that nothing calls | R | 按 Web 实际调用挑着删：`clear_desktop_user_scope`、`workbuddy_running` 在 Web 没搜到调用方可删；`get_model_vendor`、WorkBuddy 的 `live_state` / `prepare_new_login` Web 仍在用，要保留；`ConfigService` Web 没有。其余逐个查引用。规模小 | 已迁移 |
 | `d9c61bc0a` | v4.0.62 | chore: turn off the unused Tauri asset protocol | — | 只改 Tauri 的 asset 协议开关与依赖，Web 没有 Tauri | 不适用 |
-| `1c2b2c4e0` | v4.0.62 | test: fix three intermittently failing tests | R | 纯用例稳定性：`tool_lifecycle_command.rs` 的 npm 前缀用例改用打桩的 PATH 查找，应用页渠道用例拆分。Web 没有 `AppsPage.channels.test.tsx` 与 `appsPageTestHelpers.tsx`，随渠道功能 `4da6f08a5` 一起直接迁终态。规模小 | 待迁移 |
+| `1c2b2c4e0` | v4.0.62 | test: fix three intermittently failing tests | R | 纯用例稳定性：`tool_lifecycle_command.rs` 的 npm 前缀用例改用打桩的 PATH 查找，应用页渠道用例拆分。Web 没有 `AppsPage.channels.test.tsx` 与 `appsPageTestHelpers.tsx`，随渠道功能 `4da6f08a5` 一起直接迁终态。规模小 | 已迁移 |
 | `db7e77036` | v4.0.62 | feat(pricing): seed Kimi K3.2 Flash | B | 内置定价加 `kimi-k3.2-flash` 与 `k3.2-flash`（输入 0.30 / 输出 1.20 / 缓存读 0.006 / 缓存写 0.30，缓存写价上游注明暂取自 OpenCode Go）。Web `database/schema.rs` 没有这两行，直接补。规模小 | 已迁移 |
 | `5b22d96b9` | v4.0.62 | fix(proxy): reroute a failed model-switch compaction to the new model | A | 聚合模式下 Codex 换模型时，先用旧模型压缩失败就按会话 id 从 Codex 状态库查出新选模型，把同一请求改发一次。Web 需新增 `proxy/codex_preturn_reroute.rs`，改 `codex_state_db.rs`、`proxy/handlers.rs`（约 500 行）、`proxy/mod.rs`。终态含 `88aab0f61`，两项一起做。规模大 | 已迁移 |
 | `199f85afe` | v4.0.62 | fix(codex): stop rejecting Gemini Native requests over 512 function declarations | A | 去掉 `19359f4c8` 加的「超过 512 个函数声明本地拒绝」。Web 还没有 `transform_codex_gemini.rs`（由 `2f4b9abbe` 引入），随那组迁移时直接按本提交终态，不要先加上限再删。规模小 | 已迁移 |
@@ -472,7 +472,7 @@
 | `f49d5a221` | v4.0.62 | fix(usage): label and price Codex Ultrafast requests | B | 速度档由布尔改成标准 / Fast / Ultrafast，按模型与日期 3 倍或 6 倍计价，日志加双闪电标记。Web 没有 `usage/codex_pricing.rs`、`reprice.rs`、`PricingMark.tsx` 和 `pricing_tier` 列，依赖 `fe60b3a3e`、`c38262344`、`19b4ae51f`，合并迁终态。手册不适用。规模中 | 已迁移 |
 | `e68a2ba32` | v4.0.62 | chore(release): v4.0.62 | — | 上游版本号与 CHANGELOG | 不适用 |
 | `bca0bb639` | v4.0.63 | docs(release): add v4.0.62 release notes | — | 上游发行说明、手册与 `src/whats-new/4.0.62.json`；Web 没有更新摘要弹窗 | 不适用 |
-| `1e523155c` | v4.0.63 | fix(ci): compile a Unix-only test helper only on Unix | R | 把 `vite_global_manifest_at` 的编译条件限定为 Unix 测试，修 `ad85d850c` 造成的 Windows 死代码报错。Web 还没有这个函数（由 `4da6f08a5` 引入），迁渠道功能时直接写成终态，避免 Windows 编译警告。规模小 | 待迁移 |
+| `1e523155c` | v4.0.63 | fix(ci): compile a Unix-only test helper only on Unix | R | 把 `vite_global_manifest_at` 的编译条件限定为 Unix 测试，修 `ad85d850c` 造成的 Windows 死代码报错。Web 还没有这个函数（由 `4da6f08a5` 引入），迁渠道功能时直接写成终态，避免 Windows 编译警告。规模小 | 已迁移 |
 | `8a859cdef` | v4.0.63 | feat(pricing): seed Muse, Hy4 and Doubao Seed 2.2 Turbo | B | 内置定价加 Muse Wonder 1.0、Muse Spark 1.3、Hy4、Hy4 Flash、Doubao Seed 2.2 Turbo。Web `database/schema.rs` 目前只有 `hy4-preview` 与 Doubao 2.0 / 2.1；上游注明 `hy4` 必须单独成行，否则会按 Flash 价计。直接补。规模小 | 已迁移 |
 | `d2534f9c4` | v4.0.63 | fix(windows): exit the process when Windows ends the session | K | 上游修 tao 0.34 在 Windows 关机 / 注销时崩溃或残留。Web 托盘锁定 tao 0.38.0，其源码收到 `WM_ENDSESSION` 已直接退出进程，问题不存在。另有差异：那条路径不经过 Web 的优雅关闭，关机时不会撤回已接管的客户端，要不要补另议 | 已有 |
 | `db9f65cce` | v4.0.63 | fix(presets): raise Kimi For Coding to its 1M context window | C | Kimi For Coding 预设上下文改 1M：Claude Code 各档加 `[1m]` 与两个环境变量，OpenClaw 改 1048576，Pi / WorkBuddy 覆盖窗口（其他应用由 Pi 派生）。Web 四个预设文件仍是旧值，连同快照与预设用例一起改；已保存的卡不动。规模小 | 已迁移 |
@@ -522,9 +522,9 @@
 | `fc1db2db1` | v4.0.64 | fix(apps): keep an app's own setup when it is enabled later | I | 启用应用或重开 MCP 时，先认领应用里已有的同名 MCP 再同步，免得被删；没有当前供应商就导入现有配置。改 `services/mcp.rs`、`provider/live.rs`、`commands/settings.rs`。另有独立小修：Codex MCP 遇到未知类型应继续读后面的，Web `mcp/codex.rs:128` 仍直接返回，可先单独迁。规模中 | 已迁移 |
 | `b12abb081` | v4.0.64 | build: optimize the main crate for size and strip unused plugin commands | — | 主 crate 改 `opt-level = "z"` 与 Tauri 插件命令裁剪。后者 Web 没有；前者属构建 profile，沿用前几轮另定的判断。可选：Web 目前是 `"s"`，照做可减小体积，但代理转换会略慢，上游也只测过 macOS | 不适用 |
 | `605d1fcbe` | v4.0.64 | ci: skip the redundant python3 install and stop running WSL2 checks for lib.rs-only PRs | — | 只改上游 `ci.yml` | 不适用 |
-| `c940f09cb` | v4.0.64 | refactor(ui): drop the status heartbeat timer nothing displays | R | 删掉窗口聚焦时每 3 秒改一次根元素属性的定时器。Web `lib/windowActivity.ts`、`index.css` 还有；唯一使用 `.status-heartbeat` 的 `ProxyToggle.tsx` 只剩用例引用，页面没用到，可一并清掉。聚焦监听保留。规模小 | 待迁移 |
-| `42f9e7cc3` | v4.0.64 | refactor(ui): remove props, helpers and styles nothing uses | R | 删预设选择器不再读的分类标签、只有用例调用的搜索排序函数、无用样式与动画。Web 的 10 个表单、`ProviderPresetSelector.tsx`、`presetGroups.ts`、`index.css` 大多还是同样代码，按 Web 引用核对后删；`tailwind.config` 单独比对。规模小 | 待迁移 |
-| `ccb3eba1c` | v4.0.64 | refactor: remove leftover backend code and unused permissions | R | Web 只剩 `backend/Cargo.toml` 里没人用的 `test-hooks` 特性可删；`proxy-flags-changed` 事件、`DeviceFlowNotStarted`、WorkBuddy 版本解析函数 Web 都没有，Tauri 权限不适用。规模小 | 待迁移 |
+| `c940f09cb` | v4.0.64 | refactor(ui): drop the status heartbeat timer nothing displays | R | 删掉窗口聚焦时每 3 秒改一次根元素属性的定时器。Web `lib/windowActivity.ts`、`index.css` 还有；唯一使用 `.status-heartbeat` 的 `ProxyToggle.tsx` 只剩用例引用，页面没用到，可一并清掉。聚焦监听保留。规模小 | 已迁移 |
+| `42f9e7cc3` | v4.0.64 | refactor(ui): remove props, helpers and styles nothing uses | R | 删预设选择器不再读的分类标签、只有用例调用的搜索排序函数、无用样式与动画。Web 的 10 个表单、`ProviderPresetSelector.tsx`、`presetGroups.ts`、`index.css` 大多还是同样代码，按 Web 引用核对后删；`tailwind.config` 单独比对。规模小 | 已迁移 |
+| `ccb3eba1c` | v4.0.64 | refactor: remove leftover backend code and unused permissions | R | Web 只剩 `backend/Cargo.toml` 里没人用的 `test-hooks` 特性可删；`proxy-flags-changed` 事件、`DeviceFlowNotStarted`、WorkBuddy 版本解析函数 Web 都没有，Tauri 权限不适用。规模小 | 已迁移 |
 | `2f72d496b` | v4.0.64 | chore(icons): remove mobile, store and old tray icons | — | 只删上游 `src-tauri/icons` 下的移动端与商店图标，Web 没有这些文件 | 不适用 |
 | `d1278dbf6` | v4.0.64 | fix(skills): link skills into Antigravity when symlink-only is selected | E | agy 默认仍复制 Skills，用户明确选「只用软链接」时才建链接，启动修复也不动。Web 还没有对 agy 强制复制的逻辑（`c2825a3cb`、`b82ef6082`），自动模式下会给 agy 建软链接，三项合并按终态迁 `skill/sync.rs`。手册不适用。规模小 | 已迁移 |
 | `a70e03dc9` | v4.0.64 | test(codex): assert streamed tool_search_call output_item.done event (#11032) | R | 纯用例，给 `599ba7fbc` 补流式事件只完成一次的断言。随 Gemini Native 工具搜索一组带入。规模小 | 已迁移 |
@@ -989,3 +989,15 @@
 - 验证（Windows）：前端 400 个文件 5072 项通过；Rust 5859 项通过、0 失败、13 忽略；类型检查、rustfmt、prettier 通过。对照：后端改坏 4 处（停用后仍能切换、重新启用覆盖手改的提示词、退不出路由不恢复开关、搬家不重链），4 条用例如期失败；前端改坏 4 处，12 条如期失败；都已还原。跑前跑后对比真实配置文件的修改时间，没有变化。
 - 用例改动：`a_disabled_app_is_left_alone_and_comes_back_as_it_was` 原来断言切走时把手改的 `model` 收回卡片。Web 的 Claude 直连切换本来就不回填，改为断言手改的 `theme` 留在文件里。
 - 未做：没有在浏览器里走过教程；没有在 Docker 里试过全新安装；Linux / macOS 没有编译和运行。
+
+### 2026-12-30 第八波 Z（清理与测试，10 项）
+
+- 10 项按 Web 实际调用挑着迁，Schema 和接口不变。
+  - `c50eb5b97`：换上游的小图标，`relaxcode.png` 由 1.2 MB 降到 29 KB，另有 8 张变小。
+  - `7e0c4ed70`：三语各删 414 个没用到的键（5020 → 4606）。只删上游删过、Web 源码和用例里都找不到的；`claudeConfig.configLabel`、`claudeConfig.fullSettingsHint` 可能由变量拼出来，保留。
+  - `ad85d850c`、`42f9e7cc3`、`c940f09cb`、`ccb3eba1c`：删没有调用的后端函数、表单参数、样式、动画、`ProxyToggle` 组件和状态心跳定时器。Web 还在用的保留。
+  - `1acd9133d`：过时注释按现状改。`2cc9b262f`：`tsconfig.json` 去掉 `baseUrl`。
+  - `1c2b2c4e0`：npm 前缀用例不再依赖本机装没装 npm。`1e523155c` 随应用页安装渠道已带入。
+- 顺带修 Web 自有的缺口：「复制提示词到其他应用」原来写死 9 个应用，现在列出所有启用且没隐藏的应用（Claude Desktop 与 Claude Code 共用文件，不单独列）。
+- 验证（Windows）：前端 399 个文件 5068 项通过；Rust 5859 项通过、0 失败、13 忽略；类型检查、rustfmt、prettier 通过；真实配置文件的修改时间没有变化。
+- 至此 443 项中的 350 项待迁移全部迁完。还没做：Docker 检查、浏览器验收、真实账号与真实桌面版验证。

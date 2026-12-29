@@ -110,7 +110,7 @@ function fieldsMatch(
     );
 }
 
-export function presetMatches(
+function presetMatches(
   entry: PresetEntry,
   query: string,
   t: Translate,
@@ -406,13 +406,6 @@ function sortByName<T>(items: T[], nameOf: (item: T) => string): T[] {
     .map((item) => ({ item, key: sortKey(nameOf(item)) }))
     .sort((a, b) => collator.compare(a.key, b.key))
     .map(({ item }) => item);
-}
-
-export function sortPresetsByName(
-  entries: PresetEntry[],
-  t: Translate,
-): PresetEntry[] {
-  return sortByName(entries, (entry) => presetDisplayName(entry.preset, t));
 }
 
 export function sortPresetRowsByName<T extends { row: PresetRowItem }>(

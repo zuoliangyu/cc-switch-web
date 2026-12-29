@@ -980,28 +980,6 @@ function ProviderFormFull({
     form.reset(defaultValues);
   }, [defaultValues, form]);
 
-  const presetCategoryLabels: Record<string, string> = useMemo(
-    () => ({
-      official: t("providerForm.categoryOfficial", {
-        defaultValue: "官方",
-      }),
-      cn_official: t("providerForm.categoryCnOfficial", {
-        defaultValue: "国内官方",
-      }),
-      aggregator: t("providerForm.categoryAggregation", {
-        defaultValue: "聚合服务",
-      }),
-      third_party: t("providerForm.categoryThirdParty", {
-        defaultValue: "第三方",
-      }),
-      local: t("providerForm.categoryLocal", {
-        defaultValue: "本地",
-      }),
-      omo: "OMO",
-    }),
-    [t],
-  );
-
   const presetEntries = useMemo(() => {
     // 先编号再过滤 hidden：id 里的序号是原数组下标，AddProviderDialog /
     // useProviderCategory 按它回查预设，先过滤会让隐藏项之后的预设全部错位
@@ -2585,11 +2563,9 @@ function ProviderFormFull({
     <ProviderPresetSelector
       selectedPresetId={selectedPresetId}
       presetEntries={presetEntries}
-      presetCategoryLabels={presetCategoryLabels}
       onPresetChange={handlePresetChange}
       onUniversalPresetSelect={onUniversalPresetSelect}
       onManageUniversalProviders={onManageUniversalProviders}
-      category={category}
       // 能不能登录还没读到时先进表单：读到后表单里仍有前往授权中心的入口
       officialAuthBlocked={
         appId === "agy" ? !agyAccountSupported : claudeBlockedByWsl !== false

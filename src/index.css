@@ -450,31 +450,6 @@
   box-shadow: 0 18px 42px hsl(var(--background) / 0.54);
 }
 
-.glass-card-active {
-  background: hsl(var(--primary) / 0.12);
-  border: 1px solid hsl(var(--primary) / 0.28);
-  box-shadow: 0 16px 32px hsl(var(--primary) / 0.12);
-}
-
-.dark .glass-card-active {
-  background: hsl(var(--primary) / 0.16);
-  border: 1px solid hsl(var(--primary) / 0.24);
-}
-
-.glass-header {
-  background: hsl(var(--surface-raised) / 0.88);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  border: none;
-  border-top: 2px solid hsl(var(--border));
-}
-
-.dark .glass-header {
-  background: hsl(var(--background));
-  border: none;
-  border-top: 2px solid hsl(var(--border));
-}
-
 /* 界面密度（设置 › 通用 › 界面密度，src/lib/interfacePrefs.ts，上游 4e7413c5）。
    不带 data-density 或为 compact 时是紧凑，即原来的尺寸（默认）；
    选了舒适时 <html> 上是 data-density="comfortable"，字号整体大一档、控件高 4px。
@@ -597,15 +572,6 @@ html.dark {
     overflow-x: hidden;
   }
 
-  .border-default {
-    border-width: 1px;
-    border-color: hsl(var(--border));
-  }
-
-  .border-active {
-    border-width: 2px;
-  }
-
   .border-border-default {
     border-color: hsl(var(--border));
   }
@@ -616,10 +582,6 @@ html.dark {
 
   .border-border-hover {
     border-color: hsl(var(--primary) / 0.4);
-  }
-
-  .border-border-dragging {
-    border-color: hsl(var(--primary) / 0.6);
   }
 
   .theme-primary-text {
@@ -840,35 +802,6 @@ input[type="password"]::-ms-clear {
 @media (prefers-reduced-motion: reduce) {
   ::view-transition-new(root) {
     animation: none;
-  }
-}
-/* 只在可见且聚焦时运行路由状态呼吸，后台标签页保持静态。 */
-.status-heartbeat {
-  opacity: 1;
-  transition:
-    color 150ms ease,
-    opacity 300ms ease-out;
-}
-
-html[data-window-active="true"][data-status-heartbeat="true"]
-  .status-heartbeat {
-  opacity: 0.5;
-}
-
-html[data-window-active="false"] .status-heartbeat {
-  opacity: 1;
-  transition-duration: 0s;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .status-heartbeat {
-    opacity: 1;
-    transition-property: color;
-  }
-
-  html[data-window-active="true"][data-status-heartbeat="true"]
-    .status-heartbeat {
-    opacity: 1;
   }
 }
 

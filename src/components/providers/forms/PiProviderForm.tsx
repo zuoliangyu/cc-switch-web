@@ -563,7 +563,6 @@ export function PiProviderForm({
       selectedPresetId={selectedPresetId}
       presetEntries={presetEntries}
       onPresetChange={selectPreset}
-      category={selectedPreset?.category ?? "custom"}
     />
   );
 

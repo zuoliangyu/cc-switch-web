@@ -4,12 +4,8 @@ import en from "@/i18n/locales/en.json";
 import ja from "@/i18n/locales/ja.json";
 
 const keys = [
-  "common.enableAllForApp",
-  "common.disableAllForApp",
   "common.bulkToggleFailed",
-  "mcp.unifiedPanel.searchPlaceholder",
   "mcp.unifiedPanel.searchAriaLabel",
-  "mcp.unifiedPanel.noSearchResults",
   "prompts.searchPlaceholder",
   "prompts.searchAriaLabel",
   "prompts.noSearchResults",

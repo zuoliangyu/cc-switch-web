@@ -530,11 +530,6 @@ impl ClaudeAccountManager {
         Ok(removed.into_iter().map(|(key, _)| key).collect())
     }
 
-    #[allow(dead_code)]
-    pub fn data_dir(&self) -> &Path {
-        &self.data_dir
-    }
-
     async fn discard_dir(&self, local_id: &str) {
         if !layout::valid_local_id(local_id) {
             return;

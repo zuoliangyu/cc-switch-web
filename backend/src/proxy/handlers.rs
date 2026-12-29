@@ -5,7 +5,7 @@
 //! 重构后的结构：
 //! - 通用逻辑提取到 `handler_context` 和 `response_processor` 模块
 //! - 各 handler 只保留独特的业务逻辑
-//! - Claude 的格式转换逻辑保留在此文件（用于 OpenRouter 旧接口回退）
+//! - Claude、Codex、Grok Build 等端点的格式转换逻辑保留在此文件
 
 use super::{
     codex_preturn_reroute,
@@ -114,9 +114,8 @@ pub async fn get_status(State(state): State<ProxyState>) -> Result<Json<ProxySta
 
 /// 处理 /v1/messages 请求（Claude API）—— 薄包装，复用通用实现
 ///
-/// Claude 处理器包含独特的格式转换逻辑：
-/// - 过去用于 OpenRouter 的 OpenAI Chat Completions 兼容接口（Anthropic ↔ OpenAI 转换）
-/// - 现在 OpenRouter 已推出 Claude Code 兼容接口，默认不再启用该转换（逻辑保留以备回退）
+/// Anthropic 格式原样透传；按供应商的 `api_format` 转换成 OpenAI Chat Completions、
+/// OpenAI Responses 或 Gemini Native。
 pub async fn handle_messages(
     State(state): State<ProxyState>,
     request: axum::extract::Request,
@@ -400,9 +399,9 @@ impl ClaudeResponseContext {
     }
 }
 
-/// Claude 格式转换处理（独有逻辑）
+/// Claude 格式转换响应处理
 ///
-/// 支持 OpenAI Chat Completions 和 Responses API 两种格式的转换
+/// 支持 OpenAI Chat Completions、OpenAI Responses 和 Gemini Native 三种上游格式
 async fn handle_claude_transform(
     response: super::hyper_client::ProxyResponse,
     ctx: &RequestContext,
@@ -3556,8 +3555,8 @@ fn resolve_stack_target(
     }
 }
 
-/// Stack 模型解不出来时的错误体：Claude Code、Claude Desktop 用 Anthropic 的错误信封，Codex 用
-/// OpenAI 的。
+/// Stack 模型解不出来时的错误体：Claude Code、Claude Desktop 用 Anthropic 的错误信封，
+/// Codex、Antigravity 用 OpenAI 的。
 fn stack_miss_body(app_type: &AppType, message: &str) -> Value {
     match app_type {
         AppType::Claude | AppType::ClaudeDesktop => json!({

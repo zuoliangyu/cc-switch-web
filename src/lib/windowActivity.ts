@@ -1,37 +1,14 @@
-const HEARTBEAT_INTERVAL_MS = 3000;
-const HEARTBEAT_DIM_MS = 300;
-
 let initialized = false;
-let heartbeatInterval: number | undefined;
-let heartbeatReset: number | undefined;
 const windowFocusListeners = new Set<() => void>();
 
-function stopHeartbeat() {
-  if (heartbeatInterval !== undefined) window.clearInterval(heartbeatInterval);
-  if (heartbeatReset !== undefined) window.clearTimeout(heartbeatReset);
-  heartbeatInterval = undefined;
-  heartbeatReset = undefined;
-  delete document.documentElement.dataset.statusHeartbeat;
-}
-
 function setWindowActive(active: boolean) {
-  // 状态没变（如 focus 与 visibilitychange 先后到达）时不重启心跳。
+  // 状态没变（如 focus 与 visibilitychange 先后到达）时不重复通知。
   const previous = document.documentElement.dataset.windowActive;
   if (previous === String(active)) return;
   document.documentElement.dataset.windowActive = String(active);
-  stopHeartbeat();
-  if (!active) return;
-  if (previous === "false") {
+  if (active && previous === "false") {
     windowFocusListeners.forEach((listener) => listener());
   }
-
-  heartbeatInterval = window.setInterval(() => {
-    document.documentElement.dataset.statusHeartbeat = "true";
-    heartbeatReset = window.setTimeout(() => {
-      delete document.documentElement.dataset.statusHeartbeat;
-      heartbeatReset = undefined;
-    }, HEARTBEAT_DIM_MS);
-  }, HEARTBEAT_INTERVAL_MS);
 }
 
 /**

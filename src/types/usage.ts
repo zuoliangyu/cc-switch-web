@@ -227,7 +227,8 @@ export interface UsageRangeSelection {
  * only ever show a partial number and mislead users into reading it as the
  * Desktop's full usage. The backend collapses `claude-desktop → claude` in
  * every dashboard query (see `folded_app_type_sql`).
- * `opencode`, `pi` and `omp` have no proxy handler; their usage reaches this
+ * Apps without a proxy handler (`opencode`, `pi`, `mcode`, `kimi`, `dsh`, `omp`,
+ * `copilot`, `workbuddy`, `codebuddy`, `zcode`, `qoder`, `stepcode`) reach this
  * dashboard through session importers. `openclaw` / `hermes` appear only as
  * managed apps elsewhere.
  */

@@ -109,8 +109,6 @@ pub struct Planned {
     pub file: LiveFile,
     /// 写前内容的 hash，`None` 表示文件不存在。
     pub pre: Option<String>,
-    #[allow(dead_code)] // 后续应用投影及模式迁移将使用此接口，先保持上游契约。
-    pre_bytes: Option<Vec<u8>>,
     /// 写后内容的 hash；`None` 表示删掉这个文件。
     pub planned: Option<String>,
     bytes: Option<Vec<u8>>,
@@ -119,11 +117,6 @@ pub struct Planned {
 impl Planned {
     pub fn is_noop(&self) -> bool {
         self.pre == self.planned
-    }
-
-    #[allow(dead_code)] // 后续应用投影及模式迁移将使用此接口，先保持上游契约。
-    pub fn pre_bytes(&self) -> Option<&[u8]> {
-        self.pre_bytes.as_deref()
     }
 }
 
@@ -136,14 +129,12 @@ pub fn plan(file: &LiveFile, patch: &dyn LivePatch) -> Result<Planned, LiveWrite
 pub(crate) fn plan_from(
     file: &LiveFile,
     patch: &dyn LivePatch,
-    #[allow(dead_code)] // 后续应用投影及模式迁移将使用此接口，先保持上游契约。
     pre_bytes: Option<Vec<u8>>,
 ) -> Result<Planned, LiveWriteError> {
     let bytes = patch.apply_file(&file.path, pre_bytes.as_deref())?;
     Ok(Planned {
         file: file.clone(),
         pre: digest(pre_bytes.as_deref()),
-        pre_bytes,
         planned: digest(bytes.as_deref()),
         bytes,
     })

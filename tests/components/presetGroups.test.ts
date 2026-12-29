@@ -1,7 +1,7 @@
 /**
  * 预设分组逻辑（presetGroups）：分类、合并同一家的版本、版本布局、搜索、分段与排序。
- * 取自上游 tests/components/ProviderPresetSelector.test.tsx 的逻辑部分；界面部分随批次 5c2
- * 迁入。Web 的选择器在 5c2 前仍用旧的搜索 / 排序函数，这里直接对 presetGroups 断言。
+ * 取自上游 tests/components/ProviderPresetSelector.test.tsx 的逻辑部分；界面部分在
+ * ProviderPresetSelector.test.tsx。
  */
 import { describe, expect, it } from "vitest";
 import type { TFunction } from "i18next";
@@ -17,10 +17,8 @@ import {
   loginAccountKey,
   presetDisplayName,
   presetGroup,
-  presetMatches,
   presetVersionLayout,
   sectionPresetRows,
-  sortPresetsByName,
 } from "@/components/providers/forms/presetGroups";
 import { providerPresets } from "@/config/claudeProviderPresets";
 import { codexProviderPresets } from "@/config/codexProviderPresets";
@@ -180,7 +178,9 @@ describe("preset helpers", () => {
   });
 
   it("sorts only by name, with Chinese names placed by pinyin initial", () => {
-    expect(sortPresetsByName(entries, t).map((entry) => entry.id)).toEqual([
+    expect(
+      getVisiblePresetRows(entries, { query: "", t }).map(({ row }) => row.key),
+    ).toEqual([
       "alpha",
       "bedrock",
       "gamma",
@@ -194,9 +194,7 @@ describe("preset helpers", () => {
   it("searches display names, domains and aliases but not TLDs", () => {
     expect(domainBody("api.gamma.com")).toBe("gamma");
     const ids = (query: string) =>
-      entries
-        .filter((entry) => presetMatches(entry, query, t))
-        .map((entry) => entry.id);
+      getVisiblePresetRows(entries, { query, t }).map(({ row }) => row.key);
     expect(ids("智谱")).toEqual(["zhipu"]);
     expect(ids("bigmodel")).toEqual(["zhipu"]);
     expect(ids("com")).toEqual([]);

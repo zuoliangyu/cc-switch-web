@@ -3,8 +3,8 @@
 //! 基于Axum的HTTP服务器，处理代理请求
 //!
 //! Uses a manual hyper HTTP/1.1 accept loop with `preserve_header_case(true)` so
-//! that the original header-name casing from the CLI client is captured in a
-//! `HeaderCaseMap` extension.  This map is later forwarded to the upstream via
+//! that the original header-name casing from the CLI client is captured in an
+//! `OriginalHeaderCases` extension.  This map is later forwarded to the upstream via
 //! the hyper-based HTTP client, producing wire-level header casing identical to
 //! a direct (non-proxied) CLI request.
 

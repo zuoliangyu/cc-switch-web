@@ -76,10 +76,13 @@ async function disableModelsDevAutoSync() {
 }
 
 /**
- * Web 自有：还没输入访问密钥时这些请求会被 401 拒绝，登录门会接手，不必再弹一条。
- * 文本对应后端 `web_server::unauthorized_response`。
+ * Web 自有：还没输入访问密钥（401），或服务端没放行当前网址（403）时，登录门会接手说明，
+ * 不必再弹一条。文本分别对应后端 `web_server::unauthorized_response` 和 `web_origin::REJECTED`。
  */
-const ACCESS_KEY_REQUIRED = "invalid or missing access key";
+const HANDLED_BY_ACCESS_GATE = [
+  "invalid or missing access key",
+  "request origin not allowed",
+];
 
 export function notifyBackgroundTaskFailed(
   task: BackgroundTask,
@@ -87,7 +90,8 @@ export function notifyBackgroundTaskFailed(
   options?: { source?: ModelCatalogSource },
 ) {
   if (shownThisLaunch.has(task) || isMuted(task)) return;
-  if (extractErrorMessage(error).includes(ACCESS_KEY_REQUIRED)) return;
+  const message = extractErrorMessage(error);
+  if (HANDLED_BY_ACCESS_GATE.some((text) => message.includes(text))) return;
   shownThisLaunch.add(task);
 
   const detail = detailOf(error);

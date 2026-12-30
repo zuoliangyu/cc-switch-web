@@ -74,14 +74,14 @@ describe("notifyBackgroundTaskFailed", () => {
     expect(warning).toHaveBeenCalledTimes(1);
   });
 
-  it("leaves a missing access key to the login gate (Web)", async () => {
+  it.each([
+    "invalid or missing access key",
+    "request origin not allowed: unexpected Host header. Set CC_SWITCH_WEB_ALLOWED_ORIGINS or CC_SWITCH_WEB_ACCESS_KEY to allow this address.",
+  ])("leaves %s to the access gate (Web)", async (rejected) => {
     const { notifyBackgroundTaskFailed } = await load();
-    notifyBackgroundTaskFailed(
-      "modelsDevSync",
-      new Error("invalid or missing access key"),
-    );
+    notifyBackgroundTaskFailed("modelsDevSync", new Error(rejected));
     expect(warning).not.toHaveBeenCalled();
-    // 登录后真正的失败仍会提示
+    // 放行后真正的失败仍会提示
     notifyBackgroundTaskFailed("modelsDevSync", new Error("Failed to fetch"));
     expect(warning).toHaveBeenCalledTimes(1);
     const { default: i18n } = await import("@/i18n");

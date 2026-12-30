@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
         managedApps?: string[];
         visibleApps?: Record<string, boolean>;
         disabledFeatures?: string[];
+        language?: string;
       }
     | undefined,
 }));
@@ -1049,7 +1050,8 @@ describe("FirstRunNoticeDialog initial setup", () => {
     click("tutorial.setup.finish");
     await finished();
     expect(mocks.completeInitialSetup.mock.calls).toEqual([
-      [["claude"], ["mcp", "stack"]],
+      // 界面语言一起交：后端按它选 Qoder、WorkBuddy 的版本
+      [["claude"], ["mcp", "stack"], "zh"],
     ]);
     // 服务端一次写下，不再逐项改
     expect(mocks.setAppManaged).not.toHaveBeenCalled();
@@ -1074,7 +1076,9 @@ describe("FirstRunNoticeDialog initial setup", () => {
     goToEnd();
     click("tutorial.setup.finish");
     await finished();
-    expect(mocks.completeInitialSetup.mock.calls).toEqual([[["claude"], []]]);
+    expect(mocks.completeInitialSetup.mock.calls).toEqual([
+      [["claude"], [], "zh"],
+    ]);
   });
 
   it("skips the steps about features that were just unchecked", async () => {
@@ -1198,7 +1202,7 @@ describe("FirstRunNoticeDialog initial setup", () => {
     await finished();
     const kept = ["claude", "codex", "gemini", "opencode"];
     expect(mocks.completeInitialSetup.mock.calls).toEqual([
-      [APP_IDS.filter((id) => kept.includes(id)), []],
+      [APP_IDS.filter((id) => kept.includes(id)), [], "zh"],
     ]);
   });
 
@@ -1270,6 +1274,7 @@ describe("FirstRunNoticeDialog initial setup", () => {
     expect(mocks.completeInitialSetup).toHaveBeenCalledWith(
       ["claude", "codex"],
       ["routing"],
+      "zh",
     );
   });
 
@@ -1299,6 +1304,7 @@ describe("FirstRunNoticeDialog initial setup", () => {
         "routing",
         "stack",
       ],
+      "zh",
     );
   });
 
@@ -1349,7 +1355,27 @@ describe("FirstRunNoticeDialog initial setup", () => {
     fireEvent.click(app(/^Codex/));
     click("tutorial.skip");
     await finished();
-    expect(mocks.completeInitialSetup.mock.calls).toEqual([[[...APP_IDS], []]]);
+    expect(mocks.completeInitialSetup.mock.calls).toEqual([
+      [[...APP_IDS], [], "zh"],
+    ]);
+  });
+
+  it("stores the interface language unless one is already saved", async () => {
+    // 没人来选、已经放行过的：提交时后端不再写，随「教程已看」一起补上
+    mocks.settings = { initialSetup: "released" };
+    mocks.completeInitialSetup.mockResolvedValue("useSwitches");
+    await goToAppChoices();
+    click("tutorial.skip");
+    await finished();
+    expect(mocks.save.mock.calls[0][0]).toMatchObject({ language: "zh" });
+  });
+
+  it("keeps a language saved earlier", async () => {
+    mocks.settings = { initialSetup: "waiting", language: "ja" };
+    await goToAppChoices();
+    click("tutorial.skip");
+    await finished();
+    expect(mocks.save.mock.calls[0][0]).toMatchObject({ language: "ja" });
   });
 
   it("keeps the chosen apps when skipped on the features step", async () => {
@@ -1359,7 +1385,9 @@ describe("FirstRunNoticeDialog initial setup", () => {
     fireEvent.click(app(/^MCP/));
     click("tutorial.skip");
     await finished();
-    expect(mocks.completeInitialSetup.mock.calls).toEqual([[["claude"], []]]);
+    expect(mocks.completeInitialSetup.mock.calls).toEqual([
+      [["claude"], [], "zh"],
+    ]);
   });
 
   it("keeps every choice already passed when skipped later on", async () => {
@@ -1371,7 +1399,7 @@ describe("FirstRunNoticeDialog initial setup", () => {
     click("tutorial.skip");
     await finished();
     expect(mocks.completeInitialSetup.mock.calls).toEqual([
-      [["claude", "codex"], ["mcp"]],
+      [["claude", "codex"], ["mcp"], "zh"],
     ]);
   });
 

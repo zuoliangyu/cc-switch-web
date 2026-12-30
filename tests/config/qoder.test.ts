@@ -34,6 +34,22 @@ describe("Qoder edition selection", () => {
     ).toBe("cn");
   });
 
+  it("follows the interface language until a fresh install has been set up", () => {
+    // 提交初次选择时界面语言才存到后端，在那之前后端给的是按服务进程区域的回落
+    const fresh = {
+      initialSetup: "waiting",
+      effectiveQoderEdition: "global",
+    } as const;
+    expect(qoderEdition(fresh, "zh")).toBe("cn");
+    expect(qoderEdition({ ...fresh, qoderEdition: "global" }, "zh")).toBe(
+      "global",
+    );
+    // 已经放行、后端在按自己的版本读写：跟它走
+    expect(qoderEdition({ ...fresh, initialSetup: "released" }, "zh")).toBe(
+      "global",
+    );
+  });
+
   it("maps each edition to its CLI tool", () => {
     expect(qoderToolId("global")).toBe("qoder");
     expect(qoderToolId("cn")).toBe("qodercn");

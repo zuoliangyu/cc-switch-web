@@ -155,11 +155,12 @@ pub(crate) enum SetupOutcome {
 /// 提交初次选择。`apps` 为 `None` 是跳过教程＝全部启用。可以重复调用：只有第一次生效。
 ///
 /// 上游先写设置再抢「完成」标志，并发的第二次会盖掉第一次的名单；这里整个过程拿着同一把锁。
-/// 写设置失败时仍停在等待，可以再提交一次。
+/// 写设置失败时仍停在等待，可以再提交一次。`language` 见 [`crate::settings::apply_initial_setup`]。
 pub(crate) async fn complete(
     state: &AppState,
     apps: Option<Vec<AppType>>,
     disabled: Vec<Feature>,
+    language: Option<&str>,
 ) -> Result<SetupOutcome, AppError> {
     let _finishing = FINISHING.lock().await;
     match stage() {
@@ -172,7 +173,7 @@ pub(crate) async fn complete(
         }
         Stage::Waiting => {}
     }
-    crate::settings::apply_initial_setup(apps.as_deref(), &disabled)?;
+    crate::settings::apply_initial_setup(apps.as_deref(), &disabled, language)?;
     set_stage(Stage::Done);
     finish_waiting(state).await;
     Ok(SetupOutcome::Completed)
@@ -374,10 +375,16 @@ mod tests {
         assert!(begin_if_fresh(&state, fresh()).unwrap());
 
         // 一个都没选：报错，继续等
-        assert!(complete(&state, Some(vec![]), vec![]).await.is_err());
+        assert!(complete(&state, Some(vec![]), vec![], None).await.is_err());
         assert_eq!(tour_offer(), Some(TourOffer::Waiting));
 
-        let first = complete(&state, Some(vec![AppType::Claude]), vec![Feature::Mcp]).await;
+        let first = complete(
+            &state,
+            Some(vec![AppType::Claude]),
+            vec![Feature::Mcp],
+            Some("zh"),
+        )
+        .await;
         assert_eq!(first.unwrap(), SetupOutcome::Completed);
         assert_eq!(tour_offer(), None);
         assert!(scope::app_enabled(&AppType::Claude));
@@ -386,13 +393,60 @@ mod tests {
         assert!(opencode(&state).is_empty());
 
         // 另一个页面晚一步提交：不覆盖
-        let second = complete(&state, Some(vec![AppType::OpenCode]), vec![]).await;
+        let second = complete(&state, Some(vec![AppType::OpenCode]), vec![], Some("en")).await;
         assert_eq!(second.unwrap(), SetupOutcome::AlreadyCompleted);
         let settings = crate::settings::get_settings();
         assert_eq!(settings.managed_apps, Some(vec!["claude".to_string()]));
         assert_eq!(settings.disabled_features, Some(vec!["mcp".to_string()]));
+        assert_eq!(settings.language.as_deref(), Some("zh"));
         assert!(opencode(&state).is_empty());
         assert!(!marker_path().exists());
+    }
+
+    /// 默认版本跟提交选择的页面走，不看服务进程的区域。
+    #[tokio::test]
+    #[serial]
+    async fn editions_follow_the_language_of_the_page_that_chose() {
+        use crate::settings::{QoderEdition, WorkBuddyEdition};
+        for (locale, language, qoder, workbuddy) in [
+            ("en_US.UTF-8", "zh", QoderEdition::Cn, WorkBuddyEdition::Cn),
+            (
+                "zh_CN.UTF-8",
+                "ja",
+                QoderEdition::Global,
+                WorkBuddyEdition::Global,
+            ),
+            // 不认识的语言不存，照旧按服务进程的区域
+            ("zh_CN.UTF-8", "xx", QoderEdition::Cn, WorkBuddyEdition::Cn),
+        ] {
+            let _home = TestHome::new();
+            let _env = crate::test_support::EnvVars::new().set("LC_ALL", locale);
+            let _reset = Reset;
+            let state = state();
+            assert!(begin_if_fresh(&state, fresh()).unwrap());
+            let apps = Some(vec![AppType::Qoder, AppType::WorkBuddy]);
+            let outcome = complete(&state, apps, vec![], Some(language)).await;
+            assert_eq!(outcome.unwrap(), SetupOutcome::Completed);
+            assert_eq!(crate::qoder_config::current_edition(), qoder, "{language}");
+            assert_eq!(
+                crate::workbuddy_config::current_edition(),
+                workbuddy,
+                "{language}"
+            );
+        }
+    }
+
+    /// 已经存过的语言（比如等待期间在设置里选的）不被盖掉。
+    #[test]
+    #[serial]
+    fn a_stored_language_is_kept() {
+        let _home = TestHome::new();
+        let mut settings = crate::settings::get_settings();
+        settings.language = Some("en".into());
+        crate::settings::update_settings(settings).unwrap();
+        crate::settings::apply_initial_setup(None, &[], Some("zh")).unwrap();
+        let settings = crate::settings::get_settings();
+        assert_eq!(settings.language.as_deref(), Some("en"));
     }
 
     #[tokio::test]
@@ -415,7 +469,7 @@ mod tests {
 
         // 之后打开页面仍弹教程，选的走各自的开关
         assert_eq!(tour_offer(), Some(TourOffer::Released));
-        let outcome = complete(&state, Some(vec![AppType::Claude]), vec![]).await;
+        let outcome = complete(&state, Some(vec![AppType::Claude]), vec![], None).await;
         assert_eq!(outcome.unwrap(), SetupOutcome::UseSwitches);
         assert_eq!(tour_offer(), None);
         assert_eq!(crate::settings::get_settings().managed_apps, None);

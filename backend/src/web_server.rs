@@ -3764,6 +3764,9 @@ struct InitialSetupRequest {
     apps: Option<Vec<String>>,
     #[serde(default)]
     disabled_features: Vec<String>,
+    /// 页面的界面语言，没存过时一起存下
+    #[serde(default)]
+    language: Option<String>,
 }
 
 /// 全新安装的初次选择，可以重复提交，只有第一次生效（见 [`crate::initial_setup::complete`]）。
@@ -3787,7 +3790,13 @@ async fn complete_initial_setup(
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| ApiError::bad_request(e.to_string()))?;
     run_to_completion(async move {
-        crate::initial_setup::complete(&state.app_state, apps, disabled).await
+        crate::initial_setup::complete(
+            &state.app_state,
+            apps,
+            disabled,
+            payload.language.as_deref(),
+        )
+        .await
     })
     .await
 }

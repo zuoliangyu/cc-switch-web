@@ -333,6 +333,7 @@ export async function invoke<T>(
       return (await completeWebInitialSetup(
         (args?.apps as string[] | null | undefined) ?? null,
         (args?.disabledFeatures as string[] | undefined) ?? [],
+        args?.language as string | undefined,
       )) as T;
     case "has_codex_unify_history_backup":
       return (await hasWebCodexUnifyHistoryBackup()) as T;

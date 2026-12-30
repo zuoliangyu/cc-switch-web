@@ -3,6 +3,7 @@ import type { Settings, WebDavSyncSettings, RemoteSnapshotInfo } from "@/types";
 import type { AppId } from "./types";
 import type { QoderEdition } from "@/config/qoder";
 import type { WorkBuddyEdition } from "@/config/workbuddy";
+import type { Language } from "@/i18n/languages";
 
 export interface ConfigTransferResult {
   success: boolean;
@@ -120,12 +121,19 @@ export const settingsApi = {
   /**
    * 首启的初始设置：写下要管的应用（null＝全部）和关掉的功能，再按这个范围导入。可以重复
    * 提交，只有第一次生效；答 `useSwitches` 时由调用方用 `applySetupChoices` 逐项保存。
+   * `language` 是界面语言：后端看不到浏览器语言，没存过时先存下，导入才会按它选
+   * Qoder、WorkBuddy 的版本。
    */
   async completeInitialSetup(
     apps: AppId[] | null,
     disabledFeatures: string[],
+    language: Language,
   ): Promise<InitialSetupOutcome> {
-    return await invoke("complete_initial_setup", { apps, disabledFeatures });
+    return await invoke("complete_initial_setup", {
+      apps,
+      disabledFeatures,
+      language,
+    });
   },
 
   /** 正在用的应用（在路由模式、有当前供应商，或添加过供应商）；教程默认把它们也勾上 */

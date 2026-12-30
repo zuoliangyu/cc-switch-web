@@ -41,6 +41,21 @@ describe("WorkBuddy edition selection", () => {
     ).toBe("global");
   });
 
+  it("follows the interface language until a fresh install has been set up", () => {
+    const fresh = {
+      initialSetup: "waiting",
+      effectiveWorkbuddyEdition: "global",
+    } as const;
+    expect(workbuddyEdition(fresh, "zh")).toBe("cn");
+    // 启动时按本机已装的那一版固定过：不看语言
+    expect(
+      workbuddyEdition({ ...fresh, workbuddyEdition: "global" }, "zh"),
+    ).toBe("global");
+    expect(workbuddyEdition({ ...fresh, initialSetup: "released" }, "zh")).toBe(
+      "global",
+    );
+  });
+
   it("maps each edition to its display name and data dir", () => {
     expect(workbuddyAppName("cn")).toBe("WorkBuddy");
     expect(workbuddyAppName("global")).toBe("WorkBuddy AI");

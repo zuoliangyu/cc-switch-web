@@ -1666,10 +1666,12 @@ export async function getWebAppsInUse(): Promise<string[]> {
 export async function completeWebInitialSetup(
   apps: string[] | null,
   disabledFeatures: string[],
+  language?: string,
 ): Promise<string> {
   return requestWithBody<string>("/api/settings/initial-setup", "POST", {
     apps,
     disabledFeatures,
+    language,
   });
 }
 

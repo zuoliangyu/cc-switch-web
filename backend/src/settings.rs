@@ -1402,15 +1402,24 @@ pub fn set_app_managed(app: &AppType, managed: bool) -> Result<bool, AppError> {
 }
 
 /// 首启选好之后一次写下应用名单和功能名单（见 [`AppSettings::initial_setup_lists`]）。
+///
+/// `language` 是提交选择的页面用的界面语言：没存过时一起写下，随后的导入才会按它选 Qoder、
+/// WorkBuddy 的版本，不看服务进程的区域。已经存过的、不认识的都不动。
 pub fn apply_initial_setup(
     apps: Option<&[AppType]>,
     disabled: &[crate::scope::Feature],
+    language: Option<&str>,
 ) -> Result<(), AppError> {
     let (managed_apps, disabled_features) = AppSettings::initial_setup_lists(apps, disabled)?;
     let mut guard = write_settings();
     let mut next = guard.clone();
     next.managed_apps = managed_apps;
     next.disabled_features = disabled_features;
+    if next.language.is_none() {
+        next.language = language
+            .filter(|language| LANGUAGES.contains(language))
+            .map(str::to_string);
+    }
     save_settings_file(&next)?;
     *guard = next;
     Ok(())

@@ -28,7 +28,8 @@ pub fn current_edition() -> QoderEdition {
 ///
 /// Web 版：没设过界面语言时，上游按系统区域（托盘语言）；Web 没有托盘，浏览器语言只在前端，
 /// 这里退回服务进程的区域环境变量（`LC_ALL` / `LC_MESSAGES` / `LANG`，同隐私过滤占位符），
-/// 都没有时用国际版。
+/// 都没有时用国际版。全新安装在初次选择时就存下页面的界面语言（`apply_initial_setup`），
+/// 只有没人打开页面就放行的才会走到这个回落。
 pub fn edition_for(settings: &crate::settings::AppSettings) -> QoderEdition {
     settings
         .qoder_edition

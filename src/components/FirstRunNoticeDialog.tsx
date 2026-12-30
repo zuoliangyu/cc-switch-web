@@ -16,6 +16,7 @@ import {
   InitialModeChoices,
   useInitialSetupDraft,
 } from "@/components/InitialSetupChoices";
+import { isLanguage, languageFromLocale } from "@/i18n/languages";
 import { useSettingsQuery } from "@/lib/query";
 import { settingsApi } from "@/lib/api";
 import {
@@ -65,7 +66,7 @@ export function FirstRunNoticeDialog({
   onSetupPreview,
   autoOpenPaused = false,
 }: FirstRunNoticeDialogProps = {}) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const { data: settings } = useSettingsQuery();
   // 点了就先关，不等保存回来
@@ -105,6 +106,11 @@ export function FirstRunNoticeDialog({
     // draft 每次渲染都是新对象，内容变没变看 previewKey
   }, [onSetupPreview, previewKey]);
 
+  const uiLanguage = () =>
+    isLanguage(i18n.language)
+      ? i18n.language
+      : languageFromLocale(i18n.language ?? "");
+
   const latestSettings = () =>
     queryClient.getQueryData<Settings>(["settings"]) ?? settings;
 
@@ -116,6 +122,7 @@ export function FirstRunNoticeDialog({
         const outcome = await settingsApi.completeInitialSetup(
           choices.apps,
           choices.disabledFeatures,
+          uiLanguage(),
         );
         if (outcome === "alreadyCompleted") {
           toast.info(t("tutorial.setup.alreadyChosen"));
@@ -167,9 +174,11 @@ export function FirstRunNoticeDialog({
         initialSetup: _initialSetup,
         ...rest
       } = latest;
-      // firstRunNoticeConfirmed 一起写，降级回旧版也不再弹欢迎框
+      // firstRunNoticeConfirmed 一起写，降级回旧版也不再弹欢迎框。没人来选、已经放行过的
+      // 还没存语言，在这里补上，Qoder、WorkBuddy 的默认版本跟着它走
       await settingsApi.save({
         ...rest,
+        language: rest.language ?? uiLanguage(),
         onboardingTourSeen: true,
         firstRunNoticeConfirmed: true,
       });

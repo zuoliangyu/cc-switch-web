@@ -273,8 +273,10 @@ export function useAppDisplayOrder(
     Settings,
     | "appOrder"
     | "qoderEdition"
+    | "effectiveQoderEdition"
     | "workbuddyEdition"
     | "effectiveWorkbuddyEdition"
+    | "initialSetup"
     | "language"
   > | null,
   language?: string,

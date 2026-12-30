@@ -242,7 +242,7 @@ async fn startup_finishes_leaving_a_turned_off_mode() {
 async fn the_last_shown_app_cannot_be_disabled() {
     let _home = TestHome::new();
     let state = state();
-    apply_initial_setup(Some(&[AppType::Claude]), &[]).unwrap();
+    apply_initial_setup(Some(&[AppType::Claude]), &[], None).unwrap();
     assert!(set_app_managed_internal(&state, AppType::Claude, false)
         .await
         .is_err());
@@ -286,7 +286,7 @@ command = "own"
         write(home, path, text);
     }
     let state = state();
-    apply_initial_setup(Some(&[AppType::Claude]), &[]).unwrap();
+    apply_initial_setup(Some(&[AppType::Claude]), &[], None).unwrap();
     let mut shared: crate::app_config::McpServer = serde_json::from_value(json!({
         "id": "shared",
         "name": "shared",

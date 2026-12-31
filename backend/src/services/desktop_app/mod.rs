@@ -40,13 +40,16 @@ pub(crate) struct DesktopRestartStatus {
 
 fn desktop_app(id: &str) -> Option<AppType> {
     let app = id.parse::<AppType>().ok()?;
-    app.spec().desktop_app.then_some(app)
+    // Grok Build Desktop only needs a restart after its own files changed, which the
+    // `grokbuild-desktop-sync` event reports. The spec flag would offer one on every switch.
+    (app.spec().desktop_app || app == AppType::GrokBuild).then_some(app)
 }
 
 fn display_name(app: &AppType) -> &'static str {
     match app {
         AppType::ClaudeDesktop => "Claude Desktop",
         AppType::Agy => "Antigravity",
+        AppType::GrokBuild => "Grok Build Desktop",
         _ => "Codex",
     }
 }

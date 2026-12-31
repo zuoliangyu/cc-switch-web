@@ -39,9 +39,13 @@ function setActiveRequest(request: DesktopRestartRequest | null) {
   requestListeners.forEach((listener) => listener());
 }
 
+export function getDesktopRestartRequest(): DesktopRestartRequest | null {
+  return activeRequest;
+}
+
 /** 等用户确认的重启请求；由 DesktopAppRestartHost 弹确认框 */
 export function useDesktopRestartRequest(): DesktopRestartRequest | null {
-  return useSyncExternalStore(subscribeRequest, () => activeRequest);
+  return useSyncExternalStore(subscribeRequest, getDesktopRestartRequest);
 }
 
 export function dismissDesktopRestartRequest(): void {

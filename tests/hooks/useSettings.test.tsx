@@ -365,6 +365,7 @@ describe("useSettings hook", () => {
         mcodeConfigDir: "/custom/mcode",
         kimiConfigDir: "/custom/kimi",
         agyConfigDir: "/custom/agy",
+        grokConfigDir: "/custom/grok",
         copilotConfigDir: "/custom/copilot",
         workbuddyConfigDir: "/custom/workbuddy",
         codebuddyConfigDir: "/custom/codebuddy",

@@ -82,7 +82,8 @@ pub(crate) use gemini::{
     import_from_gemini, remove_server_from_gemini, sync_single_server_to_gemini,
 };
 pub(crate) use grokbuild::{
-    import_from_grokbuild, remove_server_from_grokbuild, sync_single_server_to_grokbuild,
+    adopt_imported_desktop_server, import_from_grokbuild, remove_server_from_grokbuild,
+    sync_single_server_to_grokbuild,
 };
 pub(crate) use opencode::{
     import_from_opencode, remove_server_from_opencode, sync_single_server_to_opencode,

@@ -15,6 +15,10 @@ vi.mock("@/lib/api", () => ({
     ...mocks,
     isDesktopAppInstalled: async () => false,
     getAgyDesktopStatus: async () => ({ supported: false, installed: false }),
+    getGrokBuildDesktopStatus: async () => ({
+      supported: false,
+      installed: false,
+    }),
     getDshDesktopStatus: async () => ({ supported: false, installed: false }),
     getOpencodeDesktopStatus: async () => ({
       supported: false,

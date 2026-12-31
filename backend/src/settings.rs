@@ -551,6 +551,9 @@ pub struct AppSettings {
     /// 会话日志，仅在用户点击"立即同步"时手动扫描；代理记账不受此开关影响。
     #[serde(default = "default_true")]
     pub session_auto_sync_enabled: bool,
+    /// 仅用户主动开启后才写入主机的 Grok Build Desktop hook。
+    #[serde(default)]
+    pub grok_desktop_usage: bool,
     /// 会话页搜索消息正文（默认关闭，开启后在数据目录建 `session-index.db` 索引）；关闭时删除索引
     #[serde(default)]
     pub session_content_search_enabled: bool,
@@ -794,6 +797,7 @@ impl Default for AppSettings {
             usage_dashboard_refresh_interval_ms: None,
             usage_display: None,
             session_auto_sync_enabled: true,
+            grok_desktop_usage: false,
             session_content_search_enabled: false,
             stream_check_confirmed: None,
             enable_failover_toggle: false,
@@ -1328,6 +1332,14 @@ pub(crate) fn update_settings_from_frontend(new_settings: AppSettings) -> Result
     update_settings_inner(new_settings, true)
 }
 
+/// 和 hooks.json 一起更新，仅由采集开关调用。
+pub(crate) fn set_grok_desktop_usage(enabled: bool) -> Result<(), AppError> {
+    if get_settings().grok_desktop_usage == enabled {
+        return Ok(());
+    }
+    mutate_settings(|settings| settings.grok_desktop_usage = enabled)
+}
+
 fn keep_current_providers(target: &mut AppSettings, latest: &AppSettings) {
     target.current_provider_claude = latest.current_provider_claude.clone();
     target.current_provider_claude_desktop = latest.current_provider_claude_desktop.clone();
@@ -1352,6 +1364,7 @@ fn update_settings_inner(
     // 必须在写锁内取现值：合并快照之后、落盘之前也可能切换。
     if from_frontend {
         keep_current_providers(&mut new_settings, &guard);
+        new_settings.grok_desktop_usage = guard.grok_desktop_usage;
         // 启用名单和功能名单同理：只经各自的接口改，这期间也可能变了。
         new_settings.managed_apps = guard.managed_apps.clone();
         new_settings.disabled_features = guard.disabled_features.clone();

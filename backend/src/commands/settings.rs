@@ -32,6 +32,7 @@ fn merge_settings_for_save(
     // 透传会清掉它，让 WorkBuddy 按界面语言换到另一版。
     incoming.workbuddy_edition = incoming.workbuddy_edition.or(existing.workbuddy_edition);
     // 启用名单和功能名单只经各自的接口改：它们还要导入、重投影或退出路由。
+    incoming.grok_desktop_usage = existing.grok_desktop_usage;
     incoming.managed_apps = existing.managed_apps.clone();
     incoming.disabled_features = existing.disabled_features.clone();
     incoming

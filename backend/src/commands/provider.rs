@@ -88,8 +88,13 @@ pub(crate) fn add_provider_internal(
     add_to_live: Option<bool>,
 ) -> Result<bool, String> {
     let app_type = AppType::from_str(&app).map_err(|e| e.to_string())?;
-    ProviderService::add(state, app_type, provider, add_to_live.unwrap_or(true))
-        .map_err(|e| e.to_string())
+    let grok_id = (app_type == AppType::GrokBuild).then(|| provider.id.clone());
+    let added = ProviderService::add(state, app_type, provider, add_to_live.unwrap_or(true))
+        .map_err(|e| e.to_string())?;
+    if let Some(id) = grok_id {
+        crate::web_grok::after_switch(state, &id);
+    }
+    Ok(added)
 }
 
 /// 只保存供应商行、不切换（深链接导入时关掉「导入后立即切换」）
@@ -109,8 +114,18 @@ pub(crate) fn update_provider_internal(
     provider: Provider,
 ) -> Result<bool, String> {
     let app_type = AppType::from_str(&app).map_err(|e| e.to_string())?;
-    ProviderService::update(state, app_type, original_id.as_deref(), provider)
-        .map_err(|e| e.to_string())
+    let grok_change = (app_type == AppType::GrokBuild).then(|| {
+        (
+            crate::web_grok::card(state, original_id.as_deref().unwrap_or(&provider.id)),
+            provider.id.clone(),
+        )
+    });
+    let updated = ProviderService::update(state, app_type, original_id.as_deref(), provider)
+        .map_err(|e| e.to_string())?;
+    if let Some((previous, next)) = grok_change {
+        crate::web_grok::after_edit(state, previous, Some(&next));
+    }
+    Ok(updated)
 }
 
 pub(crate) fn delete_provider_internal(
@@ -119,9 +134,12 @@ pub(crate) fn delete_provider_internal(
     id: String,
 ) -> Result<bool, String> {
     let app_type = AppType::from_str(&app).map_err(|e| e.to_string())?;
-    ProviderService::delete(state, app_type, &id)
-        .map(|_| true)
-        .map_err(|e| e.to_string())
+    let previous = (app_type == AppType::GrokBuild).then(|| crate::web_grok::card(state, &id));
+    ProviderService::delete(state, app_type, &id).map_err(|e| e.to_string())?;
+    if let Some(previous) = previous {
+        crate::web_grok::after_edit(state, previous, None);
+    }
+    Ok(true)
 }
 
 pub(crate) fn remove_provider_from_live_config_internal(
@@ -145,6 +163,9 @@ fn switch_provider_internal(
         .then(crate::codex_history_migration::codex_live_history_bucket)
         .flatten();
     let mut result = ProviderService::switch(state, app_type.clone(), id)?;
+    if app_type == AppType::GrokBuild {
+        crate::web_grok::after_switch(state, id);
+    }
     if matches!(app_type, AppType::Codex) {
         result.codex_history_split = crate::codex_history_migration::codex_history_split_hint(
             codex_bucket_before.as_deref(),

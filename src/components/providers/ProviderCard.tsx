@@ -41,7 +41,10 @@ import KimiAccountQuotaFooter from "@/components/KimiAccountQuotaFooter";
 import AgyAccountQuotaFooter from "@/components/AgyAccountQuotaFooter";
 import ClaudeAccountQuotaFooter from "@/components/ClaudeAccountQuotaFooter";
 import { ClaudeBoundAccountLine } from "@/components/providers/forms/ClaudeOfficialSection";
-import { GrokBoundAccountLine } from "@/components/providers/forms/GrokOfficialAccount";
+import {
+  GrokBoundAccountLine,
+  GrokDesktopBoundAccountLine,
+} from "@/components/providers/forms/GrokOfficialAccount";
 import { claudePlanLabel } from "@/lib/claudePlan";
 import {
   subscriptionKeys,
@@ -305,8 +308,11 @@ export function ProviderCard({
           PROVIDER_TYPES.XAI_OAUTH,
         )?.trim() || null
       : null;
-  // Antigravity 官方卡（绑号或跟随 agy 当前登录）没存过用量配置时默认查官方额度（上游 agy 规格
-  // officialSubscription 为 true 时的写法）
+  const grokDesktopAccountId =
+    appId === "grokbuild" && isOfficial
+      ? provider.meta?.grokDesktopAccountId?.trim() || null
+      : null;
+  // Antigravity 官方卡（绑号或跟随 agy 当前登录）没存过用量配置时默认查官方额度（同托盘）
   const agyOfficialDefaultsOn =
     appId === "agy" && isOfficial && !provider.meta?.usage_script;
   // 绑了账号的官方卡（Codex / Claude / Grok）默认查额度，和 Kimi、agy 的账号卡一样
@@ -606,7 +612,16 @@ export function ProviderCard({
                 {chip.label}
               </CardChip>
             ))}
-
+            {appId === "grokbuild" &&
+              !isOfficial &&
+              provider.meta?.grokDesktopSync && (
+                <CardChip
+                  className={CHIP_TONE.outline}
+                  title={t("grokBuild.desktopSync.chipTitle")}
+                >
+                  {t("grokBuild.desktopSync.chip")}
+                </CardChip>
+              )}
             {presentation.showHealth && health && (
               <ProviderHealthBadge
                 consecutiveFailures={health.consecutive_failures}
@@ -642,6 +657,12 @@ export function ProviderCard({
               providerName={provider.name}
               note={manualNote}
               plan={quotaPlan}
+              desktopAccountId={grokDesktopAccountId}
+            />
+          ) : grokDesktopAccountId ? (
+            <GrokDesktopBoundAccountLine
+              accountId={grokDesktopAccountId}
+              note={manualNote}
             />
           ) : claudeBoundAccountId ? (
             <ClaudeBoundAccountLine

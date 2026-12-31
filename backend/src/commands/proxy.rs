@@ -61,7 +61,9 @@ pub(crate) async fn set_proxy_takeover_for_app_internal(
     } else {
         controller::exit(state, &app).await
     }
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    crate::web_grok::after_mode(state, &app).await;
+    Ok(())
 }
 
 /// 获取代理服务器状态
@@ -155,9 +157,13 @@ pub(crate) async fn switch_proxy_provider_internal(
     provider_id: String,
 ) -> Result<controller::RouteSwitchResult, String> {
     let app = AppType::from_str(&app_type).map_err(|e| e.to_string())?;
-    controller::set_route(state, &app, &provider_id)
+    let result = controller::set_route(state, &app, &provider_id)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    if crate::mode::current::is_proxy(&app) {
+        crate::web_grok::after_mode(state, &app).await;
+    }
+    Ok(result)
 }
 
 // ==================== 故障转移相关命令 ====================

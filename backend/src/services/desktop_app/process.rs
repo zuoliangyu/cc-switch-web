@@ -1,20 +1,55 @@
 use std::time::{Duration, Instant};
 
-/// 等应用自己退出的上限，超过才结束它。macOS 上空闲的 Codex 桌面版退出要 5 秒多。
+use crate::app_config::AppType;
+
+/// Upper limit for an app to quit on its own before it is terminated. An idle Codex desktop
+/// app takes just over 5 seconds on macOS.
 #[cfg(not(windows))]
 pub(super) const GRACEFUL_STOP_TIMEOUT: Duration = Duration::from_secs(15);
 /// Windows 只能请窗口关闭。关窗后留在托盘里的应用不会退出，每次重启都要等满这段时间。
 #[cfg(windows)]
 pub(super) const GRACEFUL_STOP_TIMEOUT: Duration = Duration::from_secs(5);
+/// Grok Build Desktop is also a code editor and may stop at a "save changes?" prompt.
+const EDITOR_STOP_TIMEOUT: Duration = Duration::from_secs(15);
 const PROCESS_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
-/// 等待期间只看最初那几个进程；它们都没了（辅助进程可能又拉起一个）或要强制结束之前，
-/// 再重新扫一遍确认。
+fn is_editor(app: &AppType) -> bool {
+    *app == AppType::GrokBuild
+}
+
+pub(super) fn graceful_stop_timeout(app: &AppType) -> Duration {
+    if is_editor(app) {
+        EDITOR_STOP_TIMEOUT
+    } else {
+        GRACEFUL_STOP_TIMEOUT
+    }
+}
+
+/// Track only the original processes while waiting. Confirm with a fresh scan
+/// once they disappear (a helper may have respawned) or before escalating.
 pub(super) trait ProcessTracker {
     type Pid: Copy;
 
     fn matching_pids(&mut self) -> Result<Vec<Self::Pid>, String>;
     fn matches_pid(&mut self, pid: Self::Pid) -> bool;
+    /// Whether this is the app itself rather than one of its helper processes.
+    fn is_main_process(&mut self, pid: Self::Pid) -> bool;
+
+    /// An editor that is still open may hold unsaved work, so it is never killed. Helpers
+    /// that outlive it can be.
+    fn ensure_can_terminate(
+        &mut self,
+        app: &AppType,
+        remaining: &[Self::Pid],
+        label: &str,
+    ) -> Result<(), String> {
+        if is_editor(app) && remaining.iter().any(|&pid| self.is_main_process(pid)) {
+            return Err(format!(
+                "{label} is still open. Close it yourself, then open it again"
+            ));
+        }
+        Ok(())
+    }
 
     fn wait_for_exit(
         &mut self,
@@ -52,8 +87,14 @@ pub(super) fn env_selects_node_mode<'a>(entries: impl IntoIterator<Item = &'a [u
     })
 }
 
-/// Windows 没有读别的进程环境变量的正式办法，改认命令行里的脚本。桌面版和 Chromium
-/// 辅助进程的命令行里没有脚本。
+/// Chromium starts every helper of the desktop app with `--type=…`.
+#[cfg(any(windows, target_os = "linux", test))]
+pub(super) fn args_start_helper<'a>(args: impl IntoIterator<Item = &'a [u8]>) -> bool {
+    args.into_iter().any(|arg| arg.starts_with(b"--type="))
+}
+
+/// Windows has no supported way to read another process's environment, so recognize the
+/// script a Node-mode command line runs. Desktop and Chromium helper processes have none.
 #[cfg(any(windows, test))]
 pub(super) fn args_run_node_script(args: &[String]) -> bool {
     args.iter().skip(1).any(|arg| {
@@ -108,8 +149,29 @@ mod tests {
         assert!(!args_run_node_script(&[r"C:\tools\node.js".to_string()]));
     }
 
+    #[test]
+    fn helpers_are_told_apart_from_the_app_itself() {
+        let helper = |args: &[&'static str]| args_start_helper(args.iter().map(|a| a.as_bytes()));
+        assert!(helper(&["/opt/GrokBuild/cursor", "--type=renderer"]));
+        assert!(!helper(&["/opt/GrokBuild/cursor", "/work/project"]));
+    }
+
+    #[test]
+    fn an_open_editor_is_never_terminated() {
+        let mut tracker = Tracker {
+            main: Some(41),
+            ..Default::default()
+        };
+        let mut check = |app, pids: &[u32]| tracker.ensure_can_terminate(&app, pids, "App").is_ok();
+        assert!(!check(AppType::GrokBuild, &[41, 42]));
+        // The window closed and only helpers are left behind.
+        assert!(check(AppType::GrokBuild, &[42]));
+        assert!(check(AppType::Codex, &[41, 42]));
+    }
+
     #[derive(Default)]
     struct Tracker {
+        main: Option<u32>,
         scans: VecDeque<Result<Vec<u32>, String>>,
         checks: Vec<u32>,
     }
@@ -124,6 +186,10 @@ mod tests {
         fn matches_pid(&mut self, pid: u32) -> bool {
             self.checks.push(pid);
             self.checks.len() == 1
+        }
+
+        fn is_main_process(&mut self, pid: u32) -> bool {
+            self.main == Some(pid)
         }
     }
 

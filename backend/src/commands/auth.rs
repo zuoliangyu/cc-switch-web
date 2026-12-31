@@ -1,4 +1,5 @@
 use crate::app_config::AppType;
+use crate::commands::grokbuild_desktop_account::run_grokbuild_desktop;
 use crate::commands::official_cards_sync::emit_official_cards_updated;
 use crate::commands::workbuddy_account::run_workbuddy;
 use crate::error::AppError;
@@ -7,6 +8,7 @@ use crate::proxy::providers::copilot_auth::{
     CopilotAuthError, GitHubAccount, GitHubDeviceCodeResponse,
 };
 use crate::proxy::providers::xai_oauth_auth::{XaiOAuthAccount, XaiOAuthError};
+use crate::services::grokbuild_desktop_account::GrokBuildDesktopAccount;
 use crate::services::provider::official_account_cards::{
     app_for_auth_provider, prepare_account_card_removal, sync_agy_official_current_for_account,
 };
@@ -22,6 +24,10 @@ const AUTH_PROVIDER_CODEBUDDY_OAUTH: &str = "codebuddy_oauth";
 const AUTH_PROVIDER_CLAUDE_OFFICIAL: &str = "claude_official";
 const AUTH_PROVIDER_STEPCODE_OAUTH: &str = crate::stepcode_config::OFFICIAL_AUTH_PROVIDER;
 
+/// Grok Build Desktop 的登录快照。不在 `OFFICIAL_CARD_APPS` 里：它没有自己的供应商卡，
+/// 只能被 Grok 官方卡联动。
+const AUTH_PROVIDER_GROKBUILD_DESKTOP: &str = "grokbuild_desktop_account";
+
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct ManagedAuthAccount {
     pub id: String,
@@ -33,6 +39,9 @@ pub struct ManagedAuthAccount {
     pub github_domain: String,
     /// Codex 旧账号缺少写入原生 auth.json 所需的 id_token。
     pub reauth_required: bool,
+    /// Codex 专用：同一邮箱登录了多个 workspace 时用来区分的名称
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace_name: Option<String>,
     pub requires_reauth: bool,
     /// WorkBuddy 专用：版型 / 套餐（明文画像的 `editionType`），没有时退回账号类型（`account.type`）
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -82,6 +91,7 @@ fn ensure_auth_provider(auth_provider: &str) -> Result<&str, String> {
         AUTH_PROVIDER_CODEX_OAUTH => Ok(AUTH_PROVIDER_CODEX_OAUTH),
         AUTH_PROVIDER_XAI_OAUTH => Ok(AUTH_PROVIDER_XAI_OAUTH),
         AUTH_PROVIDER_AGY_OAUTH => Ok(AUTH_PROVIDER_AGY_OAUTH),
+        AUTH_PROVIDER_GROKBUILD_DESKTOP => Ok(AUTH_PROVIDER_GROKBUILD_DESKTOP),
         AUTH_PROVIDER_WORKBUDDY_ACCOUNT => Ok(AUTH_PROVIDER_WORKBUDDY_ACCOUNT),
         AUTH_PROVIDER_CODEBUDDY_OAUTH => Ok(AUTH_PROVIDER_CODEBUDDY_OAUTH),
         AUTH_PROVIDER_CLAUDE_OFFICIAL => Ok(AUTH_PROVIDER_CLAUDE_OFFICIAL),
@@ -97,6 +107,7 @@ fn map_account(
 ) -> ManagedAuthAccount {
     ManagedAuthAccount {
         is_default: default_account_id == Some(account.id.as_str()),
+        workspace_name: account.workspace_name,
         id: account.id,
         provider: provider.to_string(),
         login: account.login,
@@ -125,6 +136,7 @@ fn map_xai_account(
         authenticated_at: account.authenticated_at,
         github_domain: account.github_domain,
         reauth_required: false,
+        workspace_name: None,
         requires_reauth: account.requires_reauth,
         account_kind: None,
         login_expires_at: None,
@@ -144,6 +156,7 @@ pub(crate) fn map_agy_account(
         authenticated_at: account.authenticated_at,
         github_domain: "google.com".to_string(),
         reauth_required: false,
+        workspace_name: None,
         requires_reauth: account.requires_reauth,
         provider: AUTH_PROVIDER_AGY_OAUTH.to_string(),
         id: account.id,
@@ -167,6 +180,7 @@ pub(crate) fn map_workbuddy_account(
         authenticated_at: account.added_at,
         github_domain: account.edition.auth_domain().to_string(),
         reauth_required: false,
+        workspace_name: None,
         requires_reauth: account.expired,
         provider: AUTH_PROVIDER_WORKBUDDY_ACCOUNT.to_string(),
         // 优先显示版型 / 套餐（editionType，如 free / pro），没有时退回账号类型（personal 等）。
@@ -196,6 +210,7 @@ pub(crate) fn map_codebuddy_account(
         authenticated_at: account.authenticated_at,
         github_domain: account.domain.clone().unwrap_or_default(),
         reauth_required: false,
+        workspace_name: None,
         requires_reauth: account.expired,
         login_expires_at: None,
         plan: None,
@@ -217,12 +232,35 @@ fn map_claude_account(
         authenticated_at: account.authenticated_at,
         github_domain: "claude.ai".to_string(),
         reauth_required: false,
+        workspace_name: None,
         requires_reauth: account.requires_reauth,
         account_kind: None,
         login_expires_at: account.login_expires_at,
         plan: account.plan.clone(),
         rate_limit_tier: account.rate_limit_tier.clone(),
         provider: AUTH_PROVIDER_CLAUDE_OFFICIAL.to_string(),
+        id: account.id,
+    }
+}
+
+pub(crate) fn map_grokbuild_desktop_account(
+    account: GrokBuildDesktopAccount,
+    current_account_id: Option<&str>,
+) -> ManagedAuthAccount {
+    ManagedAuthAccount {
+        is_default: current_account_id == Some(account.id.as_str()),
+        login: account.label(),
+        avatar_url: None,
+        authenticated_at: account.added_at,
+        github_domain: "grokbuild-desktop".to_string(),
+        reauth_required: false,
+        workspace_name: None,
+        requires_reauth: false,
+        provider: AUTH_PROVIDER_GROKBUILD_DESKTOP.to_string(),
+        account_kind: account.sign_up_type,
+        login_expires_at: None,
+        plan: account.plan,
+        rate_limit_tier: None,
         id: account.id,
     }
 }
@@ -240,6 +278,7 @@ pub(crate) fn map_stepcode_account(
         authenticated_at: account.authenticated_at,
         github_domain: account.profile.clone(),
         reauth_required: account.requires_reauth,
+        workspace_name: None,
         requires_reauth: account.requires_reauth,
         account_kind: Some(account.profile),
         login_expires_at: None,
@@ -248,6 +287,10 @@ pub(crate) fn map_stepcode_account(
         provider: AUTH_PROVIDER_STEPCODE_OAUTH.to_string(),
         id: account.id,
     }
+}
+
+fn grokbuild_desktop_login_unsupported() -> String {
+    "Grok Build Desktop accounts are imported from the desktop app's current sign-in".to_string()
 }
 
 fn map_device_code_response(
@@ -428,6 +471,7 @@ pub(crate) async fn auth_start_login_internal(
             })
         }
         AUTH_PROVIDER_WORKBUDDY_ACCOUNT => Err(workbuddy_login_unsupported()),
+        AUTH_PROVIDER_GROKBUILD_DESKTOP => Err(grokbuild_desktop_login_unsupported()),
         // 终端登录：在服务端这台机器上打开终端跑 `codebuddy`，凭据文件变了就收录。已经登着号时
         // 先写登出标记，CLI 才会直接进登录界面（见 `CodebuddyAccountManager::start_login`）。
         // 重新登录就是普通的终端登录：收录时按 uid + 站点覆盖旧副本，所以 target_account_id
@@ -549,6 +593,7 @@ pub(crate) async fn auth_poll_for_account_internal(
             Ok(Some(map_agy_account(account, current.as_deref())))
         }
         AUTH_PROVIDER_WORKBUDDY_ACCOUNT => Err(workbuddy_login_unsupported()),
+        AUTH_PROVIDER_GROKBUILD_DESKTOP => Err(grokbuild_desktop_login_unsupported()),
         AUTH_PROVIDER_CODEBUDDY_OAUTH => {
             let manager = crate::commands::codebuddy_account_manager();
             let Some(account) = manager
@@ -736,6 +781,24 @@ pub(crate) async fn auth_get_status_internal(
                     .collect(),
             })
         }
+        AUTH_PROVIDER_GROKBUILD_DESKTOP => {
+            let status =
+                run_grokbuild_desktop(crate::web_grok::accounts(), |manager| manager.status())
+                    .await?;
+            let current = status.current_account_id;
+            Ok(ManagedAuthStatus {
+                provider: auth_provider.to_string(),
+                authenticated: !status.accounts.is_empty(),
+                default_account_id: current.clone(),
+                migration_error: None,
+                accounts: status
+                    .accounts
+                    .into_iter()
+                    .map(|account| map_grokbuild_desktop_account(account, current.as_deref()))
+                    .collect(),
+                uncollected_login: status.uncollected_login,
+            })
+        }
         // 「默认账号」在这里是 CodeBuddy 当前登录的那个号
         AUTH_PROVIDER_CODEBUDDY_OAUTH => {
             let status = crate::commands::codebuddy_account_manager()
@@ -797,6 +860,13 @@ pub(crate) async fn auth_remove_account_internal(
     auth_provider: &str,
     account_id: &str,
 ) -> Result<(), String> {
+    if auth_provider == AUTH_PROVIDER_GROKBUILD_DESKTOP {
+        let account_id = account_id.to_owned();
+        return run_grokbuild_desktop(crate::web_grok::accounts(), move |manager| {
+            manager.remove(&account_id)
+        })
+        .await;
+    }
     let auth_provider = ensure_auth_provider(auth_provider)?;
     let app = app_for_auth_provider(auth_provider)
         .ok_or_else(|| format!("Unsupported auth provider: {auth_provider}"))?;
@@ -979,6 +1049,15 @@ pub(crate) async fn auth_set_default_account_internal(
             let edition = crate::workbuddy_config::current_edition();
             run_workbuddy(move |manager| manager.switch_to_in_edition(&account_id, edition)).await
         }
+        // 切 Grok Build Desktop 登录快照（要求桌面端已手动关闭）
+        AUTH_PROVIDER_GROKBUILD_DESKTOP => {
+            crate::scope::require_enabled(&AppType::GrokBuild).map_err(|e| e.to_string())?;
+            let account_id = account_id.to_owned();
+            run_grokbuild_desktop(crate::web_grok::accounts(), move |manager| {
+                manager.switch_to(&account_id)
+            })
+            .await
+        }
         // 切 CodeBuddy 的全局登录（写凭据文件并清理站点缓存，运行中的 CLI 会自己换号；跨站切换要先退出它）
         AUTH_PROVIDER_CODEBUDDY_OAUTH => crate::commands::codebuddy_account_manager()
             .switch_to(account_id)
@@ -1050,6 +1129,7 @@ pub(crate) async fn auth_logout_internal(
             .map_err(|e| e.to_string()),
         // WorkBuddy 账号只能逐个删除，没有「删除全部」
         AUTH_PROVIDER_WORKBUDDY_ACCOUNT => Err("WorkBuddy 账号请逐个删除".to_string()),
+        AUTH_PROVIDER_GROKBUILD_DESKTOP => Err("Grok Build Desktop 账号请逐个删除".to_string()),
         // CodeBuddy 账号只能逐个删除，没有「删除全部」
         AUTH_PROVIDER_CODEBUDDY_OAUTH => Err("CodeBuddy 账号请逐个删除".to_string()),
         AUTH_PROVIDER_STEPCODE_OAUTH => Err("Step Code 账号请逐个删除".to_string()),

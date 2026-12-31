@@ -211,6 +211,7 @@ function resolveAppInstalledStatus(
     workbuddyInstalled: boolean | null;
     zcodeInstalled: boolean | null;
     agyDesktopInstalled: boolean | null;
+    grokBuildDesktopInstalled: boolean | null;
     dshDesktopInstalled: boolean | null;
     opencodeDesktopInstalled: boolean | null;
   },
@@ -238,6 +239,12 @@ function resolveAppInstalledStatus(
     if (cliInstalled === true) return true;
     if (ctx.agyDesktopInstalled === null || cliInstalled === null) return null;
     return ctx.agyDesktopInstalled;
+  }
+  if (tool === "grok") {
+    if (cliInstalled === true) return true;
+    if (ctx.grokBuildDesktopInstalled === null || cliInstalled === null)
+      return null;
+    return ctx.grokBuildDesktopInstalled;
   }
   if (tool === "dsh") {
     if (cliInstalled === true) return true;
@@ -318,6 +325,15 @@ export function useAppDisplayOrder(
       staleTime: 30_000,
     });
 
+  const {
+    data: grokBuildDesktopStatus,
+    isPending: isGrokBuildDesktopStatusPending,
+  } = useQuery({
+    queryKey: ["grokbuild-desktop-status"],
+    queryFn: () => settingsApi.getGrokBuildDesktopStatus(),
+    staleTime: 30_000,
+  });
+
   const { data: dshDesktopStatus, isPending: isDshDesktopStatusPending } =
     useQuery({
       queryKey: ["dsh-desktop-status"],
@@ -380,6 +396,12 @@ export function useAppDisplayOrder(
       : isAgyDesktopStatusPending
         ? null
         : false;
+  const grokBuildDesktopInstalled =
+    grokBuildDesktopStatus !== undefined
+      ? Boolean(grokBuildDesktopStatus.installed)
+      : isGrokBuildDesktopStatusPending
+        ? null
+        : false;
   const dshDesktopInstalled =
     dshDesktopStatus !== undefined
       ? Boolean(dshDesktopStatus.installed)
@@ -406,6 +428,7 @@ export function useAppDisplayOrder(
         workbuddyInstalled,
         zcodeInstalled,
         agyDesktopInstalled,
+        grokBuildDesktopInstalled,
         dshDesktopInstalled,
         opencodeDesktopInstalled,
       });
@@ -415,6 +438,7 @@ export function useAppDisplayOrder(
     agyDesktopInstalled,
     baseOrder,
     desktopInstalled,
+    grokBuildDesktopInstalled,
     dshDesktopInstalled,
     installReports,
     opencodeDesktopInstalled,

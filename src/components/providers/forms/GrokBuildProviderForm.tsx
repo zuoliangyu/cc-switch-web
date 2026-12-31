@@ -1,4 +1,9 @@
+import { GrokDesktopAccountSelect } from "./GrokOfficialAccount";
+import { providerProxyUrl } from "@/lib/proxyUrl";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useTranslation } from "react-i18next";
@@ -53,10 +58,12 @@ import {
   GROK_BUILD_DEFAULT_CONTEXT_WINDOW,
   hasDefaultGrokModelTable,
   parseGrokBuildConfig,
+  supportsGrokDesktopSync,
   updateGrokBuildConfig,
   validateGrokBuildConfigSyntax,
 } from "@/utils/grokBuildConfig";
 import { positiveInteger } from "@/lib/modelMetadata";
+import { settingsApi } from "@/lib/api/settings";
 import { useFormIssues } from "./hooks/useFormIssues";
 import {
   NAME_FIELD,
@@ -127,6 +134,25 @@ export function GrokBuildProviderForm({
   const [selectedXaiAccountId, setSelectedXaiAccountId] = useState<
     string | null
   >(() => resolveManagedAccountId(initialData?.meta, "xai_oauth"));
+  // 官方卡可选联动的 Grok Build Desktop 账号（null = 不联动桌面端）
+  const [selectedDesktopAccountId, setSelectedDesktopAccountId] = useState<
+    string | null
+  >(() => initialData?.meta?.grokDesktopAccountId ?? null);
+  const [desktopSync, setDesktopSync] = useState(
+    initialData?.meta?.grokDesktopSync === true,
+  );
+  const { data: desktopStatus } = useQuery({
+    queryKey: ["grokbuild-desktop-status"],
+    queryFn: () => settingsApi.getGrokBuildDesktopStatus(),
+    staleTime: 30_000,
+  });
+  // 没装桌面端就不出这个开关；已经打开的留着，好让人关掉
+  const showDesktopSync =
+    desktopStatus?.installed === true ||
+    initialData?.meta?.grokDesktopSync === true;
+  const showDesktopAccount =
+    desktopStatus?.installed === true ||
+    Boolean(initialData?.meta?.grokDesktopAccountId);
   const [partnerPromotionKey, setPartnerPromotionKey] = useState<string>();
   const [profile, setProfile] = useState(initialConfig.model);
   const [upstreamModel, setUpstreamModel] = useState(
@@ -169,6 +195,7 @@ export function GrokBuildProviderForm({
   const [peakPricing, setPeakPricing] = useState(
     initialData?.meta?.peakPricing,
   );
+  const [proxyUrl, setProxyUrl] = useState(providerProxyUrl(initialData?.meta));
   const [headersOverride, setHeadersOverride] = useState(
     formatRequestOverrideObject(
       initialData?.meta?.localProxyRequestOverrides?.headers,
@@ -215,6 +242,12 @@ export function GrokBuildProviderForm({
     isOfficialAccountAdd,
     onAccountLoginChange,
   );
+  const desktopSyncSupported = supportsGrokDesktopSync({
+    baseUrl,
+    model: upstreamModel,
+    apiFormat,
+    isFullUrl,
+  });
   // 语法坏了就没法只改表单管的那几项，重写会丢掉里面的全局设置：先锁住上面的字段，等改好
   const configSyntaxError = validateGrokBuildConfigSyntax(rawConfig);
   const codexFieldsRef = useRef<CodexFormFieldsActions>(null);
@@ -387,9 +420,15 @@ export function GrokBuildProviderForm({
     if (isOfficial) {
       // 绑了账号的卡：切过来时 Grok CLI 的登录换成这个号；不绑就跟随 Grok CLI 自己的登录
       const baseMeta: ProviderMeta | undefined = initialData?.meta
-        ? { ...initialData.meta, customUserAgent: undefined }
+        ? {
+            ...initialData.meta,
+            customUserAgent: undefined,
+            proxyConfig: undefined,
+            proxyUrl: undefined,
+            grokDesktopSync: undefined,
+          }
         : undefined;
-      const officialMeta: ProviderMeta | undefined = selectedXaiAccountId
+      const boundMeta: ProviderMeta | undefined = selectedXaiAccountId
         ? {
             ...(baseMeta ?? {}),
             authBinding: {
@@ -401,6 +440,13 @@ export function GrokBuildProviderForm({
         : baseMeta?.authBinding
           ? { ...baseMeta, authBinding: undefined }
           : baseMeta;
+      const officialMeta: ProviderMeta | undefined =
+        selectedDesktopAccountId || boundMeta?.grokDesktopAccountId
+          ? {
+              ...boundMeta,
+              grokDesktopAccountId: selectedDesktopAccountId ?? undefined,
+            }
+          : boundMeta;
       await onSubmit({
         ...values,
         name,
@@ -450,8 +496,12 @@ export function GrokBuildProviderForm({
       customUserAgent: customUserAgent.trim() || undefined,
       billingMultiplier: billingMultiplier.trim() || undefined,
       peakPricing,
+      proxyConfig: undefined,
+      grokDesktopAccountId: undefined,
+      proxyUrl: proxyUrl.trim() || undefined,
       localProxyRequestOverrides: requestOverrides.overrides,
       upstreamStreamMode: upstreamStreamModeMeta(upstreamStreamMode),
+      grokDesktopSync: desktopSync || undefined,
     };
     if (!providerId && Object.keys(customEndpoints).length > 0) {
       meta.custom_endpoints = customEndpoints;
@@ -519,6 +569,18 @@ export function GrokBuildProviderForm({
             />
           )}
 
+          {isOfficial && showDesktopAccount && (
+            <GrokDesktopAccountSelect
+              value={selectedDesktopAccountId}
+              onChange={setSelectedDesktopAccountId}
+              onManageAccounts={
+                onManageAuthAccounts
+                  ? () => onManageAuthAccounts("grokbuild_desktop_account")
+                  : undefined
+              }
+            />
+          )}
+
           {!isOfficial && (
             <>
               <CodexFormFields
@@ -567,6 +629,8 @@ export function GrokBuildProviderForm({
                 onBillingMultiplierChange={setBillingMultiplier}
                 peakPricing={peakPricing}
                 onPeakPricingChange={setPeakPricing}
+                proxyUrl={proxyUrl}
+                onProxyUrlChange={setProxyUrl}
                 localProxyHeadersOverride={headersOverride}
                 onLocalProxyHeadersOverrideChange={setHeadersOverride}
                 localProxyBodyOverride={bodyOverride}
@@ -597,6 +661,47 @@ export function GrokBuildProviderForm({
                   }}
                 />
               </FormItem>
+
+              {showDesktopSync && (
+                <div className="flex items-start justify-between gap-4">
+                  <div className="min-w-0 space-y-1">
+                    <Label htmlFor="grokbuild-desktop-sync">
+                      {t("grokBuild.desktopSync.label", {
+                        defaultValue: "同步到 Grok Build Desktop",
+                      })}
+                    </Label>
+                    <p
+                      id="grokbuild-desktop-sync-description"
+                      className="m-0 text-xs text-muted-foreground"
+                    >
+                      {t("grokBuild.desktopSync.description", {
+                        defaultValue:
+                          "切换到这张卡时，把地址和 API Key 也写进桌面端，重启桌面端后生效。请求连同 Key 会经过 Grok Build 的服务器；你在桌面端里自己加的 Key 可能被替换。Plus 套餐不能用。",
+                      })}
+                    </p>
+                    {!desktopSyncSupported && (
+                      <p
+                        id="grokbuild-desktop-sync-unsupported"
+                        className="m-0 text-xs text-amber-600 dark:text-amber-400"
+                      >
+                        {t("notifications.grokBuildDesktop.unsupportedCard")}
+                      </p>
+                    )}
+                  </div>
+                  <Switch
+                    id="grokbuild-desktop-sync"
+                    aria-describedby={
+                      desktopSyncSupported
+                        ? "grokbuild-desktop-sync-description"
+                        : "grokbuild-desktop-sync-description grokbuild-desktop-sync-unsupported"
+                    }
+                    checked={desktopSync}
+                    // 已经打开的还能关掉
+                    disabled={!desktopSyncSupported && !desktopSync}
+                    onCheckedChange={setDesktopSync}
+                  />
+                </div>
+              )}
             </>
           )}
         </fieldset>

@@ -785,6 +785,15 @@ pub struct ProviderMeta {
     /// 用于多账号支持，关联到特定的 GitHub 账号
     #[serde(rename = "githubAccountId", skip_serializing_if = "Option::is_none")]
     pub github_account_id: Option<String>,
+    /// Grok Build 官方卡可选联动的 Grok Build Desktop 账号 ID
+    #[serde(
+        rename = "grokDesktopAccountId",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub grok_desktop_account_id: Option<String>,
+    /// Grok Build 第三方卡：切换时把地址和 Key 也写进 Grok Build Desktop（默认不写）
+    #[serde(rename = "grokDesktopSync", skip_serializing_if = "Option::is_none")]
+    pub grok_desktop_sync: Option<bool>,
     /// 聚合模式发布的 Claude 模型；None 跟随模型映射，空列表表示不发布。
     #[serde(rename = "stackModels", skip_serializing_if = "Option::is_none")]
     pub stack_models: Option<Vec<ClaudeStackModel>>,
@@ -829,6 +838,9 @@ impl ProviderMeta {
 
         if auth_provider == "github_copilot" {
             return self.github_account_id.clone();
+        }
+        if auth_provider == "grokbuild_desktop_account" {
+            return self.grok_desktop_account_id.clone();
         }
 
         None

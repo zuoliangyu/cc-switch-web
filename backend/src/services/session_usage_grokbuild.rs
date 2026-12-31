@@ -203,6 +203,21 @@ fn collect_host_usage_files() -> Vec<PathBuf> {
     files
 }
 
+fn host_usage_roots() -> Vec<PathBuf> {
+    let config_dir = crate::grok_config::get_grok_config_dir();
+    HOST_STORAGE_ROOTS
+        .iter()
+        .map(|name| config_dir.join(name).join("sessions"))
+        .collect()
+}
+
+/// 这个会话有没有 2.0 的 `usage.json`：有就由本模块按它记账，桌面端 hook 的记录要跳过。
+pub(crate) fn host_session_has_usage_file(session_id: &str) -> bool {
+    host_usage_roots()
+        .iter()
+        .any(|root| root.join(session_id).join("usage.json").is_file())
+}
+
 /// 固定深度收集：`<sessions>/<session-id>/usage.json`。跳过 symlink（不跟随）。
 fn collect_host_usage_files_in(sessions_dir: &Path, files: &mut Vec<PathBuf>) {
     let entries = match fs::read_dir(sessions_dir) {

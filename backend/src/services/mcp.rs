@@ -894,6 +894,9 @@ impl McpService {
             };
 
             state.db.save_mcp_server(&to_save)?;
+            if app == AppType::GrokBuild {
+                mcp::adopt_imported_desktop_server(&to_save.id, &to_save.server)?;
+            }
             existing.insert(to_save.id.clone(), to_save.clone());
             // 导入是读取已有配置，不应反向写回任何应用的 live 配置。
             // 显式编辑、启用/禁用或手动同步时再执行写回。
@@ -2004,5 +2007,33 @@ mod tests {
             assert!(McpService::delete_server(&state, &server.id).unwrap());
             assert!(read(&path)["mcpServers"].get("demo").is_none());
         }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn grok_desktop_servers_are_taken_over_only_by_a_real_import() {
+        let home = tempfile::tempdir().unwrap();
+        let _env = crate::test_support::EnvVars::new()
+            .remove(crate::grok_desktop::DESKTOP_USER_DATA_DIR_ENV)
+            .set("CC_SWITCH_TEST_HOME", home.path());
+        std::fs::create_dir_all(crate::grok_desktop::grok_build_desktop_dir()).unwrap();
+        let path = crate::grok_desktop::cursor_mcp_path();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, r#"{"mcpServers":{"db":{"command":"my-db"}}}"#).unwrap();
+        let in_desktop = || std::fs::read_to_string(&path).unwrap().contains("my-db");
+        let state = AppState::new(Arc::new(crate::database::Database::memory().unwrap()));
+
+        // 只是扫描有哪些可以导入：条目还是用户的，停用同名服务器不会删它
+        let found = McpService::discover_from_app(&AppType::GrokBuild, &IndexMap::new()).unwrap();
+        assert_eq!(found, ["db"]);
+        mcp::remove_server_from_grokbuild("db").unwrap();
+        assert!(in_desktop());
+
+        assert_eq!(
+            McpService::import_from_app(&state, &AppType::GrokBuild).unwrap(),
+            1
+        );
+        McpService::toggle_app(&state, "db", AppType::GrokBuild, false).unwrap();
+        assert!(!in_desktop());
     }
 }

@@ -73,6 +73,10 @@ import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import { APP_IDS, APP_IDS_WITH, appHas } from "@/config/appSpecs";
 import { OpenTerminalDialog } from "@/components/providers/OpenTerminalDialog";
 import {
+  showGrokDesktopSyncNotice,
+  type GrokDesktopSyncNotice,
+} from "@/lib/grokDesktopSync";
+import {
   hermesKeys,
   useHermesHealth,
   useOpenHermesWebUI,
@@ -753,6 +757,18 @@ function App() {
       },
     });
   };
+
+  // 后台查到了 ChatGPT workspace 名称，账号的显示名变了
+  useServerEvent<ManagedAuthProvider>("managed-auth-updated", (provider) => {
+    void queryClient.invalidateQueries({
+      queryKey: managedAuthStatusQueryKey(provider),
+    });
+  });
+
+  // 主界面和托盘切换、新增、保存 Grok Build 卡片都走这一个事件
+  useServerEvent<GrokDesktopSyncNotice>("grokbuild-desktop-sync", (notice) => {
+    showGrokDesktopSyncNotice(notice, t);
+  });
 
   const currentViewRef = useRef(currentView);
   const isEnvBannerVisible = showEnvBanner && envConflicts.length > 0;

@@ -33,6 +33,11 @@ vi.mock("@/components/providers/forms/XaiOAuthSection", () => ({
     <div data-testid="xai" data-help-side={helpSide} />
   ),
 }));
+vi.mock("@/components/settings/auth/GrokBuildDesktopAccountSection", () => ({
+  GrokBuildDesktopAccountSection: ({ helpSide }: { helpSide?: string }) => (
+    <div data-testid="grokbuild-desktop" data-help-side={helpSide} />
+  ),
+}));
 // Web 版：能不能切 agy 账号问服务端（上游看本机平台 canSwitchAgyAccount）
 vi.mock("@/components/providers/forms/AgyOAuthSection", () => ({
   AgyOAuthSection: ({ helpSide }: { helpSide?: string }) => (
@@ -187,7 +192,7 @@ describe("AuthCenterPanel scroll target", () => {
 });
 
 const CARD_TEST_ID =
-  /^(claude|copilot|codex|xai|kimi|dsh|agy|workbuddy|codebuddy|qoder|stepcode)$/;
+  /^(claude|copilot|codex|xai|grokbuild-desktop|kimi|dsh|agy|workbuddy|codebuddy|qoder|stepcode)$/;
 
 const renderedCards = () => screen.queryAllByTestId(CARD_TEST_ID);
 
@@ -218,6 +223,7 @@ describe("AuthCenterPanel card order and visibility", () => {
       "copilot",
       "codex",
       "xai",
+      "grokbuild-desktop",
       "kimi",
       "dsh",
       "agy",
@@ -241,6 +247,7 @@ describe("AuthCenterPanel card order and visibility", () => {
       "copilot",
       "codex",
       "xai",
+      "grokbuild-desktop",
       "kimi",
       "dsh",
       "workbuddy",
@@ -276,10 +283,10 @@ describe("AuthCenterPanel card order and visibility", () => {
   });
 
   it("keeps the xAI card visible when Grok Build is shown", () => {
-    // 只保留 Grok Build 一个应用时，xAI 卡仍然可见且只有这一张
+    // 只保留 Grok Build 一个应用时，显示 CLI 用的 xAI 和桌面版两组账号
     mocks.settings = { visibleApps: onlyVisibleApps("grokbuild") };
     render(<AuthCenterPanel />);
-    expect(cardOrder()).toEqual(["xai"]);
+    expect(cardOrder()).toEqual(["xai", "grokbuild-desktop"]);
   });
 
   it("moves the xAI card to the top when Grok Build is dragged first", () => {
@@ -327,6 +334,7 @@ describe("AuthCenterPanel card order and visibility", () => {
       ["copilot", "bottom"],
       ["codex", "bottom"],
       ["xai", "bottom"],
+      ["grokbuild-desktop", "bottom"],
       ["kimi", "bottom"],
       ["dsh", "bottom"],
       ["agy", "bottom"],

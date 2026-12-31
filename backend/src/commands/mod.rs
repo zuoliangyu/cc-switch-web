@@ -8,6 +8,7 @@ mod config;
 mod dsh;
 mod env;
 mod global_proxy;
+pub(crate) mod grokbuild_desktop_account;
 mod hermes;
 mod import_export;
 mod kimi_oauth;

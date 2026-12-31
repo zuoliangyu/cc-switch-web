@@ -1,0 +1,104 @@
+//! Grok Build Desktop 官方账号操作（通用列表/切号/删号走 `auth_*` 命令，
+//! provider id `grokbuild_desktop_account`）。
+
+use std::sync::Arc;
+
+use crate::commands::auth::{map_grokbuild_desktop_account, ManagedAuthAccount};
+use crate::error::AppError;
+use crate::services::grokbuild_desktop_account::{
+    GrokBuildDesktopAccountManager, GrokBuildDesktopLiveState,
+};
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GrokBuildDesktopImportResult {
+    pub account: ManagedAuthAccount,
+    pub created: bool,
+}
+
+pub(crate) async fn run_grokbuild_desktop<T: Send + 'static>(
+    manager: &Arc<GrokBuildDesktopAccountManager>,
+    job: impl FnOnce(&GrokBuildDesktopAccountManager) -> Result<T, AppError> + Send + 'static,
+) -> Result<T, String> {
+    let manager = Arc::clone(manager);
+    tokio::task::spawn_blocking(move || job(&manager))
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())
+}
+
+pub async fn grokbuild_desktop_account_live_state() -> Result<GrokBuildDesktopLiveState, String> {
+    run_grokbuild_desktop(crate::web_grok::accounts(), |manager| {
+        Ok(manager.live_state())
+    })
+    .await
+}
+
+pub async fn grokbuild_desktop_account_import_current(
+) -> Result<GrokBuildDesktopImportResult, String> {
+    run_grokbuild_desktop(crate::web_grok::accounts(), |manager| {
+        let outcome = manager.import_current()?;
+        let current = manager.status()?.current_account_id;
+        Ok(GrokBuildDesktopImportResult {
+            account: map_grokbuild_desktop_account(outcome.account, current.as_deref()),
+            created: outcome.created,
+        })
+    })
+    .await
+}
+
+pub async fn grokbuild_desktop_account_prepare_new_login(
+) -> Result<Option<ManagedAuthAccount>, String> {
+    run_grokbuild_desktop(crate::web_grok::accounts(), |manager| {
+        let captured = manager.prepare_new_login()?;
+        Ok(captured.map(|account| map_grokbuild_desktop_account(account, None)))
+    })
+    .await
+}
+
+pub async fn grokbuild_desktop_account_open_app() -> Result<(), String> {
+    tokio::task::spawn_blocking(open_grokbuild_desktop)
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+fn open_grokbuild_desktop() -> Result<(), String> {
+    let Some(target) = crate::grok_desktop::desktop_launch_target() else {
+        return Err(AppError::localized(
+            "grokbuild.desktop.open_failed",
+            "未检测到 Grok Build Desktop 安装路径，请手动打开。",
+            "Could not find Grok Build Desktop install path. Open it manually.",
+        )
+        .to_string());
+    };
+
+    #[cfg(target_os = "macos")]
+    {
+        if std::process::Command::new("open")
+            .arg("-a")
+            .arg(&target)
+            .stdin(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+        {
+            return Ok(());
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        if std::process::Command::new(&target)
+            .stdin(std::process::Stdio::null())
+            .spawn()
+            .is_ok()
+        {
+            return Ok(());
+        }
+    }
+
+    Err(AppError::localized(
+        "grokbuild.desktop.open_failed",
+        "没能打开 Grok Build Desktop，请手动打开。",
+        "Couldn't open Grok Build Desktop. Open it manually.",
+    )
+    .to_string())
+}

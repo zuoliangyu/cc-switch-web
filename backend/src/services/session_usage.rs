@@ -196,7 +196,7 @@ type SyncStepFn = fn(&Database, &SyncCursors) -> Result<SessionSyncResult, AppEr
 type SyncStep = (&'static str, SyncStepFn);
 
 /// 每一步读一个应用的会话日志。
-fn all_sync_steps() -> [(AppType, &'static str, SyncStepFn); 18] {
+fn all_sync_steps() -> [(AppType, &'static str, SyncStepFn); 19] {
     [
         (AppType::Claude, "Claude", sync_claude_session_logs),
         (
@@ -214,6 +214,9 @@ fn all_sync_steps() -> [(AppType, &'static str, SyncStepFn); 18] {
             "Grok Build",
             crate::services::session_usage_grokbuild::sync_grokbuild_usage,
         ),
+        (AppType::GrokBuild, "Grok Build Desktop", |db, _cursors| {
+            crate::services::session_usage_grokbuild_desktop::sync_grok_desktop_usage(db)
+        }),
         (
             AppType::Pi,
             "Pi",
@@ -265,12 +268,12 @@ fn all_sync_steps() -> [(AppType, &'static str, SyncStepFn); 18] {
         ),
         (
             AppType::Codebuddy,
-            "CodeBuddy CLI",
+            "WorkBuddy Code",
             crate::services::session_usage_codebuddy::sync_codebuddy_usage,
         ),
         (
             AppType::Codebuddy,
-            "CodeBuddy IDE",
+            "WorkBuddy Code IDE",
             crate::services::session_usage_codebuddy_ide::sync_codebuddy_ide_usage,
         ),
         (
@@ -1881,7 +1884,12 @@ mod tests {
         let _scope = crate::scope::enable_only_for_test(&[AppType::Codex, AppType::Codebuddy]);
         {
             let _features = crate::scope::disable_features_for_test(&[]);
-            assert_eq!(names(), vec!["Codex", "CodeBuddy CLI", "CodeBuddy IDE"]);
+            assert_eq!(
+                names(),
+                vec!["Codex", "WorkBuddy Code", "WorkBuddy Code IDE"]
+            );
+            let _only_grok = crate::scope::enable_only_for_test(&[AppType::GrokBuild]);
+            assert_eq!(names(), vec!["Grok Build", "Grok Build Desktop"]);
         }
         let _features = crate::scope::disable_features_for_test(&[Feature::Usage]);
         assert!(names().is_empty());

@@ -3740,7 +3740,14 @@ async fn set_app_managed(
 ) -> Result<Json<crate::commands::AppManagedChange>, ApiError> {
     let app = AppType::from_str(&app).map_err(|e| ApiError::bad_request(e.to_string()))?;
     run_to_completion(async move {
-        crate::commands::set_app_managed_internal(&state.app_state, app, payload.enabled).await
+        let grok = app == AppType::GrokBuild;
+        let change =
+            crate::commands::set_app_managed_internal(&state.app_state, app, payload.enabled)
+                .await?;
+        if grok {
+            crate::web_grok::reconcile_usage().await;
+        }
+        Ok::<_, crate::error::AppError>(change)
     })
     .await
 }
@@ -3754,8 +3761,17 @@ async fn set_feature_enabled(
     let feature = crate::scope::Feature::from_str(&feature)
         .map_err(|e| ApiError::bad_request(e.to_string()))?;
     run_to_completion(async move {
-        crate::commands::set_feature_enabled_internal(&state.app_state, feature, payload.enabled)
-            .await
+        let usage = matches!(feature, crate::scope::Feature::Usage);
+        let change = crate::commands::set_feature_enabled_internal(
+            &state.app_state,
+            feature,
+            payload.enabled,
+        )
+        .await?;
+        if usage {
+            crate::web_grok::reconcile_usage().await;
+        }
+        Ok::<_, crate::error::AppError>(change)
     })
     .await
 }
@@ -3798,13 +3814,15 @@ async fn complete_initial_setup(
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| ApiError::bad_request(e.to_string()))?;
     run_to_completion(async move {
-        crate::initial_setup::complete(
+        let outcome = crate::initial_setup::complete(
             &state.app_state,
             apps,
             disabled,
             payload.language.as_deref(),
         )
-        .await
+        .await?;
+        crate::web_grok::reconcile_usage().await;
+        Ok::<_, crate::error::AppError>(outcome)
     })
     .await
 }
@@ -5272,12 +5290,20 @@ async fn save_grok_editor(
     Json(payload): Json<ClaudeEditorSaveRequest>,
 ) -> Result<Json<ProviderSaveResult>, ApiError> {
     save_provider_json(state, "grokbuild", move |state| {
-        crate::services::provider::ProviderService::save_grok(
+        let id = payload.provider.id.clone();
+        let previous = crate::web_grok::card(state, &id);
+        let result = crate::services::provider::ProviderService::save_grok(
             state,
             payload.provider,
             Some(payload.editor),
             payload.add,
-        )
+        )?;
+        if payload.add {
+            crate::web_grok::after_switch(state, &id);
+        } else {
+            crate::web_grok::after_edit(state, previous, Some(&id));
+        }
+        Ok::<_, crate::error::AppError>(result)
     })
     .await
 }
@@ -5484,6 +5510,7 @@ async fn set_app_mode(
         }
     }
     .map_err(|e| ApiError::internal(e.to_string()))?;
+    crate::web_grok::after_mode(&state.app_state, &app).await;
     Ok(StatusCode::NO_CONTENT)
 }
 async fn set_aggregation_member(
@@ -6576,6 +6603,9 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
         Ok(false) => {}
         Err(err) => log::warn!("判断是不是全新安装失败，按已有用户处理: {err}"),
     }
+    if !crate::scope::initial_setup_pending() {
+        crate::web_grok::reconcile_usage().await;
+    }
     spawn_periodic_maintenance(app_state.db.clone());
     spawn_agy_skill_link_repair(app_state.db.clone());
     if let Err(err) = crate::services::provider::ProviderService::scrub_leaked_gemini_common_config(
@@ -6798,6 +6828,7 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
         )
         .route("/api/desktop-app/installed", get(is_desktop_app_installed))
         .merge(crate::web_desktop_app::router())
+        .merge(crate::web_grok::router(app_state.as_ref().clone()))
         .route("/api/auth/agy/supported", get(agy_account_supported))
         .route(
             "/api/auth/workbuddy/live-state",

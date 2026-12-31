@@ -91,7 +91,12 @@ export function FirstRunNoticeDialog({
   const [confirmed, setConfirmed] = useState<Partial<SetupChoices>>({});
   // 关掉教程到保存完之间，侧栏先按要保存的显示
   const [saving, setSaving] = useState<SetupChoices | null>(null);
-  const draft = useInitialSetupDraft(settings, isOpen, session === "replay");
+  const [skipWaiting, setSkipWaiting] = useState(false);
+  const draft = useInitialSetupDraft(
+    settings,
+    isOpen || skipWaiting,
+    session === "replay",
+  );
 
   const preview: SetupChoices | null = isOpen && draft.ready ? draft : saving;
   const previewKey = preview
@@ -209,9 +214,10 @@ export function FirstRunNoticeDialog({
     else setReplayRequested(false);
   };
 
-  const skip = async () => {
+  const saveSkipped = async (apps?: SetupChoices["apps"]) => {
     const choices: SetupChoices = {
       ...currentChoices(latestSettings() ?? {}),
+      ...(apps && { apps }),
       ...confirmed,
     };
     setSaving(choices);
@@ -225,6 +231,21 @@ export function FirstRunNoticeDialog({
     }
     await endFirstRun();
   };
+
+  const skip = () => {
+    setClosed(true);
+    if (settings?.initialSetup === "waiting" && !confirmed.apps)
+      setSkipWaiting(true);
+    else void saveSkipped();
+  };
+
+  // 检测可能还没跑完（刚打开就点了跳过）：等默认勾选定下来再保存
+  useEffect(() => {
+    if (!skipWaiting || !draft.defaultsSettled) return;
+    setSkipWaiting(false);
+    void saveSkipped(draft.defaultApps);
+    // 只等这两个条件；saveSkipped、draft 每次渲染都是新的
+  }, [skipWaiting, draft.defaultsSettled]);
 
   const handleClose = () => {
     if (session === "firstRun") void skip();

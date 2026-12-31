@@ -636,9 +636,9 @@ describe("Codex 链接附带的 config.toml", () => {
     };
 
     // 没写 model：目录第一项就是默认模型，确认框里也看得到
-    expect(
-      (await mergeDeepLinkConfig(codexRequest(config, relay))).model,
-    ).toBe("glm-5.3");
+    expect((await mergeDeepLinkConfig(codexRequest(config, relay))).model).toBe(
+      "glm-5.3",
+    );
     const first = await importCodexWithConfig(config, relay);
     expect(first.modelCatalog).toEqual({ models: [glm, deepseek] });
     expect(tomlOf(first)).toMatchObject({
@@ -943,17 +943,30 @@ describe("导入时的生效开关", () => {
     expect(providersApiMock.switch).not.toHaveBeenCalled();
   });
 
+  it("已保存的卡切换失败也返回导入结果", async () => {
+    providersApiMock.switch.mockRejectedValueOnce(
+      new Error("routing required"),
+    );
+    const request = parseDeepLinkUrl(providerLink("codex"));
+    const result = await importFromDeepLink({ ...request, enabled: true });
+    expect(result).toMatchObject({
+      type: "provider",
+      activationError: expect.stringContaining("routing required"),
+    });
+    expect(providersApiMock.addWithoutSwitching).toHaveBeenCalledTimes(1);
+  });
+
   it("切换式应用打开开关时保存后切换", async () => {
     const request = parseDeepLinkUrl(providerLink("codex"));
     await importFromDeepLink({ ...request, enabled: true });
-    expect(providersApiMock.add).toHaveBeenCalledTimes(1);
+    expect(providersApiMock.addWithoutSwitching).toHaveBeenCalledTimes(1);
     expect(providersApiMock.switch).toHaveBeenCalledTimes(1);
   });
 
   it("Antigravity 和别的切换式应用一样，打开开关时切换（上游 292e9481）", async () => {
     const request = parseDeepLinkUrl(providerLink("agy"));
     await importFromDeepLink({ ...request, enabled: true });
-    expect(providersApiMock.add).toHaveBeenCalledTimes(1);
+    expect(providersApiMock.addWithoutSwitching).toHaveBeenCalledTimes(1);
     expect(providersApiMock.switch).toHaveBeenCalledTimes(1);
     vi.clearAllMocks();
     await importFromDeepLink({ ...request, enabled: false });

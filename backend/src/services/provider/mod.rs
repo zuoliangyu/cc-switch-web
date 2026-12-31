@@ -2468,7 +2468,12 @@ impl ProviderService {
         }
         if !matches!(
             app_type,
-            AppType::Claude | AppType::Codex | AppType::Gemini | AppType::GrokBuild
+            AppType::Claude
+                | AppType::ClaudeDesktop
+                | AppType::Codex
+                | AppType::Gemini
+                | AppType::GrokBuild
+                | AppType::Agy
         ) {
             return Self::add(state, app_type, provider, true);
         }
@@ -2485,6 +2490,21 @@ impl ProviderService {
             return Err(AppError::Message(format!("供应商 {} 已存在", provider.id)));
         }
         let mut provider = provider;
+        // 保存和启用分两步，不能走首次添加时会写入客户端配置的编辑器路径。
+        if matches!(app_type, AppType::Agy | AppType::ClaudeDesktop) {
+            if app_type == AppType::Agy {
+                provider.settings_config = agy_editor::strip_live_config(&provider.settings_config);
+            }
+            Self::validate_provider_settings(&app_type, &provider)?;
+            if app_type == AppType::Agy {
+                agy_direct::projection(&provider)?;
+            }
+            state.db.save_provider(&app_type, &provider)?;
+            if app_type == AppType::Agy {
+                agy_direct::ensure_way_back(state, &provider, |_| true);
+            }
+            return Ok(true);
+        }
         // 与 save_claude / save_codex / save_gemini / save_grok 新增时的规范化和校验一致
         Self::normalize_provider_if_claude(&app_type, &mut provider);
         Self::validate_provider_settings(&app_type, &provider)?;

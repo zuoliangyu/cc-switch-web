@@ -18,6 +18,7 @@ export type ToolVersions = Awaited<
 const mocks = vi.hoisted(() => ({
   getManagedToolVersions: vi.fn(),
   getAgyDesktopStatus: vi.fn(),
+  getGrokBuildDesktopStatus: vi.fn(),
   getDshDesktopStatus: vi.fn(),
   getOpencodeDesktopStatus: vi.fn(),
   getToolHostPlatform: vi.fn(),
@@ -75,6 +76,12 @@ const mocks = vi.hoisted(() => ({
   // 服务端这台机器的系统；浏览器的 UA 在应用页不起作用
   hostPlatform: { os: "windows", arch: "x86_64" },
   agyDesktopStatus: {
+    supported: true,
+    installed: false,
+    version: null as string | null,
+    installPath: null as string | null,
+  },
+  grokBuildDesktopStatus: {
     supported: true,
     installed: false,
     version: null as string | null,
@@ -269,16 +276,21 @@ export function rowApps(region: string) {
   );
 }
 
-/** 行尾「⋯」菜单（安装管理、配置目录和卸载在里面）。 */
+/** 行尾「⋯」菜单打开配置目录。 */
 export function rowMenu(name: string) {
   return card(name).getByRole("button", { name: "appsPage.rowMoreActions" });
+}
+export function rowDisclosure(name: string) {
+  return card(name).getByRole("button", { name });
 }
 
 export async function openUninstall(name: string) {
   const user = userEvent.setup();
-  await user.click(rowMenu(name));
+  const trigger = rowDisclosure(name);
+  if (trigger.getAttribute("aria-expanded") === "false")
+    await user.click(trigger);
   await user.click(
-    await screen.findByRole("menuitem", { name: "settings.toolUninstall" }),
+    await card(name).findByRole("button", { name: "settings.toolUninstall" }),
   );
 }
 
@@ -287,12 +299,9 @@ export async function manageInstallations(
   name: string,
   user = userEvent.setup(),
 ) {
-  await user.click(rowMenu(name));
-  await user.click(
-    await screen.findByRole("menuitem", {
-      name: "appsPage.manageInstallations",
-    }),
-  );
+  const trigger = rowDisclosure(name);
+  if (trigger.getAttribute("aria-expanded") === "false")
+    await user.click(trigger);
   return within(
     await screen.findByRole("region", {
       name: "appsPage.inspectInstallations",
@@ -417,6 +426,9 @@ beforeEach(() => {
   mocks.getAgyDesktopStatus
     .mockReset()
     .mockImplementation(async () => mocks.agyDesktopStatus);
+  mocks.getGrokBuildDesktopStatus
+    .mockReset()
+    .mockImplementation(async () => mocks.grokBuildDesktopStatus);
   mocks.getDshDesktopStatus
     .mockReset()
     .mockImplementation(async () => mocks.dshDesktopStatus);

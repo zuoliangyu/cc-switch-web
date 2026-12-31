@@ -11,6 +11,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { DragEndEvent } from "@dnd-kit/core";
+import { TOOL_APP_IDS } from "@/components/apps/useToolManagement";
 import { APP_IDS } from "@/config/appSpecs";
 import type {
   ToolInstallationReport,
@@ -38,6 +39,7 @@ import {
   report,
   rowApps,
   rowMenu,
+  rowDisclosure,
   uninstallPlan,
   updateAllButton,
   updateButton,
@@ -322,7 +324,6 @@ describe("AppsPage concurrent CLI upgrades", () => {
         "agy",
         "claude",
         "claude-desktop",
-        "codebuddy",
         "codex",
         "dsh",
         "gemini",
@@ -338,6 +339,7 @@ describe("AppsPage concurrent CLI upgrades", () => {
         "qoder",
         "stepcode",
         "workbuddy",
+        "codebuddy",
         "zcode",
       ],
     });
@@ -468,16 +470,12 @@ describe("AppsPage concurrent CLI upgrades", () => {
     missing.add("codex");
     await renderApps();
     expect(
-      card("Claude Code").getByRole("button", {
-        name: "appsPage.rowMoreActions",
-      }),
+      card("Claude Code").getByRole("button", { name: "Claude Code" }),
     ).toBeEnabled();
     expect(
-      card("OpenCode").getByRole("button", { name: "appsPage.rowMoreActions" }),
+      card("OpenCode").getByRole("button", { name: "OpenCode" }),
     ).toBeEnabled();
-    expect(
-      card("Codex").queryByRole("button", { name: "appsPage.rowMoreActions" }),
-    ).toBeNull();
+    expect(card("Codex").queryByRole("button", { name: "Codex" })).toBeNull();
     expect(
       card("Codex").getByRole("button", { name: "settings.toolInstall" }),
     ).toBeEnabled();
@@ -703,9 +701,7 @@ describe("AppsPage concurrent CLI upgrades", () => {
     );
     const view = await renderApps();
     const uninstall = () =>
-      card("Claude Code").getByRole("button", {
-        name: "appsPage.rowMoreActions",
-      });
+      card("Claude Code").getByRole("button", { name: "Claude Code" });
     await openUninstall("Claude Code");
     expect(mocks.runToolLifecycleAction).not.toHaveBeenCalled();
     fireEvent.click(
@@ -738,9 +734,7 @@ describe("AppsPage concurrent CLI upgrades", () => {
     expect(uninstall()).toHaveAttribute("aria-busy", "true");
     await act(async () => running.resolve());
     expect(
-      card("Claude Code").queryByRole("button", {
-        name: "appsPage.rowMoreActions",
-      }),
+      card("Claude Code").queryByRole("button", { name: "Claude Code" }),
     ).toBeNull();
     expect(
       card("Claude Code").getByRole("button", { name: "settings.toolInstall" }),
@@ -767,9 +761,7 @@ describe("AppsPage concurrent CLI upgrades", () => {
     );
     await renderApps();
     expect(
-      card("Claude Code").getByRole("button", {
-        name: "appsPage.rowMoreActions",
-      }),
+      card("Claude Code").getByRole("button", { name: "Claude Code" }),
     ).toBeEnabled();
     expect(
       card("Claude Code").queryByRole("button", {
@@ -801,9 +793,7 @@ describe("AppsPage concurrent CLI upgrades", () => {
         ),
       );
       expect(
-        card("Claude Code").getByRole("button", {
-          name: "appsPage.rowMoreActions",
-        }),
+        card("Claude Code").getByRole("button", { name: "Claude Code" }),
       ).toBeEnabled();
       expect(updateButton("Claude Code")).toBeEnabled();
       expect(mocks.success).not.toHaveBeenCalled();
@@ -889,9 +879,7 @@ describe("AppsPage concurrent CLI upgrades", () => {
         expect(mocks.error).not.toHaveBeenCalled();
         expect(mocks.success).not.toHaveBeenCalled();
         expect(
-          card("Claude Code").getByRole("button", {
-            name: "appsPage.rowMoreActions",
-          }),
+          card("Claude Code").getByRole("button", { name: "Claude Code" }),
         ).toBeEnabled();
       } finally {
         errorLog.mockRestore();
@@ -986,19 +974,21 @@ describe("AppsPage concurrent CLI upgrades", () => {
       ),
     );
     expect(
-      card("Claude Code").getByText("C:/remaining/claude.exe"),
+      card("Claude Code").getAllByText("C:/remaining/claude.exe")[0],
     ).toBeInTheDocument();
     expect(
       card("Claude Code").queryByText("appsPage.installSourceUnknown"),
     ).toBeNull();
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await waitForOverlayTransition();
-    await waitFor(() => expect(rowMenu("Claude Code")).toBeEnabled());
+    await waitFor(() => expect(rowDisclosure("Claude Code")).toBeEnabled());
     const details = await manageInstallations("Claude Code");
     expect(
       await details.findByRole("button", { name: "settings.toolUninstall" }),
     ).toBeEnabled();
-    expect(details.getByText("C:/remaining/claude.exe")).toBeInTheDocument();
+    expect(
+      details.getAllByText("C:/remaining/claude.exe")[0],
+    ).toBeInTheDocument();
     expect(mocks.warning).not.toHaveBeenCalled();
   });
 
@@ -1209,10 +1199,16 @@ describe("AppsPage concurrent CLI upgrades", () => {
     try {
       const user = userEvent.setup();
       const view = await renderApps();
-      await user.click(card("Claude Code").getAllByRole("combobox")[0]);
+      await user.click(
+        card("Claude Code").getByRole("combobox", {
+          name: "settings.wslShell",
+        }),
+      );
       await user.click(screen.getByRole("option", { name: "bash" }));
       await waitFor(() => expect(updateButton("Claude Code")).toBeEnabled());
-      await user.click(card("Claude Code").getAllByRole("combobox")[1]);
+      await user.click(
+        card("Claude Code").getByRole("combobox", { name: "appsPage.wslFlag" }),
+      );
       await user.click(screen.getByRole("option", { name: "-lic" }));
       await waitFor(() => expect(updateButton("Claude Code")).toBeEnabled());
       fireEvent.click(updateAllButton());
@@ -1751,12 +1747,14 @@ describe("AppsPage concurrent CLI upgrades", () => {
       view.container.querySelectorAll("[data-tool-row]"),
       (row) => row.textContent ?? "",
     );
-    const codebuddy = names.findIndex((name) => name.includes("CodeBuddy"));
+    const codebuddy = names.findIndex((name) =>
+      name.includes("WorkBuddy Code"),
+    );
     expect(names[codebuddy - 1]).toContain("WorkBuddy");
-    expect(card("CodeBuddy CLI").getByText("1.0.0")).toBeInTheDocument();
+    expect(card("WorkBuddy Code").getByText("1.0.0")).toBeInTheDocument();
 
-    fireEvent.click(updateButton("CodeBuddy CLI"));
-    await waitFor(() => expect(isReady("CodeBuddy CLI")).toBe(true));
+    fireEvent.click(updateButton("WorkBuddy Code"));
+    await waitFor(() => expect(isReady("WorkBuddy Code")).toBe(true));
     expect(mocks.probeToolInstallations).toHaveBeenCalledWith(["codebuddy"]);
     expect(
       mocks.runToolLifecycleAction.mock.calls.map(([tools]) => tools),
@@ -1767,12 +1765,12 @@ describe("AppsPage concurrent CLI upgrades", () => {
     missing.add("codebuddy");
     await renderApps();
     expect(
-      card("CodeBuddy CLI").queryByRole("button", {
-        name: "appsPage.rowMoreActions",
+      card("WorkBuddy Code").queryByRole("button", {
+        name: "WorkBuddy Code",
       }),
     ).toBeNull();
     fireEvent.click(
-      card("CodeBuddy CLI").getByRole("button", {
+      card("WorkBuddy Code").getByRole("button", {
         name: "settings.toolInstall",
       }),
     );
@@ -2236,6 +2234,11 @@ describe("AppsPage concurrent CLI upgrades", () => {
     await waitFor(() =>
       expect(rowApps("appsPage.sectionInstalled")).toContain("gemini"),
     );
+    const gemini = card("Gemini CLI");
+    fireEvent.click(gemini.getByRole("button", { name: "Gemini CLI" }));
+    expect(
+      gemini.getByRole("button", { name: "settings.toolUninstall" }),
+    ).toBeEnabled();
   });
 
   it("shares one install listing between quick remounts", async () => {
@@ -2302,7 +2305,8 @@ describe("AppsPage concurrent CLI upgrades", () => {
     expect(
       card("OpenCode").queryByRole("button", { name: /settings\.toolUpdate/ }),
     ).toBeNull();
-    expect(card("OpenCode").getByText("OpenCode Desktop")).toBeInTheDocument();
+    fireEvent.click(rowDisclosure("OpenCode"));
+    expect(card("OpenCode").getByText("Desktop")).toBeInTheDocument();
 
     // 「全部更新」只预检其余过期的工具
     fireEvent.click(updateAllButton());
@@ -2344,35 +2348,39 @@ describe("AppsPage concurrent CLI upgrades", () => {
   });
 });
 
-describe("AppsPage enable column", () => {
-  it("renders accessible enable switches for every app, all on without a list", async () => {
-    vi.resetModules();
-    await renderApps();
-    const switches = screen.getAllByRole("switch", {
-      name: /appsPage\.enableApp/,
-    });
-    expect(switches.length).toBeGreaterThan(0);
-    for (const element of switches) {
-      expect(element).toHaveAccessibleName();
-      expect(element).toBeChecked();
-    }
-  });
+describe("AppsPage visibility column", () => {
+  const chooser = (app: string) =>
+    card(app).getByRole("combobox", { name: /appsPage\.appState/ });
 
-  // 上游 d0da1349
-  it("gives WorkBuddy only the sidebar switch, like Claude Desktop", async () => {
+  const choose = (app: string, state: "Enabled" | "Hidden" | "Disabled") => {
+    fireEvent.keyDown(chooser(app), { key: "Enter" });
+    fireEvent.keyDown(
+      screen.getByRole("option", { name: `appsPage.state${state}` }),
+      {
+        key: "Enter",
+      },
+    );
+  };
+
+  it("keeps a download entry when WorkBuddy config exists without an installed client", async () => {
     vi.resetModules();
+    mocks.isDesktopAppInstalled.mockImplementation(
+      async (app?: string) => app !== "workbuddy",
+    );
     await renderApps();
     const row = screen
       .getByText("WorkBuddy", { selector: "span" })
       .closest("[data-tool-row]") as HTMLElement;
     expect(row).not.toBeNull();
-    expect(within(row).getByRole("switch")).toBeInTheDocument();
-    // 和 Claude Desktop 一样：接入状态 + 说明，没有操作按钮
+    expect(chooser("WorkBuddy")).toHaveTextContent("appsPage.stateEnabled");
     expect(
       await within(row).findByText("appsPage.desktopConnected"),
     ).toBeInTheDocument();
     expect(mocks.getWorkBuddyConfigStatus).toHaveBeenCalledWith("cn");
-    // 除了「已安装」组的拖动把手，行内按钮是说明问号和版本切换两个选项
+    expect(
+      within(row).getByRole("button", { name: "settings.toolInstall" }),
+    ).toBeEnabled();
+    // 除了「已安装」组的拖动把手，行内按钮是说明问号、安装按钮和版本切换两个选项
     expect(
       within(row)
         .getAllByRole("button")
@@ -2382,474 +2390,302 @@ describe("AppsPage enable column", () => {
         ),
     ).toEqual([
       within(row).getByRole("button", { name: "WorkBuddy" }),
+      within(row).getByRole("button", { name: "settings.toolInstall" }),
       within(row).getByRole("button", { name: "workbuddy.globalEdition" }),
       within(row).getByRole("button", { name: "workbuddy.chinaEdition" }),
     ]);
   });
 
-  it("keeps a download entry when WorkBuddy config exists without an installed client", async () => {
-    mocks.isDesktopAppInstalled.mockImplementation(
-      async (app?: string) => app !== "workbuddy",
-    );
-    await renderApps();
-    const row = card("WorkBuddy");
-    expect(
-      await row.findByText("appsPage.desktopConnected"),
-    ).toBeInTheDocument();
-    expect(
-      row.getByRole("button", { name: "settings.toolInstall" }),
-    ).toBeEnabled();
-  });
-
-  // 上游 d26be6ec：ZCode 是桌面应用，同样只有侧栏开关、接入状态和说明
-  it("gives ZCode only the sidebar switch and its config status", async () => {
-    vi.resetModules();
-    await renderApps();
-    const row = screen
-      .getByText("ZCode", { selector: "span" })
-      .closest("[data-tool-row]") as HTMLElement;
-    expect(row).not.toBeNull();
-    expect(within(row).getByRole("switch")).toBeInTheDocument();
-    expect(
-      await within(row).findByText("appsPage.desktopConnected"),
-    ).toBeInTheDocument();
-    expect(mocks.getZCodeConfigStatus).toHaveBeenCalled();
-    expect(
-      within(row)
-        .getAllByRole("button")
-        .filter(
-          (button) =>
-            button.getAttribute("aria-label") !== "appsPage.dragHandle",
-        ),
-    ).toEqual([within(row).getByRole("button", { name: "ZCode" })]);
-  });
-
-  // 用户 2026-12-03 定下：CodeBuddy 行（命令行工具）另写一句接入状态，看服务端上的配置文件
-  it("shows whether CodeBuddy is connected under its tool row", async () => {
-    vi.resetModules();
-    await renderApps();
-    expect(
-      await card("CodeBuddy CLI").findByText("appsPage.configStatus"),
-    ).toBeInTheDocument();
-    expect(mocks.getCodebuddyConfigStatus).toHaveBeenCalled();
-    expect(
-      card("CodeBuddy CLI").getByRole("button", { name: "CodeBuddy CLI" }),
-    ).toBeInTheDocument();
-  });
-
-  // 上游 e6fd4acc；开关改成启用 / 停用（上游 61868129）
-  it("disables CodeBuddy with its own switch and leaves the sidebar setting alone", async () => {
+  it("disables CodeBuddy through the backend, not by saving the whole settings", async () => {
     vi.resetModules();
     mocks.updateSettings.mockReset();
     mocks.autoSaveSettings.mockReset().mockResolvedValue(null);
     mocks.setAppManaged.mockClear();
-    mocks.success.mockReset();
+    mocks.success.mockClear();
     await renderApps();
-    const toggle = card("CodeBuddy CLI").getByRole("switch", {
-      name: /appsPage\.enableApp/,
-    });
-    expect(toggle).toBeChecked();
-    fireEvent.click(toggle);
-    expect(mocks.updateSettings).toHaveBeenCalledWith({
-      managedApps: APP_IDS.filter((app) => app !== "codebuddy"),
-    });
-    await waitFor(() =>
-      expect(mocks.success).toHaveBeenCalledWith("appsPage.appDisabled", {
-        description: "appsPage.appDisabledDesc",
-      }),
+    expect(chooser("WorkBuddy Code")).toHaveTextContent(
+      "appsPage.stateEnabled",
     );
+    choose("WorkBuddy Code", "Disabled");
+    // 名单归后端管：停用前要先退出路由，整份保存带的名单会被忽略
     expect(mocks.setAppManaged).toHaveBeenCalledWith("codebuddy", false);
     expect(mocks.autoSaveSettings).not.toHaveBeenCalled();
+    const optimistic = mocks.updateSettings.mock.calls[0][0].managedApps;
+    expect(optimistic).not.toContain("codebuddy");
+    expect(optimistic).toContain("kimi");
+    await waitFor(() =>
+      expect(mocks.success).toHaveBeenCalledWith(
+        "appsPage.appDisabled",
+        expect.objectContaining({ description: "appsPage.appDisabledDesc" }),
+      ),
+    );
   });
 
-  it("says the app left routing first", async () => {
+  it("says so when disabling took the app out of route mode first", async () => {
     vi.resetModules();
-    mocks.success.mockReset();
+    mocks.success.mockClear();
     mocks.setAppManaged.mockResolvedValueOnce({
       changed: true,
       exitedRouteMode: true,
     });
     await renderApps();
-    fireEvent.click(card("CodeBuddy CLI").getByRole("switch"));
+    choose("Codex", "Disabled");
     await waitFor(() =>
-      expect(mocks.success).toHaveBeenCalledWith("appsPage.appDisabled", {
-        description: "appsPage.appDisabledRouteDesc",
-      }),
+      expect(mocks.success).toHaveBeenCalledWith(
+        "appsPage.appDisabled",
+        expect.objectContaining({
+          description: "appsPage.appDisabledRouteDesc",
+        }),
+      ),
     );
   });
 
-  it("puts the switch back and shows the reason when disabling fails", async () => {
+  it("restores the managed setting and reports the reason when the backend refuses", async () => {
     vi.resetModules();
     mocks.updateSettings.mockReset();
-    mocks.error.mockReset();
-    mocks.setAppManaged.mockRejectedValueOnce(new Error("config is broken"));
+    mocks.error.mockClear();
+    mocks.setAppManaged.mockRejectedValueOnce(new Error("refused"));
     await renderApps();
-    fireEvent.click(card("CodeBuddy CLI").getByRole("switch"));
-    await waitFor(() =>
-      expect(mocks.error).toHaveBeenCalledWith("settings.saveFailedGeneric", {
-        description: "config is broken",
-      }),
-    );
+    choose("WorkBuddy Code", "Disabled");
+    await waitFor(() => expect(mocks.error).toHaveBeenCalled());
     expect(mocks.updateSettings).toHaveBeenLastCalledWith({
       managedApps: undefined,
     });
   });
 
-  it("enables a disabled app again", async () => {
+  it.each([
+    { target: "Enabled", initiallyVisible: false, visible: true },
+    { target: "Hidden", initiallyVisible: true, visible: false },
+  ] as const)(
+    "persists visibility before re-enabling as $target",
+    async ({ target, initiallyVisible, visible }) => {
+      vi.resetModules();
+      mocks.setAppManaged.mockClear();
+      mocks.success.mockClear();
+      const save = deferred<null>();
+      mocks.autoSaveSettings.mockReset().mockReturnValueOnce(save.promise);
+      mocks.settings = {
+        managedApps: ["claude", "codex"],
+        visibleApps: { codebuddy: initiallyVisible },
+      };
+      const { QueryClient } = await import("@tanstack/react-query");
+      const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries");
+      try {
+        await renderApps();
+        expect(chooser("WorkBuddy Code")).toHaveTextContent(
+          "appsPage.stateDisabled",
+        );
+        choose("WorkBuddy Code", target);
+        expect(mocks.autoSaveSettings).toHaveBeenCalledWith({
+          visibleApps: expect.objectContaining({ codebuddy: visible }),
+        });
+        expect(mocks.setAppManaged).not.toHaveBeenCalled();
+        expect(chooser("Codex")).toBeDisabled();
+        save.resolve(null);
+        await waitFor(() =>
+          expect(mocks.success).toHaveBeenCalledWith("appsPage.appEnabled"),
+        );
+        expect(mocks.setAppManaged).toHaveBeenCalledWith("codebuddy", true);
+        expect(invalidate).toHaveBeenCalledWith({ queryKey: ["sessions"] });
+      } finally {
+        invalidate.mockRestore();
+        mocks.settings = {};
+      }
+    },
+  );
+
+  it.each([
+    { target: "Enabled", initiallyVisible: false, initialLabel: "Hidden" },
+    { target: "Hidden", initiallyVisible: true, initialLabel: "Enabled" },
+  ] as const)(
+    "changes visibility to $target without changing management",
+    async ({ target, initiallyVisible, initialLabel }) => {
+      vi.resetModules();
+      mocks.setAppManaged.mockClear();
+      mocks.autoSaveSettings.mockReset().mockResolvedValue(null);
+      mocks.settings = { visibleApps: { codebuddy: initiallyVisible } };
+      try {
+        await renderApps();
+        expect(chooser("WorkBuddy Code")).toHaveTextContent(
+          `appsPage.state${initialLabel}`,
+        );
+        choose("WorkBuddy Code", target);
+        expect(mocks.autoSaveSettings).toHaveBeenCalledWith({
+          visibleApps: expect.objectContaining({
+            codebuddy: !initiallyVisible,
+            kimi: true,
+          }),
+        });
+        await waitFor(() => expect(chooser("WorkBuddy Code")).toBeEnabled());
+        expect(mocks.setAppManaged).not.toHaveBeenCalled();
+      } finally {
+        mocks.settings = {};
+      }
+    },
+  );
+
+  it("does not enable a disabled app if saving its new visibility fails", async () => {
     vi.resetModules();
     mocks.setAppManaged.mockClear();
-    mocks.settings = { managedApps: ["claude"] };
-    try {
-      await renderApps();
-      const toggle = card("CodeBuddy CLI").getByRole("switch");
-      expect(toggle).not.toBeChecked();
-      fireEvent.click(toggle);
-      await waitFor(() =>
-        expect(mocks.setAppManaged).toHaveBeenCalledWith("codebuddy", true),
-      );
-    } finally {
-      mocks.settings = {};
-    }
-  });
-
-  it("keeps an app hidden earlier enabled and offers to show it again", async () => {
-    vi.resetModules();
-    mocks.updateSettings.mockReset();
-    mocks.autoSaveSettings.mockReset().mockResolvedValue(null);
-    mocks.settings = { visibleApps: { codebuddy: false, kimi: false } };
-    try {
-      await renderApps();
-      const row = card("CodeBuddy CLI");
-      expect(row.getByRole("switch")).toBeChecked();
-      fireEvent.click(
-        row.getByRole("button", { name: /appsPage\.showInSidebar/ }),
-      );
-      expect(mocks.autoSaveSettings).toHaveBeenCalledWith({
-        visibleApps: expect.objectContaining({ codebuddy: true, kimi: false }),
-      });
-    } finally {
-      mocks.settings = {};
-    }
-  });
-
-  it("keeps CodeBuddy on when it is the last visible app", async () => {
-    vi.resetModules();
-    mocks.updateSettings.mockReset();
+    mocks.autoSaveSettings
+      .mockReset()
+      .mockRejectedValueOnce(new Error("refused"));
+    mocks.updateSettings.mockClear();
     mocks.settings = {
-      visibleApps: Object.fromEntries(
-        APP_IDS.filter((app) => app !== "codebuddy").map((app) => [app, false]),
-      ),
+      managedApps: ["claude"],
+      visibleApps: { codebuddy: false },
     };
     try {
       await renderApps();
-      const toggle = card("CodeBuddy CLI").getByRole("switch", {
-        name: /appsPage\.enableApp/,
+      choose("WorkBuddy Code", "Enabled");
+      await waitFor(() => expect(chooser("WorkBuddy Code")).toBeEnabled());
+      expect(mocks.setAppManaged).not.toHaveBeenCalled();
+      expect(mocks.updateSettings).toHaveBeenLastCalledWith({
+        visibleApps: { codebuddy: false },
       });
-      expect(toggle).toBeChecked();
-      expect(toggle).toBeDisabled();
-      fireEvent.click(toggle);
-      expect(mocks.updateSettings).not.toHaveBeenCalled();
     } finally {
       mocks.settings = {};
     }
   });
 
-  it.each([false, true])(
-    "shows Desktop under an installed Antigravity CLI only when Desktop is installed (%s)",
-    async (desktopInstalled) => {
-      missing.clear();
-      // Web 版只有一组时不画分组区域：留一个未安装的，让「已安装」组照常出现
-      missing.add("codex");
+  it("will neither hide nor disable the last visible app", async () => {
+    vi.resetModules();
+    mocks.updateSettings.mockClear();
+    mocks.setAppManaged.mockClear();
+    mocks.autoSaveSettings.mockClear();
+    mocks.settings = {
+      managedApps: ["codebuddy", "codex"],
+      visibleApps: { codex: false },
+    };
+    try {
+      await renderApps();
+      const trigger = chooser("WorkBuddy Code");
+      expect(trigger).toHaveTextContent("appsPage.stateEnabled");
+      fireEvent.keyDown(trigger, { key: "Enter" });
+      for (const label of ["Hidden", "Disabled"]) {
+        const option = screen.getByRole("option", {
+          name: `appsPage.state${label}`,
+        });
+        expect(option).toHaveAttribute("aria-disabled", "true");
+        fireEvent.keyDown(option, { key: "Enter" });
+      }
+      expect(mocks.updateSettings).not.toHaveBeenCalled();
+      expect(mocks.autoSaveSettings).not.toHaveBeenCalled();
+      expect(mocks.setAppManaged).not.toHaveBeenCalled();
+    } finally {
       mocks.settings = {};
-      mocks.agyDesktopStatus.installed = desktopInstalled;
+    }
+  });
 
+  describe.each([
+    ["agy", "Antigravity", "agyDesktopStatus", "getAgyDesktopStatus"],
+    [
+      "grok",
+      "Grok Build",
+      "grokBuildDesktopStatus",
+      "getGrokBuildDesktopStatus",
+    ],
+    ["dsh", "DeepSeek Harness", "dshDesktopStatus", "getDshDesktopStatus"],
+    [
+      "opencode",
+      "OpenCode",
+      "opencodeDesktopStatus",
+      "getOpencodeDesktopStatus",
+    ],
+  ] as const)("%s components", (tool, name, status, lookup) => {
+    const app = TOOL_APP_IDS[tool];
+    it("keeps a failed CLI scan retryable alongside an installed Desktop", async () => {
+      missing.add(tool);
+      mocks[status].installed = true;
+      mocks.listToolInstallations.mockResolvedValue([
+        { tool, installs: [], error: "Cannot inspect CLI path" },
+      ]);
       await renderApps();
-
-      // Web 版首屏探测完才分组，等分组出来再看
-      await waitFor(() =>
-        expect(rowApps("appsPage.sectionInstalled")).toContain("agy"),
-      );
-      const row = card("Antigravity CLI");
-      expect(row.getAllByRole("switch")).toHaveLength(1);
-      expect(row.queryByText("Antigravity Desktop") !== null).toBe(
-        desktopInstalled,
-      );
-    },
-  );
-
-  it("attaches Antigravity Desktop detection under Antigravity CLI and shares the single sidebar switch", async () => {
-    vi.resetModules();
-    missing.clear();
-    missing.add("agy");
-    // 安装清单里也没有 agy：清单里有安装而版本没探到时只给「重试」不给安装（上游 6e02dfff）
-    const installedReports = async (tools: string[]) =>
-      tools.filter((tool) => !missing.has(tool)).map((tool) => report(tool));
-    mocks.listToolInstallations.mockImplementation(installedReports);
-    mocks.probeToolInstallations.mockImplementation(installedReports);
-    mocks.agyDesktopStatus = {
-      supported: true,
-      installed: true,
-      version: "2.34.0",
-      installPath: "/Applications/Antigravity.app",
-    };
-    mocks.settings = { visibleApps: { claude: true, agy: true } };
-
-    await renderApps();
-
-    // 仅安装桌面版时：Antigravity 共用行归入「已安装」，不拆成独立行
-    expect(rowApps("appsPage.sectionInstalled")).toContain("agy");
-    expect(
-      screen.queryByRole("region", { name: "appsPage.sectionNotInstalled" }),
-    ).toBeNull();
-
-    const agyRow = card("Antigravity CLI");
-    // 整行只有一个启用开关，管的是 agy
-    const switches = agyRow.getAllByRole("switch");
-    expect(switches).toHaveLength(1);
-    // CLI 未安装仍保留安装入口，下方挂载 Antigravity Desktop 本机探测结果
-    expect(
-      agyRow.getByRole("button", { name: "settings.toolInstall" }),
-    ).toBeInTheDocument();
-    const subRow = document.querySelector(
-      '[data-tool-row="agy"] [data-desktop-subrow="agy"]',
-    ) as HTMLElement;
-    expect(subRow).not.toBeNull();
-    const glyphs = Array.from(
-      document.querySelectorAll('[data-tool-row="agy"] [data-app-glyph="agy"]'),
-    );
-    expect(glyphs).toHaveLength(2);
-    expect(glyphs[0]).toHaveAttribute("data-app-glyph-badge", "terminal");
-    const desktopGlyph = subRow.querySelector('[data-app-glyph="agy"]');
-    expect(desktopGlyph).toBe(glyphs[1]);
-    expect(desktopGlyph).toHaveAttribute("data-app-glyph-badge", "desktop");
-    expect(subRow.firstElementChild?.className).not.toContain("ps-9");
-    expect(within(subRow).getByText("Antigravity Desktop")).toBeInTheDocument();
-    expect(within(subRow).getByText("2.34.0")).toBeInTheDocument();
-    expect(
-      within(subRow).getByText("/Applications/Antigravity.app"),
-    ).toBeInTheDocument();
-    expect(
-      within(subRow).getByRole("button", { name: "Antigravity Desktop" }),
-    ).toBeInTheDocument();
-
-    const user = userEvent.setup();
-    await user.click(switches[0]);
-    expect(mocks.setAppManaged).toHaveBeenLastCalledWith("agy", false);
-  });
-
-  it("groups Antigravity under not-installed when neither CLI nor Desktop is present and refreshes Desktop status on check", async () => {
-    vi.resetModules();
-    missing.clear();
-    missing.add("agy");
-    // 上一个用例只开了 claude / agy 的侧栏显示，这里恢复默认
-    mocks.settings = {};
-    mocks.agyDesktopStatus = {
-      supported: true,
-      installed: false,
-      version: null,
-      installPath: null,
-    };
-    // 本 describe 没有 beforeEach：上一组最后的用例把安装清单 mock 成每个工具都有
-    // `C:/npm/<tool>.cmd`，清单有安装就算 CLI 已装（Web 与上游同一分组规则），agy 会进
-    // 「已安装」。这里把清单换回空的，CLI 才真的是未安装。
-    mocks.listToolInstallations.mockImplementation(async (tools: string[]) =>
-      tools.map((tool) => report(tool)),
-    );
-    mocks.probeToolInstallations.mockImplementation(async (tools: string[]) =>
-      tools.map((tool) => report(tool)),
-    );
-
-    await renderApps();
-
-    await waitFor(() =>
-      expect(rowApps("appsPage.sectionNotInstalled")).toEqual(["agy"]),
-    );
-    const subRow = document.querySelector(
-      '[data-tool-row="agy"] [data-desktop-subrow="agy"]',
-    ) as HTMLElement;
-    expect(subRow).not.toBeNull();
-    expect(
-      within(subRow).getByText("appsPage.notDetected"),
-    ).toBeInTheDocument();
-
-    const callsBefore = mocks.getAgyDesktopStatus.mock.calls.length;
-    await userEvent.click(
-      screen.getByRole("button", { name: /appsPage\.checkUpdates/ }),
-    );
-    await waitFor(() =>
-      expect(mocks.getAgyDesktopStatus.mock.calls.length).toBeGreaterThan(
-        callsBefore,
-      ),
-    );
-  });
-});
-
-describe("AppsPage OpenCode Desktop", () => {
-  it.each([false, true])(
-    "shows Desktop under an installed OpenCode CLI only when Desktop is installed (%s)",
-    async (desktopInstalled) => {
-      // 只有一组时不画分组区域：留一个未安装的
-      missing.add("codex");
-      mocks.opencodeDesktopStatus.installed = desktopInstalled;
-      await renderApps();
-      await waitFor(() =>
-        expect(rowApps("appsPage.sectionInstalled")).toContain("opencode"),
-      );
-      const row = card("OpenCode");
-      expect(row.getAllByRole("switch")).toHaveLength(1);
-      expect(row.queryByText("OpenCode Desktop") !== null).toBe(
-        desktopInstalled,
-      );
-    },
-  );
-
-  it("groups OpenCode as installed when only Desktop is installed and keeps the CLI installable", async () => {
-    missing.add("opencode").add("codex");
-    mocks.opencodeDesktopStatus = {
-      supported: true,
-      installed: true,
-      version: "2.6.4",
-      installPath: "/Applications/OpenCode.app",
-    };
-    await renderApps();
-    await waitFor(() =>
-      expect(rowApps("appsPage.sectionInstalled")).toContain("opencode"),
-    );
-    const row = card("OpenCode");
-    expect(row.getAllByRole("switch")).toHaveLength(1);
-    expect(
-      row.getByRole("button", { name: "settings.toolInstall" }),
-    ).toBeInTheDocument();
-    const subRow = document.querySelector(
-      '[data-tool-row="opencode"] [data-desktop-subrow="opencode"]',
-    ) as HTMLElement;
-    expect(subRow).not.toBeNull();
-    expect(within(subRow).getByText("OpenCode Desktop")).toBeInTheDocument();
-    expect(within(subRow).getByText("2.6.4")).toBeInTheDocument();
-    expect(
-      within(subRow).getByText("/Applications/OpenCode.app"),
-    ).toBeInTheDocument();
-  });
-
-  it("groups OpenCode under not-installed when neither CLI nor Desktop is present and refreshes Desktop status on check", async () => {
-    missing.add("opencode");
-    await renderApps();
-    await waitFor(() =>
-      expect(rowApps("appsPage.sectionNotInstalled")).toEqual(["opencode"]),
-    );
-    const subRow = document.querySelector(
-      '[data-tool-row="opencode"] [data-desktop-subrow="opencode"]',
-    ) as HTMLElement;
-    expect(subRow).not.toBeNull();
-    expect(
-      within(subRow).getByText("appsPage.notDetected"),
-    ).toBeInTheDocument();
-
-    const callsBefore = mocks.getOpencodeDesktopStatus.mock.calls.length;
-    await userEvent.click(
-      screen.getByRole("button", { name: /appsPage\.checkUpdates/ }),
-    );
-    await waitFor(() =>
-      expect(mocks.getOpencodeDesktopStatus.mock.calls.length).toBeGreaterThan(
-        callsBefore,
-      ),
-    );
-  });
-});
-
-describe("AppsPage DeepSeek Harness Desktop", () => {
-  it.each([false, true])(
-    "shows Desktop under an installed DeepSeek Harness CLI only when Desktop is installed (%s)",
-    async (desktopInstalled) => {
-      // 只有一组时不画分组区域：留一个未安装的
-      missing.add("codex");
-      mocks.dshDesktopStatus.installed = desktopInstalled;
-      await renderApps();
-      await waitFor(() =>
-        expect(rowApps("appsPage.sectionInstalled")).toContain("dsh"),
-      );
-      const row = card("DeepSeek Harness");
-      expect(row.getAllByRole("switch")).toHaveLength(1);
-      expect(row.queryByText("DeepSeek Harness Desktop") !== null).toBe(
-        desktopInstalled,
-      );
-    },
-  );
-
-  it("attaches DeepSeek Harness Desktop detection under DeepSeek Harness and shares the single sidebar switch", async () => {
-    missing.add("dsh");
-    mocks.dshDesktopStatus = {
-      supported: true,
-      installed: true,
-      version: "0.3.0-rc.2",
-      installPath: "/Applications/DeepSeek Harness.app",
-    };
-    mocks.settings = { visibleApps: { claude: true, dsh: true } };
-
-    await renderApps();
-
-    // 只装了桌面版也归入「已安装」，不另起一行
-    await waitFor(() =>
+      const row = card(name);
+      await userEvent.click(row.getByRole("button", { name }));
+      expect(row.getByText("appsPage.detectionFailed")).toBeVisible();
+      expect(row.queryByText("common.notInstalled")).toBeNull();
       expect(
-        screen.queryByRole("region", { name: "appsPage.sectionNotInstalled" }),
-      ).toBeNull(),
-    );
-    const dshRow = card("DeepSeek Harness");
-    const switches = dshRow.getAllByRole("switch");
-    expect(switches).toHaveLength(1);
-    expect(
-      dshRow.getByRole("button", { name: "settings.toolInstall" }),
-    ).toBeInTheDocument();
-    const subRow = document.querySelector(
-      '[data-tool-row="dsh"] [data-desktop-subrow="dsh"]',
-    ) as HTMLElement;
-    expect(subRow).not.toBeNull();
-    const glyphs = Array.from(
-      document.querySelectorAll('[data-tool-row="dsh"] [data-app-glyph="dsh"]'),
-    );
-    expect(glyphs).toHaveLength(2);
-    expect(glyphs[0]).toHaveAttribute("data-app-glyph-badge", "terminal");
-    expect(glyphs[1]).toBe(subRow.querySelector('[data-app-glyph="dsh"]'));
-    expect(glyphs[1]).toHaveAttribute("data-app-glyph-badge", "desktop");
-    expect(
-      within(subRow).getByText("DeepSeek Harness Desktop"),
-    ).toBeInTheDocument();
-    expect(within(subRow).getByText("0.3.0-rc.2")).toBeInTheDocument();
-    expect(
-      within(subRow).getByText("/Applications/DeepSeek Harness.app"),
-    ).toBeInTheDocument();
+        row.queryByRole("button", { name: "settings.toolInstall" }),
+      ).toBeNull();
+      await userEvent.click(row.getByRole("button", { name: "common.retry" }));
+      expect(mocks.listToolInstallations).toHaveBeenLastCalledWith([tool]);
+    });
 
-    const user = userEvent.setup();
-    await user.click(switches[0]);
-    expect(mocks.setAppManaged).toHaveBeenLastCalledWith("dsh", false);
-  });
-
-  it("groups DeepSeek Harness under not-installed when neither CLI nor Desktop is present and refreshes Desktop status on check", async () => {
-    missing.add("dsh");
-    await renderApps();
-    await waitFor(() =>
-      expect(rowApps("appsPage.sectionNotInstalled")).toEqual(["dsh"]),
+    it("shows the Desktop version and keeps CLI installation inside the shared row", async () => {
+      missing.clear();
+      missing.add(tool);
+      const path = "/Applications/" + name + ".app";
+      mocks[status] = {
+        supported: true,
+        installed: true,
+        version: "2.6.4",
+        installPath: path,
+      };
+      mocks.setAppManaged.mockClear();
+      await renderApps();
+      expect(rowApps("appsPage.sectionInstalled")).toContain(app);
+      const row = card(name);
+      const toggle = row.getByRole("button", { name });
+      expect(chooser(name)).toHaveTextContent("appsPage.stateEnabled");
+      expect(row.getByText("2.6.4")).toBeVisible();
+      expect(row.getByText(path)).toBeVisible();
+      expect(row.queryByText("common.notInstalled")).toBeNull();
+      expect(
+        row.queryByRole("button", { name: "settings.toolInstall" }),
+      ).toBeNull();
+      await userEvent.click(toggle);
+      expect(row.getByText("CLI")).toBeVisible();
+      expect(
+        row.getByRole("button", { name: "settings.toolInstall" }),
+      ).toBeVisible();
+      expect(
+        row.getByRole("button", { name: name + " Desktop" }),
+      ).toBeVisible();
+      await userEvent.click(toggle);
+      choose(name, "Disabled");
+      expect(mocks.setAppManaged).toHaveBeenCalledWith(app, false);
+    });
+    it.each([true, false])(
+      "keeps one installed row with CLI present (Desktop: %s)",
+      async (present) => {
+        missing.clear();
+        mocks[status].installed = present;
+        await renderApps();
+        expect(rowApps("appsPage.sectionInstalled")).toContain(app);
+        const row = card(name);
+        expect(chooser(name)).toHaveTextContent("appsPage.stateEnabled");
+        expect(Boolean(row.queryByText("Desktop"))).toBe(present);
+      },
     );
-    const subRow = document.querySelector(
-      '[data-tool-row="dsh"] [data-desktop-subrow="dsh"]',
-    ) as HTMLElement;
-    expect(subRow).not.toBeNull();
-    expect(
-      within(subRow).getByText("appsPage.notDetected"),
-    ).toBeInTheDocument();
-
-    const callsBefore = mocks.getDshDesktopStatus.mock.calls.length;
-    await userEvent.click(
-      screen.getByRole("button", { name: /appsPage\.checkUpdates/ }),
-    );
-    await waitFor(() =>
-      expect(mocks.getDshDesktopStatus.mock.calls.length).toBeGreaterThan(
-        callsBefore,
-      ),
-    );
+    it("keeps both missing components in one row and refreshes Desktop", async () => {
+      missing.clear();
+      missing.add(tool);
+      await renderApps();
+      expect(rowApps("appsPage.sectionNotInstalled")).toEqual([app]);
+      await userEvent.click(card(name).getByRole("button", { name }));
+      const desktop = document.querySelector<HTMLElement>(
+        `[data-desktop-subrow="${app}"]`,
+      )!;
+      expect(within(desktop).getByText("appsPage.notDetected")).toBeVisible();
+      const calls = mocks[lookup].mock.calls.length;
+      await userEvent.click(
+        screen.getByRole("button", { name: /appsPage\.checkUpdates/ }),
+      );
+      await waitFor(() =>
+        expect(mocks[lookup].mock.calls.length).toBeGreaterThan(calls),
+      );
+    });
   });
 
   it("reports a broken CLI bundled with DeepSeek Harness Desktop without offering to change it", async () => {
+    missing.clear();
+    mocks.dshDesktopStatus = {
+      supported: true,
+      installed: true,
+      version: "2.6.4",
+      installPath: "/Applications/DeepSeek Harness.app",
+    };
     const getVersions = mocks.getManagedToolVersions.getMockImplementation()!;
     mocks.getManagedToolVersions.mockImplementation(async (tools: string[]) =>
       ((await getVersions(tools)) as ToolVersions).map((tool) =>
@@ -2867,29 +2703,29 @@ describe("AppsPage DeepSeek Harness Desktop", () => {
     mocks.getToolInstallationReports.mockImplementation(
       async (tools: string[]) =>
         tools.map((tool) =>
-          report(
-            tool,
-            tool === "dsh"
-              ? {
-                  unmanaged: true,
-                  installs: [
-                    {
-                      path: "/usr/local/bin/dsh",
-                      version: null,
-                      runnable: false,
-                      error: null,
-                      source: "desktop",
-                      is_path_default: true,
-                    },
-                  ],
-                }
-              : {},
-          ),
+          tool === "dsh"
+            ? {
+                ...report(tool),
+                unmanaged: true,
+                update_plan: null,
+                installs: [
+                  {
+                    path: "/usr/local/bin/dsh",
+                    version: null,
+                    runnable: false,
+                    error: null,
+                    source: "desktop",
+                    is_path_default: true,
+                  },
+                ],
+              }
+            : report(tool),
         ),
     );
     await renderApps();
+
     const row = card("DeepSeek Harness");
-    expect(await row.findByText("DeepSeek Harness Desktop")).toBeVisible();
+    expect(row.getByRole("button", { name: "DeepSeek Harness" })).toBeVisible();
     expect(row.getByText("appsPage.notRunnable")).toBeVisible();
     expect(row.getByText(/dsh exited with code 1/)).toBeVisible();
     expect(
@@ -2897,17 +2733,37 @@ describe("AppsPage DeepSeek Harness Desktop", () => {
         name: /settings\.tool(Install|Update|Uninstall)/,
       }),
     ).toBeNull();
+    await userEvent.click(
+      row.getByRole("button", { name: "DeepSeek Harness" }),
+    );
+    expect(row.getAllByText("Desktop")).toHaveLength(2);
+    expect(
+      row.getByText("appsPage.bundledCli").closest("[data-desktop-subrow]"),
+    ).toBeTruthy();
+    expect(
+      row.getByRole("button", { name: "settings.toolInstall" }),
+    ).toBeVisible();
   });
 
   it.each([
-    ["windows", true],
+    ["windows", false],
     ["wsl", false],
+    ["wsl", true],
   ])(
-    "counts Desktop as installed in the install dialog on %s: %s",
-    async (env_type, expected) => {
-      const host = onHost("windows");
-      missing.add("dsh");
-      mocks.dshDesktopStatus.installed = true;
+    "keeps local Desktop separate from %s CLI state (CLI installed: %s)",
+    async (env_type, cliInstalled) => {
+      const platform = vi
+        .spyOn(navigator, "userAgent", "get")
+        .mockReturnValue("Windows NT 10.0");
+      missing.clear();
+      if (cliInstalled) outdated.add("dsh");
+      else missing.add("dsh");
+      mocks.dshDesktopStatus = {
+        supported: true,
+        installed: true,
+        version: "2.6.4",
+        installPath: "C:/Programs/dsh.exe",
+      };
       const getVersions = mocks.getManagedToolVersions.getMockImplementation()!;
       mocks.getManagedToolVersions.mockImplementation(async (tools: string[]) =>
         ((await getVersions(tools)) as ToolVersions).map((tool) =>
@@ -2923,6 +2779,25 @@ describe("AppsPage DeepSeek Harness Desktop", () => {
       try {
         const user = userEvent.setup();
         await renderApps();
+        if (env_type === "wsl") {
+          const row = card("DeepSeek Harness");
+          expect(row.getByText("C:/Programs/dsh.exe")).toBeVisible();
+          expect(row.queryByText(/Ubuntu/)).toBeNull();
+          expect(row.queryByText(/appsPage\.newVersion/) !== null).toBe(
+            cliInstalled,
+          );
+          await user.click(
+            row.getByRole("button", { name: "DeepSeek Harness" }),
+          );
+          expect(row.getByText(/Ubuntu/)).toBeVisible();
+          expect(
+            row.getByRole("button", {
+              name: cliInstalled
+                ? "settings.toolUpdate"
+                : "settings.toolInstall",
+            }),
+          ).toBeVisible();
+        }
         const dialog = await openInstallCommands(user);
         await user.click(
           dialog.getByRole("button", { name: "DeepSeek Harness" }),
@@ -2931,15 +2806,14 @@ describe("AppsPage DeepSeek Harness Desktop", () => {
           await user.click(dialog.getByRole("button", { name: "WSL" }));
         expect(
           dialog.queryByText("appsPage.installAlreadyInstalled") !== null,
-        ).toBe(expected);
+        ).toBe(env_type === "windows" || cliInstalled);
       } finally {
-        host.mockRestore();
+        platform.mockRestore();
       }
     },
   );
 });
 
-// 上游 04f13831：Qoder CLI 的国际版 / 国内版是同一个应用，应用页只显示设置里选的那个版本
 describe("AppsPage Qoder edition", () => {
   it("keeps the inactive Qoder edition out of batch updates", async () => {
     mocks.settings = { qoderEdition: "global" };

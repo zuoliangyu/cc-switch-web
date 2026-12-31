@@ -783,9 +783,8 @@ const importProvider = async (
 
   if (additive) {
     await providersApi.add(provider, app, activate);
-  } else if (activate) {
-    await providersApi.add(provider, app);
   } else {
+    // 即使是第一张卡也先只保存。启用失败时保留已导入记录，避免重试产生副本。
     await providersApi.addWithoutSwitching(provider, app);
   }
 
@@ -801,7 +800,15 @@ const importProvider = async (
   }
 
   if (!additive && activate) {
-    await providersApi.switch(providerId, app);
+    try {
+      await providersApi.switch(providerId, app);
+    } catch (error) {
+      return {
+        type: "provider",
+        id: providerId,
+        activationError: String(error),
+      };
+    }
   }
 
   return { type: "provider", id: providerId };
@@ -825,7 +832,11 @@ const importPrompt = async (
     updatedAt: timestamp,
   });
   if (request.enabled) {
-    await promptsApi.enablePrompt(request.app, id);
+    try {
+      await promptsApi.enablePrompt(request.app, id);
+    } catch (error) {
+      return { type: "prompt", id, activationError: String(error) };
+    }
   }
   return { type: "prompt", id };
 };

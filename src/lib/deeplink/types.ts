@@ -62,7 +62,7 @@ export interface McpImportSummary {
 }
 
 export type DeepLinkImportResult =
-  | { type: "provider"; id: string }
-  | { type: "prompt"; id: string }
+  | { type: "provider"; id: string; activationError?: string }
+  | { type: "prompt"; id: string; activationError?: string }
   | ({ type: "mcp" } & McpImportSummary)
   | { type: "skill"; key: string };

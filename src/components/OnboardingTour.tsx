@@ -754,9 +754,17 @@ export function OnboardingTour({
           ),
       ).map((candidate): TourStep => {
         if (hasSetup && candidate.choice) {
+          const choice =
+            importsOnFinish && candidate.choice.kind === "apps"
+              ? {
+                  ...candidate.choice,
+                  calloutKey: "tutorial.setup.appsCalloutNewInstall",
+                }
+              : candidate.choice;
           return {
             ...candidate,
-            ...candidate.choice,
+            ...choice,
+            choice,
             // 圈不到时（比如当前应用没有模式切换）也用这一句
             ...(replaying && {
               calloutKey: "tutorial.setup.replayCallout",

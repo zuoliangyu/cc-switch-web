@@ -80,6 +80,43 @@ fn save(
 
 #[test]
 #[serial]
+fn deeplink_storage_keeps_desktop_and_agy_inactive() {
+    let fixture = Fixture::new();
+    let state = &fixture.state;
+    for (app, settings) in [
+        (
+            AppType::ClaudeDesktop,
+            json!({"env": {
+                "ANTHROPIC_BASE_URL":"https://relay.test",
+                "ANTHROPIC_AUTH_TOKEN":"fixture"
+            }}),
+        ),
+        (
+            AppType::Agy,
+            json!({
+                "env":{"GEMINI_API_KEY":"fixture","GOOGLE_GEMINI_BASE_URL":"https://relay.test"},
+                "gateway":{"models":["m"]},
+                "liveConfig":{"unrelated":true}
+            }),
+        ),
+    ] {
+        ProviderService::add_without_switching(state, app.clone(), provider("link", settings))
+            .unwrap();
+        let saved = state.db.get_provider_by_id("link", &app).unwrap().unwrap();
+        assert!(saved.settings_config.get("liveConfig").is_none());
+        assert!(state.db.get_current_provider(&app).unwrap().is_none());
+    }
+    assert!(state
+        .db
+        .get_provider_rows(&AppType::Agy)
+        .unwrap()
+        .readable
+        .values()
+        .any(super::agy_direct::is_official));
+}
+
+#[test]
+#[serial]
 fn add_without_switching_keeps_the_first_provider_inactive() {
     // 深链接导入时关掉「导入后立即切换」：首个供应商也只存进列表，不写 live、不设当前
     let fixture = Fixture::new();

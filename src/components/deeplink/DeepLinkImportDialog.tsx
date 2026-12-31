@@ -511,24 +511,36 @@ export function DeepLinkImportDialog() {
             queryKey: ["opencode", "runtime-models"],
           });
         }
-        toast.success(t("deeplink.importSuccess"), {
-          description: t("deeplink.importSuccessDescription", {
-            name: request.name,
-          }),
-          closeButton: true,
-        });
+        if (result.activationError !== undefined) {
+          toast.warning(t("deeplink.importedNotSwitched"), {
+            description: result.activationError,
+            closeButton: true,
+          });
+        } else
+          toast.success(t("deeplink.importSuccess"), {
+            description: t("deeplink.importSuccessDescription", {
+              name: request.name,
+            }),
+            closeButton: true,
+          });
       } else if (result.type === "prompt") {
         window.dispatchEvent(
           new CustomEvent("prompt-imported", {
             detail: { app: request.app, id: result.id },
           }),
         );
-        toast.success(t("deeplink.promptImportSuccess"), {
-          description: t("deeplink.promptImportSuccessDescription", {
-            name: request.name,
-          }),
-          closeButton: true,
-        });
+        if (result.activationError !== undefined) {
+          toast.warning(t("deeplink.promptImportedNotEnabled"), {
+            description: result.activationError,
+            closeButton: true,
+          });
+        } else
+          toast.success(t("deeplink.promptImportSuccess"), {
+            description: t("deeplink.promptImportSuccessDescription", {
+              name: request.name,
+            }),
+            closeButton: true,
+          });
       } else if (result.type === "mcp") {
         await queryClient.invalidateQueries({
           queryKey: ["mcp", "all"],

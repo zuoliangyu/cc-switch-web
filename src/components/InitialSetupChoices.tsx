@@ -39,6 +39,10 @@ export interface InitialSetupDraft {
   detectionDone: boolean;
   /** 有东西可以给侧栏预览了：探到了应用，或者用户已经动过勾选 */
   ready: boolean;
+  /** 默认勾上的应用，不管用户有没有改过勾选；全新安装没选就跳过时按它启用 */
+  defaultApps: AppId[];
+  /** 默认勾选定下来了：探测有结果（或等够了），正在用的应用也读回来了 */
+  defaultsSettled: boolean;
   setAppChecked: (app: AppId, checked: boolean) => void;
   /** 选好应用往下走了：后到的检测结果不再改动 */
   confirmApps: () => void;
@@ -93,7 +97,7 @@ export function useInitialSetupDraft(
   );
   const defaultApps = startFromSettings
     ? allApps.filter((app) => isAppManaged(settings, app))
-    : loadingAppsInUse
+    : loadingAppsInUse && !timedOut
       ? []
       : detected.length > 0
         ? preselected
@@ -117,6 +121,9 @@ export function useInitialSetupDraft(
     installed: installedStatus,
     detectionDone,
     ready: picked !== null || defaultApps.length > 0,
+    defaultApps,
+    defaultsSettled:
+      startFromSettings || timedOut || (detectionDone && !loadingAppsInUse),
     setAppChecked: (app, checked) =>
       setPicked(
         allApps.filter((candidate) =>
@@ -147,8 +154,6 @@ interface ChoiceRowProps {
   onChange: (checked: boolean) => void;
   children: ReactNode;
   description?: string;
-  /** 接在说明后面另起一行：关掉会怎样 */
-  note?: string;
   /** 说明写在名字下面，不和名字并排 */
   stacked?: boolean;
 }
@@ -159,7 +164,6 @@ function ChoiceRow({
   onChange,
   children,
   description,
-  note,
   stacked,
 }: ChoiceRowProps) {
   return (
@@ -188,7 +192,6 @@ function ChoiceRow({
         {description && (
           <span className="min-w-0 flex-1 pt-0.5 text-xs leading-normal text-muted-foreground">
             {description}
-            {note && <span className="block">{note}</span>}
           </span>
         )}
       </span>
@@ -326,37 +329,43 @@ export function InitialModeChoices({ draft }: InitialSetupChoicesProps) {
     feature === "stack" && isOff("routing");
 
   return (
-    <div className={PANEL_CLASS}>
-      <div className="flex items-start gap-2.5 px-3 py-1.5">
-        <span
-          aria-hidden="true"
-          className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center"
-        >
-          <span className={cn("h-2 w-2 rounded-full", MODE_TONE.direct.dot)} />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block text-sm text-foreground">
-            {t("mode.names.direct")}
+    <div>
+      <div className={PANEL_CLASS}>
+        <div className="flex items-start gap-2.5 px-3 py-1.5">
+          <span
+            aria-hidden="true"
+            className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center"
+          >
+            <span
+              className={cn("h-2 w-2 rounded-full", MODE_TONE.direct.dot)}
+            />
           </span>
-          <span className="block pt-0.5 text-xs leading-normal text-muted-foreground">
-            {t("tutorial.modes.directDesc")}
+          <span className="min-w-0 flex-1">
+            <span className="block text-sm text-foreground">
+              {t("mode.names.direct")}
+            </span>
+            <span className="block pt-0.5 text-xs leading-normal text-muted-foreground">
+              {t("tutorial.modes.directDesc")}
+            </span>
           </span>
-        </span>
+        </div>
+        {MODE_FEATURE_IDS.map((feature) => (
+          <ChoiceRow
+            key={feature}
+            stacked
+            checked={!isOff(feature) && !lockedOff(feature)}
+            disabled={lockedOff(feature)}
+            onChange={(checked) => draft.setFeatureChecked(feature, checked)}
+            description={t(`tutorial.setup.featureDesc.${feature}`)}
+          >
+            {featureLabel(t, feature)}
+          </ChoiceRow>
+        ))}
       </div>
-      {MODE_FEATURE_IDS.map((feature) => (
-        <ChoiceRow
-          key={feature}
-          stacked
-          checked={!isOff(feature) && !lockedOff(feature)}
-          disabled={lockedOff(feature)}
-          onChange={(checked) => draft.setFeatureChecked(feature, checked)}
-          description={t(`tutorial.setup.featureDesc.${feature}`)}
-          // 不管勾没勾都写着，理由同上
-          note={t("settings.features.willLeaveRoute")}
-        >
-          {featureLabel(t, feature)}
-        </ChoiceRow>
-      ))}
+      {/* 路由、聚合共用一句，写在面板下面。不管勾没勾都写着，理由同上 */}
+      <p className="m-0 mt-1.5 text-xs leading-normal text-muted-foreground">
+        {t("tutorial.setup.modesLeaveRoute")}
+      </p>
     </div>
   );
 }

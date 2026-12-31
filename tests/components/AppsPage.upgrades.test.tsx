@@ -597,9 +597,7 @@ describe("AppsPage concurrent CLI upgrades", () => {
             "appsPage.installAlreadyInstalled",
           )[0];
           expect(
-            within(status.parentElement!).getByText(
-              "appsPage.installedFromOfficialClient",
-            ),
+            within(status.parentElement!).getByText("Desktop"),
           ).toBeVisible();
         }
         const install = await dialog.findByRole("button", {
@@ -645,9 +643,7 @@ describe("AppsPage concurrent CLI upgrades", () => {
           channels.getByText(method === "homebrew" ? "Homebrew" : "curl"),
         ).toBeVisible();
         if (withDesktop) {
-          expect(
-            channels.getByText("appsPage.installedFromOfficialClient"),
-          ).toBeVisible();
+          expect(channels.getByText("Desktop")).toBeVisible();
         }
         expect(
           dialog.getByRole("button", { name: `common.copy ${label}` }),
@@ -669,7 +665,7 @@ describe("AppsPage concurrent CLI upgrades", () => {
         ).toBeGreaterThan(0);
         expect(
           card("Codex").getByRole("button", {
-            name: "appsPage.rowMoreActions",
+            name: "Codex",
           }),
         ).toBeInTheDocument();
         expect(

@@ -36,7 +36,6 @@ import icon_ikuncode from "@/icons/extracted/ikuncode.jpg";
 import icon_modelflare from "@/icons/extracted/modelflare.jpg";
 import icon_nekocode from "@/icons/extracted/nekocode-icon.png";
 import icon_openmodel from "@/icons/extracted/openmodel.jpg";
-import icon_ospreyai from "@/icons/extracted/ospreyai.png";
 import icon_qiniu from "@/icons/extracted/qiniu.png";
 import icon_runtoken from "@/icons/extracted/runtoken.jpg";
 import icon_soruxgpt from "@/icons/extracted/soruxgpt.jpg";
@@ -96,7 +95,6 @@ const localIcons: Record<string, string> = {
   modelflare: icon_modelflare,
   nekocode: icon_nekocode,
   openmodel: icon_openmodel,
-  ospreyai: icon_ospreyai,
   qiniu: icon_qiniu,
   runtoken: icon_runtoken,
   soruxgpt: icon_soruxgpt,

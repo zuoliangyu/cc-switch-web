@@ -128,7 +128,7 @@ describe("ZCode 和 CodeBuddy 从 WorkBuddy 的 Chat 预设派生", () => {
       codebuddyProviderPresets
         .filter((preset) => preset.category === "official")
         .map((preset) => preset.name),
-    ).toEqual(["CodeBuddy Official"]);
+    ).toEqual(["WorkBuddy Code Official"]);
     expect(
       zcodeProviderPresets.filter((preset) => preset.category === "official"),
     ).toEqual([]);

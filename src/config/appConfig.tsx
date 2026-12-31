@@ -142,11 +142,11 @@ export const APP_ICON_MAP: Record<AppId, AppConfig> = {
     badgeClass: "theme-chip-tertiary border-0 gap-1.5",
   },
   codebuddy: {
-    label: "CodeBuddy CLI",
+    label: "WorkBuddy Code",
     icon: (
       <ProviderIcon
         icon="codebuddy"
-        name="CodeBuddy CLI"
+        name="WorkBuddy Code"
         size={14}
         showFallback={false}
       />

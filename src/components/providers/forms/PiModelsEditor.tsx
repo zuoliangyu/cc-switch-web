@@ -1,3 +1,4 @@
+import { useTypedModelId } from "@/hooks/useTypedModelId";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
@@ -102,6 +103,7 @@ export function PiModelsEditor({
   onChange,
   protocol,
   apiKey,
+  proxyUrl,
   headers = {},
   locked = false,
   errorFor = () => undefined,
@@ -110,6 +112,7 @@ export function PiModelsEditor({
   onChange: (value: string) => void;
   protocol: PiProviderProtocol;
   apiKey: string;
+  proxyUrl?: string;
   headers?: Record<string, string>;
   locked?: boolean;
   /** 保存校验的红字，字段 id 见 `helpers/piModelIssues.ts` */
@@ -122,7 +125,8 @@ export function PiModelsEditor({
   const protocolRef = useLatestRef(protocol);
   const onChangeRef = useLatestRef(onChange);
   const lockedRef = useLatestRef(locked);
-  const scope = JSON.stringify([protocol, apiKey, headers]);
+  const typedModel = useTypedModelId();
+  const scope = JSON.stringify([protocol, apiKey, headers, proxyUrl]);
   const scopeRef = useLatestRef(scope);
   const revision = useRef(0);
   // 最近一次补全写下的内容：同一批加入的几行各自补参数，别的行的补全不算外部改动
@@ -244,7 +248,11 @@ export function PiModelsEditor({
         undefined,
         undefined,
         findRequestHeaderValue(requestHeaders, "user-agent"),
-        { apiFormat: protocol.api, requestHeaders },
+        {
+          apiFormat: protocol.api,
+          requestHeaders,
+          proxyUrl: proxyUrl?.trim() || undefined,
+        },
       );
       if (alive.current && scopeRef.current === requestScope) {
         const seen = new Set<string>();
@@ -329,6 +337,7 @@ export function PiModelsEditor({
               <div className="flex gap-1">
                 <Input
                   id={piModelField(index, "id")}
+                  {...typedModel((id) => fillRow(index, id))}
                   aria-label={`ID ${index + 1}`}
                   value={text(model.id)}
                   onChange={(event) => edit(index, { id: event.target.value })}

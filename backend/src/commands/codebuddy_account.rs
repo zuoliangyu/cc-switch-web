@@ -77,11 +77,11 @@ fn login_command_for(program: Option<&std::path::Path>) -> String {
     }
 }
 
-/// 服务端没装 CodeBuddy CLI（例如 Docker 镜像里不带）时的提示：直接说清楚，而不是打开一个
+/// 服务端没装 WorkBuddy Code（例如 Docker 镜像里不带）时的提示：直接说清楚，而不是打开一个
 /// 报「找不到命令」的终端。
 fn codebuddy_not_installed() -> String {
-    "服务端没有找到 CodeBuddy CLI（codebuddy）：请先在运行 CC Switch 的这台机器上安装 CodeBuddy（npm i -g @tencent-ai/codebuddy-code）再添加账号（Docker 镜像里不带）。\
-     / CodeBuddy CLI (codebuddy) was not found on the server. Install CodeBuddy (npm i -g @tencent-ai/codebuddy-code) on the machine running CC Switch before adding an account (the Docker image does not include it)."
+    "服务端没有找到 WorkBuddy Code（codebuddy）：请先在运行 CC Switch 的这台机器上安装 CodeBuddy（npm i -g @tencent-ai/codebuddy-code）再添加账号（Docker 镜像里不带）。\
+     / WorkBuddy Code (codebuddy) was not found on the server. Install CodeBuddy (npm i -g @tencent-ai/codebuddy-code) on the machine running CC Switch before adding an account (the Docker image does not include it)."
         .to_string()
 }
 
@@ -180,15 +180,15 @@ fn official_card_account_id(provider: &crate::provider::Provider) -> Result<Stri
     if !crate::codebuddy_config::is_official_provider(provider) {
         return Err(AppError::localized(
             "codebuddy.official.not_official",
-            "这张卡不是 CodeBuddy 官方登录卡",
-            "This card is not a CodeBuddy official sign-in card",
+            "这张卡不是 WorkBuddy Code 官方登录卡",
+            "This card is not a WorkBuddy Code official sign-in card",
         ));
     }
     crate::codebuddy_config::official_account_id(provider).ok_or_else(|| {
         AppError::localized(
             "codebuddy.official.unbound",
-            "这张卡还没有选择 CodeBuddy 账号，请编辑卡片选择一个",
-            "This card has no CodeBuddy account yet; edit it and choose one",
+            "这张卡还没有选择 WorkBuddy Code 账号，请编辑卡片选择一个",
+            "This card has no WorkBuddy Code account yet; edit it and choose one",
         )
     })
 }

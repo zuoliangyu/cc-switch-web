@@ -348,8 +348,9 @@ export const codexProviderPresets: CodexProviderPreset[] = [
     modelCatalog: modelCatalog([
       // 首行 = 默认模型（catalog[0] 须与 config.toml 的 model 一致）。
       // 2026-12-17 核对官方文档：Codex 接入教程改用 kimi-k3.1-pro，Responses
-      // 接口支持的就是下面三个；K2 系列 2026-12 月底下线，已删。
-      // 三个模型都关不掉思考，档位 low/high/max，none 不列。不声明 default：
+      // 接口支持的就是下面这些；K2 系列 2026-12 月底下线，已删。
+      // 都关不掉思考，none 不列；档位 low/high/max，K3.2 Flash 另有 medium/xhigh
+      //（2026-12-29 核对 platform.kimi.ai/docs/api/responses.md）。不声明 default：
       // native 模板默认 high ∈ 子集 → 后端保留 high，与本预设 config.toml 顶层
       // model_reasoning_effort = "high"（实际下发值）一致；声明官方默认的 max
       // 会在 /model 选择器里展示一个实际不下发的默认值。
@@ -371,6 +372,13 @@ export const codexProviderPresets: CodexProviderPreset[] = [
         reasoningLevels: ["low", "high", "max"],
       },
       {
+        model: "kimi-k3.2-flash",
+        displayName: "Kimi K3.2 Flash",
+        contextWindow: 1048576,
+        supportsParallelToolCalls: true,
+        reasoningLevels: ["low", "medium", "high", "xhigh", "max"],
+      },
+      {
         model: "kimi-k3",
         displayName: "Kimi K3",
         contextWindow: 1048576,
@@ -380,7 +388,6 @@ export const codexProviderPresets: CodexProviderPreset[] = [
     ]),
     category: "cn_official",
     icon: "kimi",
-    iconColor: "#6366F1",
   },
   // API 开放平台海外/Global 变体：platform.kimi.ai + api.moonshot.ai 端点；
   // 接入形态与国内版一致（原生 Responses 直连），依据见上方国内版注释
@@ -415,6 +422,13 @@ export const codexProviderPresets: CodexProviderPreset[] = [
         reasoningLevels: ["low", "high", "max"],
       },
       {
+        model: "kimi-k3.2-flash",
+        displayName: "Kimi K3.2 Flash",
+        contextWindow: 1048576,
+        supportsParallelToolCalls: true,
+        reasoningLevels: ["low", "medium", "high", "xhigh", "max"],
+      },
+      {
         model: "kimi-k3",
         displayName: "Kimi K3",
         contextWindow: 1048576,
@@ -424,7 +438,6 @@ export const codexProviderPresets: CodexProviderPreset[] = [
     ]),
     category: "cn_official",
     icon: "kimi",
-    iconColor: "#6366F1",
   },
   {
     name: "Kimi For Coding",
@@ -437,7 +450,7 @@ export const codexProviderPresets: CodexProviderPreset[] = [
     config: generateThirdPartyConfig(
       "kimi_coding",
       "https://api.kimi.com/coding/v1",
-      "kimi-for-coding",
+      "k3.2-flash",
     ),
     endpointCandidates: ["https://api.kimi.com/coding/v1"],
     // 原生 Responses 直连（不需要本地路由接管）：官方 Codex 接入文档
@@ -456,7 +469,18 @@ export const codexProviderPresets: CodexProviderPreset[] = [
       // 最高 1M 上下文、low/high/max。高速版仍为 256K，独立保留其档位。
       // k3 / k3-256k 于 2026-12-18 20:00（UTC+8）从套餐下线，换成 k3.1-pro 两款，
       // 参数照官方 Codex 教程的 models.json。Plus / Moderato 的 k3.1-pro 只有
-      // 256K（超出报 403），官方示例仍统一写 1M。
+      // 256K（超出报 403），官方示例仍统一写 1M。k3.2-flash 各可用档位都是 1M，
+      // 参数同样照官方 models.json，也是官方教程的默认模型（2026-12-29 核对）。
+      // kimi-for-coding 两款 2027-01-12 20:00（UTC+8）下线，不再作默认。
+      {
+        model: "k3.2-flash",
+        displayName: "Kimi K3.2 Flash",
+        contextWindow: 1048576,
+        supportsParallelToolCalls: true,
+        inputModalities: ["text", "image"],
+        reasoningLevels: ["low", "high", "max"],
+        defaultReasoningLevel: "high",
+      },
       {
         model: "kimi-for-coding",
         displayName: "Kimi For Coding (K2.8 Preview)",
@@ -494,7 +518,6 @@ export const codexProviderPresets: CodexProviderPreset[] = [
     ]),
     category: "cn_official",
     icon: "kimi",
-    iconColor: "#6366F1",
   },
   // 海外/Global 变体：kimi.ai/code + api.kimi.ai 端点；接入形态与国内版一致
   //（原生 Responses 直连，wire_api = "responses"），依据见上方国内版注释
@@ -509,11 +532,20 @@ export const codexProviderPresets: CodexProviderPreset[] = [
     config: generateThirdPartyConfig(
       "kimi_coding",
       "https://api.kimi.ai/coding/v1",
-      "kimi-for-coding",
+      "k3.2-flash",
     ),
     endpointCandidates: ["https://api.kimi.ai/coding/v1"],
     apiFormat: "openai_responses",
     modelCatalog: modelCatalog([
+      {
+        model: "k3.2-flash",
+        displayName: "Kimi K3.2 Flash",
+        contextWindow: 1048576,
+        supportsParallelToolCalls: true,
+        inputModalities: ["text", "image"],
+        reasoningLevels: ["low", "high", "max"],
+        defaultReasoningLevel: "high",
+      },
       {
         model: "kimi-for-coding",
         displayName: "Kimi For Coding",
@@ -550,7 +582,6 @@ export const codexProviderPresets: CodexProviderPreset[] = [
     ]),
     category: "cn_official",
     icon: "kimi",
-    iconColor: "#6366F1",
   },
   {
     name: "PackyCode",
@@ -703,6 +734,21 @@ requires_openai_auth = true`,
       "gpt-6.2-sol",
     ),
     icon: "modelgo",
+  },
+  {
+    name: "WahoAI",
+    websiteUrl: "https://www.wahoai.com",
+    apiKeyUrl: "https://www.wahoai.com",
+    category: "aggregator",
+    auth: generateThirdPartyAuth(""),
+    // 官网「使用密钥」：Codex 地址带 /v1、wire_api=responses；gpt-6.2-sol 在模型市场里
+    // （wahoai.com/market，2026-12-28），未用真 Key 验证
+    config: generateThirdPartyConfig(
+      "wahoai",
+      "https://www.wahoai.com/v1",
+      "gpt-6.2-sol",
+    ),
+    icon: "wahoai",
   },
   {
     name: "OpenModel",
@@ -953,21 +999,6 @@ requires_openai_auth = true`,
     ),
     endpointCandidates: ["https://subrouter.ai/v1"],
     icon: "subrouter",
-  },
-  {
-    name: "OspreyAI",
-    websiteUrl: "https://open.ospreyai.cn",
-    apiKeyUrl: "https://open.ospreyai.cn",
-    category: "aggregator",
-    auth: generateThirdPartyAuth(""),
-    // 目录（open.ospreyai.cn/api/pricing，2026-12-07）有 gpt-6.2-sol，令牌选 GPT 分组；
-    // /v1/responses 假 Key 探测 401，未用真 Key 验证
-    config: generateThirdPartyConfig(
-      "ospreyai",
-      "https://open.ospreyai.cn/v1",
-      "gpt-6.2-sol",
-    ),
-    icon: "ospreyai",
   },
   {
     name: "Shengsuanyun",
@@ -3002,7 +3033,6 @@ requires_openai_auth = true`,
     modelCatalog: stepFunApiModels(),
     category: "cn_official",
     icon: "stepfun",
-    iconColor: "#16D6D2",
   },
   {
     name: "StepFun API en",
@@ -3023,7 +3053,6 @@ requires_openai_auth = true`,
     modelCatalog: stepFunApiModels(),
     category: "cn_official",
     icon: "stepfun",
-    iconColor: "#16D6D2",
   },
   {
     name: "StepFun",
@@ -3043,7 +3072,6 @@ requires_openai_auth = true`,
     modelCatalog: stepFunModels(),
     category: "cn_official",
     icon: "stepfun",
-    iconColor: "#16D6D2",
   },
   {
     name: "StepFun en",
@@ -3063,7 +3091,6 @@ requires_openai_auth = true`,
     modelCatalog: stepFunModels(),
     category: "cn_official",
     icon: "stepfun",
-    iconColor: "#16D6D2",
   },
   {
     name: "ModelScope",

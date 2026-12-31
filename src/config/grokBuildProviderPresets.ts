@@ -207,6 +207,16 @@ export const grokBuildProviderPresets: GrokBuildProviderPreset[] = [
     icon: "deeprouter",
   },
   {
+    name: "WahoAI",
+    websiteUrl: "https://www.wahoai.com",
+    apiKeyUrl: "https://www.wahoai.com",
+    auth: grokAuth(),
+    // grok-4.7 在模型市场里（wahoai.com/market，2026-12-28），未用真 Key 验证
+    config: grokPresetConfig("WahoAI", "https://www.wahoai.com/v1", "grok-4.7"),
+    category: "aggregator",
+    icon: "wahoai",
+  },
+  {
     name: "OpenModel",
     websiteUrl: "https://www.openmodel.ai",
     apiKeyUrl: "https://www.openmodel.ai",

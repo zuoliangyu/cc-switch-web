@@ -310,7 +310,8 @@ export const iconMetadata: Record<string, IconMetadata> = {
     displayName: "Kimi",
     category: "ai-provider",
     keywords: ["moonshot"],
-    defaultColor: "#6366F1",
+    defaultColor: "currentColor",
+    themeInk: true,
   },
   meta: {
     name: "meta",
@@ -441,7 +442,7 @@ export const iconMetadata: Record<string, IconMetadata> = {
   },
   codebuddy: {
     name: "codebuddy",
-    displayName: "CodeBuddy",
+    displayName: "WorkBuddy Code",
     category: "ai-provider",
     keywords: ["codebuddy", "tencent", "cbc"],
     defaultColor: "currentColor",
@@ -575,7 +576,7 @@ export const iconMetadata: Record<string, IconMetadata> = {
     displayName: "StepFun",
     category: "ai-provider",
     keywords: ["stepfun", "step", "jieyue", "阶跃星辰"],
-    defaultColor: "#005AFF",
+    defaultColor: "currentColor",
   },
   fastaitoken: {
     name: "fastaitoken",
@@ -1076,12 +1077,12 @@ export const iconMetadata: Record<string, IconMetadata> = {
     keywords: ["openmodel", "aggregator", "gateway", "claude", "codex"],
     defaultColor: "currentColor",
   },
-  ospreyai: {
-    name: "ospreyai",
-    displayName: "OspreyAI",
+  wahoai: {
+    name: "wahoai",
+    displayName: "WahoAI",
     category: "ai-provider",
-    keywords: ["ospreyai", "osprey", "枭毅", "aggregator", "claude", "codex"],
-    defaultColor: "currentColor",
+    shape: "tile",
+    keywords: ["wahoai", "waho", "aggregator", "gateway", "claude", "codex"],
   },
   pateway: {
     name: "pateway",

@@ -54,7 +54,7 @@ export const CODEBUDDY_OFFICIAL_AUTH_PROVIDER = "codebuddy_oauth";
 // Chat Completions don't need an entry here, see `derivedPresets`.
 const handWrittenPresets: CodebuddyProviderPreset[] = [
   {
-    name: "CodeBuddy Official",
+    name: "WorkBuddy Code Official",
     nameKey: "codebuddy.official.presetName",
     providerKey: "",
     websiteUrl: "https://www.codebuddy.ai",

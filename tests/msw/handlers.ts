@@ -48,6 +48,7 @@ const withJson = async <T>(request: Request): Promise<T> => {
 const success = <T>(payload: T) => HttpResponse.json(payload as any);
 
 export const handlers = [
+  http.get("*/api/sessions/windows-terminal", () => HttpResponse.json(false)),
   http.post(`${RUNTIME_ENDPOINT}/get_session_usage_last_sync`, () =>
     success(null),
   ),
@@ -339,6 +340,26 @@ export const handlers = [
   http.post(`${RUNTIME_ENDPOINT}/set_privacy_filter_config`, () =>
     success(true),
   ),
+  http.post(`${RUNTIME_ENDPOINT}/get_grokbuild_desktop_status`, () =>
+    success({
+      supported: true,
+      installed: false,
+      installPath: null,
+      version: null,
+      dataDirExists: false,
+    }),
+  ),
+  http.post(`${RUNTIME_ENDPOINT}/grokbuild_desktop_account_live_state`, () =>
+    success({
+      running: false,
+      signedIn: false,
+      recognized: false,
+      imported: false,
+    }),
+  ),
+  http.post(`${RUNTIME_ENDPOINT}/get_grok_desktop_usage_status`, () =>
+    success({ available: false, enabled: false, blocked: false }),
+  ),
 
   http.post(`${RUNTIME_ENDPOINT}/codex_forces_multi_agent_v2`, () =>
     success(false),
@@ -538,6 +559,8 @@ export const handlers = [
     success({ success: true }),
   ),
 
+  // 默认未配置全局代理：供应商代理字段可编辑
+  http.post(`${RUNTIME_ENDPOINT}/get_global_proxy_url`, () => success(null)),
   // Proxy status (for SettingsPage / ProxyPanel hooks)
   http.post(`${RUNTIME_ENDPOINT}/get_proxy_status`, () =>
     success({

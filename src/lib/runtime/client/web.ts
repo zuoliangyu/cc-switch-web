@@ -1782,6 +1782,82 @@ export async function fetchWebdavRemoteInfo(): Promise<
   );
 }
 
+export const canResumeOnWindows = () =>
+  requestJson<boolean>("/api/sessions/windows-terminal");
+
+export const getWebGrokDesktop = (action: "status" | "live-state" | "usage") =>
+  requestJson("/api/grokbuild/desktop/" + action);
+
+export const updateWebGrokDesktop = (
+  action:
+    | "usage"
+    | "prepare-new-login"
+    | "open-app"
+    | "retry-sync"
+    | "import-current",
+  body?: unknown,
+) =>
+  requestWithBody(
+    "/api/grokbuild/desktop/" + action,
+    action === "usage" ? "PUT" : "POST",
+    body,
+  );
+
+export const getWebPrivacyRules = () =>
+  requestJson("/api/settings/privacy-filter/builtins");
+
+// 预览文本和处理后的样本均不进入运行时调试日志。
+export async function previewWebPrivacyFilter(input: unknown) {
+  const response = await fetch(
+    getWebApiBase() + "/api/settings/privacy-filter/preview",
+    {
+      method: "POST",
+      headers: {
+        ...webRequestHeaders("application/json"),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(input),
+    },
+  );
+  handleUnauthorized(response);
+  if (!response.ok)
+    throw new Error(await getErrorMessage(response, "HTTP " + response.status));
+  return response.json();
+}
+
+export async function downloadWebUsage(format: string, input: unknown) {
+  const response = await fetch(getWebApiBase() + "/api/usage/export", {
+    method: "POST",
+    headers: {
+      ...webRequestHeaders("*/*"),
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(input),
+  });
+  handleUnauthorized(response);
+  if (!response.ok)
+    throw new Error(await getErrorMessage(response, "HTTP " + response.status));
+  const name = parseDownloadFilename(
+    response.headers.get("content-disposition"),
+    "usage." + format,
+  );
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(await response.blob());
+  link.download = name;
+  try {
+    document.body.appendChild(link);
+    link.click();
+  } finally {
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  }
+  return {
+    format,
+    filePath: name,
+    recordCount: Number(response.headers.get("x-record-count")),
+  };
+}
+
 export async function downloadWebConfigExport(
   defaultName: string,
 ): Promise<ConfigDownloadResult> {

@@ -3390,6 +3390,92 @@ async fn get_usage_model_stats(
     .await
 }
 
+#[derive(Deserialize)]
+struct UsageDownload {
+    format: String,
+    scope: String,
+    filters: Option<crate::services::usage_stats::LogFilters>,
+}
+
+async fn export_usage_download(
+    State(state): State<WebApiState>,
+    Json(payload): Json<UsageDownload>,
+) -> Result<Response, ApiError> {
+    use crate::services::usage_export::{export_usage_data, UsageExportFormat, UsageExportSpec};
+    use tokio::io::AsyncReadExt;
+    let spec = UsageExportSpec::new(&payload.format, &payload.scope, payload.filters)
+        .map_err(|e| ApiError::bad_request(e.to_string()))?;
+    let filename = spec.default_file_name(chrono::Local::now());
+    let mime = match spec.format {
+        UsageExportFormat::Csv => "text/csv; charset=utf-8",
+        UsageExportFormat::Xlsx => {
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        }
+    };
+    // 只接受筛选条件和格式。随机临时目录随下载结束或连接断开释放。
+    let (dir, file, count) = tokio::task::spawn_blocking(move || {
+        let dir = tempfile::tempdir().map_err(|e| ApiError::internal(e.to_string()))?;
+        let path = dir
+            .path()
+            .join(format!("usage.{}", spec.format.extension()));
+        let result = export_usage_data(&state.app_state.db, &path, &spec)
+            .map_err(|e| ApiError::internal(e.to_string()))?;
+        let file = std::fs::File::open(path).map_err(|e| ApiError::internal(e.to_string()))?;
+        Ok::<_, ApiError>((dir, file, result.record_count))
+    })
+    .await
+    .map_err(|e| ApiError::internal(e.to_string()))??;
+    let stream = futures::stream::try_unfold(
+        (tokio::fs::File::from_std(file), dir),
+        |(mut file, dir)| async move {
+            let mut chunk = vec![0u8; 65536];
+            let n = file.read(&mut chunk).await?;
+            chunk.truncate(n);
+            Ok::<_, std::io::Error>((n > 0).then_some((chunk, (file, dir))))
+        },
+    );
+    Response::builder()
+        .header(header::CONTENT_TYPE, mime)
+        .header(
+            header::CONTENT_DISPOSITION,
+            format!(r#"attachment; filename="{filename}""#),
+        )
+        .header(header::CACHE_CONTROL, "no-store")
+        .header("x-record-count", count.to_string())
+        .body(Body::from_stream(stream))
+        .map_err(|e| ApiError::internal(e.to_string()))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PrivacyPreview {
+    config: PrivacyFilterConfig,
+    sample_text: String,
+    language: Option<String>,
+}
+
+async fn privacy_builtins(
+) -> Result<Json<Vec<crate::proxy::types::PrivacyBuiltinRuleInfo>>, ApiError> {
+    blocking_json(|| Ok::<_, String>(crate::proxy::privacy_filter::builtin_rules())).await
+}
+
+async fn privacy_preview(
+    Json(input): Json<PrivacyPreview>,
+) -> Result<Json<crate::proxy::types::PrivacyFilterPreviewResult>, ApiError> {
+    use crate::proxy::privacy_filter::{self, Placeholders};
+    blocking_json(move || {
+        let language = input
+            .language
+            .unwrap_or_else(privacy_filter::placeholder_language);
+        Ok::<_, String>(privacy_filter::preview(
+            &input.config,
+            &input.sample_text,
+            Placeholders::for_language(&language),
+        ))
+    })
+    .await
+}
+
 async fn get_usage_request_logs(
     State(state): State<WebApiState>,
     Json(payload): Json<RequestLogsPayload>,
@@ -7208,6 +7294,21 @@ pub async fn run_web_server_with_options(options: WebServerOptions) -> Result<()
             post(launch_session_terminal),
         )
         .route("/api/sessions/delete-batch", post(delete_sessions))
+        .route(
+            "/api/sessions/windows-terminal",
+            get(|parts: axum::http::request::Parts| async move {
+                Json(cfg!(windows) && crate::web_desktop_app::is_local(&parts))
+            }),
+        )
+        .route("/api/usage/export", post(export_usage_download))
+        .route(
+            "/api/settings/privacy-filter/builtins",
+            get(privacy_builtins),
+        )
+        .route(
+            "/api/settings/privacy-filter/preview",
+            post(privacy_preview),
+        )
         .route("/api/usage/summary", get(get_usage_summary))
         .route("/api/usage/summary-by-app", get(get_usage_summary_by_app))
         .route("/api/usage/first-date", get(get_usage_first_date))

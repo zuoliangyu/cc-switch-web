@@ -60,6 +60,11 @@ import {
   deleteWebEnvVars,
   deleteWebProfile,
   downloadWebConfigExport,
+  downloadWebUsage,
+  getWebGrokDesktop,
+  updateWebGrokDesktop,
+  previewWebPrivacyFilter,
+  getWebPrivacyRules,
   deleteWebProvider,
   deleteWebDbBackup,
   getWebEnvConflicts,
@@ -313,6 +318,28 @@ export async function invoke<T>(
   args?: InvokeArgs,
 ): Promise<T> {
   switch (command) {
+    case "export_usage_data":
+      return (await downloadWebUsage(args?.format as string, args)) as T;
+    case "get_privacy_filter_builtin_rules":
+      return (await getWebPrivacyRules()) as T;
+    case "preview_privacy_filter":
+      return (await previewWebPrivacyFilter(args)) as T;
+    case "get_grokbuild_desktop_status":
+      return (await getWebGrokDesktop("status")) as T;
+    case "get_grok_desktop_usage_status":
+      return (await getWebGrokDesktop("usage")) as T;
+    case "set_grok_desktop_usage_enabled":
+      return (await updateWebGrokDesktop("usage", args)) as T;
+    case "grokbuild_desktop_account_live_state":
+      return (await getWebGrokDesktop("live-state")) as T;
+    case "grokbuild_desktop_account_import_current":
+      return (await updateWebGrokDesktop("import-current")) as T;
+    case "grokbuild_desktop_account_prepare_new_login":
+      return (await updateWebGrokDesktop("prepare-new-login")) as T;
+    case "grokbuild_desktop_account_open_app":
+      return (await updateWebGrokDesktop("open-app")) as T;
+    case "retry_grok_desktop_sync":
+      return (await updateWebGrokDesktop("retry-sync")) as T;
     case "get_settings":
       return (await getWebSettings()) as T;
     case "save_settings":

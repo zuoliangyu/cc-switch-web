@@ -30,6 +30,16 @@ Hermes 记忆页切换两个文件时保留各自草稿，保存只针对当前�
 
 会话页的「搜索消息正文」默认关闭，从「⋯」菜单或搜索无结果时的按钮开启（设备级设置 `sessionContentSearchEnabled`）。开启后服务端在数据目录（默认 `~/.cc-switch-web/session-index.db`）建 SQLite FTS5 索引，只收用户与 Agent 的正文，不收思考、工具参数与输出和注入内容；索引只是缓存，不进主库、不参与备份与 WebDAV 同步，关闭时连同 `-wal` / `-shm` 一起删除。每次会话列表读取成功都在后台增量同步一次（文件按修改时间与大小、SQLite 来源按会话行的散列判断，没变的不重新解析），进度经事件推送 `session-index-status`。搜索结果只包含当前会话根目录内的来源，与读取会话内容用同一条路径校验。
 
+## Web 3.9.0 的操作与接口
+
+- 应用页把桌面版与 CLI 的安装渠道放在同一行。「仅隐藏」仍同步，停用才停止管理。首次安装跳过引导时采用已检测到的应用，未检测到任何应用时启用全部。首次确认时一并保存界面语言。
+- 在「用量统计 → 用量设置 → 导出」选择当前筛选或全部历史。浏览器通过 `POST /api/usage/export` 下载附件。请求包含 `format`（`csv` 或 `xlsx`）、`scope`（`filtered` 或 `all`）和可选的 `filters`。CSV 只含请求明细，Excel 另有汇总、供应商、模型、每日和说明工作表。已裁剪的明细无法导出。请求错误信息会脱敏，导出文件仍应按私有数据保存。
+- 「授权中心」可收录服务主机上 Grok Build Desktop 的登录。账号快照不随 WebDAV 同步。第三方卡片向桌面版写入 Key 需要单独开启，相关请求经过厂商服务器。MCP 和插件保留手工添加的条目。桌面用量默认关闭，开启后在服务主机的 `~/.cursor/hooks.json` 注册 stop hook，只记录模型和用量。子代理用量来自可判定来源的守护进程日志，可能少计。关闭采集会撤回自己的记录项。
+- `/api/grokbuild/desktop/` 下的 `status`、`live-state` 和 `usage` 支持 GET，`usage` 另支持 PUT 并接受 `enabled`。收录、准备登录、打开应用和重试同步分别 POST 到 `import-current`、`prepare-new-login`、`open-app`、`retry-sync`。打开桌面应用只允许本机请求。
+- Antigravity 的 MCP 同步只写支持的鉴权字段，并转换工具限制字段。共享配置中为 Codex 保留的字段不受影响。使用第三方供应商时，路由和聚合可强制上游流式或非流式，返回时恢复客户端所需格式。
+- Windows 本机可在首选终端恢复会话。远程访问、容器或启动失败时可复制命令。前端通过 `GET /api/sessions/windows-terminal` 查询能力，服务端对启动请求独立检查。重启 Codex 桌面版时保留独立配置目录的实例。
+- 隐私过滤使用 `GET /api/settings/privacy-filter/builtins` 获取内置规则，`POST /api/settings/privacy-filter/preview` 接受 `config`、`sampleText` 和可选 `language`，不保存样本。自定义规则优先。预览无误后再保存设置。
+
 ## 新增或调整的 API
 
 所有路径均沿用 Web 访问密钥保护，配置访问密钥时须发送 `Authorization: Bearer <key>`。

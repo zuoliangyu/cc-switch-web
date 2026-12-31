@@ -47,6 +47,14 @@ Claude 表单可拉取托管 ChatGPT 模型，接口为 `GET /api/auth/codex_oau
 
 旧 takeover/start/stop 接口兼容保留，内部调用新模式控制器。模式支持 `claude`、`claude-desktop`、`codex`、`gemini`、`grokbuild`，聚合支持 `claude`、`claude-desktop`、`codex`。
 
+## 出站代理与路由行为
+
+Web 3.9.0 的出站连接由服务主机建立。回环目标直连。其余请求先看全局代理，未设置时才使用实际选中的第三方卡片代理，二者都为空时沿用系统代理行为。全局代理生效期间卡片值仍保留。官方卡片忽略独立代理。卡片代理作用于转发、模型发现、测速、余额和套餐等请求，不会改写直连客户端自身的网络设置。支持 `http`、`https`、`socks5`、`socks5h`。旧 Web 的结构化代理在编辑保存时转换为 `meta.proxyUrl`。
+
+后台 Claude Code 和 agy 优先沿用显式代理设置。没有全局代理和环境代理时，在 Windows、macOS 上尝试读取系统代理，跳过本服务自身端口。仅 SOCKS 和 PAC 的系统配置不在这一回退范围。
+
+Codex 路由与聚合保留图片工具的发现标记，转发时只使用当前卡片的上游请求头。Claude 路由遇到上游在 HTTP 200 流里返回的明确错误，会把错误传给客户端。隐私过滤可设置自定义关键词、正则和内置规则覆盖。预览和实际请求使用同一个过滤器，样本文本会发给当前 Web 服务，请用示例数据测试。
+
 ## Claude → Codex 联网搜索
 
 CC Switch Web 的本地路由可以把 Claude Code 的托管 WebSearch 工具转换为 OpenAI Responses API 的托管 `web_search` 工具。该能力适用于 Codex OAuth，以及实现了对应 Responses 工具协议的兼容网关。本地执行的 WebFetch 不受影响。

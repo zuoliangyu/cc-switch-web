@@ -95,7 +95,11 @@ docker run -d --name cc-switch-web \
 
 ## 当前版本
 
-当前仓库版本为 `3.8.0`：完成上游 `b0950d3d..a26b7be87`（v4.0.51–v4.0.64）的 Web 迁移，443 项提交中 350 项已迁移、6 项 Web 已有、87 项不适用。新增 Step Code 应用与 WorkBuddy 国际版；不用的应用和功能可以停用；官方账号各自独立成卡；应用页可选安装渠道，装了多处时逐处管理；在本机打开网页时可一键重启 Codex / Claude / Antigravity 桌面版；Codex 的 Fast 与长上下文按实际档位计价，相关历史费用会重算。Web API 新增来源检查：**用其他域名或反向代理访问、又没设访问密钥的部署，升级后要设置 `CC_SWITCH_WEB_ACCESS_KEY` 或 `CC_SWITCH_WEB_ALLOWED_ORIGINS`**。数据库 schema 升到 v30（启动时自动迁移）。处置与验证见 [迁移台账](docs-dev/web-parity-post-b0950d3d-2026-12.md)，完整变更与升级注意见 [CHANGELOG](CHANGELOG.md)。
+当前仓库版本为 `3.9.0`。本轮跟进上游 `a26b7be87..ccd2bb8d6`（v4.0.65、v4.0.66 和一项未发布的供应商代理改动），106 项提交中迁移适用于 Web 的 91 项，跳过 15 项。用量设置可下载 Excel 和 CSV，未定价请求可直接补价。隐私过滤支持自定义规则和预览。应用页合并桌面版与 CLI 的安装管理，新增 Grok Build Desktop 账号、MCP、插件和可选用量采集。
+
+**升级注意**　全局出站代理优先于供应商代理。Grok 桌面用量采集默认关闭，开启后会修改服务主机的 `~/.cursor/hooks.json`。Windows 会话恢复仅限本机。数据库仍为 v30，损坏时可停服后运行 `cc-switch-web --restore-damaged-db <备份文件名>`。详见[迁移台账](docs-dev/web-parity-post-a26b7be87-2026-12.md)和 [CHANGELOG](CHANGELOG.md)。
+
+`3.8.0`：完成上游 `b0950d3d..a26b7be87`（v4.0.51–v4.0.64）的 Web 迁移，443 项提交中 350 项已迁移、6 项 Web 已有、87 项不适用。新增 Step Code 应用与 WorkBuddy 国际版；不用的应用和功能可以停用；官方账号各自独立成卡；应用页可选安装渠道，装了多处时逐处管理；在本机打开网页时可一键重启 Codex / Claude / Antigravity 桌面版；Codex 的 Fast 与长上下文按实际档位计价，相关历史费用会重算。Web API 新增来源检查：**用其他域名或反向代理访问、又没设访问密钥的部署，升级后要设置 `CC_SWITCH_WEB_ACCESS_KEY` 或 `CC_SWITCH_WEB_ALLOWED_ORIGINS`**。数据库 schema 升到 v30（启动时自动迁移）。处置与验证见 [迁移台账](docs-dev/web-parity-post-b0950d3d-2026-12.md)，完整变更与升级注意见 [CHANGELOG](CHANGELOG.md)。
 
 `3.7.0`：Windows 与 macOS 发布包的系统托盘补齐上游托盘功能——按应用切换供应商、额度显示、问题提示，兼容第三方托盘宿主（3.6.0 起：在浏览器中打开、退出时优雅关闭服务；Windows 双击启动不再保留控制台窗口），Linux 包与 Docker 镜像不变，设计见 [托盘设计](docs-dev/web-tray-design-2026-12.md)。`3.5.0` 完成上游 `5eeac32c..b0950d3d`（v4.0.45–v4.0.50）的 Web 迁移：200 项提交中 146 项已迁移、6 项部分迁移（托盘部分或有意保留的 Web 差异）、2 项 Web 已有、46 项不适用（托盘、窗口、WebKitGTK、上游 README / 手册 / CI、跟踪短链等）。新增 Qoder CLI 应用（国际版 / 国内版）；Antigravity 改为经 `config.json` 的 Enterprise Gateway 切换供应商，新增路由与聚合模式、Gemini 4 思考档位与预设，添加账号可在浏览器里完成授权（`acp --login`）；新增新手引导教程，Skills 页改为平铺页签；WebDAV 同步可选客户端加密；其余应用也能自定义配置目录。数据库 schema 升到 v29（启动时自动迁移）。验证：Windows 前端 3987 项、Rust 4823 项通过；Linux（Docker 严格模式）前端 3987 项、Rust 4899 项通过，发布镜像冒烟通过；零编译警告。处置与验证见 [迁移台账](docs-dev/web-parity-post-5eeac32c-2026-12.md)，完整变更与升级注意见 [CHANGELOG](CHANGELOG.md)。
 

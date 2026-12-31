@@ -51,13 +51,23 @@ export const subscriptionApi = {
   getCodingPlanQuota(
     baseUrl: string,
     apiKey: string,
+    proxyUrl?: string,
   ): Promise<SubscriptionQuota> {
-    return invoke("get_coding_plan_quota", { baseUrl, apiKey });
+    return invoke("get_coding_plan_quota", {
+      baseUrl,
+      apiKey,
+      proxyUrl: proxyUrl?.trim() || undefined,
+    });
   },
   getBalance(
     baseUrl: string,
     apiKey: string,
+    proxyUrl?: string,
   ): Promise<import("@/types").UsageResult> {
-    return invoke("get_balance", { baseUrl, apiKey });
+    return invoke("get_balance", {
+      baseUrl,
+      apiKey,
+      proxyUrl: proxyUrl?.trim() || undefined,
+    });
   },
 };

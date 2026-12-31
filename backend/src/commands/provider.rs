@@ -285,7 +285,8 @@ pub(crate) async fn query_provider_usage_internal(
         is_copilot_template,
         copilot_account_id,
         template_type,
-        settings_config,
+        provider_proxy,
+        admin_key,
         usage_credentials,
     ) = {
         // 只读这一家：别的行读不出来不影响；这一行本身读不出来就点名报错（上游 fca6b1bb）。
@@ -309,9 +310,10 @@ pub(crate) async fn query_provider_usage_internal(
         let account_id = provider
             .and_then(|p| p.meta.as_ref())
             .and_then(|m| m.managed_account_id_for(TEMPLATE_TYPE_GITHUB_COPILOT));
-        let settings_config = provider
-            .map(|p| p.settings_config.clone())
-            .unwrap_or_default();
+        let admin_key = provider
+            .and_then(|p| p.meta.as_ref())
+            .and_then(|m| m.usage_script.as_ref())
+            .and_then(|script| script.access_token.clone());
         // Token Plan 按 app 解析凭据（上游 cc-switch 270a4ff3：OpenCode Go 预设遍布
         // claude/claude-desktop/codex/opencode/pi，不能只读 Claude env）。
         let usage_credentials = provider
@@ -322,7 +324,8 @@ pub(crate) async fn query_provider_usage_internal(
             is_copilot,
             account_id,
             template_type,
-            settings_config,
+            provider.and_then(Provider::effective_proxy_url),
+            admin_key,
             usage_credentials,
         )
     };
@@ -361,19 +364,38 @@ pub(crate) async fn query_provider_usage_internal(
         });
     }
 
+    use crate::proxy::http_client::scope_provider_proxy;
+    let proxy_url = provider_proxy.as_deref();
     if template_type == TEMPLATE_TYPE_TOKEN_PLAN {
         let (base_url, api_key) = &usage_credentials;
 
-        let outcome = crate::services::coding_plan::query_coding_plan(base_url, api_key)
-            .await
-            .map_err(|e| AppError::Message(format!("Failed to query coding plan: {e}")))?;
+        let outcome = scope_provider_proxy(
+            base_url,
+            proxy_url,
+            crate::services::coding_plan::query_coding_plan(base_url, api_key),
+        )
+        .await
+        .map_err(|e| AppError::Message(format!("Failed to query coding plan: {e}")))?;
 
         // 智谱按量账户没有 Coding Plan：有套餐显示套餐，没有就显示账户余额（#8465），
         // 不再显示「查询失败」让人以为供应商坏了。卡片按余额样式显示这条结果。
         let quota = match outcome {
             crate::services::coding_plan::CodingPlanOutcome::Quota(quota) => quota,
             crate::services::coding_plan::CodingPlanOutcome::ZhipuNoPlan(_) => {
-                return Ok(crate::services::balance::query_zhipu_balance(base_url, api_key).await);
+                return scope_provider_proxy(base_url, proxy_url, async {
+                    Ok(crate::services::balance::query_zhipu_balance(base_url, api_key).await)
+                })
+                .await
+                .map_err(AppError::Message);
+            }
+            crate::services::coding_plan::CodingPlanOutcome::MiniMaxPayg(_) => {
+                return scope_provider_proxy(
+                    base_url,
+                    proxy_url,
+                    crate::services::balance::query_minimax_balance(base_url, admin_key.as_deref()),
+                )
+                .await
+                .map_err(AppError::Message);
             }
         };
 
@@ -410,23 +432,17 @@ pub(crate) async fn query_provider_usage_internal(
     }
 
     if template_type == TEMPLATE_TYPE_BALANCE {
-        let env = settings_config.get("env");
-        let base_url = env
-            .and_then(|value| value.get("ANTHROPIC_BASE_URL"))
-            .and_then(|value| value.as_str())
-            .unwrap_or("");
-        let api_key = env
-            .and_then(|value| {
-                value
-                    .get("ANTHROPIC_AUTH_TOKEN")
-                    .or_else(|| value.get("ANTHROPIC_API_KEY"))
-            })
-            .and_then(|value| value.as_str())
-            .unwrap_or("");
-
-        return crate::services::balance::get_balance(base_url, api_key)
-            .await
-            .map_err(|e| AppError::Message(format!("Failed to query balance: {e}")));
+        let (base_url, api_key) = &usage_credentials;
+        return scope_provider_proxy(base_url, proxy_url, async {
+            if crate::services::balance::is_minimax(base_url) {
+                crate::services::balance::query_minimax_balance(base_url, admin_key.as_deref())
+                    .await
+            } else {
+                crate::services::balance::get_balance(base_url, api_key).await
+            }
+        })
+        .await
+        .map_err(|e| AppError::Message(format!("Failed to query balance: {e}")));
     }
 
     ProviderService::query_usage(state, app_type, provider_id).await
@@ -470,8 +486,9 @@ pub(crate) fn read_live_provider_settings_internal(
 pub(crate) async fn test_api_endpoints_internal(
     urls: Vec<String>,
     timeout_secs: Option<u64>,
+    proxy_url: Option<String>,
 ) -> Result<Vec<EndpointLatency>, String> {
-    SpeedtestService::test_endpoints(urls, timeout_secs)
+    SpeedtestService::test_endpoints(urls, timeout_secs, proxy_url.as_deref())
         .await
         .map_err(|e| e.to_string())
 }

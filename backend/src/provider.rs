@@ -155,6 +155,27 @@ impl Provider {
         ProviderKind::declared(self) == Some(ProviderKind::CodexOAuth)
     }
 
+    /// 供应商级代理地址。官方供应商（如 Claude Code 官方登录）只走全局代理，
+    /// 即使 meta 里残留了代理（同步、导入的旧数据）也不用；其余同 [`ProviderMeta::proxy_url`]。
+    pub fn proxy_url(&self) -> Option<&str> {
+        if self.category.as_deref() == Some("official") {
+            return None;
+        }
+        self.meta.as_ref().and_then(ProviderMeta::proxy_url)
+    }
+
+    /// 旧版 Web 的结构化代理字段在重新编辑前依然有效。
+    pub(crate) fn effective_proxy_url(&self) -> Option<String> {
+        let meta = self.meta.as_ref()?;
+        if self.category.as_deref() == Some("official") || meta.proxy_url.is_some() {
+            return self.proxy_url().map(str::to_owned);
+        }
+        meta.proxy_config
+            .as_ref()
+            .filter(|c| c.enabled)
+            .and_then(crate::proxy::http_client::build_proxy_url_from_config)
+    }
+
     pub fn is_xai_oauth(&self) -> bool {
         ProviderKind::declared(self) == Some(ProviderKind::XaiOAuth)
     }
@@ -746,6 +767,10 @@ pub struct ProviderMeta {
     /// 本地代理转发使用的自定义 User-Agent。
     #[serde(rename = "customUserAgent", skip_serializing_if = "Option::is_none")]
     pub custom_user_agent: Option<String>,
+    /// 供应商级出站代理（http/https/socks5/socks5h URL）。
+    /// 只在未启用全局代理时生效；全局代理优先。
+    #[serde(rename = "proxyUrl", skip_serializing_if = "Option::is_none")]
+    pub proxy_url: Option<String>,
     /// 协议转换后应用到上游请求的本地代理覆盖项。
     #[serde(
         rename = "localProxyRequestOverrides",
@@ -822,6 +847,14 @@ pub fn parse_custom_user_agent(
 impl ProviderMeta {
     pub fn custom_user_agent_header(&self) -> Result<Option<HeaderValue>, InvalidHeaderValue> {
         parse_custom_user_agent(self.custom_user_agent.as_deref())
+    }
+
+    /// 供应商级代理地址，未设置或纯空白时为 None。
+    pub fn proxy_url(&self) -> Option<&str> {
+        self.proxy_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
     }
 
     /// 解析指定托管认证供应商绑定的账号 ID。
@@ -1376,6 +1409,50 @@ mod tests {
     };
     use serde_json::json;
     use std::collections::HashMap;
+
+    #[test]
+    fn official_provider_ignores_provider_proxy() {
+        let mut provider = Provider::with_id("p".to_string(), "P".to_string(), json!({}), None);
+        provider.meta = Some(ProviderMeta {
+            proxy_url: Some(" http://127.0.0.1:7890 ".to_string()),
+            ..ProviderMeta::default()
+        });
+        assert_eq!(provider.proxy_url(), Some("http://127.0.0.1:7890"));
+
+        provider.category = Some("official".to_string());
+        assert_eq!(provider.proxy_url(), None);
+    }
+
+    #[test]
+    fn provider_proxy_prefers_url_and_respects_disabled_or_official_cards() {
+        let mut provider = Provider::with_id("p".into(), "P".into(), json!({}), None);
+        provider.meta = Some(
+            serde_json::from_value(json!({
+                "proxyConfig": {
+                    "enabled": true,
+                    "proxyType": "socks5",
+                    "proxyHost": "127.0.0.1",
+                    "proxyUsername": "a@b",
+                    "proxyPassword": "p/1"
+                }
+            }))
+            .unwrap(),
+        );
+        assert_eq!(
+            provider.effective_proxy_url().as_deref(),
+            Some("socks5://a%40b:p%2F1@127.0.0.1:1080")
+        );
+        provider.category = Some("official".into());
+        assert_eq!(provider.effective_proxy_url(), None);
+        provider.category = None;
+        provider.meta.as_mut().unwrap().proxy_url = Some("http://localhost:7777".into());
+        assert_eq!(
+            provider.effective_proxy_url().as_deref(),
+            Some("http://localhost:7777")
+        );
+        provider.meta.as_mut().unwrap().proxy_url = Some(String::new());
+        assert_eq!(provider.effective_proxy_url(), None);
+    }
 
     #[test]
     fn proxy_injected_oauth_excludes_codex_oauth() {

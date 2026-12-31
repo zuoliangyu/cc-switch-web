@@ -479,6 +479,7 @@ export async function invoke<T>(
         args?.apiFormat as string | undefined,
         args?.requestHeaders as Record<string, string> | undefined,
         args?.includeNonChatModels as boolean | undefined,
+        args?.proxyUrl as string | undefined,
       )) as T;
     case "get_opencode_models":
       return (await getWebOpenCodeModels()) as T;
@@ -512,6 +513,7 @@ export async function invoke<T>(
       return (await testWebApiEndpoints(
         (args?.urls as string[]) ?? [],
         args?.timeoutSecs as number | undefined,
+        args?.proxyUrl as string | undefined,
       )) as T;
     case "get_custom_endpoints":
       return (await getWebCustomEndpoints(
@@ -981,11 +983,13 @@ export async function invoke<T>(
       return (await getWebCodingPlanQuota(
         args?.baseUrl as string,
         args?.apiKey as string,
+        args?.proxyUrl as string | undefined,
       )) as T;
     case "get_balance":
       return (await getWebBalance(
         args?.baseUrl as string,
         args?.apiKey as string,
+        args?.proxyUrl as string | undefined,
       )) as T;
     case "check_env_conflicts":
       return (await getWebEnvConflicts(args?.app as string)) as T;

@@ -25,6 +25,8 @@ interface GatewayProps {
   apiKey?: string;
   baseUrl?: string;
   wireProtocol?: AgyWireProtocol;
+  customHeaders?: Record<string, string>;
+  proxyUrl?: string;
 }
 
 function Gateway({
@@ -32,6 +34,8 @@ function Gateway({
   apiKey = "fixture",
   baseUrl = "https://relay.example",
   wireProtocol = "genai",
+  customHeaders,
+  proxyUrl = "",
 }: GatewayProps & { client: QueryClient }) {
   const form = useForm();
   return (
@@ -40,8 +44,12 @@ function Gateway({
         <AgyGatewayFields
           apiKey={apiKey}
           baseUrl={baseUrl}
+          upstreamStreamMode="auto"
+          onUpstreamStreamModeChange={vi.fn()}
+          proxyUrl={proxyUrl}
+          onProxyUrlChange={vi.fn()}
           value={agyGatewayFromSettings({
-            gateway: { wireProtocol, models: ["gemini-kept"] },
+            gateway: { wireProtocol, customHeaders, models: ["gemini-kept"] },
           })}
           onChange={vi.fn()}
         />
@@ -70,6 +78,7 @@ describe("Antigravity model discovery", () => {
     { apiKey: "changed" },
     { baseUrl: "https://other.example" },
     { wireProtocol: "openai" as const },
+    { customHeaders: { "X-Tenant": "other" } },
   ])(
     "forgets the fetched list but keeps configured models after changing %o",
     async (props) => {
@@ -131,5 +140,30 @@ describe("Antigravity model discovery", () => {
       hasApiKey: true,
       hasBaseUrl: false,
     });
+  });
+
+  it("passes the trimmed provider proxy URL when fetching models", async () => {
+    vi.mocked(fetchModelsForConfig).mockResolvedValueOnce([
+      { id: "gemini-proxied", ownedBy: null },
+    ]);
+    render(
+      <Gateway
+        client={createTestQueryClient()}
+        proxyUrl=" socks5://127.0.0.1:1080 "
+      />,
+    );
+    fireEvent.click(fetchButton());
+    await screen.findByRole("dialog");
+    expect(fetchModelsForConfig).toHaveBeenLastCalledWith(
+      "https://relay.example",
+      "fixture",
+      false,
+      undefined,
+      undefined,
+      expect.objectContaining({
+        apiFormat: "google-generative-ai",
+        proxyUrl: "socks5://127.0.0.1:1080",
+      }),
+    );
   });
 });

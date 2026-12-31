@@ -5,6 +5,11 @@ import { describe, expect, it, vi } from "vitest";
 import { renderWithQueryClient as render } from "../utils/testQueryClient";
 import { CodexFormFields } from "@/components/providers/forms/CodexFormFields";
 
+vi.mock("@/hooks/useGlobalProxy", () => ({
+  useGlobalProxyUrl: () => ({ data: null }),
+  useTestProxy: () => ({ mutate: vi.fn(), isPending: false }),
+}));
+
 vi.mock("@/hooks/useModelMetadataFill", () => ({
   useModelMetadataFill: () => () => {},
 }));
@@ -44,6 +49,8 @@ function makeProps(overrides: Partial<Props> = {}): Props {
     speedTestEndpoints: [],
     customUserAgent: "",
     onCustomUserAgentChange: vi.fn(),
+    proxyUrl: "",
+    onProxyUrlChange: vi.fn(),
     localProxyHeadersOverride: "",
     onLocalProxyHeadersOverrideChange: vi.fn(),
     localProxyBodyOverride: "",

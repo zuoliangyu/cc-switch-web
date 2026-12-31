@@ -185,6 +185,7 @@ pub(crate) async fn fetch_models_for_config_internal(
     api_format: Option<String>,
     request_headers: Option<std::collections::BTreeMap<String, String>>,
     include_non_chat_models: Option<bool>,
+    proxy_url: Option<String>,
 ) -> Result<Vec<FetchedModel>, String> {
     let user_agent = crate::provider::parse_custom_user_agent(custom_user_agent.as_deref())
         .ok()
@@ -198,6 +199,7 @@ pub(crate) async fn fetch_models_for_config_internal(
         api_format.as_deref(),
         request_headers.as_ref(),
         include_non_chat_models.unwrap_or(false),
+        proxy_url.as_deref(),
     )
     .await
 }
@@ -232,6 +234,7 @@ pub(crate) async fn fetch_xai_oauth_models_internal(
         None,
         None,
         false,
+        None,
     )
     .await
 }

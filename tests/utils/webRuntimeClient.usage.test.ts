@@ -21,6 +21,107 @@ describe("web runtime usage requests", () => {
     vi.unstubAllGlobals();
   });
 
+  it("downloads a filtered export from the authenticated Web route", async () => {
+    const { invoke } = await vi.importActual<
+      typeof import("@/lib/runtime/client/core")
+    >("@/lib/runtime/client/core");
+    const fetchMock = vi.fn(
+      async (_url: string, _options: RequestInit) =>
+        new Response("usage", {
+          headers: {
+            "Content-Disposition": 'attachment; filename="usage.csv"',
+            "X-Record-Count": "4",
+          },
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => {});
+    const url = class extends URL {
+      static createObjectURL = vi.fn(() => "blob:usage");
+      static revokeObjectURL = vi.fn();
+    };
+    vi.stubGlobal("URL", url);
+    vi.useFakeTimers();
+    try {
+      const input = {
+        format: "csv",
+        scope: "filtered",
+        filters: { appType: "codex" },
+      };
+      expect(await invoke("export_usage_data", input)).toEqual({
+        filePath: "usage.csv",
+        format: "csv",
+        recordCount: 4,
+      });
+      expect(fetchMock.mock.calls[0][0]).toMatch(/\/api\/usage\/export$/);
+      expect(JSON.parse(String(fetchMock.mock.calls[0][1].body))).toEqual(
+        input,
+      );
+      expect(click).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(1000);
+      expect(url.revokeObjectURL).toHaveBeenCalledWith("blob:usage");
+    } finally {
+      click.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps privacy preview samples out of Web debug logs", async () => {
+    const { invoke } = await vi.importActual<
+      typeof import("@/lib/runtime/client/core")
+    >("@/lib/runtime/client/core");
+    const fetchMock = vi.fn(async (_url: string, _options: RequestInit) =>
+      okJson({ text: "redacted" }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const log = vi.spyOn(console, "info").mockImplementation(() => {});
+    try {
+      await invoke("preview_privacy_filter", {
+        config: { enabled: true },
+        sampleText: "private-sample",
+      });
+      const [path, options] = fetchMock.mock.calls[0];
+      expect(path).toMatch(/\/api\/settings\/privacy-filter\/preview$/);
+      expect(options.method).toBe("POST");
+      expect(JSON.parse(String(options.body)).sampleText).toBe(
+        "private-sample",
+      );
+      expect(JSON.stringify(log.mock.calls)).not.toContain("private-sample");
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("passes the provider proxy only in the JSON body", async () => {
+    const { invoke } = await vi.importActual<
+      typeof import("@/lib/runtime/client/core")
+    >("@/lib/runtime/client/core");
+    const fetchMock = vi.fn().mockImplementation(async () => okJson([]));
+    vi.stubGlobal("fetch", fetchMock);
+    const proxyUrl = "http://alice:secret@localhost:8080";
+    const baseUrl = "https://example.com";
+    const targets = {
+      fetch_models_for_config: "/api/providers/models/fetch",
+      test_api_endpoints: "/api/providers/endpoints/test",
+      get_coding_plan_quota: "/api/subscription/coding-plan",
+      get_balance: "/api/subscription/balance",
+    };
+    for (const [command, path] of Object.entries(targets)) {
+      await invoke(command, {
+        baseUrl,
+        apiKey: "test-key",
+        urls: [baseUrl],
+        proxyUrl,
+      });
+      const [url, init] = fetchMock.mock.calls.at(-1)!;
+      expect(url).toBe(path);
+      expect(init.method).toBe("POST");
+      expect(JSON.parse(init.body).proxyUrl).toBe(proxyUrl);
+    }
+  });
+
   it("sends the dashboard scope filters to every stats route", async () => {
     const fetchMock = vi.fn().mockImplementation(async () => okJson([]));
     vi.stubGlobal("fetch", fetchMock);

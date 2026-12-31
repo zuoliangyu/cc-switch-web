@@ -31,13 +31,25 @@ pub(crate) async fn get_subscription_quota_internal(
 pub(crate) async fn get_coding_plan_quota_internal(
     base_url: String,
     api_key: String,
+    proxy_url: Option<String>,
 ) -> Result<SubscriptionQuota, String> {
-    crate::services::coding_plan::get_coding_plan_quota(&base_url, &api_key).await
+    crate::proxy::http_client::scope_provider_proxy(
+        &base_url,
+        proxy_url.as_deref(),
+        crate::services::coding_plan::get_coding_plan_quota(&base_url, &api_key),
+    )
+    .await
 }
 
 pub(crate) async fn get_balance_internal(
     base_url: String,
     api_key: String,
+    proxy_url: Option<String>,
 ) -> Result<crate::provider::UsageResult, String> {
-    crate::services::balance::get_balance(&base_url, &api_key).await
+    crate::proxy::http_client::scope_provider_proxy(
+        &base_url,
+        proxy_url.as_deref(),
+        crate::services::balance::get_balance(&base_url, &api_key),
+    )
+    .await
 }

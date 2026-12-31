@@ -105,6 +105,7 @@ import {
   type FetchedModel,
 } from "@/lib/api/model-fetch";
 import { CustomUserAgentField } from "./CustomUserAgentField";
+import { ProviderProxyField } from "./ProviderProxyField";
 import { LocalProxyRequestOverridesField } from "./LocalProxyRequestOverridesField";
 import {
   UpstreamStreamModeField,
@@ -112,6 +113,7 @@ import {
 } from "./UpstreamStreamModeField";
 import { BillingMultiplierField } from "./BillingMultiplierField";
 import { PeakPricingField } from "./PeakPricingField";
+import { useTypedModelId } from "@/hooks/useTypedModelId";
 import type {
   CodexApiFormat,
   CodexCopilotApiFormat,
@@ -244,6 +246,9 @@ interface CodexFormFieldsProps {
   /** DeepSeek 峰谷计价；不传 onPeakPricingChange 就不显示 */
   peakPricing?: boolean;
   onPeakPricingChange?: (value: boolean | undefined) => void;
+  // Per-provider outbound proxy
+  proxyUrl: string;
+  onProxyUrlChange: (value: string) => void;
   localProxyHeadersOverride: string;
   onLocalProxyHeadersOverrideChange: (value: string) => void;
   localProxyBodyOverride: string;
@@ -486,6 +491,8 @@ export function CodexFormFields({
   onBillingMultiplierChange,
   peakPricing,
   onPeakPricingChange,
+  proxyUrl,
+  onProxyUrlChange,
   localProxyHeadersOverride,
   onLocalProxyHeadersOverrideChange,
   localProxyBodyOverride,
@@ -543,6 +550,7 @@ export function CodexFormFields({
     !!customUserAgent ||
     !!billingMultiplier ||
     peakPricing !== undefined ||
+    !!proxyUrl.trim() ||
     hasRequestOverrides ||
     (isGrokBuild && takeoverEnabled) ||
     (!isGrokBuild && isChatFormat) ||
@@ -556,6 +564,7 @@ export function CodexFormFields({
       !!customUserAgent ||
       !!billingMultiplier ||
       peakPricing !== undefined ||
+      !!proxyUrl.trim() ||
       hasRequestOverrides,
   );
 
@@ -586,6 +595,7 @@ export function CodexFormFields({
     isGeminiNativeFormat,
     codexApiKey,
     customUserAgent,
+    proxyUrl,
     isCopilotPreset,
     copilotApiFormat,
     isCopilotAuthenticated,
@@ -666,6 +676,7 @@ export function CodexFormFields({
     !!trimmedModelName &&
     !catalogRows.some((row) => row.model.trim() === trimmedModelName);
 
+  const typedModel = useTypedModelId();
   const fillModelMetadata = useModelMetadataFill({
     baseUrl: codexBaseUrl,
     presets: codexPresetModelSources,
@@ -1159,6 +1170,7 @@ export function CodexFormFields({
       undefined,
       customUserAgent,
       {
+        proxyUrl: proxyUrl.trim() || undefined,
         apiFormat: isGeminiNativeFormat ? "google-generative-ai" : undefined,
         requestHeaders: modelFetchRequestHeaders(localProxyHeadersOverride),
       },
@@ -1189,6 +1201,7 @@ export function CodexFormFields({
     codexBaseUrl,
     copilotApiFormat,
     customUserAgent,
+    proxyUrl,
     isCopilotAuthenticated,
     isCopilotPreset,
     isFullUrl,
@@ -1366,6 +1379,9 @@ export function CodexFormFields({
                 <div className="flex gap-1">
                   <Input
                     value={row.model}
+                    {...typedModel((id) =>
+                      fillCatalogRowMetadata(row.rowId, id),
+                    )}
                     onChange={(event) =>
                       handleUpdateCatalogRow(index, {
                         model: event.target.value,
@@ -1414,7 +1430,7 @@ export function CodexFormFields({
                 </Button>
                 {!isCopilotPreset &&
                   effectiveApiFormat === "openai_responses" && (
-                    <div className="col-span-full flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-fg-2">
+                    <div className="col-span-full flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-muted-foreground">
                       {CATALOG_TIERS.map((tier) =>
                         renderCatalogTierSelect(row, index, tier),
                       )}
@@ -1887,193 +1903,184 @@ export function CodexFormFields({
         )}
 
       {/* 高级选项 —— 上游格式 / 完整 URL / 思考能力 / 自定义 UA；预设供应商通常无需展开 */}
-      {category !== "official" &&
-        (!isStack ||
-          showFullUrlToggle ||
-          showChatOptions ||
-          userAgentAndOverrides) && (
-          <Collapsible
-            open={isStack ? stackAdvancedExpanded : advancedExpanded}
-            onOpenChange={
-              isStack ? setStackAdvancedExpanded : setAdvancedExpanded
-            }
-            className="rounded-lg border border-border-default p-4"
-          >
-            <CollapsibleTrigger asChild>
-              <Button
-                type="button"
-                variant={null}
-                size="sm"
-                className="h-8 w-full justify-start gap-1.5 px-0 text-sm font-medium text-foreground hover:opacity-70"
-              >
-                {advancedExpanded ? (
-                  <ChevronDown className="h-4 w-4" />
-                ) : (
-                  <ChevronRight className="h-4 w-4" />
-                )}
-                {t("providerForm.advancedOptionsToggle")}
-              </Button>
-            </CollapsibleTrigger>
-            <CollapsibleContent className="space-y-3 pt-3">
-              {isStack && showFullUrlToggle && (
-                <FullUrlToggle
-                  checked={isFullUrl}
-                  onCheckedChange={onFullUrlChange}
-                  geminiNative={isGeminiNativeFormat}
-                />
+      {category !== "official" && (
+        <Collapsible
+          open={isStack ? stackAdvancedExpanded : advancedExpanded}
+          onOpenChange={
+            isStack ? setStackAdvancedExpanded : setAdvancedExpanded
+          }
+          className="rounded-lg border border-border-default p-4"
+        >
+          <CollapsibleTrigger asChild>
+            <Button
+              type="button"
+              variant={null}
+              size="sm"
+              className="h-8 w-full justify-start gap-1.5 px-0 text-sm font-medium text-foreground hover:opacity-70"
+            >
+              {advancedExpanded ? (
+                <ChevronDown className="h-4 w-4" />
+              ) : (
+                <ChevronRight className="h-4 w-4" />
               )}
-              {!isStack &&
-                (shouldShowSpeedTest || isCopilotPreset) &&
-                !isXaiOauthPreset && (
-                  <div className="space-y-3">
-                    {upstreamFormatSelect}
+              {t("providerForm.advancedOptionsToggle")}
+            </Button>
+          </CollapsibleTrigger>
+          <CollapsibleContent className="space-y-3 pt-3">
+            {isStack && showFullUrlToggle && (
+              <FullUrlToggle
+                checked={isFullUrl}
+                onCheckedChange={onFullUrlChange}
+                geminiNative={isGeminiNativeFormat}
+              />
+            )}
+            {!isStack &&
+              (shouldShowSpeedTest || isCopilotPreset) &&
+              !isXaiOauthPreset && (
+                <div className="space-y-3">
+                  {upstreamFormatSelect}
 
-                    {isGrokBuild && (
-                      <div className="flex items-center justify-between gap-4 border-t border-border-default pt-3">
-                        {labelWithHelp(
-                          t("codexConfig.localRoutingToggle"),
-                          t(
-                            takeoverEnabled
-                              ? "codexConfig.localRoutingOnHint"
-                              : "codexConfig.localRoutingOffHint",
-                          ),
-                        )}
-                        <Switch
-                          checked={takeoverEnabled}
-                          onCheckedChange={onTakeoverEnabledChange}
-                          aria-label={t("codexConfig.localRoutingToggle")}
-                        />
-                      </div>
-                    )}
-
-                    {showFullUrlToggle && (
-                      <FullUrlToggle
-                        checked={isFullUrl}
-                        onCheckedChange={onFullUrlChange}
-                        geminiNative={isGeminiNativeFormat}
-                        className="border-t border-border-default pt-3"
+                  {isGrokBuild && (
+                    <div className="flex items-center justify-between gap-4 border-t border-border-default pt-3">
+                      {labelWithHelp(
+                        t("codexConfig.localRoutingToggle"),
+                        t(
+                          takeoverEnabled
+                            ? "codexConfig.localRoutingOnHint"
+                            : "codexConfig.localRoutingOffHint",
+                        ),
+                      )}
+                      <Switch
+                        checked={takeoverEnabled}
+                        onCheckedChange={onTakeoverEnabledChange}
+                        aria-label={t("codexConfig.localRoutingToggle")}
                       />
-                    )}
-                  </div>
-                )}
+                    </div>
+                  )}
 
-              {showChatOptions && (
-                <div className="space-y-4 border-t border-border-default pt-3">
-                  <div className="space-y-1.5">
+                  {showFullUrlToggle && (
+                    <FullUrlToggle
+                      checked={isFullUrl}
+                      onCheckedChange={onFullUrlChange}
+                      geminiNative={isGeminiNativeFormat}
+                      className="border-t border-border-default pt-3"
+                    />
+                  )}
+                </div>
+              )}
+
+            {showChatOptions && (
+              <div className="space-y-4 border-t border-border-default pt-3">
+                <div className="space-y-1.5">
+                  {labelWithHelp(
+                    t("codexConfig.promptCacheRoutingLabel"),
+                    t("codexConfig.promptCacheRoutingHint"),
+                    "codexPromptCacheRouting",
+                  )}
+                  <Select
+                    value={promptCacheRouting}
+                    onValueChange={(value) =>
+                      onPromptCacheRoutingChange(
+                        value as PromptCacheRoutingMode,
+                      )
+                    }
+                  >
+                    <SelectTrigger id="codexPromptCacheRouting">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="auto">
+                        {t("codexConfig.promptCacheRoutingAuto")}
+                      </SelectItem>
+                      <SelectItem value="enabled">
+                        {t("codexConfig.promptCacheRoutingEnabled")}
+                      </SelectItem>
+                      <SelectItem value="disabled">
+                        {t("codexConfig.promptCacheRoutingDisabled")}
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="border-t border-border-default pt-3">
+                  <FormLabel>{t("codexConfig.reasoningGroupTitle")}</FormLabel>
+                </div>
+                <div className="flex items-center justify-between gap-4">
+                  {labelWithHelp(
+                    t("codexConfig.reasoningModeToggle"),
+                    t("codexConfig.reasoningModeHint"),
+                  )}
+                  <Switch
+                    checked={supportsThinking}
+                    onCheckedChange={handleReasoningThinkingChange}
+                    aria-label={t("codexConfig.reasoningModeToggle")}
+                  />
+                </div>
+                {/* 思考开关字段（上游 0de95ced，#8970）：上游只认 reasoning_effort 时选「不发送」 */}
+                {supportsThinking ? (
+                  <div className="space-y-2">
                     {labelWithHelp(
-                      t("codexConfig.promptCacheRoutingLabel"),
-                      t("codexConfig.promptCacheRoutingHint"),
-                      "codexPromptCacheRouting",
+                      t("codexConfig.thinkingParamLabel"),
+                      t("codexConfig.thinkingParamHint"),
                     )}
                     <Select
-                      value={promptCacheRouting}
+                      value={codexChatReasoning.thinkingParam ?? "thinking"}
                       onValueChange={(value) =>
-                        onPromptCacheRoutingChange(
-                          value as PromptCacheRoutingMode,
-                        )
+                        onCodexChatReasoningChange?.({
+                          ...codexChatReasoning,
+                          thinkingParam: value as CodexChatThinkingParam,
+                        })
                       }
                     >
-                      <SelectTrigger id="codexPromptCacheRouting">
+                      <SelectTrigger
+                        aria-label={t("codexConfig.thinkingParamLabel")}
+                      >
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="auto">
-                          {t("codexConfig.promptCacheRoutingAuto")}
+                        <SelectItem value="thinking">thinking</SelectItem>
+                        <SelectItem value="enable_thinking">
+                          enable_thinking
                         </SelectItem>
-                        <SelectItem value="enabled">
-                          {t("codexConfig.promptCacheRoutingEnabled")}
+                        <SelectItem value="reasoning_split">
+                          reasoning_split
                         </SelectItem>
-                        <SelectItem value="disabled">
-                          {t("codexConfig.promptCacheRoutingDisabled")}
+                        <SelectItem value="none">
+                          {t("codexConfig.thinkingParamNone")}
                         </SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
-
-                  <div className="border-t border-border-default pt-3">
-                    <FormLabel>
-                      {t("codexConfig.reasoningGroupTitle")}
-                    </FormLabel>
-                  </div>
-                  <div className="flex items-center justify-between gap-4">
-                    {labelWithHelp(
-                      t("codexConfig.reasoningModeToggle"),
-                      t("codexConfig.reasoningModeHint"),
-                    )}
-                    <Switch
-                      checked={supportsThinking}
-                      onCheckedChange={handleReasoningThinkingChange}
-                      aria-label={t("codexConfig.reasoningModeToggle")}
-                    />
-                  </div>
-                  {/* 思考开关字段（上游 0de95ced，#8970）：上游只认 reasoning_effort 时选「不发送」 */}
-                  {supportsThinking ? (
-                    <div className="space-y-2">
-                      {labelWithHelp(
-                        t("codexConfig.thinkingParamLabel"),
-                        t("codexConfig.thinkingParamHint"),
-                      )}
-                      <Select
-                        value={codexChatReasoning.thinkingParam ?? "thinking"}
-                        onValueChange={(value) =>
-                          onCodexChatReasoningChange?.({
-                            ...codexChatReasoning,
-                            thinkingParam: value as CodexChatThinkingParam,
-                          })
-                        }
-                      >
-                        <SelectTrigger
-                          aria-label={t("codexConfig.thinkingParamLabel")}
-                        >
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="thinking">thinking</SelectItem>
-                          <SelectItem value="enable_thinking">
-                            enable_thinking
-                          </SelectItem>
-                          <SelectItem value="reasoning_split">
-                            reasoning_split
-                          </SelectItem>
-                          <SelectItem value="none">
-                            {t("codexConfig.thinkingParamNone")}
-                          </SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  ) : null}
-                  <div className="flex items-center justify-between gap-4 border-t border-border-default pt-3">
-                    {labelWithHelp(
-                      t("codexConfig.reasoningEffortToggle"),
-                      t(
-                        isGrokBuild
-                          ? "grokBuild.reasoningEffortHint"
-                          : "codexConfig.reasoningEffortHint",
-                      ),
-                    )}
-                    <Switch
-                      checked={supportsEffort}
-                      onCheckedChange={handleReasoningEffortChange}
-                      aria-label={t("codexConfig.reasoningEffortToggle")}
-                    />
-                  </div>
-                </div>
-              )}
-
-              {userAgentAndOverrides && (
-                <div
-                  className={cn(
-                    "space-y-3",
-                    (shouldShowSpeedTest || showChatOptions) &&
-                      "border-t border-border-default pt-3",
+                ) : null}
+                <div className="flex items-center justify-between gap-4 border-t border-border-default pt-3">
+                  {labelWithHelp(
+                    t("codexConfig.reasoningEffortToggle"),
+                    t(
+                      isGrokBuild
+                        ? "grokBuild.reasoningEffortHint"
+                        : "codexConfig.reasoningEffortHint",
+                    ),
                   )}
-                >
-                  {userAgentAndOverrides}
+                  <Switch
+                    checked={supportsEffort}
+                    onCheckedChange={handleReasoningEffortChange}
+                    aria-label={t("codexConfig.reasoningEffortToggle")}
+                  />
                 </div>
-              )}
-            </CollapsibleContent>
-          </Collapsible>
-        )}
+              </div>
+            )}
+
+            <div className="space-y-3 border-t border-border-default pt-3">
+              <ProviderProxyField
+                id="codex-provider-proxy-url"
+                value={proxyUrl}
+                onChange={onProxyUrlChange}
+              />
+              {userAgentAndOverrides}
+            </div>
+          </CollapsibleContent>
+        </Collapsible>
+      )}
 
       {/* 端点测速弹窗 - Codex */}
       {shouldShowSpeedTest && !isXaiOauthPreset && isEndpointModalOpen && (
@@ -2083,6 +2090,7 @@ export function CodexFormFields({
           value={codexBaseUrl}
           onChange={onBaseUrlChange}
           initialEndpoints={speedTestEndpoints}
+          proxyUrl={proxyUrl}
           visible={isEndpointModalOpen}
           onClose={() => onEndpointModalToggle(false)}
           autoSelect={autoSelect}

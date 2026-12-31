@@ -170,6 +170,7 @@ struct TestUsageScriptRequest {
 struct EndpointTestRequest {
     urls: Vec<String>,
     timeout_secs: Option<u64>,
+    proxy_url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -187,6 +188,7 @@ struct FetchModelsRequest {
     /// 保留中转标成图片 / 视频 / 向量的模型（只有 WorkBuddy 表单传 true，#10129）
     #[serde(default)]
     include_non_chat_models: Option<bool>,
+    proxy_url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -228,6 +230,7 @@ struct LaunchSessionTerminalRequest {
 struct CredentialQueryRequest {
     base_url: String,
     api_key: String,
+    proxy_url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -2239,9 +2242,13 @@ async fn test_usage_script(
 async fn test_api_endpoints(
     Json(payload): Json<EndpointTestRequest>,
 ) -> Result<Json<Vec<EndpointLatency>>, ApiError> {
-    let results = crate::commands::test_api_endpoints_internal(payload.urls, payload.timeout_secs)
-        .await
-        .map_err(|e| ApiError::internal(format!("failed to test api endpoints: {e}")))?;
+    let results = crate::commands::test_api_endpoints_internal(
+        payload.urls,
+        payload.timeout_secs,
+        payload.proxy_url,
+    )
+    .await
+    .map_err(|e| ApiError::internal(format!("failed to test api endpoints: {e}")))?;
     Ok(Json(results))
 }
 
@@ -2257,6 +2264,7 @@ async fn fetch_provider_models(
         payload.api_format,
         payload.request_headers,
         payload.include_non_chat_models,
+        payload.proxy_url,
     )
     .await
     .map_err(ApiError::bad_request)?;
@@ -4863,18 +4871,23 @@ async fn get_xai_oauth_quota(
 async fn get_coding_plan_quota(
     Json(payload): Json<CredentialQueryRequest>,
 ) -> Result<Json<crate::services::subscription::SubscriptionQuota>, ApiError> {
-    let quota = crate::commands::get_coding_plan_quota_internal(payload.base_url, payload.api_key)
-        .await
-        .map_err(|e| ApiError::internal(format!("failed to load coding plan quota: {e}")))?;
+    let quota = crate::commands::get_coding_plan_quota_internal(
+        payload.base_url,
+        payload.api_key,
+        payload.proxy_url,
+    )
+    .await
+    .map_err(|e| ApiError::internal(format!("failed to load coding plan quota: {e}")))?;
     Ok(Json(quota))
 }
 
 async fn get_balance(
     Json(payload): Json<CredentialQueryRequest>,
 ) -> Result<Json<crate::provider::UsageResult>, ApiError> {
-    let result = crate::commands::get_balance_internal(payload.base_url, payload.api_key)
-        .await
-        .map_err(|e| ApiError::internal(format!("failed to load balance: {e}")))?;
+    let result =
+        crate::commands::get_balance_internal(payload.base_url, payload.api_key, payload.proxy_url)
+            .await
+            .map_err(|e| ApiError::internal(format!("failed to load balance: {e}")))?;
     Ok(Json(result))
 }
 

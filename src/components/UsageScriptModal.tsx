@@ -1,5 +1,15 @@
+import { providerProxyUrl as getProviderProxyUrl } from "@/lib/proxyUrl";
 import React, { useState } from "react";
-import { Play, Wand2, Eye, EyeOff, Save } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronRight,
+  ExternalLink,
+  Play,
+  Wand2,
+  Eye,
+  EyeOff,
+  Save,
+} from "lucide-react";
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
@@ -13,6 +23,8 @@ import {
 } from "@/lib/api/copilot";
 import { isCopilotByok } from "@/config/copilotConfig";
 import { useSettingsQuery } from "@/lib/query";
+import { copilotQuotaQueryKey, toCopilotQuota } from "@/lib/query/copilot";
+import { providerUsageKeys } from "@/lib/query/usage";
 import { resolveManagedAccountId } from "@/lib/authBinding";
 import {
   extractCodexBaseUrl,
@@ -23,6 +35,11 @@ import { parseGrokBuildConfig } from "@/utils/grokBuildConfig";
 import { resolveCodexOfficialIdentity } from "@/utils/providerCapabilities";
 import JsonEditor from "./JsonEditor";
 import { Button } from "@/components/ui/button";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -37,8 +54,14 @@ import {
 import {
   CODING_PLAN_PROVIDERS,
   detectCodingPlanProvider,
+  isMinimaxPaygKey,
 } from "@/config/codingPlanProviders";
 import { detectBalanceProvider } from "@/config/balanceProviders";
+// MiniMax Admin Key 创建页，国内站与国际站账号不通用
+const MINIMAX_ADMIN_KEY_URL_CN =
+  "https://platform.minimax.cn/console/admin-keys";
+const MINIMAX_ADMIN_KEY_URL_EN =
+  "https://platform.minimax.io/console/admin-keys";
 
 interface UsageScriptModalProps {
   provider: Provider;
@@ -227,6 +250,12 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
 
   // 生成带国际化的预设模板
   const PRESET_TEMPLATES = generatePresetTemplates(t);
+
+  // 供应商级代理：官方供应商只走全局代理（与后端 `Provider::proxy_url` 一致）
+  const providerProxyUrl =
+    provider.category === "official"
+      ? undefined
+      : getProviderProxyUrl(provider.meta) || undefined;
 
   // 从 provider 的 settingsConfig 中提取 API Key 和 Base URL
   const readProviderCredentials = (): {
@@ -569,6 +598,27 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
     },
   );
 
+  // MiniMax 按量付费：查的是余额，要另填 Admin Key（存 accessToken）。套餐模板下只有
+  // 按量 Key 走这条，与后端 query_coding_plan 的分流一致。
+  const isMinimax = balanceProvider?.id === "minimax";
+  const usesMinimaxAdminKey =
+    isMinimax &&
+    (selectedTemplate === TEMPLATE_TYPES.BALANCE ||
+      (selectedTemplate === TEMPLATE_TYPES.TOKEN_PLAN &&
+        script.codingPlanProvider === "minimax" &&
+        isMinimaxPaygKey(providerCredentials.apiKey)));
+  const minimaxAdminKeyUrl = /minimax\.io/i.test(
+    providerCredentials.baseUrl ?? "",
+  )
+    ? MINIMAX_ADMIN_KEY_URL_EN
+    : MINIMAX_ADMIN_KEY_URL_CN;
+
+  // 脚本说明默认收起，只有「自定义」模板（要自己从头写）默认展开；手动点过之后以手动为准
+  const [scriptHelpToggled, setScriptHelpToggled] = useState<boolean | null>(
+    null,
+  );
+  const scriptHelpOpen =
+    scriptHelpToggled ?? selectedTemplate === TEMPLATE_TYPES.CUSTOM;
   const [showApiKey, setShowApiKey] = useState(false);
   const [showAccessToken, setShowAccessToken] = useState(false);
 
@@ -673,10 +723,22 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
         return;
       }
 
-      if (selectedTemplate === TEMPLATE_TYPES.BALANCE) {
+      const scriptKey = providerUsageKeys.script(provider.id, appId);
+
+      if (selectedTemplate === TEMPLATE_TYPES.BALANCE || usesMinimaxAdminKey) {
         const baseUrl = providerCredentials.baseUrl ?? "";
-        const apiKey = providerCredentials.apiKey ?? "";
-        const result = await subscriptionApi.getBalance(baseUrl, apiKey);
+        const apiKey = usesMinimaxAdminKey
+          ? (script.accessToken?.trim() ?? "")
+          : (providerCredentials.apiKey ?? "");
+        if (usesMinimaxAdminKey && !apiKey) {
+          toast.error(t("usageScript.minimaxAdminKeyHint"), { duration: 5000 });
+          return;
+        }
+        const result = await subscriptionApi.getBalance(
+          baseUrl,
+          apiKey,
+          providerProxyUrl,
+        );
         if (result.success && result.data && result.data.length > 0) {
           const summary = result.data
             .map((item) => {
@@ -688,7 +750,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
             duration: 3000,
             closeButton: true,
           });
-          queryClient.setQueryData(["usage", provider.id, appId], result);
+          queryClient.setQueryData(scriptKey, result);
         } else {
           toast.error(
             `${t("usageScript.testFailed")}: ${result.error || t("endpointTest.noResult")}`,
@@ -701,7 +763,11 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
       if (selectedTemplate === TEMPLATE_TYPES.TOKEN_PLAN) {
         const baseUrl = providerCredentials.baseUrl ?? "";
         const apiKey = providerCredentials.apiKey ?? "";
-        const quota = await subscriptionApi.getCodingPlanQuota(baseUrl, apiKey);
+        const quota = await subscriptionApi.getCodingPlanQuota(
+          baseUrl,
+          apiKey,
+          providerProxyUrl,
+        );
         if (quota.success && quota.tiers.length > 0) {
           const summary = quota.tiers
             .map((tier) => `${tier.name}: ${Math.round(tier.utilization)}%`)
@@ -710,7 +776,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
             duration: 3000,
             closeButton: true,
           });
-          queryClient.setQueryData(["usage", provider.id, appId], {
+          queryClient.setQueryData(scriptKey, {
             success: true,
             data: quota.tiers.map((tier) => ({
               planName: tier.name,
@@ -752,25 +818,15 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           ? await copilotGetUsageForAccount(accountId)
           : await copilotGetUsage();
         const premium = usage.quota_snapshots.premium_interactions;
-        const used = premium.entitlement - premium.remaining;
         const summary = `[${usage.copilot_plan}] ${t("usage.remaining")} ${premium.remaining}/${premium.entitlement} (${t("usageScript.resetDate")}: ${usage.quota_reset_date})`;
         toast.success(`${t("usageScript.testSuccess")}${summary}`, {
           duration: 3000,
           closeButton: true,
         });
-        // 更新缓存
-        queryClient.setQueryData(["usage", provider.id, appId], {
-          success: true,
-          data: [
-            {
-              planName: usage.copilot_plan,
-              remaining: premium.remaining,
-              total: premium.entitlement,
-              used: used,
-              unit: t("usageScript.premiumRequests"),
-            },
-          ],
-        });
+        queryClient.setQueryData(
+          copilotQuotaQueryKey(accountId),
+          toCopilotQuota(usage),
+        );
         return;
       }
 
@@ -798,7 +854,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
         });
 
         // 🔧 测试成功后，更新主界面列表的用量查询缓存
-        queryClient.setQueryData(["usage", provider.id, appId], result);
+        queryClient.setQueryData(scriptKey, result);
       } else {
         toast.error(
           `${t("usageScript.testFailed")}: ${result.error || t("endpointTest.noResult")}`,
@@ -901,7 +957,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           code: "",
           apiKey: undefined,
           baseUrl: undefined,
-          accessToken: undefined,
+          accessToken: usesMinimaxAdminKey ? script.accessToken : undefined,
           userId: undefined,
           codingPlanProvider:
             script.codingPlanProvider || autoDetected || "kimi",
@@ -912,7 +968,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           code: "",
           apiKey: undefined,
           baseUrl: undefined,
-          accessToken: undefined,
+          accessToken: usesMinimaxAdminKey ? script.accessToken : undefined,
           userId: undefined,
         });
       } else if (presetName === TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION) {
@@ -1131,9 +1187,11 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
 
             {selectedTemplate === TEMPLATE_TYPES.BALANCE && (
               <div className="space-y-3 border-t border-white/10 pt-3">
-                <p className="text-sm text-muted-foreground">
-                  {t("usageScript.balanceHint")}
-                </p>
+                {!usesMinimaxAdminKey && (
+                  <p className="text-sm text-muted-foreground">
+                    {t("usageScript.balanceHint")}
+                  </p>
+                )}
                 <div className="flex gap-2 flex-wrap">
                   {balanceProvider && (
                     <span className="inline-flex items-center px-2.5 py-1 rounded-md bg-primary/10 text-primary text-xs font-medium">
@@ -1146,9 +1204,11 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
 
             {selectedTemplate === TEMPLATE_TYPES.TOKEN_PLAN && (
               <div className="space-y-3 border-t border-white/10 pt-3">
-                <p className="text-sm text-muted-foreground">
-                  {t("usageScript.tokenPlanHint")}
-                </p>
+                {!usesMinimaxAdminKey && (
+                  <p className="text-sm text-muted-foreground">
+                    {t("usageScript.tokenPlanHint")}
+                  </p>
+                )}
                 <div className="flex gap-2 flex-wrap">
                   {TOKEN_PLAN_PROVIDERS.map((provider) => (
                     <Button
@@ -1187,9 +1247,13 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
                   <h4 className="text-sm font-medium text-foreground">
                     {t("usageScript.credentialsConfig")}
                   </h4>
-                  <p className="text-xs text-muted-foreground">
-                    {t("usageScript.credentialsHint")}
-                  </p>
+                  {/* 通用 / Sub2API 的输入框占位符已经写了「留空则使用供应商的…」 */}
+                  {selectedTemplate !== TEMPLATE_TYPES.GENERAL &&
+                    selectedTemplate !== TEMPLATE_TYPES.SUB2API && (
+                      <p className="text-xs text-muted-foreground">
+                        {t("usageScript.credentialsHint")}
+                      </p>
+                    )}
                 </div>
 
                 <div className="grid gap-4 md:grid-cols-2">
@@ -1343,6 +1407,72 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
               </div>
             )}
 
+            {/* MiniMax 按量付费：余额接口只认 Admin Key */}
+            {usesMinimaxAdminKey && (
+              <div className="space-y-4">
+                <div>
+                  <h4 className="text-sm font-medium text-foreground">
+                    {t("usageScript.credentialsConfig")}
+                  </h4>
+                  <p className="text-xs text-muted-foreground mt-1 leading-relaxed">
+                    {t("usageScript.minimaxAdminKeyHint")}
+                  </p>
+                  <p className="text-xs text-muted-foreground mt-1.5">
+                    {t("usageScript.volcengineKeyConsoleLink")}{" "}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        settingsApi.openExternal(minimaxAdminKeyUrl)
+                      }
+                      className="inline-flex items-center gap-1 text-foreground hover:text-foreground transition-colors break-all align-baseline underline-offset-2 hover:underline"
+                    >
+                      {minimaxAdminKeyUrl}
+                      <ExternalLink size={12} className="shrink-0" />
+                    </button>
+                  </p>
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="usage-minimax-admin-key">
+                    Admin Key{" "}
+                    <span className="text-xs text-muted-foreground font-normal">
+                      ({t("usageScript.optional")})
+                    </span>
+                  </Label>
+                  <div className="relative">
+                    <Input
+                      id="usage-minimax-admin-key"
+                      type={showAccessToken ? "text" : "password"}
+                      value={script.accessToken || ""}
+                      onChange={(e) =>
+                        setScript({ ...script, accessToken: e.target.value })
+                      }
+                      autoComplete="off"
+                      className="border-white/10"
+                    />
+                    {script.accessToken && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAccessToken(!showAccessToken)}
+                        className="absolute inset-y-0 right-0 flex items-center pr-3 text-muted-foreground hover:text-foreground transition-colors"
+                        aria-label={
+                          showAccessToken
+                            ? t("apiKeyInput.hide")
+                            : t("apiKeyInput.show")
+                        }
+                      >
+                        {showAccessToken ? (
+                          <EyeOff size={16} />
+                        ) : (
+                          <Eye size={16} />
+                        )}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* 通用配置（始终显示） */}
             <div className="grid gap-4 md:grid-cols-2 pt-4 border-t border-white/10">
               {/* 超时时间 */}
@@ -1438,11 +1568,27 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
             selectedTemplate !== TEMPLATE_TYPES.TOKEN_PLAN &&
             selectedTemplate !== TEMPLATE_TYPES.BALANCE &&
             selectedTemplate !== TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION && (
-              <div className="glass rounded-xl border border-white/10 p-6 text-sm text-foreground/90">
-                <h4 className="font-medium mb-2">
-                  {t("usageScript.scriptHelp")}
-                </h4>
-                <div className="space-y-3 text-xs">
+              <Collapsible
+                open={scriptHelpOpen}
+                onOpenChange={setScriptHelpToggled}
+                className="glass rounded-xl border border-white/10 px-6 py-3 text-sm text-foreground"
+              >
+                <CollapsibleTrigger asChild>
+                  <Button
+                    type="button"
+                    variant={null}
+                    size="sm"
+                    className="h-8 w-full justify-start gap-1.5 px-0 text-sm font-medium text-foreground hover:opacity-70 active:scale-100"
+                  >
+                    {scriptHelpOpen ? (
+                      <ChevronDown className="h-4 w-4" />
+                    ) : (
+                      <ChevronRight className="h-4 w-4" />
+                    )}
+                    {t("usageScript.scriptHelp")}
+                  </Button>
+                </CollapsibleTrigger>
+                <CollapsibleContent className="space-y-3 pb-3 pt-2 text-xs">
                   <div>
                     <strong>{t("usageScript.configFormat")}</strong>
                     <pre className="mt-1 p-2 bg-black/20 text-foreground rounded border border-white/10 text-[10px] overflow-x-auto">
@@ -1493,8 +1639,8 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
                       <li>{t("usageScript.tip3")}</li>
                     </ul>
                   </div>
-                </div>
-              </div>
+                </CollapsibleContent>
+              </Collapsible>
             )}
         </div>
       )}

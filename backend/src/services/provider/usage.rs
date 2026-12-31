@@ -43,6 +43,7 @@ fn usage_error_for_log(
 }
 
 /// Execute usage script and format result (private helper method)
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn execute_and_format_usage_result(
     script_code: &str,
     api_key: &str,
@@ -51,8 +52,9 @@ pub(crate) async fn execute_and_format_usage_result(
     access_token: Option<&str>,
     user_id: Option<&str>,
     template_type: Option<&str>,
+    proxy_url: Option<&str>,
 ) -> Result<UsageResult, AppError> {
-    match usage_script::execute_usage_script(
+    match usage_script::execute_usage_script_with_proxy(
         script_code,
         api_key,
         base_url,
@@ -60,6 +62,7 @@ pub(crate) async fn execute_and_format_usage_result(
         access_token,
         user_id,
         template_type,
+        proxy_url,
     )
     .await
     {
@@ -156,7 +159,7 @@ pub async fn query_usage(
     app_type: AppType,
     provider_id: &str,
 ) -> Result<UsageResult, AppError> {
-    let (script_code, timeout, api_key, base_url, access_token, user_id, template_type) = {
+    let (script_code, timeout, api_key, base_url, access_token, user_id, template_type, proxy_url) = {
         let providers = state.db.get_provider_rows(&app_type)?;
         let mut provider = providers.get(provider_id)?.cloned().ok_or_else(|| {
             AppError::localized(
@@ -245,6 +248,7 @@ pub async fn query_usage(
             usage_script.access_token.clone(),
             usage_script.user_id.clone(),
             usage_script.template_type.clone(),
+            provider.effective_proxy_url(),
         )
     };
 
@@ -256,6 +260,7 @@ pub async fn query_usage(
         access_token.as_deref(),
         user_id.as_deref(),
         template_type.as_deref(),
+        proxy_url.as_deref(),
     )
     .await
 }
@@ -263,9 +268,9 @@ pub async fn query_usage(
 /// Test usage script (using temporary script content, not saved)
 #[allow(clippy::too_many_arguments)]
 pub async fn test_usage_script(
-    _state: &AppState,
-    _app_type: AppType,
-    _provider_id: &str,
+    state: &AppState,
+    app_type: AppType,
+    provider_id: &str,
     script_code: &str,
     timeout: u64,
     api_key: Option<&str>,
@@ -275,6 +280,11 @@ pub async fn test_usage_script(
     template_type: Option<&str>,
 ) -> Result<UsageResult, AppError> {
     // Use provided credential parameters directly for testing
+    let proxy_url = state
+        .db
+        .get_provider_rows(&app_type)?
+        .get(provider_id)?
+        .and_then(|p| p.effective_proxy_url());
     execute_and_format_usage_result(
         script_code,
         api_key.unwrap_or(""),
@@ -283,6 +293,7 @@ pub async fn test_usage_script(
         access_token,
         user_id,
         template_type,
+        proxy_url.as_deref(),
     )
     .await
 }

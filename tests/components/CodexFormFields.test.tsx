@@ -22,6 +22,10 @@ vi.mock("react-i18next", () => ({
 vi.mock("sonner", () => ({
   toast: { error: vi.fn(), info: vi.fn(), success: vi.fn() },
 }));
+vi.mock("@/hooks/useGlobalProxy", () => ({
+  useGlobalProxyUrl: () => ({ data: null }),
+  useTestProxy: () => ({ mutate: vi.fn(), isPending: false }),
+}));
 
 vi.mock("@/components/ui/form", () => ({
   FormLabel: ({ children }: { children: ReactNode }) => (
@@ -55,6 +59,8 @@ vi.mock("@/components/providers/forms/shared", async (importOriginal) => ({
 function renderXaiOauthFields() {
   render(
     <CodexFormFields
+      proxyUrl=""
+      onProxyUrlChange={vi.fn()}
       isXaiOauthPreset
       isXaiOauthAuthenticated
       selectedXaiAccountId="xai-account"
@@ -108,6 +114,8 @@ describe("CodexFormFields", () => {
     }) {
       return render(
         <CodexFormFields
+          proxyUrl=""
+          onProxyUrlChange={vi.fn()}
           codexApiKey="sk-test"
           onApiKeyChange={vi.fn()}
           category="third_party"
@@ -354,6 +362,8 @@ describe("CodexFormFields", () => {
     const onCatalogModelsChange = vi.fn();
     render(
       <CodexFormFields
+        proxyUrl=""
+        onProxyUrlChange={vi.fn()}
         codexApiKey="sk-test"
         onApiKeyChange={vi.fn()}
         category="third_party"
@@ -441,6 +451,8 @@ describe("CodexFormFields", () => {
     const onModelNameChange = vi.fn();
     render(
       <CodexFormFields
+        proxyUrl=""
+        onProxyUrlChange={vi.fn()}
         codexApiKey="sk-test"
         onApiKeyChange={vi.fn()}
         category="third_party"
@@ -533,6 +545,8 @@ describe("CodexFormFields thinking toggle field", () => {
       <>
         <div data-testid="reasoning-state">{JSON.stringify(reasoning)}</div>
         <CodexFormFields
+          proxyUrl=""
+          onProxyUrlChange={vi.fn()}
           codexApiKey="sk-test"
           onApiKeyChange={vi.fn()}
           category="third_party"
@@ -627,6 +641,8 @@ describe("CodexFormFields model fetch identity", () => {
           change-headers
         </button>
         <CodexFormFields
+          proxyUrl=""
+          onProxyUrlChange={vi.fn()}
           codexApiKey="sk-test"
           onApiKeyChange={vi.fn()}
           category="third_party"

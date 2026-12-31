@@ -195,6 +195,9 @@ function sanitizeDebugValue(value: unknown): unknown {
       ([key, item]) => {
         const lowered = key.toLowerCase();
         if (
+          lowered === "proxyurl" ||
+          lowered === "proxy_url" ||
+          lowered === "customrules" ||
           lowered.includes("password") ||
           lowered.includes("token") ||
           lowered.includes("secret") ||
@@ -793,22 +796,24 @@ export async function getWebXaiOauthQuota(
 export async function getWebCodingPlanQuota(
   baseUrl: string,
   apiKey: string,
+  proxyUrl?: string,
 ): Promise<import("@/types/subscription").SubscriptionQuota> {
   return requestWithBody<import("@/types/subscription").SubscriptionQuota>(
     "/api/subscription/coding-plan",
     "POST",
-    { baseUrl, apiKey },
+    { baseUrl, apiKey, proxyUrl },
   );
 }
 
 export async function getWebBalance(
   baseUrl: string,
   apiKey: string,
+  proxyUrl?: string,
 ): Promise<import("@/types").UsageResult> {
   return requestWithBody<import("@/types").UsageResult>(
     "/api/subscription/balance",
     "POST",
-    { baseUrl, apiKey },
+    { baseUrl, apiKey, proxyUrl },
   );
 }
 
@@ -915,6 +920,7 @@ export async function fetchWebProviderModels(
   apiFormat?: string,
   requestHeaders?: Record<string, string>,
   includeNonChatModels?: boolean,
+  proxyUrl?: string,
 ): Promise<import("@/lib/api/model-fetch").FetchedModel[]> {
   return requestWithBody<import("@/lib/api/model-fetch").FetchedModel[]>(
     "/api/providers/models/fetch",
@@ -928,6 +934,7 @@ export async function fetchWebProviderModels(
       apiFormat,
       requestHeaders,
       includeNonChatModels,
+      proxyUrl,
     },
   );
 }
@@ -980,12 +987,14 @@ export async function testWebUsageScript(
 export async function testWebApiEndpoints(
   urls: string[],
   timeoutSecs?: number,
+  proxyUrl?: string,
 ): Promise<import("@/lib/api/providerRuntime").EndpointLatencyResult[]> {
   return requestWithBody<
     import("@/lib/api/providerRuntime").EndpointLatencyResult[]
   >("/api/providers/endpoints/test", "POST", {
     urls,
     timeoutSecs,
+    proxyUrl,
   });
 }
 

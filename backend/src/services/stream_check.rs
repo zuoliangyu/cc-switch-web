@@ -311,9 +311,11 @@ impl StreamCheckService {
             .or_else(|| adapter.extract_auth(provider))
             .ok_or_else(|| AppError::Message("API Key not found".to_string()))?;
 
-        // 获取 HTTP 客户端：优先使用供应商单独代理配置，否则使用全局客户端（本机地址直连）
-        let proxy_config = provider.meta.as_ref().and_then(|m| m.proxy_config.as_ref());
-        let client = crate::proxy::http_client::get_for_provider_url(proxy_config, &base_url);
+        let client = crate::proxy::http_client::no_redirect_for_provider(
+            &base_url,
+            provider.effective_proxy_url().as_deref(),
+        )
+        .map_err(AppError::Message)?;
         let request_timeout = std::time::Duration::from_secs(config.timeout_secs);
 
         let model_to_test = Self::resolve_test_model(app_type, provider, config);
@@ -786,83 +788,39 @@ impl StreamCheckService {
         config: &StreamCheckConfig,
         start: Instant,
     ) -> Result<StreamCheckResult, AppError> {
-        let proxy_config = provider.meta.as_ref().and_then(|m| m.proxy_config.as_ref());
-        let client = crate::proxy::http_client::get_for_provider(proxy_config);
         let request_timeout = std::time::Duration::from_secs(config.timeout_secs);
         let model_to_test = Self::resolve_test_model(app_type, provider, config);
         let test_prompt = &config.test_prompt;
 
         let result = match app_type {
             AppType::OpenClaw => {
-                Self::check_openclaw_stream(
-                    &client,
-                    provider,
-                    &model_to_test,
-                    test_prompt,
-                    request_timeout,
-                )
-                .await
+                Self::check_openclaw_stream(provider, &model_to_test, test_prompt, request_timeout)
+                    .await
             }
             AppType::OpenCode => {
-                Self::check_opencode_stream(
-                    &client,
-                    provider,
-                    &model_to_test,
-                    test_prompt,
-                    request_timeout,
-                )
-                .await
+                Self::check_opencode_stream(provider, &model_to_test, test_prompt, request_timeout)
+                    .await
             }
             AppType::Hermes => {
-                Self::check_hermes_stream(
-                    &client,
-                    provider,
-                    &model_to_test,
-                    test_prompt,
-                    request_timeout,
-                )
-                .await
+                Self::check_hermes_stream(provider, &model_to_test, test_prompt, request_timeout)
+                    .await
             }
             AppType::Copilot => {
-                Self::check_copilot_stream(
-                    &client,
-                    provider,
-                    &model_to_test,
-                    test_prompt,
-                    request_timeout,
-                )
-                .await
+                Self::check_copilot_stream(provider, &model_to_test, test_prompt, request_timeout)
+                    .await
             }
             // Oh My Pi 的 models.yml、Step Code 的 models.json 节点与 Pi 的同形（baseUrl、apiKey、api）
             AppType::Pi | AppType::Omp | AppType::StepCode => {
-                Self::check_openclaw_stream(
-                    &client,
-                    provider,
-                    &model_to_test,
-                    test_prompt,
-                    request_timeout,
-                )
-                .await
+                Self::check_openclaw_stream(provider, &model_to_test, test_prompt, request_timeout)
+                    .await
             }
             AppType::ZCode => {
-                Self::check_zcode_stream(
-                    &client,
-                    provider,
-                    &model_to_test,
-                    test_prompt,
-                    request_timeout,
-                )
-                .await
+                Self::check_zcode_stream(provider, &model_to_test, test_prompt, request_timeout)
+                    .await
             }
             AppType::Qoder => {
-                Self::check_qoder_stream(
-                    &client,
-                    provider,
-                    &model_to_test,
-                    test_prompt,
-                    request_timeout,
-                )
-                .await
+                Self::check_qoder_stream(provider, &model_to_test, test_prompt, request_timeout)
+                    .await
             }
             _ => unreachable!("check_once_without_adapter 只处理累加模式应用"),
         };
@@ -967,7 +925,6 @@ impl StreamCheckService {
     }
 
     async fn check_openclaw_stream(
-        client: &Client,
         provider: &Provider,
         model: &str,
         test_prompt: &str,
@@ -982,6 +939,11 @@ impl StreamCheckService {
         }
 
         let base_url = Self::extract_openclaw_base_url(provider)?;
+        let client = &crate::proxy::http_client::no_redirect_for_provider(
+            &base_url,
+            provider.effective_proxy_url().as_deref(),
+        )
+        .map_err(AppError::Message)?;
         let api_key = Self::extract_openclaw_api_key(provider)?;
         let api = Self::extract_openclaw_protocol(provider);
         let extra_headers = Self::extract_openclaw_headers(provider);
@@ -1064,13 +1026,17 @@ impl StreamCheckService {
     }
 
     async fn check_hermes_stream(
-        client: &Client,
         provider: &Provider,
         model: &str,
         test_prompt: &str,
         timeout: std::time::Duration,
     ) -> Result<(u16, String), AppError> {
         let base_url = Self::extract_hermes_string(provider, "base_url")?;
+        let client = &crate::proxy::http_client::no_redirect_for_provider(
+            &base_url,
+            provider.effective_proxy_url().as_deref(),
+        )
+        .map_err(AppError::Message)?;
         let api_key = Self::extract_hermes_string(provider, "api_key")?;
         let api_mode = Self::extract_hermes_string(provider, "api_mode")?;
         let (strategy, api_format) = Self::resolve_hermes_api_mode(&api_mode)?;
@@ -1131,7 +1097,6 @@ impl StreamCheckService {
     /// `wireApi` 决定协议，`headers` 作附加请求头。Azure OpenAI 的地址按部署名和
     /// api-version 拼，这里不做检测。
     async fn check_copilot_stream(
-        client: &Client,
         provider: &Provider,
         model: &str,
         test_prompt: &str,
@@ -1152,6 +1117,11 @@ impl StreamCheckService {
                 )
             })?
             .to_string();
+        let client = &crate::proxy::http_client::no_redirect_for_provider(
+            &base_url,
+            provider.effective_proxy_url().as_deref(),
+        )
+        .map_err(AppError::Message)?;
         let api_key = get("apiKey")
             .or_else(|| get("bearerToken"))
             .unwrap_or_default()
@@ -1273,7 +1243,6 @@ impl StreamCheckService {
     }
 
     async fn check_opencode_stream(
-        client: &Client,
         provider: &Provider,
         model: &str,
         test_prompt: &str,
@@ -1281,6 +1250,11 @@ impl StreamCheckService {
     ) -> Result<(u16, String), AppError> {
         let npm = Self::extract_opencode_npm(provider);
         let base_url = Self::resolve_opencode_base_url(provider, npm.as_deref())?;
+        let client = &crate::proxy::http_client::no_redirect_for_provider(
+            &base_url,
+            provider.effective_proxy_url().as_deref(),
+        )
+        .map_err(AppError::Message)?;
         let api_key = Self::extract_opencode_api_key(provider)?;
         let extra_headers = Self::extract_opencode_headers(provider);
 
@@ -1365,7 +1339,6 @@ impl StreamCheckService {
     /// `options.baseURL` / `options.apiKey`（同 OpenCode V1）。上游此处已改为只探测 baseURL
     /// 可达；Web 仍做真实流式请求，按 `kind` 选择请求格式。
     async fn check_zcode_stream(
-        client: &Client,
         provider: &Provider,
         model: &str,
         test_prompt: &str,
@@ -1379,6 +1352,11 @@ impl StreamCheckService {
             .filter(|s| !s.is_empty())
             .map(|s| s.trim_end_matches('/').to_string())
             .ok_or_else(|| AppError::Message("ZCode provider is missing options.baseURL".into()))?;
+        let client = &crate::proxy::http_client::no_redirect_for_provider(
+            &base_url,
+            provider.effective_proxy_url().as_deref(),
+        )
+        .map_err(AppError::Message)?;
         let api_key = settings
             .pointer("/options/apiKey")
             .and_then(|v| v.as_str())
@@ -1415,7 +1393,6 @@ impl StreamCheckService {
     /// （可写成 `${ENV}`）/ `protocol`。上游流式检查只探测 baseUrl；Web 仍发真实请求，按协议
     /// 走 Anthropic / Chat / Responses。
     async fn check_qoder_stream(
-        client: &Client,
         provider: &Provider,
         model: &str,
         test_prompt: &str,
@@ -1423,6 +1400,11 @@ impl StreamCheckService {
     ) -> Result<(u16, String), AppError> {
         let settings = &provider.settings_config;
         let base_url = Self::qoder_base_url(provider)?;
+        let client = &crate::proxy::http_client::no_redirect_for_provider(
+            &base_url,
+            provider.effective_proxy_url().as_deref(),
+        )
+        .map_err(AppError::Message)?;
         let api_key = settings
             .get("apiKey")
             .and_then(|v| v.as_str())

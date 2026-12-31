@@ -74,6 +74,7 @@ describe("UsageScriptModal Oh My Pi credentials", () => {
           provider={{
             id: "cc-switch-demo",
             name: "Demo",
+            meta: { proxyUrl: "http://localhost:8888" },
             // 余额模板认得的地址，测试才会走到 getBalance
             settingsConfig: {
               baseUrl: "https://api.deepseek.com/v1",
@@ -100,6 +101,7 @@ describe("UsageScriptModal Oh My Pi credentials", () => {
       expect(mocks.getBalance).toHaveBeenCalledWith(
         "https://api.deepseek.com/v1",
         "sk-omp",
+        "http://localhost:8888",
       ),
     );
   });

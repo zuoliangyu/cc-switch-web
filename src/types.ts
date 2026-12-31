@@ -262,6 +262,8 @@ export interface ProviderMeta {
   claudeReasoningEffort?: ClaudeReasoningEffortMode;
   // 本地代理转发使用的自定义 User-Agent
   customUserAgent?: string;
+  // Per-provider outbound proxy URL. Ignored while the global proxy is enabled.
+  proxyUrl?: string;
   // 协议转换完成后应用到上游请求的本地代理覆盖项
   localProxyRequestOverrides?: LocalProxyRequestOverrides;
   // 本地代理发往上游时是否流式；返回时由代理还原成客户端要的形态

@@ -1,3 +1,5 @@
+import { ProviderProxyField } from "./ProviderProxyField";
+import { providerProxyUrl, withProviderProxy } from "@/lib/proxyUrl";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
@@ -241,7 +243,10 @@ export function PiProviderForm({
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(
     initialData ? null : "custom",
   );
-  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [proxyUrl, setProxyUrl] = useState(() =>
+    providerProxyUrl(initialData?.meta),
+  );
+  const [advancedOpen, setAdvancedOpen] = useState(!!proxyUrl);
   const isEdit = Boolean(initialData);
   // Step Code 官方卡：不写 models.json，只绑定授权中心的一个账号；新增时去授权中心登录
   const isStepcodeOfficial =
@@ -499,7 +504,7 @@ export function PiProviderForm({
           iconColor: initialData?.iconColor || "",
           providerKey: providerId,
           presetCategory: "official",
-          meta: initialData?.meta,
+          meta: withProviderProxy(initialData?.meta, ""),
         });
       } finally {
         setSubmitting(false);
@@ -549,7 +554,7 @@ export function PiProviderForm({
         presetCategory: (initialData?.category ??
           selectedPreset?.category ??
           "custom") as ProviderCategory,
-        meta: initialData?.meta,
+        meta: withProviderProxy(initialData?.meta, proxyUrl),
       };
       await onSubmit(values);
     } finally {
@@ -753,6 +758,7 @@ export function PiProviderForm({
           {t("pi.provider.modelsHint")}
         </p>
         <PiModelsEditor
+          proxyUrl={proxyUrl}
           value={modelsText}
           locked={!isDraftReadable}
           errorFor={errorFor}
@@ -803,6 +809,12 @@ export function PiProviderForm({
           </Button>
         </CollapsibleTrigger>
         <CollapsibleContent className="space-y-4 pt-2">
+          <ProviderProxyField
+            id="pi-proxy-url"
+            value={proxyUrl}
+            onChange={setProxyUrl}
+            directOnly
+          />
           <fieldset
             disabled={!isDraftReadable}
             className="min-w-0 border-0 p-0 disabled:opacity-50"

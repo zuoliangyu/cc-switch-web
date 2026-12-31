@@ -82,6 +82,7 @@ export async function fetchModelsForConfig(
   modelsUrlOverride?: string,
   customUserAgent?: string,
   options?: {
+    proxyUrl?: string;
     apiFormat?: string;
     requestHeaders?: Record<string, string>;
     /** 保留中转标成图片 / 视频 / 向量的模型（默认滤掉，见 #10026）。 */
@@ -124,6 +125,7 @@ export async function fetchModelsForConfig(
     modelsUrl,
     customUserAgent,
     ...options,
+    proxyUrl: options?.proxyUrl?.trim() || undefined,
   });
 }
 
@@ -151,7 +153,19 @@ export function showFetchModelsError(
     return;
   }
 
-  const message = String(err);
+  // 解析后端错误字符串
+  const message = err instanceof Error ? err.message : String(err);
+
+  // 网关拦截页也会返回 401/403，仅按状态码会误报密钥错误（#10494）。
+  const deniedPage = message.match(
+    /^HTTP (401|403)\b[^:]*:\s*<(?:!doctype\s+html|html|head|body|title)\b/i,
+  );
+  if (deniedPage) {
+    toast.error(
+      t("providerForm.fetchModelsAccessDenied", { status: deniedPage[1] }),
+    );
+    return;
+  }
 
   // Google 对无效的 AI Studio Key 回 400 + reason API_KEY_INVALID，而不是 401
   if (

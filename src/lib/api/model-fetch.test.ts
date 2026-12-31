@@ -1,4 +1,6 @@
-import { describe, it, expect, vi } from "vitest";
+import { beforeAll, describe, it, expect, vi } from "vitest";
+import { createInstance } from "i18next";
+import zh from "@/i18n/locales/zh.json";
 import {
   claudeModelFetchApiFormat,
   fetchModelsForConfig,
@@ -11,6 +13,58 @@ vi.mock("sonner", () => ({ toast: { error: toastError } }));
 
 const invoke = vi.hoisted(() => vi.fn().mockResolvedValue([]));
 vi.mock("@/lib/runtime/client/core", () => ({ invoke }));
+
+describe("showFetchModelsError", () => {
+  const i18n = createInstance();
+  beforeAll(async () => {
+    await i18n.init({ lng: "zh", resources: { zh: { translation: zh } } });
+  });
+
+  it.each([
+    ["403", 'HTTP 403 Forbidden: <html lang="zh"><title>访问已被拦截</title>'],
+    ["401", "HTTP 401 Unauthorized: \n<!DOCTYPE html><html>Login required"],
+  ])(
+    "reports an HTTP %s page without showing its contents",
+    (status, error) => {
+      showFetchModelsError(error, i18n.t);
+      expect(toastError).toHaveBeenLastCalledWith(
+        i18n.t("providerForm.fetchModelsAccessDenied", { status }),
+      );
+    },
+  );
+
+  it.each([
+    'HTTP 403 Forbidden: {"error":"Missing permission for <html>"}',
+    "HTTP 401 Unauthorized: Invalid key",
+    'HTTP 400 Bad Request: {"reason":"API_KEY_INVALID"}',
+  ])("keeps the API key warning for %s", (error) => {
+    showFetchModelsError(error, i18n.t);
+    expect(toastError).toHaveBeenLastCalledWith(
+      zh.providerForm.fetchModelsAuthFailed,
+    );
+  });
+});
+
+it("sends the trimmed provider proxy with the model discovery request", async () => {
+  await fetchModelsForConfig(
+    "https://example.com",
+    "test-key",
+    false,
+    undefined,
+    undefined,
+    {
+      proxyUrl: " http://localhost:8080 ",
+      requestHeaders: { "X-Tenant": "demo" },
+    },
+  );
+  expect(invoke).toHaveBeenLastCalledWith(
+    "fetch_models_for_config",
+    expect.objectContaining({
+      proxyUrl: "http://localhost:8080",
+      requestHeaders: { "X-Tenant": "demo" },
+    }),
+  );
+});
 
 describe("Genesis model discovery", () => {
   it.each([

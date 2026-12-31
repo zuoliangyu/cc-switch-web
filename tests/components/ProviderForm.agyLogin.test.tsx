@@ -1,3 +1,4 @@
+import type { ProviderMeta } from "@/types";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -50,6 +51,7 @@ function renderLogin(
   appId: "agy" | "gemini" = "agy",
   category: "official" | "custom" | "cloud_provider" = "custom",
   gateway?: Record<string, unknown>,
+  meta?: ProviderMeta,
 ) {
   const onSubmit = vi.fn();
   render(
@@ -63,6 +65,7 @@ function renderLogin(
         initialData={{
           name: "Imported login",
           category,
+          meta,
           settingsConfig: {
             env,
             gateway,
@@ -76,6 +79,42 @@ function renderLogin(
 }
 
 describe("Antigravity login and API authentication", () => {
+  it("saves upstream streaming on the provider, keeping the gateway configuration untouched", async () => {
+    Element.prototype.scrollIntoView ??= vi.fn();
+    const onSubmit = renderLogin({ GEMINI_API_KEY: "fixture-key" });
+    fireEvent.click(
+      screen.getByRole("button", { name: /advancedOptionsToggle/ }),
+    );
+    fireEvent.keyDown(screen.getByRole("combobox", { name: "上游流式" }), {
+      key: "ArrowDown",
+    });
+    fireEvent.click(await screen.findByRole("option", { name: /改成非流式/ }));
+    fireEvent.click(screen.getByRole("button", { name: "save-provider" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+    const saved = onSubmit.mock.calls[0][0];
+    expect(saved.meta.upstreamStreamMode).toBe("nonStream");
+    expect(saved.meta.localProxyRequestOverrides).toBeUndefined();
+    expect(JSON.parse(saved.settingsConfig).gateway).toBeUndefined();
+  });
+
+  it("shows an existing upstream override and clears it when reset to auto", async () => {
+    Element.prototype.scrollIntoView ??= vi.fn();
+    const onSubmit = renderLogin(
+      { GEMINI_API_KEY: "fixture-key" },
+      "agy",
+      "custom",
+      undefined,
+      { upstreamStreamMode: "stream" },
+    );
+    const select = screen.getByRole("combobox", { name: "上游流式" });
+    expect(select).toHaveTextContent("改成流式");
+    fireEvent.keyDown(select, { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("option", { name: /不改/ }));
+    fireEvent.click(screen.getByRole("button", { name: "save-provider" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+    expect(onSubmit.mock.calls[0][0].meta.upstreamStreamMode).toBeUndefined();
+  });
+
   it("saves an imported login after changing its model without a missing-key warning", async () => {
     // 导入的登录卡一律是 official（agy_config 导入时设定）
     const onSubmit = renderLogin({}, "agy", "official");
@@ -167,7 +206,7 @@ describe("Antigravity login and API authentication", () => {
       false,
       undefined,
       undefined,
-      undefined,
+      { apiFormat: undefined, requestHeaders: {} },
     );
     fireEvent.click(save);
     await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
@@ -192,7 +231,7 @@ describe("Antigravity login and API authentication", () => {
       false,
       undefined,
       undefined,
-      { apiFormat: "google-generative-ai" },
+      { apiFormat: "google-generative-ai", requestHeaders: {} },
     );
   });
 

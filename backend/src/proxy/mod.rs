@@ -39,6 +39,7 @@ pub(crate) mod server;
 mod session;
 pub(crate) mod sse;
 pub(crate) mod switch_lock;
+mod system_position_error;
 pub(crate) mod thinking_budget_rectifier;
 pub(crate) mod thinking_optimizer;
 pub(crate) mod thinking_rectifier;

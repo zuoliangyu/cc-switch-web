@@ -556,6 +556,41 @@ fn local_proxy_body_overrides_deep_merge_final_body_without_stream() {
 }
 
 #[test]
+fn provider_http_headers_follow_the_selected_provider() {
+    let mut configured = Provider::with_id(
+        "p".into(),
+        "P".into(),
+        json!({
+            "config": "model_provider='custom'\n[model_providers.custom.http_headers]\nx-openai-actor-authorization='own-marker'\nX-Tenant='team-a'"
+        }),
+        None,
+    );
+    for official in [false, true] {
+        let mut headers = http::HeaderMap::new();
+        headers.insert(
+            "x-openai-actor-authorization",
+            "route-marker".parse().unwrap(),
+        );
+        apply_codex_provider_header_overrides(&mut headers, &configured, official, false);
+        if official {
+            assert!(!headers.contains_key("x-openai-actor-authorization"));
+            assert!(!headers.contains_key("x-tenant"));
+        } else {
+            assert_eq!(headers["x-openai-actor-authorization"], "own-marker");
+            assert_eq!(headers["x-tenant"], "team-a");
+        }
+    }
+    configured.settings_config = json!({});
+    let mut headers = http::HeaderMap::new();
+    headers.insert(
+        "x-openai-actor-authorization",
+        "route-marker".parse().unwrap(),
+    );
+    apply_codex_provider_header_overrides(&mut headers, &configured, false, false);
+    assert!(headers.is_empty());
+}
+
+#[test]
 fn local_proxy_header_overrides_replace_allowed_headers_only() {
     let mut headers = http::HeaderMap::new();
     headers.insert(
@@ -605,6 +640,56 @@ fn local_proxy_header_overrides_replace_allowed_headers_only() {
         Some("ok")
     );
     assert!(headers.get("x-bad").is_none());
+
+    let mut provider = Provider::with_id(
+        "relay".to_string(),
+        "Relay".to_string(),
+        json!({"config": r#"
+model_provider = "relay"
+[model_providers.other.http_headers]
+x-other = "must-not-leak"
+[model_providers.relay.http_headers]
+x-openai-actor-authorization = "local-image-extension"
+Authorization = "Bearer bad"
+x-bad = "bad\nvalue"
+x-non-string = 1
+"#}),
+        None,
+    );
+    apply_codex_provider_header_overrides(&mut headers, &provider, false, false);
+    assert_eq!(
+        headers["x-openai-actor-authorization"],
+        "local-image-extension"
+    );
+    assert_eq!(headers[http::header::AUTHORIZATION], "Bearer good");
+    assert!(headers.get("x-other").is_none());
+    assert!(headers.get("x-bad").is_none());
+    assert!(headers.get("x-non-string").is_none());
+
+    // Selecting another row reads only that row; no header is cached.
+    provider.settings_config["config"] = json!(
+        "model_provider = \"other\"\n[model_providers.other.http_headers]\nx-other = \"selected\""
+    );
+    let mut other_headers = http::HeaderMap::new();
+    other_headers.insert(
+        "x-openai-actor-authorization",
+        http::HeaderValue::from_static("outgoing-route-marker"),
+    );
+    apply_codex_provider_header_overrides(&mut other_headers, &provider, false, false);
+    assert_eq!(other_headers["x-other"], "selected");
+    assert!(other_headers.get("x-openai-actor-authorization").is_none());
+    let mut copilot_headers = http::HeaderMap::new();
+    apply_codex_provider_header_overrides(&mut copilot_headers, &provider, false, true);
+    assert!(copilot_headers.is_empty());
+
+    // An official account never receives the route's marker or a row's headers.
+    let mut official_headers = http::HeaderMap::new();
+    official_headers.insert(
+        "x-openai-actor-authorization",
+        http::HeaderValue::from_static("outgoing-route-marker"),
+    );
+    apply_codex_provider_header_overrides(&mut official_headers, &provider, true, false);
+    assert!(official_headers.is_empty());
 }
 
 #[test]
@@ -4118,6 +4203,47 @@ mod system_proxy_quit {
         );
         assert_eq!(http_client::generation(), generation);
     }
+
+    /// 全局未配置代理、但供应商配置了代理且代理不通时，同样不能触发系统代理候选重试而静默直连
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn never_bypasses_provider_proxy() {
+        let _env = SystemProxyEnv::enter();
+        let url = non_loopback_url(&test_support::spawn_ok_server());
+        http_client::apply_proxy(None).expect("clear global proxy");
+        let generation = http_client::generation();
+        let forwarder = timeout_test_forwarder(10, 10);
+
+        let mut provider = crate::provider::Provider::with_id(
+            "p".into(),
+            "P".into(),
+            serde_json::json!({}),
+            None,
+        );
+        provider.meta = Some(crate::provider::ProviderMeta {
+            proxy_url: Some("socks5://127.0.0.1:1".into()),
+            ..Default::default()
+        });
+        let error = forwarder
+            .send_upstream(
+                &url,
+                &provider,
+                http::HeaderMap::new(),
+                &http::Extensions::new(),
+                b"{}".to_vec(),
+                false,
+                false, // preserve_exact_header_case → pooled reqwest path
+                None,
+            )
+            .await
+            .err()
+            .expect("provider proxy is unreachable");
+        assert!(
+            matches!(&error, ProxyError::ForwardFailed(_)),
+            "request must not bypass the provider proxy: {error:?}"
+        );
+        assert_eq!(http_client::generation(), generation);
+    }
 }
 
 /// 发往 ChatGPT 官方上游的请求体 zstd 压缩与原文重发。
@@ -4423,4 +4549,59 @@ mod request_compression {
         let seen = upstream.seen.lock().unwrap();
         assert!(seen[1..].iter().all(|seen| seen.body == large));
     }
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn compaction_opaque_retry_preserves_tool_choice_removal() {
+    use crate::proxy::providers::codex_compaction::{COMPACT_PROMPT, OPAQUE_COMPACTION_NOTE};
+
+    let _home = crate::mode::controller::tests::Fixture::new();
+    let (mut provider, requests, task) = scripted_responses_upstream(vec![
+        (
+            400,
+            json!({ "error": { "message": "Invalid request Error" } }),
+        ),
+        (
+            400,
+            json!({ "error": { "message": "input.0: item type \"compaction\" is not supported" } }),
+        ),
+        (
+            200,
+            json!({ "id":"r1", "object":"response", "status":"completed", "output":[] }),
+        ),
+    ])
+    .await;
+    let base = provider.settings_config["env"]["ANTHROPIC_BASE_URL"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    provider.settings_config =
+        json!({"base_url":format!("{base}/v1"),"auth":{"OPENAI_API_KEY":"test-key"}});
+    let mut request =
+        json!({"model":"listed","tools":[{"type":"function","name":"shell"}],"store":false});
+    request["input"] = json!([
+        { "type": "compaction", "encrypted_content": "gAAAA-openai" },
+        { "role": "user", "content": [{ "type": "input_text", "text": "hi" }] },
+        { "type": "compaction_trigger" }
+    ]);
+    forward_to_scripted(&AppType::Codex, "/responses", provider, request)
+        .await
+        .map_err(|e| e.error)
+        .expect("retried");
+    let seen = requests.lock().await;
+    task.abort();
+    assert_eq!(seen.len(), 3);
+    assert_eq!(seen[0]["tool_choice"], "none");
+    assert!(seen[1].get("tool_choice").is_none());
+    assert_eq!(seen[1]["input"][0]["type"], "compaction");
+    let last = &seen[2];
+    assert!(last.get("tool_choice").is_none());
+    assert_eq!(last["tools"], seen[0]["tools"]);
+    assert_eq!(
+        last["input"][0]["content"][0]["text"],
+        OPAQUE_COMPACTION_NOTE
+    );
+    assert_eq!(last["input"][1], seen[0]["input"][1]);
+    assert_eq!(last["input"][2]["content"][0]["text"], COMPACT_PROMPT);
 }

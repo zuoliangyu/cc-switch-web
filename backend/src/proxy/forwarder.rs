@@ -346,10 +346,10 @@ impl RequestForwarder {
         }
         let language = super::privacy_filter::placeholder_language();
         let placeholders = super::privacy_filter::Placeholders::for_language(&language);
-        let count = super::privacy_filter::redact_request_body(
+        let count = super::privacy_filter::redact_request_body_with_config(
             body,
             placeholders,
-            self.privacy_filter.filter_tool_results,
+            &self.privacy_filter,
         );
         if count > 0 {
             log::info!(
@@ -751,7 +751,10 @@ impl RequestForwarder {
                         "[{app_type_str}] [RECT-030] provider={} 拒绝了压缩请求，去掉 tool_choice 后重试一次",
                         provider.id
                     );
-                    forwarded = self.forward(&attempt, retry_body).await;
+                    // 后续重试沿用已去掉 tool_choice 的请求。
+                    let replay = provider_body.get().map_err(replay_error)?;
+                    *replay = retry_body;
+                    forwarded = self.forward(&attempt, replay.clone()).await;
                     match &forwarded {
                         Ok(_) => log::info!("[{app_type_str}] [RECT-031] 压缩重试成功"),
                         // 重试仍失败：按这次的错误走常规分类。
@@ -1415,7 +1418,7 @@ impl RequestForwarder {
         self.record_outbound_model(None);
 
         // 卡片选了上游流式模式（#10139、#8884）：在任何协议转换之前改 `stream`
-        // （Gemini CLI 改端点），成功响应在下方还原成客户端要的形态。
+        // （Gemini 原生改端点），成功响应在下方还原成客户端要的形态。
         let stream_mode = UpstreamStreamMode::for_provider(provider)
             .filter(|_| upstream_stream_mode::is_conversation_endpoint(app_type, endpoint));
         let client_streaming = upstream_stream_mode::client_wants_streaming(endpoint, &body);
@@ -1424,7 +1427,7 @@ impl RequestForwarder {
         let endpoint: &str = match stream_mode {
             Some(mode) => {
                 stream_mode_endpoint =
-                    upstream_stream_mode::rewrite_request(mode, app_type, endpoint, &mut body);
+                    upstream_stream_mode::rewrite_request(mode, endpoint, &mut body);
                 &stream_mode_endpoint
             }
             None => endpoint,
@@ -2344,6 +2347,15 @@ impl RequestForwarder {
             );
         }
 
+        if matches!(app_type, AppType::Codex) {
+            apply_codex_provider_header_overrides(
+                &mut ordered_headers,
+                provider,
+                codex_official_auth_passthrough,
+                is_copilot,
+            );
+        }
+
         apply_local_proxy_header_overrides(
             &mut ordered_headers,
             provider
@@ -2648,6 +2660,7 @@ fn stream_mode_wire(
     }
     match app_type {
         AppType::Gemini => Some(UpstreamWire::GeminiNative),
+        AppType::Agy => UpstreamWire::from_agy_path(split_endpoint_and_query(effective_endpoint).0),
         AppType::Codex | AppType::GrokBuild
             if split_endpoint_and_query(effective_endpoint)
                 .0

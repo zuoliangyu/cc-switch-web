@@ -41,8 +41,7 @@ impl RequestForwarder {
     /// response headers (first-byte timeout); the body is left to the stream
     /// processor's idle timeout.
     ///
-    /// 与上游的差异：Web 的 HTTP 方法取转发器上的 `method`（默认 POST）；上游代理按「供应商单独代理 > 全局代理 > 无」取
-    /// （`provider.meta.proxy_config`）；`preserve_exact_header_case` 由调用方按 xAI OAuth
+    /// Web 的 HTTP 方法取转发器上的 method（默认 POST）；preserve_exact_header_case 由调用方按 xAI OAuth
     /// 判断（xAI 用标准 header 编码，其余走 hyper 保持大小写）。
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn send_once(
@@ -85,25 +84,20 @@ impl RequestForwarder {
             .map(|at| at.saturating_duration_since(started))
             .unwrap_or(header_timeout);
 
-        // 解析上游代理 URL（供应商单独代理 > 全局代理 > 无）。全局代理的 URL 与客户端从
-        // 同一份快照取出，避免切换代理时拿到「新 URL + 旧客户端」；上游是本机地址时直连。
-        let proxy_config = provider.meta.as_ref().and_then(|m| m.proxy_config.as_ref());
-        let (upstream_proxy_url, global_client) = match proxy_config
-            .filter(|c| c.enabled)
-            .and_then(crate::proxy::http_client::build_proxy_url_from_config)
-        {
-            Some(provider_proxy_url) => (Some(provider_proxy_url), None),
-            None => {
-                let (proxy_url, client) = crate::proxy::http_client::upstream_for_url(url);
-                (proxy_url, Some(client))
-            }
-        };
+        // 获取有效代理 URL 与客户端（本机地址直连，全局代理优先于供应商代理）
+        let (upstream_proxy_url, client) = crate::proxy::http_client::upstream_for_provider(
+            url,
+            provider.effective_proxy_url().as_deref(),
+        )
+        .map_err(ProxyError::ForwardFailed)?;
 
         // SOCKS5 代理不支持 CONNECT 隧道，需要用 reqwest
         let is_socks_proxy = upstream_proxy_url
             .as_deref()
-            .map(|u| u.starts_with("socks5"))
-            .unwrap_or(false);
+            .and_then(|url| url.split_once(":"))
+            .is_some_and(|(scheme, _)| {
+                scheme.eq_ignore_ascii_case("socks5") || scheme.eq_ignore_ascii_case("socks5h")
+            });
 
         let uri: http::Uri = url
             .parse()
@@ -113,11 +107,7 @@ impl RequestForwarder {
         Ok(if is_socks_proxy || !preserve_exact_header_case {
             // xAI 使用标准 header 编码；SOCKS5 代理也只能走 reqwest。
             log::debug!("[Forwarder] Using reqwest without exact header case preservation");
-            // 只有全局客户端（未配置供应商单独代理）才可能按「跟随系统代理」构建
-            let uses_global_client = global_client.is_some();
-            let mut client = global_client.unwrap_or_else(|| {
-                crate::proxy::http_client::get_for_provider_url(proxy_config, url)
-            });
+            let mut client = client;
             let body = bytes::Bytes::from(body_bytes);
             // 最多发送两次（上游 #10229）。未配置显式代理时客户端按「跟随系统代理」构建，而
             // 系统代理只在构建时解析一次：系统代理在运行期退出或换端口后，全局客户端还往旧
@@ -162,7 +152,8 @@ impl RequestForwarder {
                         // 截止时间已过就不再重试，保留原始连接错误
                         let deadline_passed =
                             effective_deadline.is_some_and(|at| at <= tokio::time::Instant::now());
-                        let candidate = if uses_global_client
+                        // 显式代理（全局或供应商级）不可达时绝不静默回退到系统代理/直连
+                        let candidate = if upstream_proxy_url.is_none()
                             && candidate_generation.is_none()
                             && !deadline_passed
                             && is_stale_system_proxy_refusal(&error, url)

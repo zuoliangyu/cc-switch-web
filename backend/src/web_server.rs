@@ -5537,7 +5537,12 @@ async fn acknowledge_codex_stale_clients() -> Result<StatusCode, ApiError> {
 
 async fn restart_codex_daemon(
 ) -> Result<Json<crate::services::provider::codex_client_catalog::RestartOutcome>, ApiError> {
-    blocking_json(crate::services::provider::codex_client_catalog::restart_daemon).await
+    blocking_json(|| {
+        crate::services::provider::codex_client_catalog::restart_daemon(
+            &crate::live::engine::DeviceStore::for_device(),
+        )
+    })
+    .await
 }
 
 async fn get_proxy_status(State(state): State<WebApiState>) -> Result<Json<ProxyStatus>, ApiError> {

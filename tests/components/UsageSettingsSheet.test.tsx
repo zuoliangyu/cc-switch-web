@@ -15,6 +15,7 @@ vi.mock("react-i18next", () => ({
 const renderSheet = (enabled: boolean, syncedLabel?: string) =>
   render(
     <UsageSettingsSheet
+      onOpenExport={() => {}}
       open
       onOpenChange={vi.fn()}
       sessionAutoSyncEnabled={enabled}

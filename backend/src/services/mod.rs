@@ -51,6 +51,7 @@ pub(crate) mod subscription;
 pub(crate) mod subscription_agy;
 pub(crate) mod subscription_grok;
 pub(crate) mod sync_crypto;
+pub mod usage_export;
 pub(crate) mod usage_http;
 pub(crate) mod usage_stats;
 pub(crate) mod webdav;

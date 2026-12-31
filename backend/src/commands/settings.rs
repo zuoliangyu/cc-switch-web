@@ -751,24 +751,32 @@ pub fn set_optimizer_config_internal(
 pub fn get_privacy_filter_config_internal(
     state: &crate::store::AppState,
 ) -> Result<crate::proxy::types::PrivacyFilterConfig, String> {
-    state
+    let mut config = state
         .db
         .get_privacy_filter_config()
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    crate::proxy::privacy_filter::normalize_config(&mut config);
+    Ok(config)
 }
 
 /// 设置隐私过滤器配置
 pub fn set_privacy_filter_config_internal(
     state: &crate::store::AppState,
-    config: crate::proxy::types::PrivacyFilterConfig,
+    mut config: crate::proxy::types::PrivacyFilterConfig,
 ) -> Result<bool, String> {
+    crate::proxy::privacy_filter::normalize_config(&mut config);
+    if let Some(first) = crate::proxy::privacy_filter::validate_config(&config).first() {
+        return Err(format!("{}: {}", first.rule_id, first.message));
+    }
     state
         .db
         .set_privacy_filter_config(&config)
         .map_err(|e| e.to_string())?;
     if config.enabled {
-        // 规则编译有一次性耗时，开关打开时在后台预热，不压到第一个请求上
-        std::thread::spawn(crate::proxy::privacy_filter::warm_up);
+        // 规则编译有一次性耗时，仅在总开关开启时后台预热，不压到第一个请求上
+        std::thread::spawn(move || {
+            crate::proxy::privacy_filter::warm_up_with_config(config);
+        });
     }
     Ok(true)
 }

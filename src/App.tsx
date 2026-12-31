@@ -1108,8 +1108,13 @@ function App() {
             <SettingsPage
               section={shownSettingsSection}
               onSectionChange={(section) => {
-                setSettingsSection(section);
-                setAppConfigScrollTarget(undefined);
+                if (section === shownSettingsSection && !appConfigScrollTarget)
+                  return;
+                const select = () => {
+                  setSettingsSection(section);
+                  setAppConfigScrollTarget(undefined);
+                };
+                if (!confirmLeaveRef.current(select)) select();
               }}
               appConfigScrollTarget={appConfigScrollTarget}
               onImportSuccess={handleImportSuccess}

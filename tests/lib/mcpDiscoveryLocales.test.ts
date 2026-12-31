@@ -14,7 +14,6 @@ describe("MCP discovery messages", () => {
         "available",
         "review",
         "ignore",
-        "readOnly",
         "partial",
         "failed",
         "retry",

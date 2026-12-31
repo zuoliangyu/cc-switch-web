@@ -1,7 +1,8 @@
 import { useId } from "react";
+import { HelpTip } from "@/components/ui/help-tip";
 import { Switch } from "@/components/ui/switch";
 
-/** 授权中心顶部的一行开关卡片：标题 + 说明 + 开关 */
+/** 授权中心顶部的一行开关卡片：标题 + 「?」说明 + 开关 */
 export function ToggleCard({
   title,
   description,
@@ -16,23 +17,19 @@ export function ToggleCard({
   onCheckedChange: (checked: boolean) => void;
 }) {
   const titleId = useId();
-  const descriptionId = useId();
   return (
     <div className="flex shrink-0 items-center gap-4 rounded-xl border border-border bg-card py-3 pe-4 ps-4">
-      <div className="min-w-0 flex-1 space-y-0.5">
+      <div className="flex min-w-0 flex-1 items-center gap-1">
         <p id={titleId} className="m-0 text-sm font-medium text-foreground">
           {title}
         </p>
-        <p id={descriptionId} className="m-0 text-xs text-muted-foreground">
-          {description}
-        </p>
+        <HelpTip title={title}>{description}</HelpTip>
       </div>
       <Switch
         checked={checked}
         disabled={disabled}
         onCheckedChange={onCheckedChange}
         aria-labelledby={titleId}
-        aria-describedby={descriptionId}
       />
     </div>
   );

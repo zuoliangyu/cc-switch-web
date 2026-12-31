@@ -345,15 +345,13 @@ function EnterBody({
       </div>
 
       {showSubagent && subagent && (
-        <div className="space-y-2 border-t border-border-default pt-4">
-          <p className="text-xs text-muted-foreground">
-            {t("mode.dialog.stackSubagentLead")}
-          </p>
+        <div className="border-t border-border pt-4">
           <StackSubagentFields
             models={subagentModels}
             value={subagent}
             onChange={setSubagent}
             disabled={busy}
+            modelHelpNote={t("mode.dialog.stackSubagentHelpNote")}
           />
         </div>
       )}
@@ -520,11 +518,6 @@ function NeedsRouteBody({
             reason: state.reason,
             app: APP_DISPLAY_NAME[app],
           })}
-          {!routingOn && (
-            <span className="mt-1 block">
-              {t("mode.dialog.needsRouteFeatureOff")}
-            </span>
-          )}
         </DialogDescription>
       </div>
       {error && (

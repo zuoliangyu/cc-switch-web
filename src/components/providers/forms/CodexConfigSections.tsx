@@ -74,15 +74,7 @@ export const CodexAuthSection: React.FC<CodexAuthSectionProps> = ({
         language="json"
       />
 
-      {error && (
-        <p className="text-xs text-red-500 dark:text-red-400">{error}</p>
-      )}
-
-      {!error && (
-        <p className="text-xs text-muted-foreground">
-          {t("codexConfig.authJsonHint")}
-        </p>
-      )}
+      {error && <p className="text-xs text-destructive">{error}</p>}
     </div>
   );
 };
@@ -316,12 +308,6 @@ export const CodexConfigSection: React.FC<CodexConfigSectionProps> = ({
 
       {configError && (
         <p className="text-xs text-red-500 dark:text-red-400">{configError}</p>
-      )}
-
-      {!configError && (
-        <p className="text-xs text-muted-foreground">
-          {t("codexConfig.configTomlHint")}
-        </p>
       )}
     </div>
   );

@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { Settings } from "@/types";
 import type { AppModeSubagentModel } from "@/types/proxy";
 import { settingsApi } from "@/lib/api/settings";
+import { HelpTip } from "@/components/ui/help-tip";
 import { SettingsSwitchRow } from "@/components/settings/SettingsLayout";
 
 // 原生 select 的空值代表「不写这个键」：子代理跟随主模型 / 用模型默认档。
@@ -55,6 +56,8 @@ interface StackSubagentFieldsProps {
   value: StackSubagentValue;
   onChange: (next: StackSubagentValue) => void;
   disabled?: boolean;
+  /** 接在「子代理模型」说明卡正文后面的一句（确认框用来说明之后在哪里改）。 */
+  modelHelpNote?: string;
 }
 
 /**
@@ -66,6 +69,7 @@ export function StackSubagentFields({
   value,
   onChange,
   disabled,
+  modelHelpNote,
 }: StackSubagentFieldsProps) {
   const { t } = useTranslation();
   const [forcesMultiAgentV2, setForcesMultiAgentV2] = useState(false);
@@ -115,9 +119,17 @@ export function StackSubagentFields({
   return (
     <div className="space-y-3">
       <div className="space-y-1.5">
-        <label className={STACK_LABEL_CLASS} htmlFor="stack-subagent-model">
-          {modelLabel}
-        </label>
+        <div className="flex items-center gap-1">
+          <label className={STACK_LABEL_CLASS} htmlFor="stack-subagent-model">
+            {modelLabel}
+          </label>
+          <HelpTip title={modelLabel}>
+            {t("mode.stackSettings.subagentModelHelp")}
+            {modelHelpNote && (
+              <span className="mt-1 block">{modelHelpNote}</span>
+            )}
+          </HelpTip>
+        </div>
         <select
           id="stack-subagent-model"
           className={STACK_SELECT_CLASS}

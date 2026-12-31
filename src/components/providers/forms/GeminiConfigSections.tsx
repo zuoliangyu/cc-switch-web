@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import JsonEditor from "@/components/JsonEditor";
+import { HelpTip } from "@/components/ui/help-tip";
 
 interface GeminiEnvSectionProps {
   keyFieldMode?: boolean;
@@ -115,17 +116,7 @@ GEMINI_MODEL=gemini-3-pro-preview`}
         language="javascript"
       />
 
-      {error && (
-        <p className="text-xs text-red-500 dark:text-red-400">{error}</p>
-      )}
-
-      {!error && (
-        <p className="text-xs text-muted-foreground">
-          {t("geminiConfig.envFileHint", {
-            defaultValue: "使用 .env 格式配置 Gemini 环境变量",
-          })}
-        </p>
-      )}
+      {error && <p className="text-xs text-destructive">{error}</p>}
     </div>
   );
 };
@@ -164,14 +155,25 @@ export const GeminiConfigSection: React.FC<GeminiConfigSectionProps> = ({
 
   return (
     <div className="space-y-2">
-      <label
-        htmlFor="geminiConfig"
-        className="block text-sm font-medium text-foreground"
-      >
-        {t("geminiConfig.configJson", {
-          defaultValue: "配置文件 (config.json)",
-        })}
-      </label>
+      <div className="flex items-center gap-1">
+        <label
+          htmlFor="geminiConfig"
+          className="block text-sm font-medium text-foreground"
+        >
+          {t("geminiConfig.configJson", {
+            defaultValue: "配置文件 (settings.json)",
+          })}
+        </label>
+        <HelpTip
+          title={t("geminiConfig.configJson", {
+            defaultValue: "配置文件 (settings.json)",
+          })}
+        >
+          {t("geminiConfig.configJsonHint", {
+            defaultValue: "MCP 服务器在 MCP 面板里管理。",
+          })}
+        </HelpTip>
+      </div>
 
       <JsonEditor
         id="geminiConfig"
@@ -187,17 +189,7 @@ export const GeminiConfigSection: React.FC<GeminiConfigSectionProps> = ({
         language="json"
       />
 
-      {configError && (
-        <p className="text-xs text-red-500 dark:text-red-400">{configError}</p>
-      )}
-
-      {!configError && (
-        <p className="text-xs text-muted-foreground">
-          {t("geminiConfig.configJsonHint", {
-            defaultValue: "使用 JSON 格式配置 Gemini 扩展参数（可选）",
-          })}
-        </p>
-      )}
+      {configError && <p className="text-xs text-destructive">{configError}</p>}
     </div>
   );
 };

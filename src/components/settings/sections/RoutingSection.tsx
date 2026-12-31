@@ -405,16 +405,11 @@ export function RoutingSection({ onOpenApp }: RoutingSectionProps) {
                     aria-invalid={clientHostError ? true : undefined}
                     className="w-full max-w-[262px] sm:w-[262px]"
                   />
-                  <span
-                    className={cn(
-                      "block text-xs",
-                      clientHostError
-                        ? "text-destructive"
-                        : "text-muted-foreground/70",
-                    )}
-                  >
-                    {clientHostError ?? t("routingSettings.clientHostHint")}
-                  </span>
+                  {clientHostError && (
+                    <span className="block text-xs text-destructive">
+                      {clientHostError}
+                    </span>
+                  )}
                 </label>
                 <Button
                   variant="outline"

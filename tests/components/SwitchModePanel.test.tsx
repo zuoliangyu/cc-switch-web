@@ -545,7 +545,7 @@ describe("关掉路由或聚合之后", () => {
     expect(tabNames().some((name) => name.includes("route"))).toBe(true);
   });
 
-  it("需要路由的卡：写明路由功能关着，确认后先打开它再切过去", async () => {
+  it("需要路由的卡：确认按钮写明会打开路由，先启用功能再切过去", async () => {
     setSettings({ disabledFeatures: ["routing"] });
     useMode("direct");
     const calls: string[] = [];
@@ -609,10 +609,10 @@ describe("关掉路由或聚合之后", () => {
     );
     const dialog = await screen.findByRole("dialog");
     expect(
-      await within(dialog).findByText("mode.dialog.needsRouteFeatureOff"),
-    ).toBeInTheDocument();
+      within(dialog).getByText("mode.dialog.needsRouteLead"),
+    ).toBeVisible();
     fireEvent.click(
-      within(dialog).getByRole("button", {
+      await within(dialog).findByRole("button", {
         name: "mode.dialog.turnOnRouteAndUse",
       }),
     );

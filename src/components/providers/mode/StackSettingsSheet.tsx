@@ -25,6 +25,7 @@ import {
   stackSubagentValue,
 } from "./StackSubagentFields";
 import { appModeQueryKey } from "@/lib/query/appModeKeys";
+import { HelpTip } from "@/components/ui/help-tip";
 import { CodexPauseOfficialLoginSection } from "./CodexPauseOfficialLogin";
 
 // 原生 select 的空值：不写覆盖、用 Codex 的默认审批模型。
@@ -99,23 +100,25 @@ export function StackSettingsSheet({
         </SheetHeader>
         <SheetBody className="space-y-3">
           <CodexPauseOfficialLoginSection />
-          <p className="text-xs text-muted-foreground">
-            {t("mode.stackSettings.subagentDescription")}
-          </p>
           <StackSubagentFields
             models={models}
             value={stackSubagentValue(settings)}
             onChange={(value) => void save(stackSubagentSettings(value))}
             disabled={saving}
           />
+          <p className="text-xs text-muted-foreground">
+            {t("mode.stackSettings.subagentDescription")}
+          </p>
 
-          <div className="space-y-1.5 border-t border-border-default pt-3">
-            <label className={STACK_LABEL_CLASS} htmlFor="stack-auto-review">
-              {autoReviewLabel}
-            </label>
-            <p className="text-xs text-muted-foreground">
-              {t("mode.stackSettings.autoReviewDescription")}
-            </p>
+          <div className="space-y-1.5 border-t border-border pt-3">
+            <div className="flex items-center gap-1">
+              <label className={STACK_LABEL_CLASS} htmlFor="stack-auto-review">
+                {autoReviewLabel}
+              </label>
+              <HelpTip title={autoReviewLabel}>
+                {t("mode.stackSettings.autoReviewDescription")}
+              </HelpTip>
+            </div>
             <select
               id="stack-auto-review"
               className={STACK_SELECT_CLASS}
@@ -158,6 +161,9 @@ export function StackSettingsSheet({
                 {t("mode.stackSettings.autoReviewUnavailable")}
               </p>
             )}
+            <p className="text-xs text-muted-foreground">
+              {t("mode.stackSettings.autoReviewRestartNote")}
+            </p>
           </div>
         </SheetBody>
       </SheetContent>

@@ -198,10 +198,6 @@ const AgentsDefaultsPanel: React.FC = () => {
 
   return (
     <div className="px-6 pt-4 pb-8">
-      <p className="text-sm text-muted-foreground mb-6">
-        {t("openclaw.agents.description")}
-      </p>
-
       {hasLegacyTimeout && (
         <Alert className="mb-4 border-amber-500/30 bg-amber-500/5">
           <TriangleAlert className="h-4 w-4" />
@@ -263,9 +259,6 @@ const AgentsDefaultsPanel: React.FC = () => {
                 </SelectContent>
               </Select>
             )}
-            <p className="text-xs text-muted-foreground mt-1">
-              {t("openclaw.agents.primaryModelHint")}
-            </p>
           </div>
 
           {/* Fallback Models */}

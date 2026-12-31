@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { HelpTip } from "@/components/ui/help-tip";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -303,9 +304,17 @@ export function UsageDisplaySection({
                   ))}
                 </SelectContent>
               </Select>
-              <label htmlFor={rateId} className="text-sm text-muted-foreground">
-                {t("usage.display.rate")}
-              </label>
+              <div className="flex items-center gap-1">
+                <label
+                  htmlFor={rateId}
+                  className="text-sm text-muted-foreground"
+                >
+                  {t("usage.display.rate")}
+                </label>
+                <HelpTip title={t("usage.display.rate")}>
+                  {t("usage.display.rateHelp")}
+                </HelpTip>
+              </div>
               {/* 汇率跟着来源单占一行：自动时只读，手动时可直接改 */}
               <div className="flex items-center gap-2 text-sm tabular-nums text-muted-foreground">
                 <span className="shrink-0">1 USD =</span>
@@ -371,42 +380,34 @@ export function UsageDisplaySection({
             onToggle={(id) => void toggleTodayItem(id as SidebarTodayItem)}
           />
         </div>
-        {currency !== "USD" && (
-          <div className="mt-2 flex flex-col gap-0.5 text-xs text-muted-foreground/70">
+        {currency !== "USD" && (rateInvalid || rateSource === "auto") && (
+          <div className="mt-2 flex flex-col gap-0.5 text-xs text-muted-foreground">
             {rateInvalid ? (
               <p className="m-0 text-destructive">
                 {t("usage.display.rateInvalid")}
               </p>
-            ) : rateSource === "auto" ? (
-              <>
-                <p className={cn("m-0", rateFetchFailed && "text-destructive")}>
-                  {rateFetchFailed
-                    ? t("usage.display.rateAutoFailed")
-                    : typeof value?.rateFetchedAt === "number"
-                      ? t("usage.display.rateAutoUpdated", {
-                          time: formatRelativeTime(value.rateFetchedAt, t),
-                        })
-                      : t("usage.display.rateAutoNever")}
-                  {clauseSeparator}
-                  {/* open.er-api.com 的免费条款要求在使用汇率的页面署名，链接到实际数据源 */}
-                  <a
-                    href={rateProvider.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="underline underline-offset-2 hover:text-muted-foreground"
-                  >
-                    {t("usage.display.rateAttribution", {
-                      provider: rateProvider.name,
-                    })}
-                  </a>
-                </p>
-                <p className="m-0">{t("usage.display.rateAutoHint")}</p>
-              </>
             ) : (
-              <>
-                <p className="m-0">{t("usage.display.rateHint")}</p>
-                <p className="m-0">{t("usage.display.approxNote")}</p>
-              </>
+              <p className={cn("m-0", rateFetchFailed && "text-destructive")}>
+                {rateFetchFailed
+                  ? t("usage.display.rateAutoFailed")
+                  : typeof value?.rateFetchedAt === "number"
+                    ? t("usage.display.rateAutoUpdated", {
+                        time: formatRelativeTime(value.rateFetchedAt, t),
+                      })
+                    : t("usage.display.rateAutoNever")}
+                {clauseSeparator}
+                {/* open.er-api.com 的免费条款要求在使用汇率的页面署名，链接到实际数据源 */}
+                <a
+                  href={rateProvider.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="underline underline-offset-2 hover:text-muted-foreground"
+                >
+                  {t("usage.display.rateAttribution", {
+                    provider: rateProvider.name,
+                  })}
+                </a>
+              </p>
             )}
           </div>
         )}

@@ -157,7 +157,7 @@ describe("Claude Code 聚合设置：四档模型绑定（上游 53b32e78、cb33
     );
     await openSettings();
     expect(
-      await screen.findByText("mode.roleBindingsTitle"),
+      await screen.findByRole("heading", { name: "mode.roleBindingsTitle" }),
     ).toBeInTheDocument();
     expect(screen.getAllByRole("combobox")).toHaveLength(4);
     for (const role of ["Haiku", "Sonnet", "Opus", "Fable"]) {

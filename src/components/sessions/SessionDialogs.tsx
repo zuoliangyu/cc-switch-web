@@ -48,8 +48,9 @@ export function SessionDeleteDialog({
     ...Array.from(perApp.keys()).filter((app) => !isSessionAppId(app)),
   ];
 
+  // 只有删除范围和「删一个会话文件」不一样的应用才单独说明；
+  // 其余应用的后果就是上方那句「永久删除」，不再逐行重复
   const consequence = (app: string) => {
-    const name = isSessionAppId(app) ? APP_DISPLAY_NAME[app] : app;
     switch (app) {
       case "claude":
         return t("sessionManager.consequenceClaude", {
@@ -66,10 +67,7 @@ export function SessionDeleteDialog({
           defaultValue: "删除这个会话的整个目录。",
         });
       default:
-        return t("sessionManager.consequenceGeneric", {
-          defaultValue: "从 {{app}} 的本地记录中永久删除。",
-          app: name,
-        });
+        return null;
     }
   };
 
@@ -126,6 +124,7 @@ export function SessionDeleteDialog({
               const name = isSessionAppId(app)
                 ? APP_DISPLAY_NAME[app as SessionAppId]
                 : app;
+              const detail = consequence(app);
               return (
                 <li key={app} className="flex items-start gap-2.5 text-xs">
                   <span className="flex h-[18px] w-4 shrink-0 items-center">
@@ -143,9 +142,9 @@ export function SessionDeleteDialog({
                             count: perApp.get(app),
                           })}
                     </span>
-                    <span className="text-muted-foreground">
-                      ：{consequence(app)}
-                    </span>
+                    {detail && (
+                      <span className="text-muted-foreground">：{detail}</span>
+                    )}
                   </span>
                 </li>
               );

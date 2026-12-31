@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { KeyRound, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { HelpTip } from "@/components/ui/help-tip";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { skillErrorReason } from "@/lib/errors/skillErrorParser";
@@ -83,11 +84,11 @@ export function RepoTokenSection({
           >
             {t("skills.repo.token.title")}
           </h3>
-          <p className="text-sm leading-6 text-muted-foreground">
+          <HelpTip title={t("skills.repo.token.title")}>
             {secureStorage
               ? t("skills.repo.token.description")
               : t("skills.repo.token.descriptionFile")}
-          </p>
+          </HelpTip>
         </div>
       </div>
 

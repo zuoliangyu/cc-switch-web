@@ -211,7 +211,7 @@ describe("模式行的故障转移、路由设置与聚合设置（上游 v7）"
       screen.getByRole("button", { name: "mode.activate.stack" }),
     );
     const dialog = await screen.findByRole("dialog");
-    expect(dialog).toHaveTextContent("mode.dialog.stackSubagentLead");
+    expect(dialog).toHaveTextContent("mode.dialog.stackSubagentHelpNote");
     const model = within(dialog).getByRole("combobox", {
       name: "mode.stackSettings.subagentModel",
     }) as HTMLSelectElement;

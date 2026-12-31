@@ -18,6 +18,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
+import { HelpTip, DisabledReason } from "@/components/ui/help-tip";
 import {
   Select,
   SelectContent,
@@ -142,6 +143,7 @@ function ActionButton({
   icon: Icon,
   activeLabel,
   idleLabel,
+  disabledReason,
   disabled,
   ...props
 }: {
@@ -151,21 +153,26 @@ function ActionButton({
   icon: LucideIcon;
   activeLabel: ReactNode;
   idleLabel: ReactNode;
+  disabledReason?: string;
 } & Omit<React.ComponentPropsWithoutRef<typeof Button>, "children">) {
   const isActive =
     actionState === targetState ||
     (alsoActiveFor?.includes(actionState) ?? false);
   return (
-    <Button {...props} disabled={actionState !== "idle" || disabled}>
-      <span className="inline-flex items-center gap-2">
-        {isActive ? (
-          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-        ) : (
-          <Icon className="h-3.5 w-3.5" />
-        )}
-        {isActive ? activeLabel : idleLabel}
-      </span>
-    </Button>
+    <DisabledReason
+      reason={actionState === "idle" ? disabledReason : undefined}
+    >
+      <Button {...props} disabled={actionState !== "idle" || disabled}>
+        <span className="inline-flex items-center gap-2">
+          {isActive ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <Icon className="h-3.5 w-3.5" />
+          )}
+          {isActive ? activeLabel : idleLabel}
+        </span>
+      </Button>
+    </DisabledReason>
   );
 }
 
@@ -798,9 +805,9 @@ export function WebdavSyncSection({
               className="w-40 text-xs font-medium text-foreground shrink-0"
             >
               {t("settings.webdavSync.encryptionKey")}
-              <span className="block text-[10px] font-normal text-muted-foreground">
+              <HelpTip title={t("settings.webdavSync.encryptionKey")}>
                 {t("settings.webdavSync.encryptionKeyHint")}
-              </span>
+              </HelpTip>
             </label>
             <div className="flex flex-1 flex-col gap-1">
               <div className="flex items-center gap-2">
@@ -934,7 +941,11 @@ export function WebdavSyncSection({
             type="button"
             size="sm"
             onClick={handleUploadClick}
-            disabled={!hasSavedConfig}
+            disabledReason={
+              hasSavedConfig
+                ? undefined
+                : t("settings.webdavSync.unsavedChanges")
+            }
             actionState={actionState}
             targetState="uploading"
             alsoActiveFor={["fetching_remote"]}
@@ -951,7 +962,11 @@ export function WebdavSyncSection({
             variant="secondary"
             size="sm"
             onClick={handleDownloadClick}
-            disabled={!hasSavedConfig}
+            disabledReason={
+              hasSavedConfig
+                ? undefined
+                : t("settings.webdavSync.unsavedChanges")
+            }
             actionState={actionState}
             targetState="downloading"
             alsoActiveFor={["fetching_remote"]}
@@ -964,11 +979,6 @@ export function WebdavSyncSection({
             idleLabel={t("settings.webdavSync.download")}
           />
         </div>
-        {!hasSavedConfig && (
-          <p className="text-xs text-muted-foreground">
-            {t("settings.webdavSync.saveBeforeSync")}
-          </p>
-        )}
       </div>
 
       {/* ─── Upload confirmation dialog ──────────────────── */}

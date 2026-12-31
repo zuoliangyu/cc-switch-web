@@ -20,6 +20,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { HelpTip } from "@/components/ui/help-tip";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import type { useAppMode } from "@/hooks/useAppMode";
 import {
@@ -160,13 +161,13 @@ export function ClaudeStackSettingsSheet({
         </SheetHeader>
         <SheetBody>
           <div className="flex flex-col gap-4">
-            <div className="space-y-1">
+            <div className="flex items-center gap-1">
               <h3 className="text-sm font-semibold text-foreground">
                 {t("mode.roleBindingsTitle")}
               </h3>
-              <p className="text-xs text-muted-foreground">
+              <HelpTip title={t("mode.roleBindingsTitle")}>
                 {t("mode.roleBindingsLead")}
-              </p>
+              </HelpTip>
             </div>
             {!stack && !state.isPending && (
               <p className="text-xs text-amber-600 dark:text-amber-400">

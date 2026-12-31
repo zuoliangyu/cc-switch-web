@@ -2554,7 +2554,7 @@ impl CodexOAuthManager {
 
 /// 按磁盘上的账号表给出 `(account_id -> 显示名, 默认账号 id)`（同 [`GitHubAccount::from`]）：
 /// 托盘同步读状态用（上游同名函数）。
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", test))]
 pub fn labels_on_disk(data_dir: &std::path::Path) -> (HashMap<String, String>, Option<String>) {
     let Ok(content) = fs::read_to_string(data_dir.join("codex_oauth_auth.json")) else {
         return (HashMap::new(), None);

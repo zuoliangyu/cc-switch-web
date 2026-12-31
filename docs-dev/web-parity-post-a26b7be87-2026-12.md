@@ -1,6 +1,6 @@
 # Web 跟进 CC Switch v4.0.65–v4.0.66 与供应商代理的迁移台账
 
-2026-12-31 · Web 3.9.0 已完成迁移和 Windows 验证。承接[上一轮台账](web-parity-post-b0950d3d-2026-12.md)。
+2026-12-31 · Web 3.9.0 已完成迁移、Windows 和 Docker 验证。承接[上一轮台账](web-parity-post-b0950d3d-2026-12.md)。
 
 ## 1. 目标与范围
 
@@ -61,13 +61,16 @@ Web 起点为 `3.8.0`（`497f39d66`）。上游 [farion1231/cc-switch](https://g
 
 ## 4. 验证、回退与交付
 
-2026-12-31 在 Windows 运行以下检查。使用临时目录和模拟数据，未操作日常账号和配置。
+2026-12-31 在 Windows 和 Docker Desktop 的 Linux 容器中运行以下检查。使用临时目录和模拟数据，未操作日常账号和配置。
 
 - 前端 `pnpm typecheck` 通过。Vitest 全量 407 个文件、5,204 项。第二次全量运行通过 405 个文件、5,196 项。补齐会话能力的 HTTP 测试桩、更新 Kimi 配色快照后，剩余两个文件定向重跑 18 项全部通过。累计无未解决失败。
 - Rust 全量测试后修复了 Grok 安装脚本的预期、应用改名和导出 SQL 列顺序，并按 Web 的 URL 脱敏策略检查只留来源。将共享常量夹具恢复成 Rust 生成的缩进后，`cargo test --manifest-path backend/Cargo.toml --lib` 通过 6,035 项，忽略 13 项。二进制测试目标有 0 项。
 - `pnpm build w` 成功。把最终 `cc-switch-web.exe` 复制到隔离目录并指定不存在的静态资源目录，确认服务从内置资源加载引导页，首页和 `/api/health` 均返回 200。
 - Kettu 浏览器核对首次跳过、应用三态菜单、390 像素窗口、WahoAI 表单代理入口、用量导出和隐私规则管理。空库 CSV 含 UTF-8 BOM，XLSX 返回 ZIP 文件头，工作表内容另有 Rust 测试。隐私规则页加载 225 条内置规则，示例关键词在预览中替换一次。
-- 未做真实供应商、企业工作区、Grok 桌面账号及实际进程重启联调。未运行 Docker、Linux、macOS 或真实 WSL 环境验证。没有用用户数据库演练覆盖恢复。
+- Docker 严格验证分阶段完成。首次按默认并发运行时，12 个 Vitest worker 使环境内存和交换空间耗尽，多个用例超时。复跑使用仓库外的临时 Dockerfile，将 Vitest 并发降为 2，Rust 全目标检查和测试构建并发降为 1。保留原有测试范围、超时和严格检查，仓库的验证脚本未改。
+- 容器内 `pnpm check`、Vite 严格构建、Linux 和 Windows GNU 全目标检查均通过。Vitest 407 个文件、5,204 项全部通过。Linux 编译测试时发现 Codex 工作区测试无法调用仅在桌面平台编译的 `labels_on_disk`。补入 `cfg(test)` 后复用前端结果，重跑编译和 Rust 全量测试，6,011 项通过，13 项忽略。Linux 发布版的托盘行为不变。
+- `pnpm verify:docker -- package smoke` 通过。检查了 `release/docker-artifacts` 中 x64 和 ARM64 压缩包内的 ELF 架构与执行权限，x64 镜像的 `/api/health` 冒烟通过。ARM64 只做交叉编译和包检查，未在 ARM64 机器上运行。
+- 未做真实供应商、企业工作区、Grok 桌面账号及实际进程重启联调。未在 macOS 或真实 WSL 客户端环境验证。没有用用户数据库演练覆盖恢复。
 - 数据回退时须区分代码与已写入的内容。历史计价的重算需要从先前备份恢复，已重复累计的 OpenCode 历史不追溯调整。撤回 Grok 功能前先关闭采集并移除自有配置。离线恢复后保留原文件，核对备份时间再启用服务。
 - 已同步 CHANGELOG、三语 README 以及路由、全局资源、Pi 相关说明。版本为 3.9.0，未推送或对外发布。
 

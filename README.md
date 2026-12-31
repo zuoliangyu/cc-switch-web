@@ -95,9 +95,19 @@ docker run -d --name cc-switch-web \
 
 ## 当前版本
 
-当前仓库版本为 `3.9.0`。本轮跟进上游 `a26b7be87..ccd2bb8d6`（v4.0.65、v4.0.66 和一项未发布的供应商代理改动），106 项提交中迁移适用于 Web 的 91 项，跳过 15 项。用量设置可下载 Excel 和 CSV，未定价请求可直接补价。隐私过滤支持自定义规则和预览。应用页合并桌面版与 CLI 的安装管理，新增 Grok Build Desktop 账号、MCP、插件和可选用量采集。
+当前版本为 **`3.9.0`**。本轮跟进上游 v4.0.65、v4.0.66 和供应商代理提交 `ccd2bb8d6`，共迁移 91 项，另有 15 项不适用于 Web。
 
-**升级注意**　全局出站代理优先于供应商代理。Grok 桌面用量采集默认关闭，开启后会修改服务主机的 `~/.cursor/hooks.json`。Windows 会话恢复仅限本机。数据库仍为 v30，损坏时可停服后运行 `cc-switch-web --restore-damaged-db <备份文件名>`。详见[迁移台账](docs-dev/web-parity-post-a26b7be87-2026-12.md)和 [CHANGELOG](CHANGELOG.md)。
+- 在「用量统计 → 用量设置 → 导出」下载 Excel 报表或 CSV 请求明细。未定价的请求可以直接从详情补价。
+- 在「设置 → 数据 → 隐私过滤器」添加关键词或正则规则，保存前可预览脱敏结果。
+- 应用页统一管理 CLI 和桌面版安装。「仅隐藏」保留同步，「停用」停止读写对应配置和导入用量。Windows 本机访问支持在首选终端恢复会话。
+
+**升级注意**
+
+- 回环目标直连。其他请求优先使用全局代理，其次使用第三方供应商的代理，最后跟随系统。官方账号忽略供应商代理。
+- Grok Build Desktop 支持账号、MCP 和插件。写入第三方 Key 和用量采集均默认关闭。启用前者后请求会经过厂商服务器，启用后者会修改服务主机的 `~/.cursor/hooks.json`。
+- 数据库仍为 v30。如果数据库损坏导致无法启动，请先停止服务，核对备份时间，再运行 `cc-switch-web --restore-damaged-db <备份文件名>`。
+
+Windows 和 Docker 验证均已通过。Linux x64 镜像健康检查通过，ARM64 已完成交叉编译和包检查，未在真机运行。详见 [CHANGELOG](CHANGELOG.md) 和[迁移台账](docs-dev/web-parity-post-a26b7be87-2026-12.md)。
 
 `3.8.0`：完成上游 `b0950d3d..a26b7be87`（v4.0.51–v4.0.64）的 Web 迁移，443 项提交中 350 项已迁移、6 项 Web 已有、87 项不适用。新增 Step Code 应用与 WorkBuddy 国际版；不用的应用和功能可以停用；官方账号各自独立成卡；应用页可选安装渠道，装了多处时逐处管理；在本机打开网页时可一键重启 Codex / Claude / Antigravity 桌面版；Codex 的 Fast 与长上下文按实际档位计价，相关历史费用会重算。Web API 新增来源检查：**用其他域名或反向代理访问、又没设访问密钥的部署，升级后要设置 `CC_SWITCH_WEB_ACCESS_KEY` 或 `CC_SWITCH_WEB_ALLOWED_ORIGINS`**。数据库 schema 升到 v30（启动时自动迁移）。处置与验证见 [迁移台账](docs-dev/web-parity-post-b0950d3d-2026-12.md)，完整变更与升级注意见 [CHANGELOG](CHANGELOG.md)。
 

@@ -95,9 +95,19 @@ Open [http://localhost:8890](http://localhost:8890). Web data persists in the `c
 
 ## Version
 
-The current repository version is `3.9.0`. Of 106 upstream commits in `a26b7be87..ccd2bb8d6` (v4.0.65, v4.0.66 and one unreleased provider proxy change), 91 have Web adaptations and 15 were skipped. Download Excel and CSV files from Usage settings, add prices from unpriced requests, and preview custom privacy rules. The Apps page groups desktop and CLI installations. Grok Build Desktop now supports accounts, MCP, plugins and optional usage tracking.
+The current version is **`3.9.0`**. This update covers upstream v4.0.65, v4.0.66 and the provider proxy change in `ccd2bb8d6`. It adapts 91 commits for the Web app and skips 15 that do not apply.
 
-**Upgrade notes**　The global outbound proxy takes priority over provider proxies. Grok desktop usage tracking is off by default. Enabling it changes `~/.cursor/hooks.json` on the server. Resuming sessions on Windows requires local access. The schema remains at v30. To recover a damaged database, stop the service and run `cc-switch-web --restore-damaged-db <backup-filename>`. See the [migration log](docs-dev/web-parity-post-a26b7be87-2026-12.md) and [CHANGELOG](CHANGELOG.md).
+- Open Usage → Usage settings → Export to download an Excel report or a CSV of request logs. Add missing prices directly from request details.
+- Open Settings → Data → Privacy Filter to add keywords or regular expressions. Preview the redacted text before saving.
+- The Apps page groups CLI and desktop installations. “Hide only” keeps syncing. “Disabled” stops configuration access and usage imports. On Windows, local users can resume sessions in their preferred terminal.
+
+**Upgrade notes**
+
+- Loopback requests connect directly. Other requests use the global proxy first, then the third-party provider’s proxy, then the system settings. Official accounts ignore provider proxies.
+- Grok Build Desktop supports accounts, MCP and plugins. Writing third-party keys and tracking usage are both off by default. Enabling key integration routes requests through the vendor’s servers. Enabling tracking changes `~/.cursor/hooks.json` on the server.
+- The database schema remains at v30. If database corruption prevents startup, stop the service, check the backup date and run `cc-switch-web --restore-damaged-db <backup-filename>`.
+
+Windows and Docker checks passed. The Linux x64 image passed its health check. The ARM64 package was cross-compiled and inspected but has not been run on ARM64 hardware. See the [CHANGELOG](CHANGELOG.md) and [migration log](docs-dev/web-parity-post-a26b7be87-2026-12.md).
 
 Version `3.8.0` completes the Web migration of upstream `b0950d3d..a26b7be87` (v4.0.51–v4.0.64): of 443 commits, 350 are ported, 6 already existed in Web, and 87 are inapplicable. It adds the Step Code app and the WorkBuddy international edition; apps and features you do not use can be turned off; each official account gets its own card; the Apps page lets you choose an install channel and manage each copy when an app is installed in several places; the Codex / Claude / Antigravity desktop apps can be restarted in one click when the page is opened on the local machine; and Codex Fast and long-context requests are priced at their actual tier, so the related past costs are recalculated. The Web API now checks where requests come from: **deployments reached through another domain or a reverse proxy without an access key must set `CC_SWITCH_WEB_ACCESS_KEY` or `CC_SWITCH_WEB_ALLOWED_ORIGINS` after upgrading**. The database schema moves to v30 (migrated automatically on startup). See the [migration ledger](docs-dev/web-parity-post-b0950d3d-2026-12.md) for dispositions and validation, and the [CHANGELOG](CHANGELOG.md) for all changes and upgrade notes.
 

@@ -21,6 +21,7 @@
 //! ```
 
 pub(crate) mod backup;
+pub use backup::restore_damaged_database;
 mod cc_switch_migration;
 mod dao;
 #[cfg(test)]

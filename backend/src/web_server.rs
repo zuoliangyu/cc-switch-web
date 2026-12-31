@@ -6406,6 +6406,7 @@ fn init_global_outbound_proxy(db: &Database) {
 /// （上游用弹窗让用户选重试 / 不备份继续 / 退出，这里重试就是重新启动）。
 fn open_database() -> Result<Database, String> {
     Database::init().map_err(|error| match error {
+        error if Database::is_damaged_file_error(&error.to_string()) => Database::recovery_message(&error.to_string()),
         crate::error::AppError::PreMigrationBackup(reason) => {
             let env = crate::database::UPGRADE_WITHOUT_BACKUP_ENV;
             let data_dir = crate::config::get_app_config_dir();

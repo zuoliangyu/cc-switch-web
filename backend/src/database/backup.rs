@@ -16,6 +16,26 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tempfile::{Builder, NamedTempFile};
 
+/// 仅供停服后的命令行恢复使用，不经过在线 API。先只读确认当前文件确已损坏，
+/// 防止上次启动的失败原因已经解除、路径切换或误选了健康数据库。
+pub fn restore_damaged_database(filename: &str) -> Result<PathBuf, String> {
+    Database::validate_backup_filename(filename).map_err(|e| e.to_string())?;
+    let path = get_app_config_dir().join("cc-switch.db");
+    let conn = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|error| format!("无法只读打开 {}: {error}", path.display()))?;
+    match Database::validate_sqlite_integrity(&conn) {
+        Ok(()) => return Err("当前数据库完整性检查通过，未执行替换。".into()),
+        Err(AppError::Localized {
+            key: "backup.db.integrity_failed",
+            ..
+        }) => {}
+        Err(error) if Database::is_damaged_file_error(&error.to_string()) => {}
+        Err(error) => return Err(format!("无法确认数据库文件损坏，未执行替换: {error}")),
+    }
+    drop(conn);
+    Database::replace_damaged_db_with_backup(filename).map_err(|error| error.to_string())
+}
+
 const CC_SWITCH_SQL_EXPORT_HEADER: &str = "-- CC Switch SQLite 导出";
 
 /// SQL 导入允许的最大体积（与云同步产物上限保持一致，防止超大文件触发 OOM）。
@@ -1375,6 +1395,137 @@ impl Database {
 
         log::info!("Database restored from backup: {filename}, safety backup: {safety_id}");
         Ok(safety_id)
+    }
+
+    /// 初始化报的错是不是「库文件本身损坏」。比对的是 SQLite 的固定英文错误文本：
+    /// `AppError::Database` 只留下了文本，没有错误码。
+    pub(crate) fn is_damaged_file_error(error: &str) -> bool {
+        [
+            "database disk image is malformed",
+            "malformed database schema",
+            "file is not a database",
+        ]
+        .iter()
+        .any(|text| error.contains(text))
+    }
+
+    pub(crate) fn recovery_message(error: &str) -> String {
+        let path = get_app_config_dir().join("cc-switch.db");
+        let next = match Self::latest_usable_backup() {
+            Some(entry) => format!(
+                "最新可用备份为 {}。确认后请先停止所有使用此目录的服务，运行 cc-switch-web --restore-damaged-db <备份文件名>，再重新启动。恢复将保留损坏文件，备份后的变更不会自动合并。",
+                entry.filename
+            ),
+            None => "没有找到可用备份。请保留数据库及其 -wal、-shm 文件，以便手动恢复。".into(),
+        };
+        format!(
+            "数据库损坏，已停止启动。文件 {}。{next}\n{error}",
+            path.display()
+        )
+    }
+
+    /// 最新的一份能用的备份：文件完整、有必需的表、版本不高于本应用。
+    pub(crate) fn latest_usable_backup() -> Option<BackupEntry> {
+        let backups = Self::list_backups()
+            .map_err(|e| log::warn!("读取数据库备份列表失败: {e}"))
+            .ok()?;
+        let _backup_file_guard = lock_backup_file_operations();
+        let backup_dir = get_app_config_dir().join("backups");
+        backups.into_iter().find(|entry| {
+            Self::validate_backup_filename(&entry.filename)
+                .and_then(|()| Self::open_usable_backup(&backup_dir.join(&entry.filename)))
+                .map_err(|e| log::warn!("跳过不能用的数据库备份 {}: {e}", entry.filename))
+                .is_ok()
+        })
+    }
+
+    fn open_usable_backup(path: &Path) -> Result<Connection, AppError> {
+        let conn = Connection::open_with_flags(
+            path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .map_err(|e| AppError::Database(e.to_string()))?;
+        Self::validate_sqlite_integrity(&conn)?;
+        Self::validate_imported_schema(&conn)?;
+        let version = Self::get_user_version(&conn)?;
+        if version > super::SCHEMA_VERSION {
+            return Err(AppError::Database(format!("数据库版本过新（{version}）")));
+        }
+        Ok(conn)
+    }
+
+    /// 启动时主库损坏、打不开，用一份备份换掉它。[`Self::restore_from_backup`] 要先有
+    /// 打开的主库，这时用不了。损坏的库连同 `-wal` 等旁路文件换个名字留在原目录，返回
+    /// 它的新路径；中途失败则恢复原样。调用时不能有打开着主库的连接。
+    pub(crate) fn replace_damaged_db_with_backup(filename: &str) -> Result<PathBuf, AppError> {
+        Self::validate_backup_filename(filename)?;
+        let _backup_file_guard = lock_backup_file_operations();
+        let config_dir = get_app_config_dir();
+        let db_path = config_dir.join("cc-switch.db");
+
+        let source_conn = Self::open_usable_backup(&config_dir.join("backups").join(filename))?;
+        let staged = Builder::new()
+            .prefix(".cc-switch-restore-")
+            .suffix(".tmp")
+            .tempfile_in(&config_dir)
+            .map_err(|e| AppError::io(&config_dir, e))?
+            .into_temp_path();
+        let mut staged_conn =
+            Connection::open(&staged).map_err(|e| AppError::Database(e.to_string()))?;
+        {
+            let backup = Backup::new(&source_conn, &mut staged_conn)
+                .map_err(|e| AppError::Database(e.to_string()))?;
+            Self::complete_backup(&backup, "读取数据库备份")?;
+        }
+        Self::validate_sqlite_integrity(&staged_conn)?;
+        staged_conn
+            .close()
+            .map_err(|(_, e)| AppError::Database(format!("关闭数据库恢复暂存文件失败: {e}")))?;
+
+        let base_id = format!("cc-switch.damaged-{}", Local::now().format("%Y%m%d_%H%M%S"));
+        let damaged_path = Self::next_available_backup_path(&config_dir, &base_id, &mut 0);
+        // 主库留到最后一步才被原子替换，中途退出也不会缺主库、被下次启动当成新安装。
+        fs::hard_link(&db_path, &damaged_path)
+            .or_else(|_| fs::copy(&db_path, &damaged_path).map(|_| ()))
+            .map_err(|e| {
+                let _ = fs::remove_file(&damaged_path);
+                AppError::io(&damaged_path, e)
+            })?;
+        let with_suffix = |path: &Path, suffix: &str| {
+            let mut name = path.as_os_str().to_owned();
+            name.push(suffix);
+            PathBuf::from(name)
+        };
+        // 旧的 -wal 必须先移走，留下来会被 SQLite 当成新库的日志。
+        let mut moved = Vec::new();
+        let replace = || -> Result<(), AppError> {
+            for suffix in SQLITE_SIDECAR_SUFFIXES {
+                let from = with_suffix(&db_path, suffix);
+                let to = with_suffix(&damaged_path, suffix);
+                match fs::rename(&from, &to) {
+                    Ok(()) => moved.push((from, to)),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(AppError::io(&from, e)),
+                }
+            }
+            staged
+                .persist(&db_path)
+                .map_err(|e| AppError::io(&db_path, e.error))
+        };
+        if let Err(e) = replace() {
+            for (from, to) in &moved {
+                if let Err(undo) = fs::rename(to, from) {
+                    log::error!("把 {} 改回原名失败: {undo}", to.display());
+                }
+            }
+            let _ = fs::remove_file(&damaged_path);
+            return Err(e);
+        }
+        log::info!(
+            "已用备份 {filename} 换掉损坏的数据库，原文件保留为 {}",
+            damaged_path.display()
+        );
+        Ok(damaged_path)
     }
 
     /// Rename a backup file. Returns the new filename.

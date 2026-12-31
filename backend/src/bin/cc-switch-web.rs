@@ -9,6 +9,8 @@ fn print_usage() {
     println!(
         "      --port-scan-count <N>   Number of ports to try starting from the preferred port"
     );
+    println!("      --restore-damaged-db <FILENAME>");
+    println!("                              Restore a damaged DB from a backup and exit (stop the server first)");
     println!("  -h, --help                  Show this help message");
     #[cfg(any(windows, target_os = "macos"))]
     println!("      --no-tray               Run without the system tray icon");
@@ -183,6 +185,24 @@ fn init_logger(log_file: Option<std::fs::File>) {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--restore-damaged-db") {
+        let mut args = std::env::args().skip(2);
+        let (Some(filename), None) = (args.next(), args.next()) else {
+            eprintln!("请先停止服务，运行 cc-switch-web --restore-damaged-db <备份文件名>");
+            std::process::exit(1);
+        };
+        match cc_switch_lib::restore_damaged_database(&filename) {
+            Ok(kept) => println!(
+                "已恢复 {filename}，损坏的数据库保留在 {}。请重新启动服务。",
+                kept.display()
+            ),
+            Err(error) => {
+                eprintln!("数据库恢复失败: {error}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     let cli = match parse_options() {
         Ok(Some(cli)) => cli,
         Ok(None) => return,

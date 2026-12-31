@@ -28,6 +28,7 @@ mod frontend_parity_tests;
 mod gemini_config;
 mod gemini_mcp;
 mod grok_auth;
+pub use database::restore_damaged_database;
 mod grok_config;
 mod hermes_config;
 mod initial_setup;

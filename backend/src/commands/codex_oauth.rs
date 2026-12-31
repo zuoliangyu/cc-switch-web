@@ -1,5 +1,6 @@
 use crate::proxy::providers::codex_oauth_auth::{CodexOAuthError, CodexOAuthManager};
 use crate::services::codex_oauth_models::CodexOAuthModelsError;
+use crate::services::codex_workspaces::fetch_workspace_names;
 use crate::services::model_fetch::FetchedModel;
 use crate::services::subscription::{
     query_codex_quota_with_auth_status, CredentialStatus, SubscriptionQuota,
@@ -31,16 +32,48 @@ pub(crate) async fn get_codex_oauth_quota_internal(
         return Ok(SubscriptionQuota::not_found("codex_oauth"));
     };
 
-    query_codex_oauth_quota_with(&manager, &id, |token, chatgpt_account_id| async move {
-        Ok(query_codex_quota_with_auth_status(
-            &token,
-            Some(&chatgpt_account_id),
-            "codex_oauth",
-            "Codex OAuth access token expired or rejected. Please re-login via cc-switch.",
-        )
-        .await)
-    })
-    .await
+    let quota =
+        query_codex_oauth_quota_with(&manager, &id, |token, chatgpt_account_id| async move {
+            Ok(query_codex_quota_with_auth_status(
+                &token,
+                Some(&chatgpt_account_id),
+                "codex_oauth",
+                "Codex OAuth access token expired or rejected. Please re-login via cc-switch.",
+            )
+            .await)
+        })
+        .await?;
+    drop(manager);
+    if quota.success {
+        refresh_workspace_names_in_background(state.clone(), id);
+    }
+    Ok(quota)
+}
+
+/// 账号表在后台变了（前端据此重新读取），payload 是 auth provider
+const MANAGED_AUTH_UPDATED_EVENT: &str = "managed-auth-updated";
+
+/// 额度查成功后顺带补 workspace 名称（#11023）。放后台：不拖慢额度显示，查不到也只是
+/// 继续显示邮箱，下次刷新额度再试。
+fn refresh_workspace_names_in_background(manager: Arc<RwLock<CodexOAuthManager>>, id: String) {
+    tokio::spawn(async move {
+        let refreshed = manager
+            .read()
+            .await
+            .refresh_workspace_names(&id, |token, workspace| async move {
+                fetch_workspace_names(&token, &workspace).await
+            })
+            .await;
+        match refreshed {
+            Ok(true) => {
+                crate::events::emit(MANAGED_AUTH_UPDATED_EVENT, serde_json::json!("codex_oauth"));
+                #[cfg(any(windows, target_os = "macos"))]
+                crate::tray::notify_changed();
+            }
+            Ok(false) => {}
+            Err(e) => log::warn!("[CodexOAuth] 查询 workspace 名称失败: {e}"),
+        }
+    });
 }
 
 async fn resolve_account_token_for_quota(

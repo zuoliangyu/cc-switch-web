@@ -1,3 +1,4 @@
+import { useServerEvent } from "@/hooks/useServerEvent";
 import { DesktopAppRestartHost } from "@/components/shell/DesktopAppRestartHost";
 import { WebSidebar } from "@/components/shell/WebSidebar";
 import type { SettingsSection } from "@/components/settings/settingsSections";
@@ -43,8 +44,10 @@ import {
   type AppId,
   type AuthCenterTarget,
 } from "@/lib/api";
+import { managedAuthStatusQueryKey } from "@/lib/query/managedAuth";
 import { piApi } from "@/lib/api/pi";
 import { piStateKey } from "@/lib/query/pi";
+import type { ManagedAuthProvider } from "@/lib/api/auth";
 import {
   ENV_CHECK_APPS,
   checkAllEnvConflicts,

@@ -2087,6 +2087,7 @@ mod tests {
         crate::proxy::providers::copilot_auth::GitHubAccount {
             id: id.into(),
             login: login.into(),
+            workspace_name: None,
             avatar_url: None,
             authenticated_at: 0,
             github_domain: domain.into(),

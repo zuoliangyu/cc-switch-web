@@ -52,7 +52,8 @@ import { AppPageHeader } from "@/components/shell/AppPageHeader";
 import { AppGlyph, APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { copyText as copyToClipboard } from "@/lib/clipboard";
-import { isMac } from "@/lib/platform";
+import { canResumeOnWindows } from "@/lib/runtime/client/web";
+import { isMac, isWindows } from "@/lib/platform";
 import { SearchField } from "@/components/ui/search-field";
 import {
   Select,
@@ -446,13 +447,31 @@ export function SessionManagerPage({
     });
   }, [archiveScopedSessions]);
 
+  const windowsTerminal = useQuery({
+    queryKey: ["windows-session-terminal"],
+    queryFn: canResumeOnWindows,
+    enabled: isWindows(),
+    retry: false,
+  });
   const terminalName = useMemo(() => {
-    if (!isMac()) return null;
-    const value = settings?.preferredTerminal || "terminal";
-    const key = `settings.terminal.options.macos.${value}`;
-    const label = t(key);
-    return label === key ? value : label;
-  }, [settings?.preferredTerminal, t]);
+    if (isMac()) {
+      const value = settings?.preferredTerminal || "terminal";
+      const key = `settings.terminal.options.macos.${value}`;
+      const label = t(key);
+      return label === key ? value : label;
+    }
+    if (isWindows() && windowsTerminal.data) {
+      const preferred = settings?.preferredTerminal;
+      const value =
+        preferred && ["cmd", "powershell", "wt"].includes(preferred)
+          ? preferred
+          : "cmd";
+      const key = `settings.terminal.options.windows.${value}`;
+      const label = t(key);
+      return label === key ? value : label;
+    }
+    return null;
+  }, [settings?.preferredTerminal, t, windowsTerminal.data]);
 
   const copyText = useCallback(
     async (text: string, message: string) => {

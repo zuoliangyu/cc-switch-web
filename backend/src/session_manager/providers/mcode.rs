@@ -53,8 +53,8 @@ fn scan(conn: &Connection, data_dir: &Path) -> rusqlite::Result<Vec<SessionMeta>
     let command = posix_resume_command(data_dir);
     #[cfg(windows)]
     let command = format!(
-        "$env:MINIMAX_DATA_DIR = '{}'; mcode",
-        data_dir.to_string_lossy().replace('\'', "''")
+        "$env:MINIMAX_DATA_DIR = {}; mcode",
+        super::utils::shell_escape(&data_dir.to_string_lossy())
     );
     let mut query = conn.prepare(
         "SELECT session_id, title, workspace_dir, created_at_ms, updated_at_ms

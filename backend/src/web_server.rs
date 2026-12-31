@@ -3227,8 +3227,16 @@ async fn get_session_image(
 
 async fn launch_session_terminal(
     State(state): State<WebApiState>,
+    #[cfg(windows)] parts: axum::http::request::Parts,
     Json(payload): Json<LaunchSessionTerminalRequest>,
 ) -> Result<Json<bool>, ApiError> {
+    #[cfg(windows)]
+    if !crate::web_desktop_app::is_local(&parts) {
+        return Err(ApiError {
+            status: StatusCode::FORBIDDEN,
+            message: "只能在本机恢复会话".into(),
+        });
+    }
     let opened = crate::commands::launch_session_terminal_internal(
         state.app_state.db.as_ref(),
         payload.command,

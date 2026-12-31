@@ -89,8 +89,8 @@ fn resume_command(home: &Path, id: &str) -> Option<String> {
     }
     #[cfg(windows)]
     let command = format!(
-        "$env:KIMI_CODE_HOME = '{}'; kimi --session {id}",
-        home.to_string_lossy().replace('\'', "''")
+        "$env:KIMI_CODE_HOME = {}; kimi --session {id}",
+        super::utils::shell_escape(&home.to_string_lossy())
     );
     #[cfg(not(windows))]
     let command = format!(

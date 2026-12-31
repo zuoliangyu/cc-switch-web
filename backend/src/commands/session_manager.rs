@@ -107,6 +107,12 @@ pub async fn launch_session_terminal_internal(
         return Ok(true);
     }
     spawn_blocking(move || {
+        #[cfg(windows)]
+        {
+            let _ = customConfig;
+            super::misc::launch_windows_session_command(command, cwd).map(|()| true)
+        }
+        #[cfg(not(windows))]
         crate::commands::launch_terminal_command_internal(command, cwd, customConfig)
     })
     .await

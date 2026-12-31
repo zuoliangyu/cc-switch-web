@@ -1,3 +1,4 @@
+import * as webClient from "@/lib/runtime/client/web";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   fireEvent,
@@ -19,7 +20,7 @@ import { setSessionFixtures, setSettings } from "../msw/state";
 const toastSuccessMock = vi.fn();
 const toastErrorMock = vi.fn();
 const copyTextMock = vi.fn();
-const platform = vi.hoisted(() => ({ mac: false }));
+const platform = vi.hoisted(() => ({ mac: false, windows: false }));
 
 vi.mock("@/lib/clipboard", () => ({
   copyText: (...args: unknown[]) => copyTextMock(...args),
@@ -34,7 +35,11 @@ vi.mock("sonner", () => ({
 
 vi.mock("@/lib/platform", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/platform")>();
-  return { ...actual, isMac: () => platform.mac };
+  return {
+    ...actual,
+    isMac: () => platform.mac,
+    isWindows: () => platform.windows,
+  };
 });
 
 // jsdom 没有布局，虚拟列表一条都不渲染；这里让它把全部条目都画出来
@@ -180,6 +185,7 @@ describe("SessionManagerPage", () => {
     toastErrorMock.mockReset();
     copyTextMock.mockReset().mockResolvedValue(undefined);
     platform.mac = false;
+    platform.windows = false;
     window.localStorage.clear();
     // 项目分组默认收起；其余用例要直接看到会话，先把模拟项目都记成已展开
     window.localStorage.setItem(
@@ -843,6 +849,81 @@ describe("SessionManagerPage", () => {
     );
     expect(toastSuccessMock).toHaveBeenCalled();
     launch.mockRestore();
+  });
+
+  it("launches the resume command in the preferred terminal on Windows", async () => {
+    platform.windows = true;
+    const capability = vi
+      .spyOn(webClient, "canResumeOnWindows")
+      .mockResolvedValue(true);
+    setSettings({ preferredTerminal: "wt" });
+    const launch = vi
+      .spyOn(sessionsApi, "launchTerminal")
+      .mockResolvedValue(true);
+    renderPage("codex");
+    await screen.findByText("Alpha Session");
+    openRow("Alpha Session");
+
+    const resume = await screen.findByRole("button", {
+      name: /中恢复$/,
+    });
+    fireEvent.click(resume);
+
+    await waitFor(() =>
+      expect(launch).toHaveBeenCalledWith({
+        command: "codex resume codex-session-1",
+        cwd: "/mock/codex",
+      }),
+    );
+    expect(toastSuccessMock).toHaveBeenCalled();
+    launch.mockRestore();
+    capability.mockRestore();
+  });
+
+  it("offers only copy for Windows sessions in a remote browser", async () => {
+    platform.windows = true;
+    const capability = vi
+      .spyOn(webClient, "canResumeOnWindows")
+      .mockResolvedValue(false);
+    const launch = vi
+      .spyOn(sessionsApi, "launchTerminal")
+      .mockResolvedValue(true);
+    setSettings({ preferredTerminal: "powershell" });
+    renderPage("codex");
+    await screen.findByText("Alpha Session");
+    openRow("Alpha Session");
+    expect(capability).toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: /中恢复$/ })).toBeNull();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "复制恢复命令" }),
+    );
+    await waitFor(() =>
+      expect(copyTextMock).toHaveBeenCalledWith("codex resume codex-session-1"),
+    );
+    expect(launch).not.toHaveBeenCalled();
+    launch.mockRestore();
+    capability.mockRestore();
+  });
+
+  it("copies instead when both Windows terminal and fallback fail", async () => {
+    platform.windows = true;
+    const capability = vi
+      .spyOn(webClient, "canResumeOnWindows")
+      .mockResolvedValue(true);
+    const launch = vi
+      .spyOn(sessionsApi, "launchTerminal")
+      .mockRejectedValue(new Error("cmd failed"));
+    setSettings({ preferredTerminal: "powershell" });
+    renderPage("codex");
+    await screen.findByText("Alpha Session");
+    openRow("Alpha Session");
+    fireEvent.click(await screen.findByRole("button", { name: /中恢复$/ }));
+    await waitFor(() =>
+      expect(copyTextMock).toHaveBeenCalledWith("codex resume codex-session-1"),
+    );
+    expect(toastErrorMock).toHaveBeenCalled();
+    launch.mockRestore();
+    capability.mockRestore();
   });
 
   it("copies the resume command via the clipboard helper when macOS terminal launch fails", async () => {

@@ -84,7 +84,7 @@ fn is_local_authority(authority: &str) -> bool {
         .is_some_and(|host| host == "localhost" || host.parse::<IpAddr>().is_ok_and(is_loopback))
 }
 
-fn is_local(parts: &Parts) -> bool {
+pub(crate) fn is_local(parts: &Parts) -> bool {
     let peer = parts
         .extensions
         .get::<ConnectInfo<SocketAddr>>()

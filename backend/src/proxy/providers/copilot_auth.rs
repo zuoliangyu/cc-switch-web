@@ -443,6 +443,9 @@ pub struct GitHubAccount {
     /// 托管账号是否需要重新登录以补全缺失凭据。
     #[serde(default)]
     pub reauth_required: bool,
+    /// Codex 专用：同一邮箱登录了多个 workspace 时用来区分的名称；Copilot 恒为 None。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_name: Option<String>,
 }
 
 fn default_github_domain() -> String {
@@ -458,6 +461,7 @@ impl From<&GitHubAccountData> for GitHubAccount {
             authenticated_at: data.authenticated_at,
             github_domain: default_github_domain(),
             reauth_required: false,
+            workspace_name: None,
         }
     }
 }
@@ -2406,6 +2410,7 @@ mod tests {
             accounts: vec![GitHubAccount {
                 id: "12345".to_string(),
                 login: "testuser".to_string(),
+                workspace_name: None,
                 avatar_url: Some("https://example.com/avatar.png".to_string()),
                 authenticated_at: 1234567890,
                 github_domain: default_github_domain(),

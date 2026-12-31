@@ -3,6 +3,7 @@ pub(crate) mod backup_storage;
 pub(crate) mod balance;
 pub(crate) mod claude_account;
 pub(crate) mod codebuddy_account;
+pub(crate) mod codex_workspaces;
 pub(crate) mod coding_plan;
 pub(crate) mod desktop_app;
 pub(crate) mod dsh_account;

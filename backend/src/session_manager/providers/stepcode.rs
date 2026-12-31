@@ -100,7 +100,7 @@ fn resume_command(source: &str, bin: Option<&Path>) -> Result<Option<String>, St
 fn format_resume_command(bin: &Path, src: &str, vars: &[(&str, String)]) -> String {
     #[cfg(windows)]
     {
-        let ps = |s: &str| format!("'{}'", s.replace('\'', "''"));
+        use super::utils::shell_escape as ps;
         let raw = bin.to_string_lossy();
         let clean = match raw.strip_prefix(r"\\?\UNC\") {
             Some(u) => format!(r"\\{u}"),

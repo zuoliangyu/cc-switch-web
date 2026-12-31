@@ -642,6 +642,31 @@ mod tests {
     }
 }
 
+#[cfg(not(windows))]
 pub(crate) fn shell_escape(value: &str) -> String {
     format!("'{}'", value.replace('\'', r"'\''"))
+}
+
+/// PowerShell 单引号字符串也会被排版引号终止，路径和环境变量值都需要逐个转义。
+#[cfg(windows)]
+pub(crate) fn shell_escape(value: &str) -> String {
+    let mut quoted = String::from("'");
+    for ch in value.chars() {
+        if matches!(ch, '\'' | '\u{2018}'..='\u{201B}') {
+            quoted.push(ch);
+        }
+        quoted.push(ch);
+    }
+    quoted.push('\'');
+    quoted
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn powershell_quotes_typographic_apostrophes_in_session_paths() {
+    assert_eq!(shell_escape(r"C:\项目\it's"), r"'C:\项目\it''s'");
+    assert_eq!(
+        shell_escape("Taylor’s $(project)"),
+        "'Taylor’’s $(project)'"
+    );
 }

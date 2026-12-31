@@ -197,8 +197,8 @@ fn resume_command(id: &str) -> Option<String> {
     if let Some(value) = config_dir {
         #[cfg(windows)]
         prefix.push_str(&format!(
-            "$env:CODEBUDDY_CONFIG_DIR = '{}'; ",
-            value.replace('\'', "''")
+            "$env:CODEBUDDY_CONFIG_DIR = {}; ",
+            super::utils::shell_escape(&value)
         ));
         #[cfg(not(windows))]
         prefix.push_str(&format!(

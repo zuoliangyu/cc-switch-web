@@ -1,4 +1,5 @@
 import { useRef } from "react";
+import { providerUsageKeys } from "@/lib/query/usage";
 import { resolveDisplayUsage, type LastGoodUsage } from "./usageDisplay";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { sortProvidersByName } from "@/utils/providerSort";
@@ -110,7 +111,7 @@ export const useUsageQuery = (
       : 5 * 60 * 1000; // 默认 5 分钟
 
   const query = useQuery<UsageResult>({
-    queryKey: ["usage", providerId, appId],
+    queryKey: providerUsageKeys.script(providerId, appId),
     queryFn: async () => usageApi.query(providerId, appId),
     enabled: enabled && !!providerId,
     refetchInterval:

@@ -173,6 +173,7 @@ impl Database {
         // cannot be re-imported if an archived session file is touched later.
         // Grok Build 会话明细（尤其 1.x 导入器写入的存量行）同样要在剪枝前留下收据，
         // 否则 2.0 usage.json 整份重读时会把已汇总的轮次当新轮次再插一次。
+        // OpenCode 会话里有一条被中断的消息，游标就不推进、每次整段重读，同样靠收据挡住（#7674）。
         // agy 路由模式下代理和会话导入共用 `agy:<会话>:<步骤>` 这个 ID：代理记过用量的
         // 步骤也要留收据，否则明细剪掉后，重扫会话会从原生库把同一步再补一次。
         conn.execute(
@@ -181,7 +182,7 @@ impl Database {
                     request_id, request_id, 1
              FROM proxy_request_logs
              WHERE created_at < ?1
-               AND (data_source IN ('gemini_session', 'grok_session')
+               AND (data_source IN ('gemini_session', 'grok_session', 'opencode_session')
                     OR (data_source = 'proxy' AND app_type = 'agy' AND request_id LIKE 'agy:%'
                         AND input_tokens + output_tokens + cache_read_tokens
                             + cache_creation_tokens > 0))",

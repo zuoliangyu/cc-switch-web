@@ -1,3 +1,4 @@
+import { providerUsageKeys } from "@/lib/query/usage";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
@@ -23,7 +24,10 @@ function renderFooter(result: UsageResult) {
   };
   const queryClient = createTestQueryClient();
   // Web 的脚本用量查询键（见 useUsageQuery）
-  queryClient.setQueryData(["usage", provider.id, "claude"], result);
+  queryClient.setQueryData(
+    providerUsageKeys.script(provider.id, "claude"),
+    result,
+  );
   return render(
     <QueryClientProvider client={queryClient}>
       <UsageFooter

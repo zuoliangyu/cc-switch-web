@@ -1,3 +1,5 @@
+import { providerUsageKeys } from "./usage";
+import { showSuccessWithDesktopRestart } from "@/lib/grokDesktopSync";
 import { appHas } from "@/config/appSpecs";
 import { qoderEdition } from "@/config/qoder";
 import { workbuddyEdition } from "@/config/workbuddy";
@@ -66,7 +68,7 @@ function useProviderSavedToast(app: AppId) {
         appendRestartHint: true,
       });
     } else {
-      toast.success(message, options);
+      showSuccessWithDesktopRestart(app, message, t, options);
     }
   };
 }
@@ -313,8 +315,16 @@ export const useUpdateProviderMutation = (appId: AppId) => {
         : await providersApi.update(provider, appId, originalId);
       return { provider, clientConfigChanged: clientConfigChanged(saved) };
     },
-    onSuccess: async (result) => {
+    onSuccess: async (result, variables) => {
       await queryClient.invalidateQueries({ queryKey: ["providers", appId] });
+      await queryClient.invalidateQueries({
+        queryKey: providerUsageKeys.script(result.provider.id, appId),
+      });
+      if (variables.originalId && variables.originalId !== result.provider.id) {
+        queryClient.removeQueries({
+          queryKey: providerUsageKeys.script(variables.originalId, appId),
+        });
+      }
       if (appId === "openclaw") {
         await queryClient.invalidateQueries({
           queryKey: openclawKeys.health,

@@ -1,3 +1,4 @@
+import { providerUsageKeys } from "@/lib/query/usage";
 import { render, screen } from "@testing-library/react";
 import { createInstance } from "i18next";
 import { I18nextProvider, initReactI18next } from "react-i18next";
@@ -60,7 +61,7 @@ async function renderFooter(
   queryClient.setQueryDefaults(["settings"], { staleTime: Infinity });
   queryClient.setQueryData(["settings"], { quotaDisplay });
   // Web 的脚本用量查询键（见 useUsageQuery）
-  queryClient.setQueryData(["usage", providerId, "codex"], {
+  queryClient.setQueryData(providerUsageKeys.script(providerId, "codex"), {
     success: true,
     data: [data],
   });

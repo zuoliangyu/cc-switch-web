@@ -5,6 +5,7 @@ import "./index.css";
 import { i18nReady } from "./i18n";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "@/components/theme-provider";
+import { usageKeys } from "@/lib/query/usage";
 import { queryClient } from "@/lib/query";
 import { Toaster } from "@/components/ui/sonner";
 import { UpdateProvider } from "@/contexts/UpdateContext";
@@ -56,7 +57,7 @@ function syncModelsDevPricing() {
     .then((result) => {
       if (!result.skipped) {
         return Promise.all([
-          queryClient.invalidateQueries({ queryKey: ["usage"] }),
+          queryClient.invalidateQueries({ queryKey: usageKeys.all }),
           queryClient.invalidateQueries({
             queryKey: MODELS_DEV_SYNC_CONFIG_QUERY_KEY,
           }),

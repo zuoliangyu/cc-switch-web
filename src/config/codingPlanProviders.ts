@@ -120,6 +120,14 @@ export function detectCodingPlanProvider(
 }
 
 /**
+ * MiniMax 按量付费 Key（`sk-api-`，套餐 Key 是 `sk-cp-`）。按量 Key 查套餐额度
+ * 也会得到「剩余 100%」，所以后端按前缀改查余额；与后端 `is_minimax_payg_key` 一致。
+ */
+export function isMinimaxPaygKey(apiKey: string | undefined | null): boolean {
+  return apiKey?.trim().startsWith("sk-api-") ?? false;
+}
+
+/**
  * 按 app 从 settingsConfig 里取出 base_url，供自动注入检测用。
  * 提取路径与后端 `Provider::resolve_usage_credentials` 的各 app 分支对齐
  * （token_plan 查询最终用的就是那份凭据，两边不一致会注入了却查不到）。
